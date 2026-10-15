@@ -28,6 +28,7 @@
 #     nocpupm   -> cpupm disable via pmconfig (power.conf)
 #     nohalt    -> halt_on_panic=0 at runtime (auto-reboot on panic, the default)
 # Receiver: boot property solnix-x1ediag-url, default http://<lan-ip>:8099
+# (the MilkV lixr on the maintainer's LAN; floki's firewall only admits ssh).
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/run/current-system/sw/bin; export PATH
 PERIOD=${SOLNIX_X1EDIAG_PERIOD:-10}
