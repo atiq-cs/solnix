@@ -1,0 +1,9 @@
+# Networks the maintainer and floki reach the build fleet from. Every ssh ingress rule we write (EC2 security groups,
+# host firewalls that restrict by source) admits all of these and nothing wider. Add with:
+#   while read c _; do sh scripts/sg-guard.sh authorize <region> <sg> tcp 22 $c; done < <(grep -v '^#' scripts/operator-cidrs.txt)
+# cidr              what
+<home-egress-ip>/24        Comcast (AS7922), the primary uplink; floki egresses as <home-egress-ip> (measured 2026-10-31)
+<home-egress-ip>/24     Starlink (AS14593) backup uplink, Connecticut block per Starlink's geofeed (geoip.starlinkisp.net/feed.csv)
+<home-egress-ip>/24     Starlink, same
+<home-egress-ip>/24     Starlink, same
+# shortcut: the Starlink blocks come from the geofeed, not a measured egress; confirm with `curl -4 ifconfig.me` while on Starlink.
