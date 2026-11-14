@@ -33,7 +33,7 @@ let
   b = import ./base.nix { inherit mkSrcPkg tools zlib graphics nixChain; inherit (cli) python3 cmake; inherit noto-sans; };
   g = import ./gfx.nix { inherit mkSrcPkg tools zlib graphics nixChain libxml2; base = b; };
   dev = import ./devtools.nix { inherit mkSrcPkg tools cargoPkg zlib nixChain world; inherit (base) openssl; inherit (cli) python3; };
-  llvm-clang = import ./llvm.nix { inherit mkSrcPkg tools world; inherit (cli) cmake python3; };
+  llvm-clang = import ./llvm.nix { inherit mkSrcPkg tools world; inherit (cli) cmake python3 gnupatch; };
   # nixpkgs' editions, one attr each: firefox = Release (solnix's default Firefox), firefox-esr = ESR
   ff = edition: import ./firefox.nix { inherit mkSrcPkg tools cli rust llvm-clang zlib nixChain graphics world noto-sans edition;
     inherit (dev) cbindgen nodejs; gtk = b // g; };
