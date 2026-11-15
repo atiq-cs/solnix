@@ -1,0 +1,87 @@
+diff -ruN wireplumber-0.5.19/lib/wp/log.c wpb/lib/wp/log.c
+--- wireplumber-0.5.19/lib/wp/log.c	2026-10-30 08:11:26.000000000 -0400
++++ wpb/lib/wp/log.c	2026-11-15 18:13:51.097028739 -0500
+@@ -10,6 +10,11 @@
+ #include "wp.h"
+ #include <pipewire/pipewire.h>
+ #include <spa/support/log.h>
++#ifdef __sun
++/* illumos has no gettid(): the thread id is the LWP id */
++#include <sys/lwp.h>
++#define gettid() ((int)_lwp_self())
++#endif
+ 
+ WP_DEFINE_LOCAL_LOG_TOPIC ("wp-log")
+ 
+diff -ruN wireplumber-0.5.19/src/config/wireplumber.conf wpb/src/config/wireplumber.conf
+--- wireplumber-0.5.19/src/config/wireplumber.conf	2026-10-30 08:11:26.000000000 -0400
++++ wpb/src/config/wireplumber.conf	2026-11-15 18:13:51.140459766 -0500
+@@ -9,6 +9,7 @@
+   ## <factory-name regex> = <library-name>
+ 
+   api.alsa.*      = alsa/libspa-alsa
++  api.oss.*       = oss/libspa-oss
+   api.bluez5.*    = bluez5/libspa-bluez5
+   api.v4l2.*      = v4l2/libspa-v4l2
+   api.libcamera.* = libcamera/libspa-libcamera
+@@ -448,6 +449,12 @@
+     requires = [ support.logind ]
+   }
+ 
++  ## illumos audio(4I) OSS monitor (solnix)
++  {
++    name = monitors/oss.lua, type = script/lua
++    provides = monitor.oss
++    requires = [ support.client-context, pw.node-factory.adapter ]
++  }
+   ## ALSA monitor
+   {
+     name = monitors/alsa.lua, type = script/lua
+@@ -874,7 +881,7 @@
+   ## Load targets
+   {
+     type = virtual, provides = hardware.audio
+-    wants = [ monitor.alsa, monitor.alsa-midi ]
++    wants = [ monitor.oss ]
+   }
+   {
+     type = virtual, provides = hardware.bluetooth
+diff -ruN wireplumber-0.5.19/src/scripts/monitors/oss.lua wpb/src/scripts/monitors/oss.lua
+--- wireplumber-0.5.19/src/scripts/monitors/oss.lua	1969-12-31 19:00:00.000000000 -0500
++++ wpb/src/scripts/monitors/oss.lua	2026-11-15 18:13:51.139028708 -0500
+@@ -0,0 +1,35 @@
++-- WirePlumber (solnix illumos): monitors/oss.lua -- the illumos audio(4I) OSS monitor. illumos has no ALSA or udev; the
++-- kernel mixes every open of /dev/dsp in software, so one playback node and one capture node on the primary device (/dev/dsp
++-- -> /dev/sound/N) are the whole topology, as fallback-sink.lua creates its null sink. PipeWire's spa/plugins/oss makes them.
++-- SPDX-License-Identifier: MIT
++
++cutils = require ("common-utils")
++log = Log.open_topic ("s-monitors-oss")
++
++config = {}
++config.path = Conf.get_section_as_properties ("monitor.oss.properties", {})["api.oss.path"] or "/dev/dsp"
++nodes = {}
++
++function createNode (factory, direction, description)
++  local properties = {}
++  properties["factory.name"] = factory
++  properties["api.oss.path"] = config.path
++  properties["node.name"] = "oss_" .. direction .. "." .. config.path:gsub ("/", "_")
++  properties["node.description"] = description
++  properties["node.nick"] = description
++  properties["media.class"] = (direction == "output") and "Audio/Sink" or "Audio/Source"
++  properties["audio.rate"] = 48000
++  properties["audio.channels"] = 2
++  properties["audio.position"] = "FL,FR"
++  properties["device.api"] = "oss"
++  properties["monitor.channel-volumes"] = "true"
++  properties["priority.session"] = (direction == "output") and 1000 or 900
++  properties["priority.driver"] = (direction == "output") and 1000 or 900
++  local node = LocalNode ("adapter", properties)
++  node:activate (Feature.Proxy.BOUND)
++  log:info ("created " .. properties["node.name"])
++  return node
++end
++
++nodes.sink = createNode ("api.oss.pcm.sink", "output", "Built-in Audio")
++nodes.source = createNode ("api.oss.pcm.source", "input", "Built-in Microphone")
