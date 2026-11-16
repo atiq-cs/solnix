@@ -52,8 +52,33 @@ ensure_dhcp() {	# $1 link: an IPv4 DHCP address, unless it has an address alread
 	hasaddr "$1" && { log "$1: enabled its persistent ipadm config"; return; }
 	log "$1: up with no address: DHCP"
 	ipadm create-if -t "$1" 2>/dev/null
+	seed_lease "$1"
 	ipadm create-addr -t -T dhcp -w 30 "$1/dhcp" 2>&1 | while read -r x; do log "$1: $x"; done &
 	dpid[$1]=$!
+}
+
+seed_lease() {	# $1 link with no lease file of its own: copy the newest /etc/dhcp/*.dhc whose saved ACK was for this
+	# link's MAC, so dhcpagent starts in INIT-REBOOT (a REQUEST for the cached address, answered at once) and not with a
+	# cold DISCOVER and RFC 2131's backoff (0, 4, 12, 28, 60, 124 s). dhcpagent keys the file by link name
+	# (dhcp_hostconf.c), so the same dongle as another usbecmN had none: BE 55, usbecm0 with only usbecm1.dhc, 2 min 9 s
+	# to a lease. (Linux names a USB NIC by its MAC, enx<mac>, so dhcpcd's per-interface lease stays put.) dhcpagent
+	# checks the copy itself: an expired lease is ignored (read_hostconf), a NAK sends it to DISCOVER.
+	typeset d=${NETD_DHCP_DIR:-/etc/dhcp} mac f best=""	# NETD_DHCP_DIR: a test aid
+	[ -e "$d/$1.dhc" ] && return
+	mac=$(dladm show-phys -m -p -o link,address "$1" 2>/dev/null | sed 's/^[^:]*://; s/\\//g' | awk -F: 'NF == 6 {
+	    for (i = 1; i <= 6; i++) { s = tolower($i); if (length(s) == 1) s = "0" s; printf "%s%s", (i > 1 ? ":" : ""), s }
+	    print ""; exit }')
+	[ -n "$mac" ] || return
+	for f in $(ls -t "$d"/*.dhc 2>/dev/null); do
+		# the file: magic, time_t (4 or 8 bytes: a 32- or 64-bit dhcpagent), length, then the packet; chaddr is the
+		# packet's bytes 28..33. The magic cookie (99 130 83 99) at packet byte 236 tells where the packet starts.
+		[ "$(od -A n -t x1 -N 264 -v "$f" 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) b[n++] = $i }
+		    END { p = (b[248] == "63" && b[249] == "82") ? 12 : 16
+			for (i = 0; i < 6; i++) printf "%s%s", (i ? ":" : ""), b[p + 28 + i]; print "" }')" = "$mac" ] && { best=$f; break; }
+	done
+	[ -n "$best" ] || return
+	cp -p "$best" "$d/$1.dhc" && chmod 0600 "$d/$1.dhc" &&
+	    log "$1: no lease file; seeded from ${best##*/} (the same MAC), so DHCP starts by asking for that address"
 }
 
 # solnix-nm (services.solnix-nm) holds a link it disconnected (or a wifi link it is joining itself): netd leaves it alone
