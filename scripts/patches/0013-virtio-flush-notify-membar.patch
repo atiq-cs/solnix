@@ -1,0 +1,42 @@
+solnix: virtio -- full barrier between publishing the avail index and reading the device's NO_NOTIFY flag.
+
+UPSTREAM: illumos 18368 "virtio can fail to notify the device when flushing a queue", fixed in illumos-gate
+433e6bede6 (Andy Fiddaman, committed 2026-08-26). That commit also carries 18322 (VIRTIO_F_RING_EVENT_IDX
+negotiation, a new feature) and 18369 (the FORKERNEL sync length); its hunks do not apply to our pin ac45d71fc2
+(they rewrite virtio_queue_pending/virtio_queue_intr_handle, which arrived later with 18272). This patch is the
+18368 change alone: membar_enter() at the same place upstream puts it. Drop it when the pin passes 433e6bede6.
+
+SYMPTOM (img6, 2026-11-16, QEMU 8.2.2/KVM on EC2 m5zn.metal): a ZFS pool on vioblk disks stops writing during the
+installer's store copy -- 6 of 9 runs, one ending in the zfs deadman panic ("I/O to pool 'rpool' appears to be
+hung"). The same media on AHCI disks: 0 of 6.
+
+MECHANISM: virtio_queue_flush_locked() stores the new avail index (vqdr_index) and then loads the device's used-ring
+flags to decide whether to ring the doorbell. Only membar_producer() (sfence: store-store) was there; nothing orders
+the store before the later load, so on x86 the load can complete before the store is visible. QEMU drains a queue
+with notifications disabled (VIRTQ_USED_F_NO_NOTIFY set), then re-enables them and re-checks the avail index once.
+If the driver read the stale "suppressed" flag while the device read the stale avail index, neither side acts: the
+chain is never processed, and nothing retries it. membar_enter() (mfence: store-load) closes that window.
+TEST: the installer KVM loop on virtio-blk disks, this patch vs. the unpatched kernel, interleaved (the commit that
+adds this file has the counts).
+
+diff -ru a/usr/src/uts/common/io/virtio/virtio_main.c b/usr/src/uts/common/io/virtio/virtio_main.c
+--- a/usr/src/uts/common/io/virtio/virtio_main.c
++++ b/usr/src/uts/common/io/virtio/virtio_main.c
+@@ -1453,9 +1453,16 @@
+ 
+ 	/*
+ 	 * Determine whether the device expects us to notify it of new
+-	 * descriptors.
++	 * descriptors.  solnix (illumos 18368, upstream 433e6bede6): the
++	 * store publishing the new ring index above must be globally
++	 * visible before the device's flags are loaded.  Without a
++	 * store-load barrier the driver can read a stale "notifications
++	 * suppressed" flag while the device, going idle, reads the old
++	 * ring index: the doorbell is skipped and the chain is never
++	 * processed.
+ 	 */
++	membar_enter();
+ 	VIRTQ_DMA_SYNC_FORKERNEL(viq);
+ 	if (!(viq->viq_dma_device->vqde_flags &
+ 	    viq_gtoh16(viq, VIRTQ_USED_F_NO_NOTIFY))) {
+ 		vio->vio_ops->vop_queue_notify(viq);
