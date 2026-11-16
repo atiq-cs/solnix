@@ -73,7 +73,7 @@ mkdir -p "$out/bin"
 for b in $bins; do
   if [ -n "$wrap" ]; then  # makeWrapper --set-default analog: env defaults, then the real binary
     mkdir -p "$out/libexec"; cp "$T/$b" "$out/libexec/$b"
-    { echo "#!$tools/bin/bash"; for kv in $wrap; do echo ": \"\${${kv%%=*}:=${kv#*=}}\"; export ${kv%%=*}"; done
+    { echo "#!$runtimeBash"; for kv in $wrap; do echo ": \"\${${kv%%=*}:=${kv#*=}}\"; export ${kv%%=*}"; done
       echo "exec -a \"\$0\" $out/libexec/$b \"\$@\""; } > "$out/bin/$b"; chmod +x "$out/bin/$b"
   else cp "$T/$b" "$out/bin/"; fi
 done

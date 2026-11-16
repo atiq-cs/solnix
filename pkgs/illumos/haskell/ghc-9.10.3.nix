@@ -11,7 +11,7 @@
 # then the bindist's configure + make install into $out. Patches: 9 of pkgsrc lang/ghc910's (patches/, each says why), plus its
 # two hadrian-bootstrap package patches, and 4 for reproducibility (ghc-pkg reads a db dir sorted; hadrian archives with ar
 # D; backports of GHC a8aa1868 (#26838, link order) and b3f7fb80 (#25304, interface docs order)). ./ghc-build.sh does the work and the checks.
-{ gccWrapper, binutils, world, tools, python3, autotools, gmp, libffi, libiconv, ncurses }:
+{ gccWrapper, binutils, world, tools, python3, autotools, gmp, libffi, libiconv, ncurses, bash }:
 let
   fetch = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
   # hadrian's bootstrap plan for a 9.8.2 boot compiler (hadrian/bootstrap/plan-bootstrap-9_8_2.json in the 9.10.3 tarball):
@@ -48,7 +48,7 @@ in
   # "<pkg>-<ver> <tarball> <cabal>" per line, for bootstrap.py's _build/tarballs
   hackage = builtins.concatStringsSep "\n" (map (h: "${h.p}-${h.v} ${h.tar} ${h.cabal}") hackage);
   patches = ./patches;
-  inherit gccWrapper binutils world tools python3;
+  inherit gccWrapper binutils world tools python3 bash;
   autotools = builtins.concatStringsSep ":" (map (p: "${p}/bin") autotools);
   inherit gmp libffi libiconv ncurses;
   storeGate = ../store-gate.sh; tsErrnoGate = ../ts-errno-gate.sh; zeroChecksum = ../zero-checksum.sh; pathGate = ../path-gate.sh;

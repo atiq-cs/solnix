@@ -64,6 +64,11 @@ command -v nix-store >/dev/null || die "nix-store not on PATH"
 log "closure of $TOP"
 nix-store -qR "$TOP" > "$OUT.closure" 2>/dev/null || { mkdir -p "$(dirname "$OUT")"; nix-store -qR "$TOP" > "$OUT.closure"; }
 NPATHS=$(wc -l < "$OUT.closure" | tr -d ' ')
+# ONE world per system. A second illumos-userland out means a runtime reference into the seed instance (a build tool
+# baked into a shipped file: 2026-11-16, findutils' updatedb named the seed coreutils' sort, +330 MB on every install
+# and the media over the ramdisk cap). nixpkgs keeps its bootstrap tools out of the final closure the same way.
+NWORLD=$(grep -c -- '-illumos-userland$' "$OUT.closure")
+[ "$NWORLD" -le 1 ] || die "the closure has $NWORLD illumos-userland outs ($(grep -- '-illumos-userland$' "$OUT.closure" | sed 's,^/nix/store/\(........\).*,\1,' | tr '\n' ' ')): one is the seed instance's, reached through a build tool baked into a shipped file. Find the referrer with: nix-store -q --referrers <that path>"
 : > "$OUT.sizes"
 while read -r p; do echo "$(nix-store -q --size "$p") $p" >> "$OUT.sizes"; done < "$OUT.closure"
 NAR=$(awk '{s+=$1} END {printf "%d", s}' "$OUT.sizes")

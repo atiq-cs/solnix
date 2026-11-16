@@ -16,6 +16,10 @@ rec {
         ac_cv_path_INSTALL=install ac_cv_path_MV=mv ac_cv_path_RM=rm ac_cv_path_BZIP2=bzip2 \
         ac_cv_path_UNZIP=unzip ac_cv_path_ZIP=zip ac_cv_path_COMPRESS=compress ac_cv_path_UUDECODE=uudecode \
         ac_cv_path_TELNET=telnet ac_cv_path_RLOGIN=rlogin ac_cv_path_TN3270=tn3270 ac_cv_path_BROTLI=brotli
+      # AC_PROG_MAKE_SET names its cache variable after $MAKE, the builder's absolute seed gmake path, and lynx compiles
+      # config.cache into the binary (cfg_defs.h, LYNXCONFIGOPTS): a runtime reference to the seed build tools and so the
+      # seed instance's world (measured 2026-11-16). A bare name for configure; the build itself runs gmake as before.
+      export MAKE=gmake
       CFLAGS="-O2 -D__EXTENSIONS__" ./configure --prefix="$out" --sysconfdir=/etc --with-ssl=${openssl} \
         --with-zlib --with-screen=ncursesw --enable-widec --enable-ipv6 --disable-nls --with-curses-dir=${ncurses} \
         --disable-idna --without-bzlib --without-brotli   # none is linked either way (no libidn/libbz2/libbrotlidec dep); enabled, configure
@@ -28,6 +32,9 @@ rec {
       ${chk ''"$out/bin/lynx" -version'' "^Lynx Version 2\\.9\\.2"}
       ! strings "$out/bin/lynx" | grep -qE "/nix/store/[a-z0-9]{32}-solnix-seed-build-tools" \
         || { echo "FATAL: lynx names the seed build tools" >&2; exit 1; }
+      # and by its hash (the line above is inert without strings(1)), as Nix's reference scan sees it: the config-cache dump spells the path with _ for / (prog_make__nix_store_<hash>_...)
+      _sh=$(echo "$PATH" | tr : '\n' | grep -- '-solnix-seed-build-tools/bin$' | head -1 | sed 's,^/nix/store/\([a-z0-9]\{32\}\)-.*,\1,')
+      [ -z "$_sh" ] || ! grep -rqaF "$_sh" "$out" || { echo "FATAL: lynx names the seed build tools ($_sh)" >&2; exit 1; }
       printf '<html><body><p>hlcli-lynx</p></body></html>\n' > t.html
       export HOME=$W/home; mkdir -p "$HOME"
       ${chk ''"$out/bin/lynx" -dump -nolist -cfg=/dev/null t.html'' "hlcli-lynx"}

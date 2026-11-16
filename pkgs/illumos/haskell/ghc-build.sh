@@ -6,7 +6,9 @@ export PATH="$tools/bin:$gccWrapper/bin:$binutils/bin:$python3/bin:$autotools:$w
 # FIXED build dir: GHC's .hi files and debug RTS archives record the source dir (measured on the by-hand build: 273 files name it),
 # so it must be the same on every host and run (gate-checks.py B8 DRV_KEYED). $buildKey: see mk-src-pkg.nix.
 W=/var/tmp/ghc-$buildKey; rm -rf "$W"; mkdir -m 700 "$W"; trap 'cd /; rm -rf "$W"' EXIT; cd "$W"
-BASH=$(command -v bash); export HOME=$W/home CONFIG_SHELL=$BASH SHELL=$BASH LANG=C.UTF-8 LC_ALL=C.UTF-8 SOURCE_DATE_EPOCH=315532800
+# $bash: the store bash itself, not $tools/bin/bash. ghc bakes $SHELL into its bin/ wrappers' #!, and $tools is a build
+# farm whose bin/ also links into the seed build tools (a second world in ghc's closure: measured 2026-11-16).
+BASH=$bash/bin/bash; export HOME=$W/home CONFIG_SHELL=$BASH SHELL=$BASH LANG=C.UTF-8 LC_ALL=C.UTF-8 SOURCE_DATE_EPOCH=315532800
 mkdir -p home
 LDP=$(gcc -print-prog-name=ld)   # the gcc's illumos ld (a store path)
 L="$libffi/lib/amd64 $gmp/lib/amd64 $libiconv/lib/amd64 $ncurses/lib/amd64"

@@ -471,7 +471,7 @@ let
     # bash: rust's `x install` runs install.sh as bare "bash" from PATH (P0 run n: rust-1.98 failed there); NixOS's PATH always has it
     paths = [ seedBuildTools srcPkgs.coreutils srcPkgs.findutils cliBase.gnupatch cliBase.cmake srcPkgs.pkgconf srcPkgs.bash ]; };   # pkgconf: -sys crates' pkg-config
   # GHC 9.10.3 from source, by pkgsrc's 9.8.2 solaris2 bootkit as the seed (./haskell/ghc-9.10.3.nix).
-  ghc = import ./haskell/ghc-9.10.3.nix { inherit (srcPkgs) gccWrapper binutils libiconv ncurses; inherit world;
+  ghc = import ./haskell/ghc-9.10.3.nix { inherit (srcPkgs) gccWrapper binutils libiconv ncurses bash; inherit world;
     tools = hostfixTools; inherit (cliBase) python3; gmp = cliBase.gmp6; inherit (graphics) libffi;
     autotools = with cliBase; [ autoconf automake libtool gnum4 perl ]; };
   # Hackage packages on ghc (./haskell/haskell-pkg.nix, nixpkgs' generic-builder reduced); versions + hashes as nixpkgs'
@@ -526,6 +526,7 @@ let
     rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;
     inherit (srcPkgs.nixChain) cacert; inherit graphics; inherit (srcPkgs) openssl;
     tools = hostfixTools; inherit (cliBase) python3;   # store tools (no OI host): unpack via Nix, python3/grep/timeout from the store
+    inherit (srcPkgs) bash;   # the shipped wrappers' shebang (not $tools/bin/bash: tools is a build farm)
     libclang = if buildTools == [ ] then null else llvmPackages.clang;   # cosmic-greeter's bindgen; null: /usr/clang/21 on the OI bhost
     inherit inputStack;   # tpad4: the real libudev (Settings' Touchpad page) and libinput (cosmic-comp) instead of STUBs
   };
@@ -1508,7 +1509,8 @@ in
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;
 
   inherit (srcPkgs) zlib libxml2 openssl openssh bash nspr nss git libcExtra binutils gnumake gccWrapper vi pkgconf;
-  inherit (srcPkgs) ncurses less htop top libevent tmux coreutils gnugrep gnused gnutar findutils diffutils jq gettext home-manager xorgproto lndir hostname libiconv;
+  inherit (srcPkgs) ncurses less htop top libevent tmux coreutils gnugrep gnused gnutar diffutils jq gettext home-manager xorgproto lndir hostname libiconv;
+  findutils = srcPkgs.findutilsFinal;   # the user-facing one (final tools); srcPkgs.findutils is the builders' (base-src.nix)
   inherit (srcPkgs) gzip nano rsync smartmontools tree db1 nvi;
   wget = srcPkgs.wgetWith cli.perl;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
   inherit (graphics) meson samurai expat libffi wayland wayland-protocols libdrm mesa

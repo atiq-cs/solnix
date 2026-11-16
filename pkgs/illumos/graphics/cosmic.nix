@@ -2,7 +2,7 @@
 # derivations: rust199 + the from-source gcc + the graphics libs here. Same shape as
 # solnix-pkgs cosmic-term.nix (a cargo-vendor FOD + an offline build), without the
 # nixpkgs stdenv: the fork world it needs does not build (cosmic2/fork-world-blockers.md).
-{ rust, gcc, gate, libc, world, gccLib, cacert, graphics, openssl, tools, python3, libclang ? null, inputStack ? null }:
+{ rust, gcc, gate, libc, world, gccLib, cacert, graphics, openssl, tools, python3, bash, libclang ? null, inputStack ? null }:
 let
   rtLibs = [ libc world gcc.lib ];
   # the source tarball unpacked by Nix (libarchive), as cargo.nix's unpack: a solnix host's tar execs the absent gzcat.
@@ -33,6 +33,10 @@ let
                cargoArgs ? "", install ? "", check ? "", appFixups ? "", env ? { } }: (a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); })) ({
     name = "${pname}-${version}"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = unpack src; inherit vendor rust gate tools python3 world;
+    # the shebang of what ships (the bin/ wrappers, start-cosmic): the store bash itself, as nixpkgs' patchShebangs writes.
+    # $tools is a build-time farm whose bin/ also links into the seed build tools (a second world in every closure that
+    # named $tools/bin/bash: measured 2026-11-16, all 14 served COSMIC apps carried both illumos-userland outs).
+    runtimeBash = "${bash}/bin/bash";
     gcc = gcc; gccLibDir = "${gccLib}/lib";
     libDirs = builtins.concatStringsSep " " (map (d: "${d}") (libs ++ realInput ++ rtLibs));
     REAL_INPUT_LIBS = (if realInput != [ ] then "libudev.so.1" else "") + (if builtins.length realInput > 1 then " libinput.so.10" else "");

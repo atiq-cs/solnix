@@ -653,6 +653,20 @@ let
     sha256 = "1387e0b67ff247d2abde998f90dfbf70c1491391a59ddfecb8ae698789f0a4f5";
     flags = "--disable-gcc-warnings";
   };
+  # The user-facing findutils, rebuilt by the final tools, as nixpkgs rebuilds findutils with the final stdenv while
+  # the bootstrap's stays in stdenv's native tools. The one above is a build tool on every builder PATH: it is built
+  # with the seed tools (defaultNativeTools: no cycle), and its bin/updatedb bakes the SEED coreutils' sort
+  # (configure's AC_PATH_PROG SORT), whose closure is the seed instance's illumos-userland: a second ~330 MB world in
+  # every system closure that took it (home-manager's depPath; measured 2026-11-16: the live media 1.01 GB, two
+  # userland outs). This one takes hostTools (the system coreutils), so updatedb names the system sort and its closure
+  # has the one world. pkgs.solnix.findutils is this; base-src's builders keep `findutils`.
+  findutilsFinal = gnuTool {
+    pname = "findutils"; version = "4.10.0";
+    url = "https://mirrors.kernel.org/gnu/findutils/findutils-4.10.0.tar.xz";
+    sha256 = "1387e0b67ff247d2abde998f90dfbf70c1491391a59ddfecb8ae698789f0a4f5";
+    flags = "--disable-gcc-warnings";
+    nativeTools = if buildTools == [ ] then null else hostTools;
+  };
   diffutils = gnuTool {
     pname = "diffutils"; version = "3.10";
     url = "https://mirrors.kernel.org/gnu/diffutils/diffutils-3.10.tar.xz";
@@ -953,7 +967,7 @@ let
       tools = "${coreutils}/bin:${gnugrep}/bin";   # store-only fetcher (gate A1/A4; wave6v)
     };
     inherit bash;
-    depPath = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ coreutils findutils gettext gnused gnugrep jq less ncurses hostname ]);
+    depPath = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ coreutils findutilsFinal gettext gnused gnugrep jq less ncurses hostname ]);
     msgfmt = "${gettext}/bin/msgfmt";
     builder = "/usr/bin/bash";
     PATH = "${coreutils}/bin:${gnused}/bin:${gnugrep}/bin";   # store-only (wave6, gate2 A1)
