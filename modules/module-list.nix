@@ -31,6 +31,7 @@
   ./config/audio-hda.nix
   ./config/networking.nix
   ./config/crossbow.nix
+  ./config/zones.nix
   ./config/solnix-netd.nix
   ./config/solnix-nm.nix
   ./config/solnix-power.nix

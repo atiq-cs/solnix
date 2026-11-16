@@ -12,9 +12,16 @@
 # exit 254 (ZONE_SUBPROC_NOTCOMPLETE) makes zoneadm clean the zonepath and leave the zone "configured".
 set -o pipefail
 export PATH=/usr/bin:/usr/sbin:/sbin
-. "$1" || exit 254	# ZONE_TOP ZONE_STORE_PATHS ZONE_USER ZONE_UID ZONE_NIXBLD ZONE_NIXCONF ZONE_RESOLV ZONE_HOSTS
+# One hook for every solnix-brand zone. Its settings come from <env-file>: the builder zone names one in the brand's
+# install line; with "-" the hook reads the zone's own solnix-install attr (zonecfg), as zones.nix sets it per zone.
+# ZONE_MODE=shared (zones.nix): no store copy, the zone mounts the GZ's /nix/store read-only (zonecfg lofs); no accounts
+# but root; the zone's init, resolv.conf and hosts. Unset: the builder zone (own store, daemon, users), as before.
 Z=$2 R=$3/root
 die() { print -u2 "zone-install $Z: $*"; exit 254; }
+E=$1
+[[ $E == - ]] && E=$(zonecfg -z "$Z" info attr name=solnix-install | sed -n 's/^[[:space:]]*value: //p')
+[[ $E == /nix/store/* && -f $E ]] || die "no install settings (env file '$E')"
+. "$E" || exit 254	# ZONE_TOP ZONE_STORE_PATHS ZONE_USER ZONE_UID ZONE_NIXBLD ZONE_NIXCONF ZONE_RESOLV ZONE_HOSTS | ZONE_MODE ZONE_INIT
 rl() { ls -ld "$1" | sed -n 's/.* -> //p'; }
 [[ -d $3 ]] || die "no zonepath $3"
 mkdir -p -m 0755 "$R" || die "mkdir $R"
@@ -23,7 +30,11 @@ cd / || die "cd /"
 find usr lib sbin bin \( -path usr/kernel -o -path usr/lib/brand \) -prune -o -print | cpio -pdm "$R" 2> /dev/null ||
     die "copying the /usr /lib /sbin link farms"
 [[ -z $(cd "$R" && find usr lib sbin -type f | head -1) ]] || die "a regular file in the copied farms (expected links only)"
-# 2. the store
+# 2. the store (shared: only the mountpoint; zonecfg's lofs ro mount brings the GZ's store, which has every farm target)
+if [[ $ZONE_MODE == shared ]]; then
+	mkdir -p "$R/nix/store" || die "mkdir nix/store"
+	rm -f "$R/usr/bin" && ln -s "$ZONE_SW/bin" "$R/usr/bin" || die "usr/bin"
+else
 mkdir -p "$R/nix/store" "$R/nix/var/nix/gcroots" || die "mkdir nix"
 nix copy --no-check-sigs --to "local?root=$R" $ZONE_STORE_PATHS > "$3/nix-copy.log" 2>&1 || die "nix copy (log $3/nix-copy.log)"
 rm -f "$R/usr/bin" && ln -s "$ZONE_SW/bin" "$R/usr/bin" || die "usr/bin"	# the copied link names the GZ toplevel's sw
@@ -31,13 +42,14 @@ rm -f "$R/usr/bin" && ln -s "$ZONE_SW/bin" "$R/usr/bin" || die "usr/bin"	# the c
 ( cd "$R" && find usr lib sbin bin -type l -exec ls -ld {} + ) | sed -n 's,.* -> /nix/store/\([^/]*\).*,\1,p' | sort -u |
     while read -r p; do [[ -e $R/nix/store/$p ]] || print -r -- "$p"; done > "$3/missing" || die "checking the links"
 [[ -s $3/missing ]] && die "the farms name store paths the zone does not have ($3/missing)"
+fi
 # the brand's initname (at most 32 bytes, INITNAME_SZ): /sbin is a copied farm dir, so the link is the zone's own
 [[ -e $R/sbin/zinit || -h $R/sbin/zinit ]] && die "sbin/zinit exists in the copied farm"
 ln -s "$ZONE_INIT" "$R/sbin/zinit" || die "sbin/zinit"
 # GC roots, or the zone daemon's min-free GC would delete the zone's own userland. Never ln onto a name that exists:
 # with a link to an absolute /nix/store dir there, ln -s[f] writes INTO the GLOBAL zone's store path (it did, once:
 # illumos-early is in both lists; nix-store --verify-path caught it).
-for p in $(print -r -- $ZONE_STORE_PATHS | tr ' ' '\n' | sort -u); do
+[[ $ZONE_MODE == shared ]] || for p in $(print -r -- $ZONE_STORE_PATHS | tr ' ' '\n' | sort -u); do
 	g=$R/nix/var/nix/gcroots/zone-${p##*/}
 	[[ -e $g || -h $g ]] || ln -s "$p" "$g" || die "gcroot $p"
 done
@@ -57,6 +69,14 @@ done
 chmod 1777 tmp var/tmp
 # ipmgmtd and dlmgmtd run as netadm/dladm and write these (the GZ's owners)
 chown -R netadm:netadm etc/ipadm && chown -R dladm:netadm etc/dladm || die "etc/ipadm, etc/dladm owners"
+if [[ $ZONE_MODE == shared ]]; then
+	# root has an empty password in the stock shadow: lock it (NP); zlogin needs none
+	sed 's/^root:[^:]*:/root:NP:/' etc/shadow > etc/shadow.n && mv etc/shadow.n etc/shadow && chmod 0400 etc/shadow || die "shadow"
+	cp "$ZONE_RESOLV" etc/resolv.conf && cp "$ZONE_HOSTS" etc/hosts || die "etc files"
+	sed -e 's/^hosts:.*/hosts:      files dns/' -e 's/^ipnodes:.*/ipnodes:    files dns/' etc/nsswitch.files > etc/nsswitch.conf || die "nsswitch"
+	print -r -- "$Z" > etc/nodename
+	exit 0
+fi
 # 4. accounts. root has an empty password in the stock shadow: lock it (NP); nobody logs in to this zone.
 sed 's/^root:[^:]*:/root:NP:/' etc/shadow > etc/shadow.n && mv etc/shadow.n etc/shadow || die "shadow"
 print -r -- "nixbld::30000:" >> etc/group

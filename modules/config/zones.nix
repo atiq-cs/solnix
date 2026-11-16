@@ -1,0 +1,222 @@
+# modules/config/zones.nix -- solnix.zones.<name>: declarative zones, the NixOS `containers.<name>` analog.
+#   solnix.zones.web = { autoStart = true; address = "10.231.0.2/24"; cpuCap = 200; memCap = "4g"; };
+#   zlogin web            # a shell in the zone (root; the zone's own /etc/passwd)
+# NixOS parallels and departures:
+#  - STORE: as NixOS containers (the host's /nix/store bind-mounted read-only, no daemon inside), the zone sees the GZ's
+#    /nix/store through lofs ro, and its /usr /lib /sbin are the GZ's link farms (copied links, as install-be lays a BE),
+#    so a zone costs no copy and runs exactly the generation's userland. NOT shared: the daemon socket. NixOS containers
+#    reach the host daemon only with privateNetwork off or by bind-mounting it, and on illumos sandbox = false runs
+#    build code IN THE DAEMON'S ZONE (builder-zone.nix's header), so a zone that could ask the GZ daemon for a build
+#    could run code in the GZ. A zone that must build gets its own store and daemon: that is the builder zone.
+#  - CONFIG: NixOS containers carry a whole NixOS config (`config = { ... }`); solnix zones are the GZ's userland plus a
+#    small zone init (zone-init.sh's model: no SMF in the zone yet, the init starts its services itself). `services`
+#    lists commands the zone init runs and restarts, like a container's systemd units. A full per-zone solnix config
+#    (its own toplevel, SMF from nonglobal.db) is the follow-up, the way the builder zone left full SMF for later.
+#  - NETWORK: privateNetwork = true is the only mode (an exclusive-IP zone on its own VNIC). The VNIC sits on an
+#    etherstub with the GZ as its gateway and NAT (networking.nat: EC2 and most clouds drop frames from MACs they did
+#    not assign, so a VNIC on the physical NIC reaches nothing there), or on a physical link (`link`) on a LAN that
+#    takes extra MACs. allowed-address clamps the zone to its declared address (anti-spoof).
+#  - LIFECYCLE: the reconciler SMF service site/solnix-zones (re)configures each declared zone, re-installs it when its
+#    install spec changes (a new generation), boots autoStart zones, and halts, uninstalls and deletes zones it made
+#    that the generation no longer declares (NixOS: a removed container is stopped and its unit goes). A zone's root
+#    is rebuilt on every install, so state that must survive lives in bindMounts. Zones not made here (no solnix-zone
+#    attr) are never touched.
+# The brand is the `solnix` brand of builder-zone.nix (zone-brand/): one install hook for both, its per-zone settings
+# from the zonecfg attr solnix-install (an env file in the store), read by the hook through zonecfg.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.solnix.zones;
+  t = lib.types;
+  s = pkgs.solnix;
+  on = config.solnix.enableZones;
+  zroot = "/var/lib/solnix/zones";
+  # zone names: zonecfg allows [A-Za-z0-9][A-Za-z0-9_.-]* < 64; the VNIC names derive from it, so keep them short
+  zoneName = t.strMatching "[a-z][a-z0-9]{0,11}";
+  hostNs = config.networking.nameservers;
+  zoneOpts = { name, ... }: {
+    options = {
+      autoStart = lib.mkOption { type = t.bool; default = true; description = "Boot the zone when the host boots (and on switch)."; };
+      address = lib.mkOption { type = t.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+"; example = "10.231.0.2/24";
+        description = "The zone's IPv4 address with prefix (allowed-address: the zone cannot use another)."; };
+      gateway = lib.mkOption { type = t.nullOr t.str; default = null;
+        description = "The zone's default router. Default: the host's address on the etherstub (`hostAddress`), or none on a physical link."; };
+      link = lib.mkOption { type = t.nullOr t.str; default = null;
+        description = "Put the zone's VNIC on this physical link instead of the zones etherstub (no NAT; the LAN must accept the VNIC's MAC)."; };
+      maxbw = lib.mkOption { type = t.nullOr t.str; default = null; example = "100M"; description = "Bandwidth cap of the zone's VNIC (Crossbow maxbw)."; };
+      cpuCap = lib.mkOption { type = t.nullOr (t.ints.between 10 100000); default = null; description = "capped-cpu, percent of one CPU (200 = two CPUs)."; };
+      memCap = lib.mkOption { type = t.nullOr (t.strMatching "[0-9]+[kmgt]"); default = null; example = "4g";
+        description = "capped-memory swap: the zone's reserved memory (kernel-enforced; NixOS MemoryMax)."; };
+      maxLwps = lib.mkOption { type = t.nullOr t.ints.positive; default = null; description = "zone.max-lwps (NixOS TasksMax)."; };
+      # not the host's: a DHCP host declares none (the lease names them), and a VPC resolver (EC2 172.31.0.2) does not
+      # answer a NATed zone's queries (zones1-b1: "no answer from 172.31.0.2"); public ones, as the builder zone uses
+      nameservers = lib.mkOption { type = t.listOf t.str; default = if hostNs != [ ] then hostNs else [ "1.1.1.1" "9.9.9.9" ];
+        defaultText = "the host's networking.nameservers, or 1.1.1.1 and 9.9.9.9 when it declares none";
+        description = "The zone's resolv.conf."; };
+      bindMounts = lib.mkOption {
+        type = t.attrsOf (t.submodule ({ name, ... }: { options = {
+          hostPath = lib.mkOption { type = t.str; description = "The GZ directory."; };
+          isReadOnly = lib.mkOption { type = t.bool; default = true; description = "Mount read-only (NixOS containers' default)."; };
+        }; }));
+        default = { }; example = { "/srv/data" = { hostPath = "/tank/web"; isReadOnly = false; }; };
+        description = "lofs mounts into the zone, by zone path (NixOS containers.<n>.bindMounts)."; };
+      services = lib.mkOption { type = t.attrsOf t.str; default = { }; example = { web = "/usr/bin/python3 -m http.server 8080"; };
+        description = "Commands the zone init runs as root and restarts 10 s after they exit (the zone's services, by name)."; };
+    };
+  };
+  hostAddress = config.solnix.zonesNetwork.hostAddress;
+  stub = config.solnix.zonesNetwork.etherstub;
+  hostIp = lib.head (lib.splitString "/" hostAddress);
+  ipOf = a: lib.head (lib.splitString "/" a);
+  vnicOf = n: "z${n}0";
+  gzVnic = "zgw0";
+  # a resolv.conf with no nameserver is a zone with no DNS: refuse it at eval
+  natted = lib.filterAttrs (_: z: z.link == null) cfg;
+  sh = text: name: pkgs.writeTextFile { inherit name; executable = true; text = "#!/sbin/sh\n" + text; };
+  # one zone's pieces, all store paths
+  zone = n: z: rec {
+    vnic = vnicOf n;
+    gw = if z.gateway != null then z.gateway else if z.link == null then hostIp else null;
+    services = pkgs.writeText "solnix-zone-${n}-services" (lib.concatStrings (lib.mapAttrsToList (sn: c: "${sn}\t${c}\n") z.services));
+    initEnv = pkgs.writeText "solnix-zone-${n}-init.env" ''
+      ZONE_LINK=${vnic} ZONE_ADDR=${z.address} ZONE_GW=${if gw == null then "" else gw} ZONE_SERVICES=${services}
+    '';
+    init = sh "exec /usr/bin/ksh93 ${./zone-init.sh} ${initEnv}\n" "solnix-zone-${n}-init";
+    resolv = pkgs.writeText "solnix-zone-${n}-resolv.conf" (lib.concatMapStrings (x: "nameserver ${x}\n") z.nameservers);
+    hosts = pkgs.writeText "solnix-zone-${n}-hosts" "127.0.0.1 localhost\n${ipOf z.address} ${n}\n";
+    # read by the brand's install hook (community/zone-install.sh, ZONE_MODE=shared)
+    installEnv = pkgs.writeText "solnix-zone-${n}-install.env" ''
+      ZONE_MODE=shared ZONE_TOP=/run/current-system ZONE_SW=${config.system.path} ZONE_INIT=${init}
+      ZONE_RESOLV=${resolv} ZONE_HOSTS=${hosts}
+    '';
+    zonecfg = pkgs.writeText "solnix-zone-${n}.cfg" zonecfgText;
+    zonecfgText = ''
+      create -F -b
+      set brand=solnix
+      set zonepath=${zroot}/${n}
+      set autoboot=false
+      set ip-type=exclusive
+      set limitpriv=default
+      add net
+      set physical=${vnic}
+      set allowed-address=${z.address}
+      end
+      ${lib.concatMapStrings (d: ''
+      add fs
+      set dir=${d}
+      set special=${d}
+      set type=lofs
+      add options [ro,nodevices]
+      end
+      '') [ "/nix/store" ]}${lib.concatStrings (lib.mapAttrsToList (d: m: ''
+      add fs
+      set dir=${d}
+      set special=${m.hostPath}
+      set type=lofs
+      add options [${lib.optionalString m.isReadOnly "ro,"}nodevices]
+      end
+      '') z.bindMounts)}${lib.optionalString (z.cpuCap != null) ''
+      add capped-cpu
+      set ncpus=${toString (z.cpuCap / 100)}.${lib.fixedWidthNumber 2 (lib.mod z.cpuCap 100)}
+      end
+      ''}${lib.optionalString (z.memCap != null) ''
+      add capped-memory
+      set swap=${z.memCap}
+      end
+      ''}${lib.optionalString (z.maxLwps != null) "set max-lwps=${toString z.maxLwps}\n"}add attr
+      set name=solnix-zone
+      set type=string
+      set value=managed
+      end
+      add attr
+      set name=solnix-install
+      set type=string
+      set value=${installEnv}
+      end
+      commit
+    '';
+  };
+  zs = lib.mapAttrs zone cfg;
+  # site/solnix-zones' spec: name, zonecfg file, install env (with the zonecfg file: the reinstall stamp), autostart
+  specText = lib.concatStrings (lib.mapAttrsToList (n: z: "${n} ${zs.${n}.zonecfg} ${zs.${n}.installEnv} ${lib.boolToString z.autoStart}\n") cfg);
+  spec = pkgs.writeText "solnix-zones.spec" specText;
+  startExec = "/usr/bin/ksh93 ${./zones.sh} ${spec} start ${if natted == { } then "- -" else "${gzVnic} ${hostAddress}"} ${lib.concatStringsSep "," config.solnix.zonesNetwork.uplinks}";
+  # the solnix brand, shared with the builder zone (community/builder-zone.nix): the install hook reads each zone's
+  # settings from its solnix-install attr ("-"), so one brand serves every zone
+  hook = sh "exec /usr/bin/ksh93 ${./community/zone-install.sh} - \"$@\"\n" "solnix-zone-install";
+  brand = pkgs.runCommand "solnix-zone-brand" { } ''
+    mkdir $out
+    sed -e 's|@install@|${hook}|' ${./community/zone-brand/config.xml.in} > $out/config.xml
+    cp ${./community/zone-brand/platform.xml} $out/platform.xml
+  '';
+in
+{
+  options.solnix.zones = lib.mkOption {
+    type = t.attrsOf (t.submodule zoneOpts);
+    default = { };
+    description = "Declarative zones (solnix brand), by name: the NixOS containers.<name> analog. See modules/config/zones.nix.";
+  };
+  options.system.build.solnixZoneBrand = lib.mkOption { type = t.package; internal = true; readOnly = true; default = brand;
+    description = "The solnix zone brand (config.xml + platform.xml), for system.zoneBrands.solnix."; };
+  options.system.build.zonecfgs = lib.mkOption { type = t.attrsOf t.str; internal = true; readOnly = true;
+    default = lib.mapAttrs (_: z: z.zonecfgText) zs; description = "Each zone's rendered zonecfg command file."; };
+  options.system.build.zonesSpec = lib.mkOption { type = t.str; internal = true; readOnly = true; default = specText;
+    description = "The rendered spec zones.sh applies (one line per zone)."; };
+  # NixOS boot.enableContainers (default true): the machinery is there whether or not a container is declared. Here
+  # that is load-bearing: site/solnix-zones must exist in the generation that REMOVES the last zone, or the cloned BE's
+  # repository keeps the previous generation's service (smf-declared leaves undeclared services alone), whose start
+  # method names the old spec and would re-create the zone at boot; and uninstall needs the brand.
+  options.solnix.enableZones = lib.mkOption { type = t.bool; default = true;
+    description = "Ship the solnix zone brand and the site/solnix-zones reconciler (NixOS boot.enableContainers). With no solnix.zones declared it removes the zones it made earlier and does nothing else."; };
+  options.solnix.zonesNetwork = {
+    etherstub = lib.mkOption { type = t.str; default = "zstub0"; description = "The etherstub the zones' VNICs sit on (the zones' private switch)."; };
+    hostAddress = lib.mkOption { type = t.str; default = "10.231.0.1/24";
+      description = "The GZ's address on the zones etherstub (its VNIC zgw0): the zones' gateway, NATed out of `uplinks`."; };
+    uplinks = lib.mkOption { type = t.listOf t.str; default = lib.attrNames config.networking.interfaces;
+      defaultText = "the host's networking.interfaces"; description = "Interfaces the zones are NATed out of (networking.nat.externalInterface)."; };
+  };
+
+  config = lib.mkMerge [ { assertions = [ { assertion = config.solnix.enableZones || cfg == { };
+    message = "solnix.zones is set but solnix.enableZones is false."; } ]; } (lib.mkIf on {
+    assertions = lib.mapAttrsToList (n: _: { assertion = builtins.match "[a-z][a-z0-9]{0,11}" n != null;
+        message = "solnix.zones.${n}: a zone name is [a-z][a-z0-9]*, at most 12 characters (its VNIC is z<name>0)."; }) cfg
+      ++ [ { assertion = natted == { } || config.solnix.firewall.enable;
+             message = "solnix.zones: NATed zones need solnix.firewall.enable (ipnat is ipfilter's)."; }
+           { assertion = lib.all (z: z.nameservers != [ ]) (lib.attrValues cfg);
+             message = "solnix.zones.<name>.nameservers is empty: the zone would have no DNS."; }
+           { assertion = natted == { } || config.solnix.zonesNetwork.uplinks != [ ];
+             message = "solnix.zones: no uplink to NAT the zones out of: set solnix.zonesNetwork.uplinks (networking.useDHCP names no interface; NixOS networking.nat.externalInterface)."; } ];
+    system.zoneBrands.solnix = brand;  # builder-zone.nix sets the same path (system.build.solnixZoneBrand)
+    # the links: an etherstub with the GZ's gateway VNIC, and a VNIC per zone (Crossbow module, made at boot)
+    networking.etherstubs = lib.optional (natted != { }) stub;
+    networking.vnics = lib.optionalAttrs (natted != { }) { ${gzVnic} = { link = stub; }; }
+      // lib.mapAttrs' (n: z: lib.nameValuePair (vnicOf n) { link = if z.link == null then stub else z.link; inherit (z) maxbw; }) cfg;
+    # NAT out of every uplink, and forwarding on the zones' gateway VNIC and the uplinks only (IFF_ROUTER per interface)
+    environment.generatedEtc."ipf/ipnat.conf" = lib.mkIf (natted != { }) (lib.concatMapStrings (u:
+      "map ${u} ${hostAddress} -> 0/32 portmap tcp/udp auto\nmap ${u} ${hostAddress} -> 0/32\n") config.solnix.zonesNetwork.uplinks);
+    # in on the gateway VNIC: the zones may go anywhere but to the GZ itself (no GZ service is reachable from a zone).
+    # `to <uplink>/32` is the uplink's current address (a DHCP one too); ipf resolves an interface name as an address
+    # only when the rule names it (`on zgw0,<uplink>`: the packet is matched against the first, fil.c fr_ifa)
+    solnix.firewall.extraRules = lib.mkIf (natted != { }) ''
+      # solnix zones (zones.nix): from the zones' subnet out through the GZ, never to the GZ's own addresses
+      block in log quick on ${gzVnic} from any to ${hostIp}/32
+      ${lib.concatMapStrings (u: "block in log quick on ${gzVnic},${u} from any to ${u}/32\n") config.solnix.zonesNetwork.uplinks}
+      pass in quick on ${gzVnic} from ${hostAddress} to any keep state
+      block in log quick on ${gzVnic} all
+    '';
+    smf.services.solnix-zones = {
+      enable = true;
+      category = "site";
+      description = "solnix declarative zones (solnix.zones.<name>): configure, install, boot; remove the undeclared";
+      model = "transient";
+      requires = [ "svc:/system/zones:default" "svc:/milestone/network:default" "svc:/system/filesystem/local:default" ]
+        ++ lib.optional (cfg != { }) "svc:/site/solnix-crossbow:default" ++ lib.optional (natted != { }) "svc:/network/ipfilter:default";
+      # the gateway VNIC's address is zones.sh's (IPv4 only, by ifconfig), not solnix-net's (ipadm would plumb IPv6 too)
+      start = { exec = startExec; timeoutSeconds = 1800; };
+      # a switch imports the changed manifest, and SMF runs refresh (not start) on it: refresh reconciles too, with the
+      # NEW generation's spec (svccfg import of a changed transient service ran its new refresh method, zones1-b1)
+      refresh = { exec = startExec; timeoutSeconds = 1800; };
+      stop.exec = "/usr/bin/ksh93 ${./zones.sh} ${spec} stop";
+    };
+  }) ];
+}

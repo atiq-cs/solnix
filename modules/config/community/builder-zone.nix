@@ -7,7 +7,7 @@
 # NixOS parallels: a dedicated untrusted user (github-runner, hydra), the token in a root-placed file outside the store,
 # ProtectSystem/ProtectHome (the zone's own root), a container with privateNetwork + networking.nat, restarted when its
 # config changes; CPUQuota/MemoryMax -> capped-cpu/capped-memory.
-# Pieces: the `solnix` brand (zone-brand/, linked into the BE's /usr/lib/brand by install-be), its install hook
+# Pieces: the `solnix` brand (zone-brand/, built by zones.nix, linked into the BE's /usr/lib/brand by install-be), its install hook
 # (zone-install.sh), the zone's init (zone-init.sh), the GZ service site/solnix-builder-zone (solnix-builder-zone.sh),
 # and the zone link's ipf/ipnat rules: out to TCP 443 and DNS only, never to private, CGNAT (tailnet) or link-local
 # (IMDS) addresses, nothing to the GZ itself.
@@ -64,12 +64,8 @@ let
     # the zone's store: what its /usr /lib /sbin links name, plus its own init; never the toplevel itself (its etc/)
     ZONE_STORE_PATHS="${s.world} ${s.early} ${config.system.path} ${init} $(cat /run/current-system/early-paths)"
   '';
-  install = sh "exec /usr/bin/ksh93 ${./zone-install.sh} ${installEnv} \"$@\"\n" "solnix-builder-zone-install";
-  brand = pkgs.runCommand "solnix-zone-brand" { } ''
-    mkdir $out
-    sed -e 's|@install@|${install}|' ${./zone-brand/config.xml.in} > $out/config.xml
-    cp ${./zone-brand/platform.xml} $out/platform.xml
-  '';
+  # the solnix brand is zones.nix's (one install hook for every solnix zone): it reads the zone's solnix-install attr
+  install = installEnv;
   zonecfg = pkgs.writeText "solnix-builder-zone.cfg" ''
     create -b
     set brand=solnix
@@ -77,6 +73,11 @@ let
     set autoboot=false
     set ip-type=exclusive
     set limitpriv=default
+    add attr
+    set name=solnix-install
+    set type=string
+    set value=${installEnv}
+    end
     add net
     set physical=${zlink}
     set allowed-address=${addr}/${prefix}
@@ -148,7 +149,7 @@ in
       { assertion = cfg.uplinks != [ ];
         message = "solnix.cache.build.zone.uplinks is empty: no interface to NAT the builder zone out of."; }
     ];
-    system.zoneBrands.solnix = brand;
+    system.zoneBrands.solnix = config.system.build.solnixZoneBrand;
     solnix.firewall.extraRules = zoneRules;
     environment.generatedEtc."ipf/ipnat.conf" =
       lib.concatMapStrings (u: "map ${u} ${addr}/32 -> 0/32 portmap tcp/udp auto\nmap ${u} ${addr}/32 -> 0/32\n") cfg.uplinks;
