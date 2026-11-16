@@ -528,6 +528,7 @@ let
     tools = hostfixTools; inherit (cliBase) python3;   # store tools (no OI host): unpack via Nix, python3/grep/timeout from the store
     inherit (srcPkgs) bash;   # the shipped wrappers' shebang (not $tools/bin/bash: tools is a build farm)
     libclang = if buildTools == [ ] then null else llvmPackages.clang;   # cosmic-greeter's bindgen; null: /usr/clang/21 on the OI bhost
+    pipewire = if buildTools == [ ] then null else audio.pipewire;   # cosmic-settings-daemon's audio server (NixOS: pipewire in buildInputs)
     inherit inputStack;   # tpad4: the real libudev (Settings' Touchpad page) and libinput (cosmic-comp) instead of STUBs
   };
 
