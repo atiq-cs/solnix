@@ -67,9 +67,9 @@ TPROG
     gcc -I"$out/include" "$W/t.c" -L"$out/lib/sparcv9" ${libs} -Wl,-R,"$out/lib/sparcv9" -o "$W/t"
     [ "$("$W/t")" = "$want" ] || { echo "FATAL: in-build test printed '$("$W/t")', want '$want'" >&2; exit 1; }
   '';
-in
-{
+in let top = {
   inherit libc ld;
+  # the SV3 batch (sv9r): the queue's sparcv9 jobs on the store-only stdenv, zlib = the served zlib row's out below
   # the seed build tools (S2c), for the builder's drv_for and rows: packages.sparcv9-solaris.<tool> is the seed instance's
   inherit (sv9.seed) gnumake gnused gnugrep gawk coreutils findutils diffutils gnutar gzip gnupatch gnum4 xz binutils;
   # jansson, oniguruma: cli/c-recipes3.nix's recipes (the served sparcv9 rows' tarballs), store-only (drv-gate A1 PASS)
@@ -122,4 +122,4 @@ if(onig_search(r,s,s+9,s,s+9,g,ONIG_OPTION_NONE)<0) return 1; printf("%d %d\n",g
       /usr/bin/elfdump -e "$out/$LIBSUB/libz.so.1.3.2" | grep -q 'EM_SPARCV9' || { echo "FATAL: libz is not sparcv9" >&2; exit 1; }
     '';
   };
-}
+}; in top // import ./sv3-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; }
