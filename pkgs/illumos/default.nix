@@ -611,12 +611,15 @@ let
   # NIS yp servers), which NEED libstdc++.so.6 + libgcc_s.so.1.
   # The seed instance (buildTools = [ ]) keeps wave6's world builder (./seed-world, frozen): the seed rows link its world and
   # build only on an OI host, so a stdenv change must not move them (nixpkgs bootstrap-tools; ./aarch64/seed-main).
-  world = import (if buildTools == [ ] then ./seed-world/mk-proto-world.nix else ./mk-proto-world.nix) {
+  world = import (if buildTools == [ ] then ./seed-world/mk-proto-world.nix else ./mk-proto-world.nix) ({
     gate = gate'; libcSlice = libc;
     sharedLibs = [ srcPkgs.libcExtra ];
     deps = [ srcPkgs.zlib srcPkgs.libxml2 srcPkgs.nspr srcPkgs.nss gcc.lib ];
     fixups = true;   # both worlds: the seed world's out is published too (hosts substitute it), so it passes the content gate (wave6t)
-  };
+  } // (if buildTools == [ ] then { } else {
+    # the system world keeps illumos's system/library/iconv/utf-8 converters; the rest is world.iconv (i18n.iconv.extra)
+    iconvKeep = ./data/iconv-utf-8.list;
+  }));
 
   # The boot-time set: what must run before the shared /nix is mounted (init,
   # the shell inittab uses, zfs to mount /nix, and autopush, which must run

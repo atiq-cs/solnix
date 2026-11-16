@@ -88,12 +88,15 @@
   # fixups: the system world's NixOS-style fixups (./world-fixups.sh, ./world-links.sh: host RUNPATH, pyc, dangling links, host #!)
   # and their in-build checks. false = the seed world's text byte-for-byte (the bootstrap set must not move).
 , fixups ? false
+  # iconvKeep: the usr/lib/iconv entries that stay in out (a list file, one path per line relative to usr/lib/iconv). Every other
+  # usr/lib/iconv entry moves to the `iconv` output (solnix.i18n.iconv.extra puts it back on a system). null: all stay in out.
+, iconvKeep ? null
 }:
 
 derivation {
   inherit name system gate;
   # NixOS convention: headers + link-time files in `dev`, out of the runtime closure.
-  outputs = [ "out" "dev" ];
+  outputs = [ "out" "dev" ] ++ (if iconvKeep == null then [ ] else [ "iconv" ]);
   builder = "/usr/bin/bash";
   # the world is the bootstrap layer (every store GNU tool links it), so its builder may use only what illumos ships in /usr/bin
   # and /usr/sbin on BOTH an OI host and a solnix host: never /usr/gnu (a solnix host has none), no readlink(1), no grep -a.
@@ -104,6 +107,7 @@ derivation {
   excludeArg = builtins.concatStringsSep " " (exclude ++ (if withTests then [ ] else [ "opt" ]));
   dropArg = builtins.concatStringsSep " " dropUnloadable;
   depsArg = builtins.concatStringsSep " " deps;
+  iconvKeepList = if iconvKeep == null then "" else iconvKeep;
   args = [ "-c" (''
     set -eu
     export PATH=/usr/bin:/usr/sbin
@@ -251,5 +255,10 @@ derivation {
   '' + (if fixups then ''
     /usr/bin/bash ${./world-fixups.sh} "$out"
     /usr/bin/bash ${./world-links.sh} "$out"
-  '' else "")) ];
+  '' else "") + (if iconvKeep == null then "" else ''
+    # the iconv split, after every check above has seen every module: out keeps the converters of illumos's
+    # system/library/iconv/utf-8 package (OpenIndiana's minimal install has only that one), `iconv` takes the rest
+    # (unicode, xsh4-latin, extra and the unpackaged ones), as IPS ships them in separate packages.
+    /usr/bin/bash ${./iconv-split.sh} "$out" "$iconv" "$iconvKeepList"
+  '')) ];
 }

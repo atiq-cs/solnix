@@ -591,6 +591,7 @@ let
     ${lib.optionalString (config.system.zoneBrands != { }) "mkdir -p $out/brand"}
     ${concatStringsSep "\n    " (mapAttrsToList (n: d: "ln -s ${d} $out/brand/${n}") config.system.zoneBrands)}
     ${lib.optionalString config.solnix.perl5Mediator.enable "ln -s ${pkgs.solnix.perl}/bin $out/perl5-bin"}
+    ${lib.optionalString config.i18n.iconv.extra "ln -s ${pkgs.solnix.world.iconv} $out/iconv-extra"}
     ${lib.optionalString (config.boot.loader.brand == "solnix") "ln -s ${bootBrand} $out/boot-brand"}
     # sw: the composed userland profile (environment.systemPackages via buildEnv)
     # -> /run/current-system/sw. SEPARATE from systemPath so a broken package set
@@ -680,6 +681,21 @@ in
       Provide /usr/perl5/bin (pkgs.solnix.perl 5.42, the version the gate's perl modules are built for) so the
       base system's perl scripts run: lp/lpstat/cancel/lpadmin (print-service), projadd/projmod, arcstat, ... Without it
       they fail "required file not found". Adds perl (~50 MB) to the closure.
+    '';
+  };
+
+  # iconv(3) converters beyond UTF-8's. illumos packages them as system/library/iconv/{utf-8,unicode,xsh4-latin,extra}
+  # and OpenIndiana's minimal install has only utf-8; the world ships that set, the world's `iconv` output the rest.
+  # NixOS has no exact analog (glibc's gconv modules are all in glibc); i18n.* is its namespace for locale data.
+  options.i18n.iconv.extra = mkOption {
+    type = types.bool;
+    default = false;
+    description = ''
+      Add the iconv(3) converters outside illumos's system/library/iconv/utf-8 package to /usr/lib/iconv (about 1,020
+      entries, 59 MB, both ABIs: the unicode, xsh4-latin and extra packages, e.g. ko_KR and Shift_JIS/PCK to UTF-8,
+      646 <-> ISO 8859 and UCS-2/UCS-4 <-> legacy code pages). Off, /usr/lib/iconv has the utf-8 package's 2,705
+      entries, as OpenIndiana's minimal install: UTF-8 to and from UTF-16/32, UCS-2/4, ISO 8859-*, KOI8-R, CP125x,
+      IBM EBCDIC, eucJP, Big5, GBK and GB18030.
     '';
   };
 

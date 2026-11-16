@@ -170,6 +170,25 @@ farm() {   # $1 = dir relative to /, mirrors $WORLD/$1
         continue
       fi
     fi
+    # usr/lib/iconv: libc opens converters by absolute path (/usr/lib/iconv/<from>%<to>.so). The world has the converters of
+    # illumos's system/library/iconv/utf-8 (OpenIndiana minimal's set); i18n.iconv.extra adds the rest (the toplevel's
+    # iconv-extra, the world's `iconv` output), and then usr/lib/iconv is a per-file farm of both. Off: one link, as before.
+    if [ "$1/$e" = usr/lib/iconv ]; then
+      X=$(rl "$R$TOP/iconv-extra")
+      if [ -d usr/lib/iconv ] && [ ! -h usr/lib/iconv ]; then   # a previous generation's farm: links only
+        find usr/lib/iconv -type l -exec rm -f {} +
+        find usr/lib/iconv -depth -type d -exec rmdir {} \; 2>/dev/null
+      fi
+      if [ -n "$X" ]; then
+        rm -f usr/lib/iconv
+        for s in "$WORLD" "$X"; do
+          ( cd "$R$s/usr/lib/iconv" && find . ! -type d ) | sed 's,^\./,,' | while read -r f; do
+            mkdir -p "usr/lib/iconv/$(dirname "$f")" && relink "$s/usr/lib/iconv/$f" "usr/lib/iconv/$f"
+          done
+        done
+        continue
+      fi
+    fi
     # usr/lib/fs: one level deeper. The gate's usr/lib/fs/{dev,hsfs,nfs,ufs}/mount are RELATIVE links to
     # ../../../../etc/fs/<t>/mount, which resolve inside the store (no etc/fs there) when usr/lib/fs links to the
     # world. mount(1M) finds /etc/fs first, but zoneadmd execs /usr/lib/fs/dev/mount and failed to boot a zone.
