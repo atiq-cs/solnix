@@ -674,6 +674,9 @@ let
   # BSD fetch(1) (+ libfetch), from FreeBSD source: the last of the maintainer-required CLI set.
   # the gate's bhyve(8), its libcrypto 1.0 NEEDED retargeted to OpenSSL 3 (./bhyve.nix; the world drops the gate's copy)
   bhyve = import ./bhyve.nix { gate = gate'; inherit world; inherit (srcPkgs) openssl; };
+  # bhyve's UEFI firmware from illumos/uefi-edk2 source (./bhyve-firmware.nix)
+  bhyve-firmware = import ./bhyve-firmware.nix { inherit (srcPkgs) gccWrapper binutils-ld gnumake bash coreutils findutils gnused gnugrep gnutar;
+    inherit (gtk) nasm; inherit (cli) gnupatch python3; xz = srcPkgs.nixChain.xz; inherit world; };
   bsdfetch = import ./bsdfetch.nix {
     gate = gate'; libcSlice = libc;
     inherit (srcPkgs) gccWrapper openssl; tools = hostfixTools; inherit (cliBase) perl; inherit world;
@@ -1556,7 +1559,7 @@ in
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;
   inherit ghc;
   inherit (haskellLeaves) happy alex hscolour;
-  inherit bsdfetch bhyve;
+  inherit bsdfetch bhyve bhyve-firmware;
   inherit (torrent) libtorrent-rasterbar solnix-torrent;
   xz = srcPkgs.nixChain.xz;
   # A C/C++ toolchain to put on PATH (nix-shell / nix profile install), the
