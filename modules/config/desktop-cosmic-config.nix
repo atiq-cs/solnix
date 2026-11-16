@@ -51,6 +51,8 @@ in
     ++ lib.optional config.documentation.man.enable s.solnix-help;
   # NixOS cosmic: services.avahi (mdnsd here); the gate's perl scripts (lp, lpstat, print-service) need /usr/perl5/bin.
   solnix.defaults.mdns = lib.mkDefault true;
+  # NixOS graphical-desktop.nix: services.pipewire with pulse (alsa has no illumos arm: audio(4I) is the OSS backend)
+  services.pipewire = { enable = lib.mkDefault true; pulse.enable = lib.mkDefault true; };
   solnix.perl5Mediator.enable = lib.mkDefault true;
 
   # What the session finds through /run/current-system/sw/share, as NixOS links it: cosmic.nix (backgrounds,

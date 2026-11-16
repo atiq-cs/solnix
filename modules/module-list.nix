@@ -44,6 +44,7 @@
   ./config/pgfarm.nix
   ./config/cosmic-desktop.nix
   ./config/desktop-cosmic.nix
+  ./config/pipewire.nix
   ./config/dbus.nix
   ./config/shell-environment.nix
   ./config/nix.nix
