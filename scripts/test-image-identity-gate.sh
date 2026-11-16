@@ -3,7 +3,7 @@
 # CODE and its verdict line: the gate once printed "REJECT" and then "CLEAN" and exited 0 (findings raised in a pipeline
 # subshell), and a test that read only the printed line passed it. The key material is fake (a valid-looking body prefix,
 # no real key). Runs on Linux or illumos; needs GNU grep, gzip, tar, xorriso (else the ISO cases are SKIP and the test
-# fails), and nix-store for the NAR case.
+# fails), nix-store for the NAR case, and python3 (the gate's image-bytes-scan.py; mk-zfs-fixture.py makes the label fixtures).
 #   gate   the script to test (default: the one beside this file). Point it at an old gate for a negative control.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ mktar() { tar -C "$2" -cf "$1" .; }                                # mktar <out.
 expect() {
   local want=$1 re=$2 name=$3 f=$4 out rc
   [ -e "$f" ] || { echo "SKIP $name (fixture not built: missing tool)"; skip=$((skip + 1)); return; }
-  out=$(bash "$G" "$f" 2>&1); rc=$?
+  out=$(env ${EXP_ENV:-} bash "$G" "$f" 2>&1); rc=$?   # EXP_ENV: extra VAR=value for this case
   if [ "$rc" = "$want" ] && printf '%s\n' "$out" | grep -qE -e "$re"; then echo "PASS $name (exit $rc)"; pass=$((pass + 1))
   else echo "FAIL $name: exit $rc (want $want), output:"; printf '%s\n' "$out" | sed 's/^/    /'; fail=$((fail + 1)); fi
 }
@@ -90,6 +90,22 @@ printf '# created: 2026-11-09\n%s%s\n' "$AP" "$AB" > age-id.txt
 mkroot ag1; cp age-id.txt ag1/root/key.txt; mktar age-id.tar ag1
 mkroot ag2; cp age-id.txt ag2/etc/x.txt; mktar ag2.tar ag2; mkdir -p agba/platform/i86pc/amd64; gzip -c ag2.tar > agba/platform/i86pc/amd64/boot_archive
 mktar age-id-bootarchive.tar agba
+# build-host identity (infra 2026-11-15): S4 host names in bytes and ZFS vdev labels naming the build host. The label fixtures
+# are synthetic (image-bytes-scan.py reads the XDR config; zdb cannot open them), so the zdb history step is skipped for
+# them with GATE_NO_ZDB: the history half has its own negative control on a real pool, made where zdb exists (zpool create on
+# illumos: the build host's identity-gate run, or test-image-identity-gate.sh POOLDIR=<dir with lixi.raw and solnix.raw>).
+MKZ="$HERE/mk-zfs-fixture.py"
+if have python3 && [ -r "$MKZ" ]; then
+  python3 "$MKZ" zlabel-lixi.img lixi && python3 "$MKZ" zlabel-solnix.img solnix && python3 "$MKZ" zlabel-hostid.img solnix 0x8a3f12
+  python3 "$MKZ" zlabel-bare.img lixi - --bare
+fi
+printf 'x\0built on lixi by y\0' > s4-raw.img
+mkroot s4t; printf '# measured on lixi, 2026-11-15\n' > s4t/etc/notes; mktar s4.tar s4t
+mkroot s4w; printf 'dixieland lixir floki_x DIXI\n' > s4w/etc/words; mktar s4-words.tar s4w
+# negative control for the scanner's window edge: an S4 hit straddling its 4 MiB read size
+{ dd if=/dev/zero bs=1 count=$(( (4 << 20) - 10 )) 2>/dev/null; printf 'built on lixi\0'; } > s4-edge.img
+# S4 inside a gzipped boot_archive in an ISO: only a scan at every container level sees it
+if have xorriso; then mkdir -p s4iso/platform/i86pc/amd64; gzip -c s4.tar > s4iso/platform/i86pc/amd64/boot_archive; mkiso s4-bootarchive.iso s4iso; fi
 
 expect 0 '^CLEAN clean.tar$'  "clean tar"                   clean.tar
 expect 0 '^CLEAN clean.iso$'  "clean ISO (gz boot_archive + NAR inside)" clean.iso
@@ -116,6 +132,32 @@ expect 1 'REJECT age-id.txt: (age secret|sops/age)' "age identity (prefix + 58-c
 expect 1 'REJECT age-id.tar!tar:/root/key.txt: sops/age' "age identity in a tar" age-id.tar
 expect 1 'REJECT age-id-bootarchive.tar!tar:/platform/i86pc/amd64/boot_archive!gz!tar:/etc/x.txt: sops/age' \
          "age identity in a gzipped boot_archive" age-id-bootarchive.tar
+EXP_ENV=GATE_NO_ZDB=1
+expect 1 "REJECT zlabel-lixi.img: pool 0 vdev label L0: hostname 'lixi'" "vdev label names the build host (GPT disk)" zlabel-lixi.img
+expect 1 "REJECT zlabel-bare.img: pool 0 vdev label L3: hostname 'lixi'" "vdev label names the build host (bare vdev)" zlabel-bare.img
+expect 1 'REJECT zlabel-hostid.img: pool 0 vdev label L0: hostid 9060114' "vdev label carries a hostid" zlabel-hostid.img
+expect 0 '^CLEAN zlabel-solnix.img$' "vdev labels hostname solnix, no hostid: CLEAN" zlabel-solnix.img
+EXP_ENV=GATE_NO_ZDB=
+expect 2 '^ERROR zlabel-solnix.img' "a pool whose history zdb cannot read (synthetic labels) is not CLEAN" zlabel-solnix.img
+EXP_ENV=
+expect 1 "REJECT s4-raw.img: host name 'lixi'" "S4 host name in a raw image (byte mode)" s4-raw.img
+expect 1 "REJECT s4-edge.img: host name 'lixi'" "S4 host name across the scanner's 4 MiB window edge" s4-edge.img
+expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "S4 host name in a comment in a tar" s4.tar
+expect 1 "REJECT s4-bootarchive.iso!iso:/platform/i86pc/amd64/boot_archive!gz!tar:/etc/notes: host name 'lixi'" \
+         "S4 host name in a gzipped boot_archive inside an ISO" s4-bootarchive.iso
+expect 0 '^CLEAN s4-words.tar$' "S4 words that are not host names (dixieland, lixir, DIXI): CLEAN" s4-words.tar
+# the zdb history half, on REAL pools (zpool create on illumos; the fixture maker for these is the build host's job):
+#   POOLDIR/lixi.raw      created and exported under nodename lixi -> REJECT (labels, history, S4 in the label bytes)
+#   POOLDIR/lixihist.raw  created under lixi, exported under solnix: export rewrites the labels, the history keeps the
+#                         host -> REJECT on the history alone (the labels are clean: the case a label-only check misses)
+#   POOLDIR/solnix.raw    all under solnix -> CLEAN
+if [ -n "${POOLDIR:-}" ]; then
+  expect 1 "REJECT lixi.raw: pool 0 vdev label L0: hostname 'lixi'" "real pool exported on host lixi: label" "$POOLDIR/lixi.raw"
+  expect 1 "REJECT lixi.raw: pool 0 [(][^)]*[)] history: create record uts nodename 'lixi'" "real pool made on host lixi: history" "$POOLDIR/lixi.raw"
+  expect 1 "REJECT lixihist.raw: pool 0 [(][^)]*[)] history: a record made on host 'lixi'" \
+         "real pool made on lixi, exported on solnix (labels clean): history" "$POOLDIR/lixihist.raw"
+  expect 0 '^CLEAN solnix.raw$' "real pool made and exported on host solnix: CLEAN" "$POOLDIR/solnix.raw"
+fi
 
 echo "test-image-identity-gate: $pass pass, $fail fail, $skip skip ($G)"
 [ $fail = 0 ] && [ $skip = 0 ]

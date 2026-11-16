@@ -25,6 +25,17 @@
 # shortcut: byte mode cannot see inside a compressed ZFS block or a .gz file inside a UFS/ZFS image, nor tell a credential
 #   FILE by its name; gate the mounted root as a directory for that (the image builders have it mounted).
 #
+# Build-host identity (infra 2026-11-15: the 11-10 cloud images' pool said `hostname = <a LAN host>` in every vdev label and
+# `uts <that host> ...` in its zpool history; neither is a file, so the rules above never saw them). Two more checks:
+#   - S4, gate-checks.py's HOSTNAME_RE (imported by scripts/image-bytes-scan.py, so it cannot drift from the NAR gate), over
+#     every byte of every file at every container level: a host name in a host context ("built on <host>", "<host>.lan").
+#   - the pools of a raw/disk image (every GPT partition whose vdev labels decode, or a bare vdev): each of the four labels'
+#     hostname must be `solnix` (or absent) and its hostid absent or 0; and `zdb -e -hh` (no import: on a carved copy of the
+#     partition) over the pool history: every record's host and the create record's uts nodename must be `solnix`.
+#     Without zdb (a Linux helper) the history is not read: that is an ERROR (exit 2), never CLEAN; GATE_NO_ZDB=1 skips it
+#     with a WARN, for the Linux banking helper whose image was already history-checked where it was built.
+#   So an image's pool is made on a builder whose nodename is solnix and hostid 0 (zpool history cannot be scrubbed later).
+#
 # Needs GNU grep (-a, -r, -Z), gzip, tr, od, dd (no strings(1)), plus xz/zstd/bzip2/cpio/xorriso (or bsdtar)/nix-store when such a container
 # is met; a missing one is exit 2. Temp space: $TMPDIR, as large as the biggest container unpacked. Tested by
 # scripts/test-image-identity-gate.sh, which asserts every fixture's EXIT CODE: the gate once printed REJECT and then CLEAN
@@ -41,6 +52,10 @@ have() { command -v "$1" >/dev/null 2>&1; }
 GREP=grep; have ggrep && GREP=ggrep
 $GREP --version 2>/dev/null | $GREP -q 'GNU grep' || { echo "$SELF: needs GNU grep (ggrep or grep)" >&2; exit 2; }
 have gzip && have od && have dd && have tr || { echo "$SELF: needs gzip, od, dd and tr" >&2; exit 2; }
+PY=${GATE_PYTHON:-python3}; SCAN="$(cd "$(dirname "$0")" && pwd)/image-bytes-scan.py"
+"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null && [ -r "$SCAN" ] \
+  || { echo "$SELF: needs python3 >= 3.9 (GATE_PYTHON) and image-bytes-scan.py + gate-checks.py beside this script" >&2; exit 2; }
+NEUTRAL_HOST=solnix
 
 # patterns. Values are never printed; we print the LABEL and the file path only.
 # Private-key block headers (any kind). Text files only: in a text file a header is a key file.
@@ -150,13 +165,13 @@ open_container() { # open_container <kind> <file> <dest>
 scan_file() { # scan_file <file> <label> <depth>
   local f=$1 lbl=$2 dep=$3 k sub
   k=$(kind_of "$f")
-  [ -n "$k" ] || { scan_bytes "$f" "$lbl"; return; }
+  [ -n "$k" ] || { scan_bytes "$f" "$lbl"; s4_scan "$f" "$lbl"; return; }
   [ "$dep" -lt "$MAXDEPTH" ] || { fatal "$lbl: $k container nested deeper than $MAXDEPTH (GATE_MAXDEPTH)"; return; }
   sub=$(mktemp -d "$TMPD/c.XXXXXX") || { fatal "mktemp failed"; return; }
   if open_container "$k" "$f" "$sub"; then
     case "$k" in
       gz|xz|zst|bz2) scan_file "$sub/data" "$lbl!$k" $((dep + 1)) ;;
-      *) scan_tree "$sub" "$lbl!$k:" $((dep + 1)); [ "$k" = iso ] && scan_bytes "$f" "$lbl(whole iso)" ;;
+      *) scan_tree "$sub" "$lbl!$k:" $((dep + 1)); [ "$k" = iso ] && { scan_bytes "$f" "$lbl(whole iso)"; s4_scan "$f" "$lbl(whole iso)"; } ;;
     esac
   else
     fatal "$lbl: cannot open the $k container (missing tool, or corrupt)"
@@ -188,6 +203,7 @@ scan_tree() { # scan_tree <root> <label-prefix> <depth>
     if [ -n "$(kind_of "$f")" ]; then scan_file "$f" "$pfx${f#"$root"}" "$dep"; else printf '%s\0' "$f" >> "$bin"; fi
   done < <($GREP -rLZI -e '' "$root" 2>/dev/null)
   bulk_bytes "$bin" "$root" "$pfx"
+  s4_scan "$root" "$pfx"
   rm -f "$bin"
 }
 
@@ -208,12 +224,66 @@ bulk_bytes() { # bulk_bytes <list> <root> <label-prefix>
     < <(xargs -0 $GREP -alZE -e "$SHADOWLINE_RE" < "$l")
 }
 
+# S4 over one file's bytes or every file of a tree, at every container level (called from scan_bytes and scan_tree).
+# Every finding is raised in THIS shell: the scanner's output goes to a temp file first.
+s4_scan() { # s4_scan <file|dir> <label-prefix>
+  local x=$1 pfx=$2 out rc k a w
+  out=$(mktemp "$TMPD/s4.XXXXXX") || { fatal "mktemp failed"; return; }
+  "$PY" "$SCAN" s4 "$x" > "$out" 2>"$out.err"; rc=$?
+  [ $rc = 0 ] || fatal "$pfx: image-bytes-scan s4 failed (rc $rc): $(head -c 300 "$out.err")"
+  while read -r k a w; do
+    case "$k" in
+      S4) finding "$pfx${w%@*}" "host name '$a' in a host context (S4, offset ${w##*@})" ;;
+      S4-MORE) echo "  ($pfx${w%@*}: $a more S4 hits)" ;;
+      ERR) fatal "$pfx: $a $w" ;;
+    esac
+  done < "$out"
+  rm -f "$out" "$out.err"
+}
+
+# the pools of a disk image (a file argument): each vdev label's hostname/hostid, then the pool history.
+pool_scan() { # pool_scan <file> <label>
+  local img=$1 lbl=$2 out=$TMPD/pools rc k a b c d e
+  "$PY" "$SCAN" pools "$img" > "$out" 2>"$out.err"; rc=$?
+  [ $rc = 0 ] || fatal "$lbl: image-bytes-scan pools failed (rc $rc): $(head -c 300 "$out.err")"
+  while read -r k a b c d e; do
+    case "$k" in
+      LABEL)
+        [ "$c" = BAD ] && { fatal "$lbl: pool $a vdev label $b does not decode (not CLEAN on bytes not read)"; continue; }
+        [ "$c" = - ] || [ "$c" = "$NEUTRAL_HOST" ] || finding "$lbl" "pool $a vdev label $b: hostname '$c' (want $NEUTRAL_HOST)"
+        [ "$d" = - ] || [ "$d" = 0 ] || finding "$lbl" "pool $a vdev label $b: hostid $d (want none/0)" ;;
+      POOL) pool_history "$img" "$lbl" "$a" "$b" "$c" "$d" "$e" ;;
+      ERR) fatal "$lbl: $a $b $c $d $e" ;;
+    esac
+  done < "$out"
+}
+
+# zdb -e -hh on a sparse copy of the vdev (no lofi, no import: never zpool import here). Field lines, from zdb.c
+# dump_history: "history hostname: '<n>'" per record and "uts <nodename> <release>" in the create record's internal str.
+pool_history() { # pool_history <img> <label> <idx> <offset> <length> <guid> <name>
+  local img=$1 lbl=$2 i=$3 off=$4 len=$5 guid=$6 h=$TMPD/hist$3 v=$TMPD/v$3 n
+  if [ -n "${GATE_NO_ZDB:-}" ]; then echo "WARN $lbl: pool $i ($7) history NOT read (GATE_NO_ZDB set)"; return; fi
+  have zdb || { fatal "$lbl: pool $i ($7): no zdb here, so its history was not read (GATE_NO_ZDB=1 to skip with a WARN)"; return; }
+  mkdir -p "$v" && "$PY" "$SCAN" carve "$img" "$off" "$len" "$v/vdev" \
+    || { fatal "$lbl: pool $i: cannot carve the vdev (TMPDIR space?)"; return; }
+  zdb -e -p "$v" -hh "$guid" > "$h" 2>&1; n=$?
+  rm -f "$v/vdev"; rmdir "$v"
+  [ $n = 0 ] || { fatal "$lbl: pool $i ($7): zdb -e -hh failed (rc $n): $(head -c 200 "$h")"; return; }
+  $GREP -q '^History:' "$h" || { fatal "$lbl: pool $i ($7): zdb printed no history"; return; }
+  while read -r n; do finding "$lbl" "pool $i ($7) history: a record made on host '$n' (want $NEUTRAL_HOST)"; done \
+    < <($GREP -oE "^ +history hostname: '[^']*'" "$h" | sed -E "s/.*: '(.*)'/\1/" | sort -u | $GREP -vxF "$NEUTRAL_HOST")
+  while read -r n; do finding "$lbl" "pool $i ($7) history: create record uts nodename '$n' (want $NEUTRAL_HOST)"; done \
+    < <($GREP -oE "uts [^ ']+ " "$h" | awk '{print $2}' | sort -u | $GREP -vxF "$NEUTRAL_HOST")
+  $GREP -qE "uts [^ ']+ " "$h" || fatal "$lbl: pool $i ($7): no create record (uts) in the history: not CLEAN on what was not read"
+}
+
 process() { # process <file|dir>
   local img=$1 base=${1##*/}
   rej=0 err=0
   if [ -d "$img" ]; then scan_tree "$img" "$base:" 0
   elif [ -r "$img" ]; then scan_file "$img" "$base" 0   # a raw disk image is no container: byte scan
   else fatal "cannot read $img"; fi
+  [ -f "$img" ] && pool_scan "$img" "$base"
   [ $rej = 0 ] && [ $err = 0 ] && echo "CLEAN $base"
   [ $err = 1 ] && [ $rej = 0 ] && echo "ERROR $base: not fully scanned (see stderr); not CLEAN"
   any_rej=$((any_rej | rej)); any_err=$((any_err | err))

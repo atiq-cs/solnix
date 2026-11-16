@@ -117,7 +117,12 @@ FAT_RAW=${RAW_DEVICE/p0/s0}
 FAT_BLK=${BLK_DEVICE/p0/s0}
 
 # -B adds the boot (ESP) slice; zpool create partitions the whole lofi device.
+# The pool's labels and history record this host's nodename (and a non-zero hostid), from the global zone: an image is
+# built on a host named solnix with hostid 0 (solnix-image-identity-gate.sh checks the result).
+[ "$(uname -n)" = solnix ] && [ "$(hostid)" = 00000000 ] \
+  || { echo "FATAL: build host is nodename $(uname -n) hostid $(hostid); an image pool needs nodename solnix, hostid 0" >&2; exit 1; }
 zpool create -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
+zpool reguid $POOL
 zfs create -o canmount=noauto -o mountpoint=legacy $POOL/ROOT
 zfs receive -u $POOL/$ROOTFS < $OUT/illumos.zfs
 zfs set canmount=noauto $POOL/$ROOTFS

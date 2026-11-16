@@ -1731,8 +1731,18 @@ _encfeat=""
 if zpool upgrade -v 2>/dev/null | grep -q '^encryption'; then _encfeat="-o feature@encryption=enabled"; fi
 # autoexpand=on: the pool grows to its disk at import (NixOS make-multi-disk-zfs-image's
 # rootPoolProperties); measured on EC2, docs/base-ami-rebuild-runbook.md.
+# An IMAGE's pool must not name its build host: the vdev labels carry the kernel nodename (and hostid when non-zero) and
+# every zpool history record the nodename, and history cannot be edited later (infra, 2026-11-15: the 11-10 cloud images
+# named their builder). They come from the GLOBAL zone (spa_config.c, spa_history.c), so a zone does not help: the builder
+# itself runs as nodename solnix, hostid 0. Checked before any disk is touched; solnix-image-identity-gate.sh checks the result.
+if [ -n "${SOLNIX_IMAGE_BUILD:-}" ]; then
+  [ "$(uname -n)" = solnix ] && [ "$(hostid 2>/dev/null)" = 00000000 ] \
+    || die "SOLNIX_IMAGE_BUILD: this host is nodename '$(uname -n)', hostid $(hostid 2>/dev/null); an image's pool records both. Build images on a host with nodename solnix and hostid 0 (zpool history cannot be scrubbed afterwards)."
+fi
 run_to 60 zpool create -f -d -B $_encfeat -o altroot="$ALTROOT" -o cachefile=none -o autoexpand=on \
   -O compression=on -O atime=off -m none "$POOL" "/dev/dsk/${TARGET}" || die "zpool create failed"
+# a fresh create already has a random guid; infra asks for a reguid on every image pool as well (2026-11-15)
+[ -n "${SOLNIX_IMAGE_BUILD:-}" ] && { zpool reguid "$POOL" || die "zpool reguid $POOL failed"; }
 prtvtoc -h "/dev/rdsk/${TARGET}"
 # fresh slice nodes after the label: devfsadm so /dev/rdsk/${TARGET}s0 reflects the
 # new vtoc before mkfs_pcfs opens it (stale node = silent no-op).
