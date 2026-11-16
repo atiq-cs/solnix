@@ -16,6 +16,9 @@
 #  (e) a wired link solnix-nm holds (Settings > Wired > Disconnect: <hold dir>/<link>.down, its addresses disabled) gets no
 #      DHCP and loses its default route, while it stays plumbed; without the hold it is DHCPed. NEG: OLD_REV's apply()
 #      runs DHCP on the held link again (the disconnect undone within a tick).
+#  (f) a wired link with no lease file of its own (dhcpagent keys /etc/dhcp/<link>.dhc by name) starts DHCP from the
+#      newest lease of another link with the same MAC (INIT-REBOOT, not a cold DISCOVER: BE 55, 2 min 9 s); another MAC's
+#      lease is not used and its own is kept. NEG: OLD_REV's ensure_dhcp() seeds nothing.
 #
 #   sh scripts/test-netd.sh [repo]   # floki: functions from the tree and OLD_REV (git), the start methods by nix eval
 #   NETD_FILES=dir sh scripts/test-netd.sh   # dir holds new.sh old.sh new.m old.m (an illumos host: NETD_SH=/sbin/sh)
@@ -199,6 +202,40 @@ has 'create-addr -t -T dhcp -w 30 usbecm0/dhcp' && ! grep -q 'route delete' "$NB
   ok "(e) the same link without a hold is DHCPed and keeps its default" || no "(e) unheld usbecm0 not DHCPed"
 erun old held 1; cat "$NB/calls" > "$T/log"
 has 'create-addr -t -T dhcp -w 30 usbecm0/dhcp' && ok "(e) NEG $OLD_REV's apply() DHCPs the held link" || no "(e) NEG old apply() left it"
+
+# (f) seed_lease(): a wired link with no lease file of its own starts DHCP from another link's lease for the same MAC.
+# dhcpagent keys /etc/dhcp/<link>.dhc by link name, so the same dongle as usbecm0 had none while usbecm1.dhc held its
+# lease: a cold DISCOVER and RFC 2131's backoff, 2 min 9 s to a lease on BE 55. The fixture is a lease file as a 64-bit
+# dhcpagent writes it (magic, 8-byte time_t, 4-byte length, the BOOTP packet: chaddr at packet byte 28, the magic cookie
+# at 236). NEG: OLD_REV's ensure_dhcp() never copies one.
+mkdir -p "$T/fbin" "$T/fdhc"
+cat > "$T/fbin/dladm" <<'E'
+#!/bin/sh
+case "$*" in	# dladm -p: colons escaped, no leading zeros
+"show-phys -m -p -o link,address usbecm0") echo 'usbecm0:2\:0\:5e\:0\:53\:a1' ;;
+"show-phys -m -p -o link,address usbecm3") echo 'usbecm3:2\:0\:5e\:0\:53\:ff' ;;
+*) exit 1 ;;
+esac
+E
+chmod +x "$T/fbin/dladm"
+mklease() { # mklease <file> <6 MAC bytes as octal escapes>: a minimal 64-bit dhcpagent ACK file
+  { printf '\001CHD'; printf '\0\0\0\0\0\0\0\0'; printf '\0\0\001\030'; printf '\002\001\006\0'
+    i=0; while [ $i -lt 24 ]; do printf '\0'; i=$((i + 1)); done; printf "$2"
+    i=0; while [ $i -lt 202 ]; do printf '\0'; i=$((i + 1)); done; printf '\143\202\123\143\065\001\005\377'; } > "$1"; }
+fset() { st "f-$1"; find "$T/fdhc" -type f -exec rm -f {} +
+  mklease "$T/fdhc/usbecm1.dhc" '\002\000\136\000\123\241'; printf 'x' > "$T/fdhc/iwx0.dhc"; }
+frun() { # frun <new|old> <link>: ensure_dhcp on a link with no address, as apply() calls it
+  ( cd "$NB" && NB=$NB NETD_DHCP_DIR=$T/fdhc PATH="$T/fbin:$T/dbin:$PATH" \
+    "$KSH" -c ". '$T/$1.d'; PATH=$T/fbin:$T/dbin:\$PATH; ensure_dhcp $2; wait" > "$NB/log" 2>&1 ) ; }
+fset new; frun new usbecm0; cp "$NB/log" "$T/log"
+cmp -s "$T/fdhc/usbecm1.dhc" "$T/fdhc/usbecm0.dhc" && grep -q 'usbecm0: no lease file; seeded from usbecm1.dhc' "$NB/log" &&
+  ok "(f) a link with no lease file starts from the lease of the same MAC (usbecm1.dhc -> usbecm0.dhc)" || no "(f) usbecm0 not seeded"
+fset other; frun new usbecm3; [ -e "$T/fdhc/usbecm3.dhc" ] && no "(f) seeded from another MAC's lease" ||
+  ok "(f) a link whose MAC no lease has gets none"
+fset own; printf 'own' > "$T/fdhc/usbecm0.dhc"; frun new usbecm0
+[ "$(cat "$T/fdhc/usbecm0.dhc")" = own ] && ok "(f) a link's own lease file is kept" || no "(f) its own lease was overwritten"
+fset old; frun old usbecm0; [ -e "$T/fdhc/usbecm0.dhc" ] && no "(f) NEG the old ensure_dhcp() seeded a lease" ||
+  ok "(f) NEG $OLD_REV's ensure_dhcp() leaves usbecm0 without a lease file (a cold DISCOVER)"
 fi
 
 [ $bad = 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
