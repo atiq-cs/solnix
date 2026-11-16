@@ -9,12 +9,14 @@ use std::sync::Mutex as StdMutex;
 struct Rec { joins: StdMutex<Vec<(String, String, Option<String>, Option<String>)>>, disconnects: StdMutex<Vec<String>>,
              holds: StdMutex<Vec<(String, bool)>>, uid: StdMutex<u32>, connected: StdMutex<Option<String>>, strength: StdMutex<u8>,
              hidden: StdMutex<Vec<String>>,   // BSSIDs the scan also returns with an empty ESSID
-             wired: bool, wired_on: StdMutex<bool>, wired_calls: StdMutex<Vec<(String, bool)>> }   // a USB NIC usbecm2, its address on
+             wired: bool, wired_on: StdMutex<bool>, wired_calls: StdMutex<Vec<(String, bool)>>,   // a USB NIC usbecm2, its address on
+             front: StdMutex<bool> }   // a link dladm lists before the others (e1000g0), plugged or not
 
 struct RecBe(Arc<Rec>);
 impl backend::Backend for RecBe {
     fn links(&self) -> backend::Fut<'_, Vec<sys::Link>> {
         let mut v = vec![sys::Link { name: "iwx0".into(), wifi: true, up: true, mac: "00:00:5E:00:53:10".into(), speed_mbps: 0 }];
+        if *self.0.front.lock().unwrap() { v.insert(0, sys::Link { name: "e1000g0".into(), wifi: false, up: true, mac: "00:00:5E:00:53:30".into(), speed_mbps: 1000 }); }
         if self.0.wired { v.push(sys::Link { name: "usbecm2".into(), wifi: false, up: true, mac: "00:00:5E:00:53:20".into(), speed_mbps: 100 }); }
         Box::pin(async move { v })
     }
@@ -365,5 +367,48 @@ async fn a_wired_link_has_a_profile_details_and_disconnects() {
     assert_eq!(rec.wired_calls.lock().unwrap().last().cloned(), Some(("usbecm2".to_string(), true)));
     assert_eq!(rec.holds.lock().unwrap().last().cloned(), Some(("usbecm2".to_string(), false)), "hold released: netd may DHCP it");
     assert_ne!(dev.get_property::<OwnedObjectPath>("ActiveConnection").await.unwrap().as_str(), "/", "active again");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A device keeps its object path while its link exists, as NetworkManager's do: Settings (nmrs) holds device paths and
+/// watches StateChanged on each. solnix-nm numbered devices by their place in dladm show-phys, so a link that came or went
+/// before another one moved it: the path a client held now named another link (BE 55, the dongle: the Wired page showed
+/// Connected only after clicking around). Here a link listed first (e1000g0) is unplugged; iwx0's and usbecm2's paths
+/// must not change, the gone link's path must not be reused, and a new link gets a new path.
+#[tokio::test(flavor = "current_thread")]
+async fn a_device_keeps_its_path_when_another_link_comes_or_goes() {
+    let rec = Rec { wired: true, wired_on: StdMutex::new(true), front: StdMutex::new(true), ..Default::default() };
+    let (rec, client, d, ctx) = daemon_with("hotplug", rec).await;
+    refresh(&ctx, false).await; publish(&ctx).await;
+    let dest = dest_of("hotplug");
+    let root = px(&client, &dest, NM, "org.freedesktop.NetworkManager").await;
+    async fn names(client: &Connection, dest: &str, root: &zbus::Proxy<'_>) -> Vec<(String, String)> {
+        let devs: Vec<OwnedObjectPath> = root.call("GetDevices", &()).await.unwrap();
+        let mut v = Vec::new();
+        for p in devs {
+            let dv = px(client, dest, p.as_str(), "org.freedesktop.NetworkManager.Device").await;
+            v.push((p.as_str().to_string(), dv.get_property::<String>("Interface").await.unwrap()));
+        }
+        v.sort(); v
+    }
+    let before = names(&client, &dest, &root).await;
+    assert_eq!(before.len(), 3, "e1000g0, iwx0, usbecm2: {before:?}");
+    let path_of = |v: &[(String, String)], l: &str| v.iter().find(|x| x.1 == l).map(|x| x.0.clone());
+    let (wifi, wired, front) = (path_of(&before, "iwx0").unwrap(), path_of(&before, "usbecm2").unwrap(), path_of(&before, "e1000g0").unwrap());
+    *rec.front.lock().unwrap() = false;   // unplug the link dladm lists first
+    refresh(&ctx, false).await; publish(&ctx).await;
+    let after = names(&client, &dest, &root).await;
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(path_of(&after, "iwx0"), Some(wifi.clone()), "iwx0 kept its path: {before:?} -> {after:?}");
+    assert_eq!(path_of(&after, "usbecm2"), Some(wired.clone()), "usbecm2 kept its path: {before:?} -> {after:?}");
+    // the path a client held for usbecm2 still answers as usbecm2, with its wired interface
+    let w = px(&client, &dest, &wired, "org.freedesktop.NetworkManager.Device.Wired").await;
+    assert_eq!(w.get_property::<String>("HwAddress").await.unwrap(), "00:00:5E:00:53:20", "the held path is still the dongle");
+    *rec.front.lock().unwrap() = true;    // plug it in again: a new device, with a path never used before
+    refresh(&ctx, false).await; publish(&ctx).await;
+    let again = names(&client, &dest, &root).await;
+    let back = path_of(&again, "e1000g0").unwrap();
+    assert!(back != front && back != wifi && back != wired, "a new path for the replugged link: {back} ({before:?})");
+    assert_eq!(path_of(&again, "iwx0"), Some(wifi), "iwx0 still unmoved");
     let _ = std::fs::remove_dir_all(&d);
 }

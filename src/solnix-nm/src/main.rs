@@ -59,6 +59,8 @@ struct Model {
     devs: Vec<Dev>,
     aps: BTreeMap<u32, Ap>,          // by object index
     ap_key: HashMap<(String, String), u32>, // (link, bssid) -> index, so a BSS keeps its path across scans
+    dev_key: HashMap<String, u32>,   // link -> Devices/<n>, for the link's lifetime
+    next_dev: u32,
     next_ap: u32,
     saved: Vec<sys::Saved>,
     conn_idx: HashMap<String, u32>,  // saved uuid -> Settings/<n>
@@ -100,9 +102,17 @@ fn wired_id(link: &str) -> String { format!("Wired ({link})") }
 /// Rescan the system into the model. `scan`: also run dladm scan-wifi (slow: several seconds).
 async fn refresh(ctx: &Ctx, scan: bool) {
     let links = ctx.be.links().await;
+    // Devices/<n> by link name, as NetworkManager keeps a device's path while the device exists and never reuses it. By
+    // position in dladm's list, a link that came or went before another one moved it to another path, and a client kept
+    // the old path's interface (Wired on a wifi link, BE 55: usbecm0 sorts before iwx0).
+    let idx: Vec<u32> = {
+        let mut m = ctx.m.lock().await;
+        m.dev_key.retain(|k, _| links.iter().any(|l| &l.name == k));
+        links.iter().map(|l| match m.dev_key.get(&l.name) { Some(&i) => i, None => { m.next_dev += 1; let i = m.next_dev; m.dev_key.insert(l.name.clone(), i); i } }).collect()
+    };
     let mut fresh = Vec::new();
     for (n, l) in links.iter().enumerate() {
-        let mut d = Dev { idx: n as u32 + 1, link: l.clone(), ..Default::default() };
+        let mut d = Dev { idx: idx[n], link: l.clone(), ..Default::default() };
         d.addr = ctx.be.addr(&l.name).await;
         if l.wifi {
             let w = ctx.be.wifi_status(&l.name).await;
