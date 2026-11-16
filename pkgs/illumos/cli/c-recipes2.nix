@@ -18,7 +18,7 @@ let
   ncw = "-I${ncurses}/include/ncursesw";
   # tcl 8.6 (TCL licence, BSD-like): nixpkgs --enable-threads --enable-man-symlinks --enable-64bit, tclsh + tclsh8.6, libtcl8.6.so.
   # The bundled extension packages (pkgs/: sqlite, itcl, thread, tdbc) build too, as in nixpkgs.
-  tclFor = fix: mkSrcPkg {
+  tcl = mkSrcPkg {
     pname = "tcl"; version = "8.6.16";
     src = { url = "https://downloads.sourceforge.net/project/tcl/Tcl/8.6.16/tcl8.6.16-src.tar.gz";
             sha256 = "91cb8fa61771c63c262efb553059b7c7ad6757afa5857af6265e4b0bdc2a14a5"; };
@@ -40,12 +40,10 @@ let
       gmake -j16; gmake install
       ln -s tclsh8.6 "$out/bin/tclsh"
       ${dropDocs}
-    '' + (if fix then ''
       # tclConfig.sh, itclConfig.sh and tdbcConfig.sh record the build tree in their *_SRC_DIR / *_BUILD_* entries (for extensions built
       # against an uninstalled tcl), here $W (gate B8). NixOS's name its sandbox dir, /build/tcl8.6.16/...: the same, mapped to /build.
       for f in "$out"/lib/amd64/tclConfig.sh "$out"/lib/amd64/*/*Config.sh; do sed "s|$W/|/build/|g" "$f" > "$W/cfg" && cat "$W/cfg" > "$f"; done
       if grep -rlF "$W" "$out"; then echo "FATAL: tcl names its build dir" >&2; exit 1; fi
-    '' else "") + ''
       ${chk ''echo 'puts [info patchlevel]' | "$out/bin/tclsh"'' "^8\\.6\\.16$"}
       ${chk ''echo 'package require Thread; puts [expr {6*7}]' | "$out/bin/tclsh"'' "^42$"}
       # doubles: the big-endian misconfiguration aborted on 0.1 and printed 2.5 as 5.56e-309. A native double must be laid out as the
@@ -222,9 +220,7 @@ in rec {
     '';
   };
 
-  # tcl: tclFor true. tcl.unfixed (tclFor false, the drv text before the *Config.sh mapping) is libdb's test-suite tcl, so the served
-  # libdb out does not move for a change no libdb file sees. shortcut: libdb takes tcl itself at the next full rebuild.
-  tcl = tclFor true // { unfixed = tclFor false; };
+  inherit tcl;
 
   # giflib (MIT): its own Makefile (no configure), nixpkgs' PREFIX/LIBDIR install. The prebuilt man pages ship in doc/.
   giflib = mkSrcPkg {

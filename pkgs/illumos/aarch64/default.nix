@@ -409,7 +409,7 @@ let
       a64Tool = t: if (t.pname or "") == "bison" then final.bison else if (t.pname or "") == "autoconf-archive" then final.autoconf-archive else t;
       rep1 = what: a: b: s: let r = builtins.replaceStrings [ a ] [ b ] s; in if r == s then throw "a64w ${what}: anchor not found: ${a}" else r;
       # a64t: the security/version bumps (./bumps.nix), on top of the fixes above (they see the recipe as fixed here)
-      v = (import ./bumps.nix { tcl = homePkgs.cliSet.tcl.unfixed or homePkgs.cliSet.tcl; } (args // p)).${args.pname} or { };   # cli/c-recipes2.nix: why unfixed
+      v = (import ./bumps.nix { tcl = homePkgs.cliSet.tcl; } (args // p)).${args.pname} or { };
     in p // v;
   };
   final = import ./a64h-pkgs.nix { inherit (srcPkgs) mkSrcPkg; };
