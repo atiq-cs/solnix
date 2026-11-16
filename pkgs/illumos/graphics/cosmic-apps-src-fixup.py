@@ -28,7 +28,7 @@ if app == "cosmic-session":
          "\tif run_autostart {\n\t\tinfo!(\"looking for autostart folders\");")
     # cosmic-greeter run as the user is the screen locker. Without logind (NixOS's build waits for logind's
     # Lock signal) it locks at once (locker.rs), and its PAM unlock runs unprivileged, which illumos
-    # pam_unix_auth refuses (no unix_chkpwd): a lock at login that cannot be unlocked (measured on lixi).
+    # pam_unix_auth refuses (no unix_chkpwd): a lock at login that cannot be unlocked (measured on the X1 Extreme Gen 5).
     edit("src/main.rs", '\tlet span = info_span!(parent: None, "cosmic-greeter");\n\tstart_component("cosmic-greeter", span, &process_manager, &env_vars).await;\n',
          '\t#[cfg(not(target_os = "illumos"))]\n\t{\n\t\tlet span = info_span!(parent: None, "cosmic-greeter");\n'
          '\t\tstart_component("cosmic-greeter", span, &process_manager, &env_vars).await;\n\t}\n')

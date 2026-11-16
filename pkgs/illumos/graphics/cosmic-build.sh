@@ -8,7 +8,7 @@ set -eu
 # path anyway (elfdump, gstrip, ldd, od). cargo.nix's twin enforces a strict store-only path-gate; the COSMIC
 # builder keeps the illumos base on PATH because its closure gate (below) is the real check, not the PATH shape.
 export PATH="$tools/bin:$python3/bin:$world/bin"
-# FIXED build dir, not $NIX_BUILD_TOP (the daemon's build-dir: /tmp on OI, /var/tmp/big on dixi): ld records the
+# FIXED build dir, not $NIX_BUILD_TOP (the daemon's build-dir: /tmp on OI, /var/tmp/big on a build host): ld records the
 # link output's path in .SUNW_ldynsym, and rustc the vendored crates' paths (136x in ripgrep), so the NAR named the
 # host (measured, repro2). Keyed on $buildKey (eval-time, 1:1 with the drv; mk-src-pkg.nix says why it is safe).
 W=/var/tmp/cargo-$buildKey; rm -rf "$W"; mkdir -m 700 "$W"; trap 'cd /; rm -rf "$W"' EXIT; cd "$W"

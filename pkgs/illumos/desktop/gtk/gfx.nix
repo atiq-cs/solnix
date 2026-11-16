@@ -134,7 +134,7 @@ rec {
       grep -q 'GDK_WINDOWING_WAYLAND' "$out/include/gtk-3.0/gdk/gdkconfig.h" || { echo "FATAL: no Wayland backend" >&2; exit 1; }
       ! grep -q '^#define GDK_WINDOWING_X11' "$out/include/gtk-3.0/gdk/gdkconfig.h" || { echo "FATAL: X11 backend built" >&2; exit 1; }
       # headless: link a program through gtk+-wayland-3.0.pc; with no compositor gtk_init_check must say FALSE (the real
-      # positive test is gtk3-demo in lixi's COSMIC session). gtk3-demo --list needs a display (it activates first).
+      # positive test is gtk3-demo in the X1 Extreme Gen 5's COSMIC session). gtk3-demo --list needs a display (it activates first).
       printf '#include <gtk/gtk.h>\n#include <gdk/gdkwayland.h>\nint main(int c,char**v){g_print("%%u.%%u.%%u %%d\\n",gtk_get_major_version(),gtk_get_minor_version(),gtk_get_micro_version(),gtk_init_check(&c,&v));return 0;}\n' > "$TMPDIR/t.c"
       $CC "$TMPDIR/t.c" -o "$TMPDIR/t" -Wl,-R,"$out/lib/amd64" $(PKG_CONFIG_PATH="$out/lib/amd64/pkgconfig" pkg-config --cflags --libs gtk+-wayland-3.0)
       env -i PATH="$PATH" CHARSET=UTF-8 XDG_RUNTIME_DIR="$TMPDIR" WAYLAND_DISPLAY=none FONTCONFIG_FILE="$FONTCONFIG_FILE" "$TMPDIR/t" > "$TMPDIR/t.out" 2>&1

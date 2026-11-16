@@ -1,7 +1,7 @@
 bdwgc 8.2.8 on illumos aarch64 (solnix a64s, 2026-11-04): gcconfig.h treats __aarch64__ on an OS other than Linux/BSD/Darwin
 as NOSYS, and gc_config_macros.h maps GC_THREADS to GC_SOLARIS_THREADS only for sparc and x86 SunOS. Make sun+__aarch64__
 SOLARIS (the generic SOLARIS block: DATAEND _end, HEURISTIC2 stack base, SOLARISDL dynamic roots), give AARCH64 a SOLARIS
-arm (ELF_CLASS64, DATASTART at the 64 KB max page size of the aarch64 link-editor: measured on dixa, an executable's data
+arm (ELF_CLASS64, DATASTART at the 64 KB max page size of the aarch64 link-editor: measured on the aarch64 builder, an executable's data
 PT_LOAD starts exactly at GC_SysVGetDataStart(0x10000, _etext); 0x1000 points into the unmapped gap), and GC_SOLARIS_THREADS.
 Verified: gmake check 16/16 (gctest, staticrootstest, threadleaktest, ...); with DATASTART = _end gctest and staticrootstest FAIL.
 --- a/include/private/gcconfig.h

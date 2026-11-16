@@ -52,7 +52,7 @@ rec {
     deps = [ readline ncurses zlib ];
     nativeTools = hostTools;   # store-only PATH + config.site (wave4)
     build = ''
-      # readline's headers from the store: the OI build host found them in /usr/include, a solnix host has none (wave4 dixi rebuild)
+      # readline's headers from the store: the OI build host found them in /usr/include, a solnix host has none (wave4, a build host rebuild)
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --enable-readline \
         --with-readline-cflags="-I${readline}/include" --with-readline-ldflags="-L${readline}/lib/amd64 -lreadline -L${ncurses}/lib/amd64 -lncursesw" --disable-editline
       # autosetup's --soname "does not support SONAME" on illumos (measured): set it ourselves.

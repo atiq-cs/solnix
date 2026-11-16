@@ -2,7 +2,7 @@ NSPR 4.40 on illumos, any arch (solnix a64s, 2026-11-04): _pth.h hardcodes the S
 libc's pthread_create checks a PTHREAD_EXPLICIT_SCHED priority against the class range (usr/src/lib/libc/port/threads/pthread.c:
 ap->prio < pcc_primin || > pcc_primax -> EINVAL); SCHED_OTHER (TS) is -60..60. So PR_PRIORITY_HIGH (85) and URGENT (127) give
 EINVAL, which ptthread.c does not retry (it retries only EPERM), and PR_CreateThread returns NULL: NSPR's own `switch` test hangs.
-Measured on dixa: prio 0 ok, 1..60 EPERM unprivileged, 64/85/127 EINVAL. Fix: ask libc (sched_get_priority_min/max), as NSPR does
+Measured on the aarch64 builder: prio 0 ok, 1..60 EPERM unprivileged, 64/85/127 EINVAL. Fix: ask libc (sched_get_priority_min/max), as NSPR does
 for Linux and FreeBSD. Any illumos arch: aarch64 applies it now (aarch64/default.nix perPkg nspr), x86 (base-src.nix) in wave6.
 --- a/nspr/pr/include/md/_pth.h
 +++ b/nspr/pr/include/md/_pth.h

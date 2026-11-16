@@ -108,7 +108,7 @@ derivation {
 
     # --- GATE -----------------------------------------------------------------
     # illumos nm, not gnm: GNU nm -p prints nothing for these ET_REL objects
-    # (measured on dixi), which would make every check below vacuous.
+    # (measured on a build host), which would make every check below vacuous.
     NM=$(command -v nm || echo /usr/bin/nm)
     [ -x "$NM" ] || NM=nm
     ksyms() {   # exported globals of unix + genunix + misc/mac under $1

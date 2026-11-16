@@ -80,7 +80,7 @@ edit("greetd/src/session/worker.rs", "    for e in env.iter().chain(prepared_env
      "        pam.putenv(&format!(\"XDG_RUNTIME_DIR={}\", rd))?;\n    }")
 # VT_SETMODE: illumos vcons.c vt_setmode() returns EINVAL unless relsig AND acqsig are valid signals (SIG_VALID:
 # 1..MAXSIG, not KILL/STOP), even for VT_AUTO; Linux accepts 0. greetd's vt_mode_clean() sends 0/0, so greetd died
-# "unable to set vt mode: EINVAL" (measured on lixi, 2026-10-29). In VT_AUTO the kernel never sends them (vt_switch
+# "unable to set vt mode: EINVAL" (measured on the X1 Extreme Gen 5, 2026-10-29). In VT_AUTO the kernel never sends them (vt_switch
 # signals only VT_PROCESS owners), so SIGUSR1/SIGUSR2 are inert placeholders.
 edit(tm, """            mode: ioctl::VT_AUTO,
             waitv: 0,

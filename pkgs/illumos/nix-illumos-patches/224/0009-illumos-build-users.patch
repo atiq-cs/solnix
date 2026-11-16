@@ -14,7 +14,7 @@ init). Linux excludes it, and nix passes macOS's kill a third argument
 false so it does there. So the child dies of its
 own SIGKILL, wait() returns a signal status and killUser throws "cannot
 kill processes for uid", failing every build: startBuilder calls
-killSandbox before each one. Measured on dixi (solnix 26.11, root):
+killSandbox before each one. Measured on a build host (solnix 26.11, root):
   su nobody -c 'sleep 300 & kill -9 -1; echo SURVIVED'
   -> "ksh93: 886: Killed", rc 265: the caller died, its sleeper too;
   root's session survived (after setuid to a non-root uid the process

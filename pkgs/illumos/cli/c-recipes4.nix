@@ -1661,7 +1661,7 @@ YACC
     deps = [ world zlib libaec ]; nativeTools = [ cmake gnupatch ] ++ hostTools;
     build = ''
       patch -p1 < ${fetch "https://gitlab.archlinux.org/archlinux/packaging/packages/hdf5/-/raw/721d33408db902ff738db18f1e977611d49b4ba8/hdf5-make-reproducible.patch" "37eb26bd2fab59299401c5702b8f0ad23a57e6368a257c426f7ef5ed0ef5c9ca"}
-      # "Configured on" is SOURCE_DATE_EPOCH (1980-01-01T00:00Z) in the build host's local zone: lixi (US Eastern) wrote 1979-12-31 and
+      # "Configured on" is SOURCE_DATE_EPOCH (1980-01-01T00:00Z) in the build host's local zone: the X1 Extreme Gen 5 (US Eastern) wrote 1979-12-31 and
       # woof (UTC) 1980-01-01, in libhdf5.so and libhdf5.settings (cross-host compare, --check SAME on each). In UTC, as NixOS's sandbox is.
       grep -qx 'string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")' CMakeLists.txt || { echo "FATAL: hdf5 CONFIG_DATE anchor" >&2; exit 1; }
       sed -i 's/^string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")$/string (TIMESTAMP CONFIG_DATE "%Y-%m-%d" UTC)/' CMakeLists.txt
@@ -3088,7 +3088,7 @@ BDF
       # an OpenType file starts with the sfnt version 0x00010000 (fonttosfnt writes no 'OTTO' table set)
       ${chk ''"$out/bin/fonttosfnt" -o "$W/t.otb" "$W/t.bdf" && od -An -tx1 -N4 "$W/t.otb"'' "^ *00 01 00 00$"}
       # the head table's created time is SOURCE_DATE_EPOCH (315532800) counted from fonttosfnt's 1 February 1904 epoch (tm_mon=1 upstream),
-      # so 312854400 read against the format's 1 January 1904, whatever zone the build host is in (the unfixed tool on lixi: 312836400)
+      # so 312854400 read against the format's 1 January 1904, whatever zone the build host is in (the unfixed tool on the X1 Extreme Gen 5: 312836400)
       cat > "$W/ht.py" <<'PY'
 import struct, sys
 b = open(sys.argv[1], "rb").read(); n = struct.unpack(">H", b[4:6])[0]

@@ -252,11 +252,11 @@ in rec {
     src = gnu "groff" "1.24.2" "gz" "f9c1efd5bebbe37fc6e1063db7473ce8df1e3e0be4ff0f43ce04fce57e9c5dd9";
     deps = [ world perl ]; nativeTools = [ perl ] ++ hostTools;
     build = ''
-      # configure's "existing troff installation" probe runs the troff on PATH, the world's illumos troff: it answered yes on dixi
-      # (fonts in /usr/lib/font) and no on chef2, so dixi's binaries came out g-prefixed (geqn, gchem; NarHash differed, measured).
+      # configure's "existing troff installation" probe runs the troff on PATH, the world's illumos troff: it answered yes on a build host
+      # (fonts in /usr/lib/font) and no on chef2, so a build host's binaries came out g-prefixed (geqn, gchem; NarHash differed, measured).
       # Pin the answer to no troff (NixOS: none in the sandbox), unprefixed names, by shadowing troff with one that fails.
       mkdir -p "$W/notroff"; printf '#!/bin/sh\nexit 1\n' > "$W/notroff/troff"; chmod +x "$W/notroff/troff"
-      # Same class: configure looks for the HOST's macro sets in /usr/share/lib/tmac (dixi has the world's an/s/m there, chef2 none)
+      # Same class: configure looks for the HOST's macro sets in /usr/share/lib/tmac (a build host has the world's an/s/m there, chef2 none)
       # and, when found, installs g-prefixed groff macros plus site-tmac wrappers that .so the host files (NarHash differed again,
       # measured). --with-compatibility-wrappers=no: groff's own macros, plain names (NixOS, which has no system tmac either).
       PATH="$W/notroff:$PATH" MAKEINFO=true ./configure --prefix="$out" --without-x --without-gs --without-uchardet --without-libiconv-prefix \
@@ -294,7 +294,7 @@ in rec {
     build = ''
       # libstdc++'s bits/std_abs.h pulls the gate's <math.h>, whose iso/math_c99.h #defines isnan() even for C++; until <cmath>
       # #undefs it, Catch's own `bool isnan(double)` declaration is macro-expanded ("'isnan' is not a member of 'Catch'",
-      # reproduced with a 4-line test on dixi). <cmath> first in the polyfill header fixes it (and is harmless elsewhere).
+      # reproduced with a 4-line test on a build host). <cmath> first in the polyfill header fixes it (and is harmless elsewhere).
       f=src/catch2/internal/catch_polyfills.hpp
       grep -q '^namespace Catch {' $f || { echo "FATAL: catch2 polyfills anchor" >&2; exit 1; }
       sed -i '0,/^namespace Catch {/s//#include <cmath>\nnamespace Catch {/' $f

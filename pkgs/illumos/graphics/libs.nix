@@ -22,7 +22,7 @@ rec {
     pname = "libffi"; version = "3.4.6";
     src = { url = "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz";
             sha256 = "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e"; };
-    # make_sunver.pl (the libffi.map-sun version script) is perl: the OI build host had /usr/bin/perl, a solnix host has none (wave4 dixi)
+    # make_sunver.pl (the libffi.map-sun version script) is perl: the OI build host had /usr/bin/perl, a solnix host has none (wave4, on a build host)
     nativeTools = if perl == null then [ ] else [ perl ] ++ hostTools;
     build = ''
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static \

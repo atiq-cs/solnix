@@ -198,7 +198,7 @@ let
       E=""; [ "$ABI" = 64 ] && E=--enable-64bit
       ${if buildTools == [ ] then "" else ''
       # _pth.h's fixed SOLARIS thread priority range 1..127: illumos libc rejects an explicit SCHED_OTHER priority outside -60..60
-      # (EINVAL), so PR_CreateThread(PR_PRIORITY_HIGH/URGENT) returned NULL (measured on chef, t/nsprprio.c; a64s on dixa). Range from
+      # (EINVAL), so PR_CreateThread(PR_PRIORITY_HIGH/URGENT) returned NULL (measured on chef, t/nsprprio.c; a64s on the aarch64 builder). Range from
       # libc, as NSPR does for Linux/FreeBSD (./patches/nspr/0001-illumos-thread-priority-range.patch; applied with sed: GNU patch
       # depends on the world, which depends on nspr). The seed instance is unchanged (bootstrap only, never shipped).
       H=nspr/pr/include/md/_pth.h
@@ -821,7 +821,7 @@ let
       # memset_s stays undeclared (gcc 14: implicit declaration error, measured);
       # without it gnulib uses its memset + compiler-barrier fallback.
       # libtextstyle's textstyle/stdbool.h rule tests the BUILD HOST's /usr/include/stdbool.h (lib/Makefile.in): OI hosts have one,
-      # solnix hosts none, so the installed header differed by host (dixi --keep-failed, wave6v). The proto's header is the one we
+      # solnix hosts none, so the installed header differed by host (a build host --keep-failed, wave6v). The proto's header is the one we
       # compile against, as NixOS's glibc stdbool.h is in the sandbox.
       sed -i "s@test -f /usr/include/stdbool.h@test -f $gate/usr/include/stdbool.h@" libtextstyle/lib/Makefile.in
       grep -q "test -f $gate/usr/include/stdbool.h" libtextstyle/lib/Makefile.in || { echo "FATAL: gettext stdbool rule not patched" >&2; exit 1; }

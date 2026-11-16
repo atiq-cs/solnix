@@ -132,7 +132,7 @@ derivation {
     done
     echo "gen: net80211/build (10 patched sources)" >&2
 
-    # --- build the module (Makefile.illumos; same flags as build-dixi.sh) ------
+    # --- build the module (Makefile.illumos; same flags as the hand-run build script) ------
     cd iwm
     gmake -f Makefile.illumos clean >/dev/null 2>&1 || true
     # -std=gnu17: the gate's sys/systm.h declares `int nodev(); int nulldev();`, which C23 (GCC 15) reads as (void), so
@@ -146,9 +146,9 @@ derivation {
     # --- GATE: unresolved symbols + non-interface globals (fail closed) --------
     # nm -p prints "value type name"; a global/exported def is upper-case
     # T/D/B/R/C, U is undefined. Use ILLUMOS nm (/usr/bin/nm), NOT gnm: GNU nm's
-    # -p produces NO output on these ET_REL kernel objects (measured on dixi),
+    # -p produces NO output on these ET_REL kernel objects (measured on a build host),
     # which would make `undefined=0` and the whole gate a check that cannot fail.
-    # build-dixi.sh uses plain nm for the same reason.
+    # the hand-run build script uses plain nm for the same reason.
     NM=$(command -v nm || echo /usr/bin/nm)
     [ -x "$NM" ] || NM=nm
     U=$gate/platform/i86pc/kernel/amd64/unix

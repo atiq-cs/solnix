@@ -115,13 +115,13 @@ let
     # MAKEINFO=true: chef2 has /usr/bin/makeinfo, a solnix host none; the release tarball's prebuilt .info files are installed either way.
     export CC="$stage0/bin/gcc" CXX="$stage0/bin/g++" CONFIG_SHELL="$bash/bin/bash" MAKEINFO=true
     # the host-state configure answers pinned, as every store-only mk-src-pkg build (./config.site): libstdc++'s "checking for working
-    # iconv" RUNS a conversion through the BUILD HOST's /usr/lib/iconv modules, so chef said yes and dixi (201 modules) no, and
-    # libstdc++.so's std::format locale path differed (wave6t step41: dixi --check DIFFERS on gcc-15.3.0-lib). Pinned to yes: the
+    # iconv" RUNS a conversion through the BUILD HOST's /usr/lib/iconv modules, so chef said yes and a build host (201 modules) no, and
+    # libstdc++.so's std::format locale path differed (wave6t step41: a build host --check DIFFERS on gcc-15.3.0-lib). Pinned to yes: the
     # iconv functions are the store libc's, the same on every host.
     export CONFIG_SITE=${./config.site}
     # ... but gcc's top-level Makefile runs every TARGET library's configure (libstdc++-v3, libquadmath, ...) with
     # CONFIG_SITE=no-such-file (Makefile.in, each configure-target-*), so the site file reached only the host-side configures:
-    # libstdc++ still RAN its iconv probe (chef "yes", lixi "no": gcc-15.3.0 and -lib DIFFER; gate L4 FAILs the log; wave6u).
+    # libstdc++ still RAN its iconv probe (chef "yes", the X1 Extreme Gen 5 "no": gcc-15.3.0 and -lib DIFFER; gate L4 FAILs the log; wave6u).
     # The same answers as environment variables reach every configure: autoconf reports a set cache variable "(cached)".
     set -a; . ${./config.site}; set +a
     # NM: binutils' gnm (configure took OI's /usr/bin/nm -p before). gettext tools: none (--disable-nls; configure still looked).
@@ -200,7 +200,7 @@ let
     # The compiler binaries (bin/, libexec/gcc/) and the cc1 plugins (lib/gcc/*/plugin) link stage0's C++ runtime
     # statically and NEED only libc/libm/libsocket/libnsl(/libkstat), but they keep stage0's RUNPATH: the gcc 14 wrapper's
     # gcc-14.3.0-lib (or none at all, which reads the HOST /lib/64). Every dynamic ELF in $out whose RUNPATH is not
-    # already this gcc's own (the lib loops above set those) gets the store one. Infra's dixi trial fix 5. Without it
+    # already this gcc's own (the lib loops above set those) gets the store one. Infra's build-host trial fix 5. Without it
     # bin/gcc kept a gcc-14.3.0-lib reference (infra measured that).
     # + libc-extra: the drivers NEED libkstat.so.1, which the libc slice lacks; + gcc.lib: the cc1
     # plugins NEED libstdc++/libgcc_s. With the libc slice alone ldd took the HOST /lib/64 libkstat
