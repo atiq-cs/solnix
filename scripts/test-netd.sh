@@ -19,6 +19,9 @@
 #  (f) a wired link with no lease file of its own (dhcpagent keys /etc/dhcp/<link>.dhc by name) starts DHCP from the
 #      newest lease of another link with the same MAC (INIT-REBOOT, not a cold DISCOVER: BE 55, 2 min 9 s); another MAC's
 #      lease is not used and its own is kept. NEG: OLD_REV's ensure_dhcp() seeds nothing.
+#  (g) a wired link up with a cached lease that carries nothing (gateway silent, no packet in) loses its default to
+#      wifi within NETD_MISS probes; a gateway that ignores ICMP on a link that takes in packets keeps it. NEG: OLD_REV's
+#      probe never arms (BE 53, 2026-11-16: 6.5 h on a dead usbecm1).
 #
 #   sh scripts/test-netd.sh [repo]   # floki: functions from the tree and OLD_REV (git), the start methods by nix eval
 #   NETD_FILES=dir sh scripts/test-netd.sh   # dir holds new.sh old.sh new.m old.m (an illumos host: NETD_SH=/sbin/sh)
@@ -236,6 +239,52 @@ fset own; printf 'own' > "$T/fdhc/usbecm0.dhc"; frun new usbecm0
 [ "$(cat "$T/fdhc/usbecm0.dhc")" = own ] && ok "(f) a link's own lease file is kept" || no "(f) its own lease was overwritten"
 fset old; frun old usbecm0; [ -e "$T/fdhc/usbecm0.dhc" ] && no "(f) NEG the old ensure_dhcp() seeded a lease" ||
   ok "(f) NEG $OLD_REV's ensure_dhcp() leaves usbecm0 without a lease file (a cold DISCOVER)"
+# (g) a wired link that is up with a cached lease but carries nothing (BE 53, 2026-11-16: usbecm1 on a USB 2 port, its
+# gateway never answered, dhcpagent could not send its REQUEST; the default stayed on usbecm1 for 6.5 h with wifi
+# associated). Fakes: the gateway never answers ping, usbecm1's ipackets counter does not move, iwx0 is leased. Fixed:
+# the wired default is demoted within NETD_MISS probes and iwx0 gets the default. A gateway that ignores ICMP on a link
+# that does take in packets keeps the default. NEG: OLD_REV's probe never arms (it waits for one answer).
+mkdir -p "$T/gbin"
+cat > "$T/gbin/dladm" <<'E'
+#!/bin/sh
+case "$*" in
+"show-phys -p -o link,media,state") printf '%s\n' iwx0:WiFi:up usbecm1:Ethernet:up ;;
+"show-wifi -p -o status "*) echo connected ;;
+"show-link -s -p -o ipackets usbecm1") n=$(cat "$NB/rx"); [ -e "$NB/rx-moves" ] && echo $((n + 7)) > "$NB/rx"; cat "$NB/rx" ;;
+*) exit 1 ;;
+esac
+E
+cat > "$T/gbin/ipadm" <<'E'
+#!/bin/sh
+case "$*" in
+"show-if -p -o ifname,state") printf '%s\n' lo0:ok iwx0:ok usbecm1:ok ;;
+"show-addr -p -o type,state,addr usbecm1/") echo 'dhcp:ok:192.0.2.11/24' ;;
+"show-addr -p -o type,state,addr iwx0/") echo 'dhcp:ok:192.0.2.12/24' ;;
+"show-addr -p -o addrobj,state usbecm1/") echo 'usbecm1/dhcp:ok' ;;
+"show-addr -p -o addrobj,state iwx0/") echo 'iwx0/dhcp:ok' ;;
+*) exit 0 ;;
+esac
+E
+printf '#!/bin/sh\necho "default 192.0.2.1 UG 1 0 usbecm1"\n' > "$T/gbin/netstat"
+printf '#!/bin/sh\nexit 1\n' > "$T/gbin/ping"	# the gateway never answers
+printf '#!/bin/sh\n[ "$2" = iwx0 ] && [ "$3" = Router ] && echo 192.0.2.1\nexit 0\n' > "$T/gbin/dhcpinfo"	# usbecm1 unbound
+chmod +x "$T/gbin"/*
+grun() { # grun <new|old> <name> <rx moves 0|1>: five applies, one probe each
+  st "g-$2"; echo 100 > "$NB/rx"; [ "$3" = 1 ] && : > "$NB/rx-moves"
+  ( cd "$NB" && NB=$NB NETD_WIFI=iwx0=/bin/true NETD_DHCP_ALL=1 NETD_SKIP_LINKS= NETD_DHCP_LINKS= NETD_DRY=1 NETD_TICK=0 NETD_MISS=3 \
+    "$KSH" -c ". '$T/$1.d'; PATH=$T/gbin:\$PATH; apply; apply; apply; apply; apply; wait" > "$NB/log" 2>&1 ) ; }
+grun new dead 0; cp "$NB/log" "$T/log"
+grep -q 'usbecm1: gateway 192.0.2.1 silent and no packet in since the last probe' "$NB/log" &&
+  grep -q 'usbecm1: gateway 192.0.2.1 silent for 3 probes: default route demoted' "$NB/log" &&
+  grep -q 'dry: route add default 192.0.2.1 -ifp iwx0' "$NB/log" &&
+  ok "(g) a wired link that takes in nothing loses the default within NETD_MISS probes, and wifi gets it" ||
+  no "(g) the dead wired link kept the default"
+grun new icmp 1; cp "$NB/log" "$T/log"
+! grep -q 'demoted\|-ifp iwx0' "$NB/log" && ok "(g) a gateway that ignores ICMP on a link that takes in packets keeps the default" ||
+  no "(g) demoted a working link whose gateway ignores ICMP"
+grun old dead 0; cp "$NB/log" "$T/log"
+! grep -q 'demoted\|-ifp iwx0' "$NB/log" && ok "(g) NEG $OLD_REV's probe never arms: the default stays on the dead link" ||
+  no "(g) NEG the old probe demoted it"
 fi
 
 [ $bad = 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"

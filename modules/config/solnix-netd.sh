@@ -12,7 +12,7 @@
 # Config comes from the SMF method environment (see the module).
 PATH=/usr/sbin:/usr/bin:/sbin
 : ${NETD_TICK:=3} ${NETD_MISS:=3} ${NETD_OK:=5} ${NETD_DHCP_ALL:=0} ${NETD_RESOLV:=0}
-typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid
+typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid rxl
 log() { printf '%(%Y-%m-%dT%H:%M:%S)T %s\n' now "$*"; }
 [ -n "$NETD_TRACE" ] && { exec 2>>"$NETD_TRACE"; PS4='+${SECONDS%.*} '; set -x; }	# a test aid: timed xtrace
 for w in $NETD_WIFI; do wjoin[${w%%=*}]=${w#*=}; done
@@ -132,10 +132,16 @@ rt() {	# NETD_DRY=1 logs the route change instead of making it (a test aid)
 
 probe() {	# $1 wired link, $2 "alt" if another link could carry the default.
 	# Demote its default after NETD_MISS straight misses, restore after NETD_OK straight answers.
-	# Armed only once the gateway has answered (a gateway that ignores ICMP is never demoted),
-	# and a demotion needs somewhere else to go (removing the only default gains nothing).
+	# Armed once the gateway has answered, or once a silent probe finds that the link took in no packet since the
+	# last probe: a gateway that ignores ICMP on a working link is never demoted (its link takes in replies, ARP,
+	# broadcasts), a dead link is. A demotion needs somewhere else to go (removing the only default gains nothing).
+	# BE 53, 2026-11-16: usbecm1 on a USB 2 port came up with the cached lease, its gateway never answered, so the
+	# probe never armed: the default stayed on the dead link for 6.5 h with wifi associated (dhcpagent: "cannot send
+	# REQUEST packet to server: Network is unreachable" x204), and nothing was logged.
 	g=$(dhcpinfo -i "$1" Router 2>/dev/null | awk '{print $1; exit}')
+	[ -n "$g" ] || g=${fdef[$1]}	# dhcpagent not bound (a REQUEST it cannot send): the default route's gateway
 	[ -n "$g" ] || return
+	typeset rx; rx=$(dladm show-link -s -p -o ipackets "$1" 2>/dev/null)
 	if ping -i "$1" "$g" 2 >/dev/null 2>&1; then
 		miss[$1]=0; (( okc[$1]++ )); armed[$1]=1
 		if [ -n "${dgw[$1]}" ] && (( okc[$1] >= NETD_OK )); then
@@ -144,11 +150,15 @@ probe() {	# $1 wired link, $2 "alt" if another link could carry the default.
 		fi
 	else
 		okc[$1]=0; (( miss[$1]++ ))
+		if [ -z "${armed[$1]}" ] && [ -n "$rx" ] && [ "$rx" = "${rxl[$1]}" ]; then
+			armed[$1]=1; log "$1: gateway $g silent and no packet in since the last probe: the link counts as dead"
+		fi
 		if [ -z "${dgw[$1]}" ] && [ -n "${armed[$1]}" ] && [ "$2" = alt ] && (( miss[$1] >= NETD_MISS )); then
 			log "$1: gateway $g silent for ${miss[$1]} probes: default route demoted"
 			dgw[$1]=$g
 		fi
 	fi
+	rxl[$1]=$rx
 	# while demoted, keep it off even if dhcpagent re-adds it (a rebind)
 	[ -n "${dgw[$1]}" ] && [ -n "${fdef[$1]}" ] && rt delete default "${fdef[$1]}" -ifp "$1"
 }
@@ -173,7 +183,7 @@ apply() {
 		[ -n "${seen[$l]}" ] && [ "${seen[$l]}" != "${state[$l]}" ] && log "$l: link ${state[$l]}"
 		seen[$l]=${state[$l]}
 	done
-	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
+	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l] rxl[$l] miss[$l] okc[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
 	for w in "${!wjoin[@]}"; do wifi_keep "$w"; done
 	unset fdef; typeset -A fdef
 	netstat -rn -f inet 2>/dev/null | awk '$1 == "default" { print $6, $2 }' |
