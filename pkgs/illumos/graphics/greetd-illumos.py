@@ -96,4 +96,47 @@ edit(tm, """            mode: ioctl::VT_AUTO,
             frsig: 0,
         };
         let res = unsafe { ioctl::vt_setmode(self.fd, &mode) };""")
+# logindevperm(5) at session start, as login(1) (login.c:578) and OI lightdm (11-login-device-permissions.patch) do: NixOS gives
+# the seat user its audio/video/input nodes through logind ACLs; illumos does it with di_devperm_login(3DEVINFO), which only a
+# login program calls, so under greetd /dev/sound/* stayed root 0600 (lixi, measured). The worker is root here. Two steps:
+# VT_SET_CONSUSER on the session VT (vcons.c, sys_devices) points /dev/vt/console_user at it (it was /dev/console), so the
+# logindevperm lines for /dev/vt/console_user match this VT (devinfo_devperm.c logindevperm() compares resolvepath()s), then
+# di_devperm_login(<vt>, uid, gid). User sessions only (lightdm skips the greeter). At session end, di_devperm_logout, which
+# returns the devices to root (ttymon does the same on a VT logout).
+edit("greetd/src/session/worker.rs", "    match tty {\n        TerminalMode::Stdin => (),\n",
+     "    #[cfg(target_os = \"illumos\")]\n"
+     "    let devperm_path: Option<String> = match &tty { TerminalMode::Terminal { path, .. } => Some(path.clone()), _ => None };\n"
+     "    match tty {\n        TerminalMode::Stdin => (),\n")
+edit("greetd/src/session/worker.rs", "    // Session time!\n    pam.open_session(PamFlag::NONE)?;\n",
+     "    // Session time!\n    pam.open_session(PamFlag::NONE)?;\n"
+     "    #[cfg(target_os = \"illumos\")]\n"
+     "    let devperm_tty: Option<std::ffi::CString> = match (&class, &devperm_path) {\n"
+     "        (SessionClass::User, Some(path)) => {\n"
+     "            let c = std::ffi::CString::new(path.as_str()).ok();\n"
+     "            if let Some(c) = &c {\n"
+     "                #[link(name = \"devinfo\")]\n                extern \"C\" { fn di_devperm_login(ttyn: *const libc::c_char, uid: libc::uid_t, gid: libc::gid_t,\n"
+     "                    errmsg: Option<extern \"C\" fn(*mut libc::c_char)>) -> libc::c_int; }\n"
+     "                const VT_SET_CONSUSER: libc::c_int = ((b'V' as libc::c_int) << 8) | 109;   // <sys/vt.h>\n"
+     "                let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };\n"
+     "                if fd >= 0 {\n"
+     "                    if unsafe { libc::ioctl(fd, VT_SET_CONSUSER as _, 0) } != 0 {\n"
+     "                        eprintln!(\"session: VT_SET_CONSUSER on {}: {}\", path, std::io::Error::last_os_error());\n"
+     "                    }\n"
+     "                    unsafe { libc::close(fd) };\n"
+     "                }\n"
+     "                if unsafe { di_devperm_login(c.as_ptr(), user.uid.as_raw(), user.gid.as_raw(), None) } != 0 {\n"
+     "                    eprintln!(\"session: di_devperm_login({}) failed, see syslog\", path);\n"
+     "                }\n"
+     "            }\n"
+     "            c\n"
+     "        }\n"
+     "        _ => None,\n"
+     "    };\n")
+edit("greetd/src/session/worker.rs", "    pam.close_session(PamFlag::NONE)?;\n    pam.setcred(PamFlag::DELETE_CRED)?;\n",
+     "    #[cfg(target_os = \"illumos\")]\n"
+     "    if let Some(c) = &devperm_tty {\n"
+     "        #[link(name = \"devinfo\")]\n        extern \"C\" { fn di_devperm_logout(ttyn: *const libc::c_char) -> libc::c_int; }\n"
+     "        unsafe { di_devperm_logout(c.as_ptr()) };\n"
+     "    }\n"
+     "    pam.close_session(PamFlag::NONE)?;\n    pam.setcred(PamFlag::DELETE_CRED)?;\n")
 print("greetd illumos source fixup: ioctl.rs terminal/mod.rs server.rs prctl.rs", file=sys.stderr)
