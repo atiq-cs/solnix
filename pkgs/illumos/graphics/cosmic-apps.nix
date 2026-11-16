@@ -1,9 +1,9 @@
 # graphics/cosmic-apps.nix -- the COSMIC 1.11.0 session, shell and apps (what NixOS
 # services.desktopManager.cosmic installs) as cargoApp derivations. Each: the upstream
 # epoch-1.11.0 tag (an FOD), its cargo vendor (an FOD), the illumos fixups, a run check.
-# Features drop only what has no illumos backend (systemd/logind/journald, PipeWire,
+# Features drop only what has no illumos backend (systemd/logind/journald,
 # BlueZ, io_uring, gvfs/glib, flatpak, wgpu); each drop is named where it happens.
-{ src, vendorOf, cargoApp, graphics, vendorHashes, openssl, libclang ? null }:
+{ src, vendorOf, cargoApp, graphics, vendorHashes, openssl, libclang ? null, pipewire ? null }:
 let
   inherit (graphics) libxkbcommon wayland libffi mesa libdrm;
   client = [ libxkbcommon wayland libffi ];
@@ -85,13 +85,15 @@ in {
     bins = "cosmic-osd";
   };
   # NixOS ships it (services.desktopManager.cosmic corePkgs) and cosmic-session starts it first: theme,
-  # shortcuts' system actions, brightness, the audio varlink service. Its audio backend is PipeWire, which
-  # illumos lacks: cosmic-apps-src-fixup.py gates the client off, so the audio server has no devices.
+  # shortcuts' system actions, brightness, the audio varlink service. Its audio backend (cosmic-pipewire,
+  # pipewire-rs) is a PipeWire client of ../audio's pipewire, bindgen on libclang as cosmic-greeter's pam-sys.
+  # The applet, the OSD and Settings' sound page talk to it over varlink.
   # udev (backlight) links the STUB libudev and fails as an Err at run time. No polkit rule (no polkit).
   cosmic-settings-daemon = app {
     pname = "cosmic-settings-daemon"; sha256 = "1cc494c028a59a0356547c834421495da326622f837221726c15fceb14f3f9f0";
     # a wayland client (cctk): the client libs; openssl for geonames' reqwest (NixOS buildInputs has it too)
-    libs = client ++ [ openssl ]; wrap = ""; bins = "cosmic-settings-daemon"; cargoArgs = "--bin cosmic-settings-daemon";
+    libs = client ++ [ openssl pipewire ]; wrap = ""; bins = "cosmic-settings-daemon"; cargoArgs = "--bin cosmic-settings-daemon";
+    env = { libclang = if libclang == null then "/usr/clang/21" else libclang; };   # libspa-sys/pipewire-sys bindgen
     install = ''install -Dm0644 data/system_actions.ron "$out/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions"'';
     check = "runok cosmic-settings-daemon";   # no session bus here: it must start and exit non-signalled
   };
@@ -116,9 +118,9 @@ in {
   # Tier 3: the apps.
   cosmic-settings = app {
     pname = "cosmic-settings"; sha256 = "213459e770dc899da7f9d47557b7d3e4e27e1debb8d7af590995bd0f63da0a5e";
-    # Dropped pages: sound (PipeWire), bluetooth (BlueZ); avif (dav1d). openrc: the non-systemd
+    # Dropped pages: bluetooth (BlueZ); avif (dav1d). openrc: the non-systemd
     # service-manager arm the app requires one of (main.rs compile_error!).
-    features = "wayland,single-instance,openrc,dbus-config,a11y,xdg-portal,page-about,page-date,page-default-apps,page-display,page-input,page-legacy-applications,page-networking,page-power,page-region,page-users,page-window-management,page-workspaces,page-accessibility";
+    features = "wayland,single-instance,openrc,dbus-config,a11y,xdg-portal,page-about,page-date,page-default-apps,page-display,page-input,page-legacy-applications,page-networking,page-power,page-region,page-users,page-window-management,page-workspaces,page-accessibility,page-sound";
     cargoArgs = "-p cosmic-settings"; bins = "cosmic-settings";
     install = ''
       meta resources/com.system76.CosmicSettings.metainfo.xml; app target/xdgen/*.desktop
