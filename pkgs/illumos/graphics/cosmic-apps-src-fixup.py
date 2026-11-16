@@ -88,4 +88,103 @@ elif app == "cosmic-panel":
             let _ = std::fs::remove_file(p); // both ends hold fds now
         }
 """)
+    # cosmic_corner_radius v1 (cosmic-protocols): a toplevel/popup radius above half the smaller side of the window
+    # geometry is a fatal radius_too_large error, checked by cosmic-comp at each commit (corner_radius.rs
+    # xdg_radius_hook). The panel proxies each applet popup with a popup of its own: it forwarded the applet's corners
+    # to the proxy as they came (update_popup_corners) and set the proxy's geometry separately (on configure,
+    # handle_events), so the proxy could commit a radius its geometry was too small for, and cosmic-comp killed the
+    # panel's connection (BE 55: "cosmic_corner_radius_toplevel_v1#77: error 1 ... corner radius too large" 4 s after
+    # login; upstream cosmic-panel #700, the same with Settings' Style; master still forwards unclamped). The proxy now
+    # keeps the requested corners and sends them clamped to its current geometry, again whenever that geometry changes.
+    # A clamp is logged with the radius and the geometry, so the trigger can be read from the session log.
+    f = "cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs"
+    edit(f, """    /// corners
+    pub corner_radius: Option<CosmicCornerRadiusToplevelV1>,
+""", """    /// corners
+    pub corner_radius: Option<CosmicCornerRadiusToplevelV1>,
+    /// solnix: the corners the embedded client asked for, and the proxy geometry last sent (w, h)
+    pub requested_corners: Option<[u32; 4]>,
+    pub proxy_geometry: Option<(i32, i32)>,
+""")
+    edit(f, """impl PanelPopup {
+""", """impl PanelPopup {
+    /// solnix: send the requested corners, each at most half the smaller side of the proxy's window geometry
+    /// (cosmic_corner_radius v1 radius_too_large is fatal). Corners on a popup with no geometry yet wait for one.
+    pub fn send_corners(&mut self) {
+        let Some(c) = self.corner_radius.as_ref() else { return };
+        let Some(r) = self.requested_corners else { c.unset_radius(); return };
+        let Some((w, h)) = self.proxy_geometry else { return };
+        let half = (w.min(h).max(0) / 2) as u32;
+        let k = r.map(|v| v.min(half));
+        if k != r {
+            tracing::warn!("solnix: popup corner radius {:?} clamped to {:?} for a {}x{} geometry", r, k, w, h);
+        }
+        c.set_radius(k[0], k[1], k[2], k[3]);
+    }
+
+""")
+    edit(f, """            self.popup.c_popup.xdg_surface().set_window_geometry(0, 0, width, height);
+""", """            self.popup.c_popup.xdg_surface().set_window_geometry(0, 0, width, height);
+            if self.popup.proxy_geometry != Some((width, height)) {
+                self.popup.proxy_geometry = Some((width, height));
+                self.popup.send_corners();
+            }
+""")
+    f = "cosmic-panel-bin/src/space/panel_space.rs"
+    edit(f, """        if let Some(Corners { top_left, top_right, bottom_right, bottom_left }) = corners.0 {
+            corners_surface.set_radius(top_left, top_right, bottom_right, bottom_left);
+        } else {
+            corners_surface.unset_radius();
+        }
+
+        popup.popup.corner_radius = Some(corners_surface);
+""", """        popup.popup.requested_corners = corners.0.map(|Corners { top_left, top_right, bottom_right, bottom_left }| {
+            [top_left, top_right, bottom_right, bottom_left]
+        });
+        popup.popup.corner_radius = Some(corners_surface);
+        popup.popup.send_corners();
+""")
+    # every PanelPopup literal gets the two new fields (the proxy's geometry is known where the literal sets it)
+    f = "cosmic-panel-bin/src/space/wrapper_space.rs"
+    edit(f, """                blur_surface: None,
+                corner_radius: None,
+            },
+            s_surface,
+""", """                blur_surface: None,
+                corner_radius: None,
+                requested_corners: None,
+                proxy_geometry: None,
+            },
+            s_surface,
+""")
+    f = "cosmic-panel-bin/src/space/overflow.rs"
+    edit(f, """                blur_surface,
+                corner_radius,
+            },
+            section,
+""", """                blur_surface,
+                corner_radius,
+                requested_corners: None,
+                proxy_geometry: Some((popup_bbox.size.w.max(1), popup_bbox.size.h.max(1))),
+            },
+            section,
+""")
+    # the overflow popup sets its own radius_m at creation, before its proxy geometry exists in PanelPopup: clamp it the
+    # same way (upstream cosmic-panel 4c990b4 clamps the panel's own radii to actual_size)
+    edit(f, """            let c = corner_radius.get_corner_radius_surface(c_popup.xdg_surface(), &self.qh, ());
+            c.set_radius(
+                radius_m[0] as u32,
+                radius_m[1] as u32,
+                radius_m[2] as u32,
+                radius_m[3] as u32,
+            );
+""", """            let c = corner_radius.get_corner_radius_surface(c_popup.xdg_surface(), &self.qh, ());
+            let half = (popup_bbox.size.w.max(1).min(popup_bbox.size.h.max(1)) / 2) as u32;
+            c.set_radius(
+                (radius_m[0] as u32).min(half),
+                (radius_m[1] as u32).min(half),
+                (radius_m[2] as u32).min(half),
+                (radius_m[3] as u32).min(half),
+            );
+""")
 print("%s illumos source fixup: %s" % (app, " ".join(sorted(set(done))) or "none"), file=sys.stderr)
