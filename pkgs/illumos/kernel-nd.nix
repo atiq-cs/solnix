@@ -40,7 +40,10 @@
 # 0012-poll-nested-wake.patch (an event inside an epoll that is itself in an epoll wakes the outer epoll_wait: the
 # parent wakeup had no lock or flag the waiter could test, and a nested scan that found the socket's lock busy skipped
 # it without re-arming its wakeup, so cosmic-comp slept with a client request unread until the mouse moved;
-# scripts/test-poll-nested-wake.sh).
+# scripts/test-poll-nested-wake.sh), and
+# 0013-virtio-flush-notify-membar.patch (illumos 18368, the barrier from upstream 433e6bede6 alone: a store-load
+# barrier between publishing the avail index and reading the device's NO_NOTIFY flag, so a virtio notify is never
+# lost; without it a ZFS pool on QEMU/KVM virtio-blk disks stopped writing in 6 of 9 installer runs).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -59,7 +62,8 @@
               ../../scripts/patches/0008-xhci-readdress-after-port-reset.patch
               ../../scripts/patches/0009-zfs-seek-hole-flush-mmap.patch
               ../../scripts/patches/0010-opteron-pcbe-probe-perfevtsel.patch
-              ../../scripts/patches/0012-poll-nested-wake.patch ]
+              ../../scripts/patches/0012-poll-nested-wake.patch
+              ../../scripts/patches/0013-virtio-flush-notify-membar.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
 , perlVersion ? "5.42"
@@ -156,6 +160,9 @@ derivation {
       || { echo "FATAL: poll nested-wake busy-lock change not applied" >&2; exit 1; }
     if grep -q 'cv_broadcast(&pl->pcl_parent_pc->pc_cv);' usr/src/uts/common/syscall/poll.c; then
       echo "FATAL: pcache_wake_parents still does a bare cv_broadcast" >&2; exit 1; fi
+    # virtio_queue_flush_locked has a store-load barrier before it reads the device's NO_NOTIFY flag (0013)
+    grep -B12 'viq->viq_dma_device->vqde_flags &' usr/src/uts/common/io/virtio/virtio_main.c | grep -q '^	membar_enter();' \
+      || { echo "FATAL: virtio flush-notify membar patch not applied" >&2; exit 1; }
 
     # env file: the gate.nix edits, plus no smatch (its binary lives in the
     # workspace tools proto, which +t does not build).
@@ -235,6 +242,9 @@ derivation {
       || { echo "FATAL: $G does not define pcache_wake (0012 not compiled in)" >&2; exit 1; }
     elfdump -s $ROOT/kernel/drv/amd64/poll | awk '$NF=="pcache_wake" && $8=="UNDEF"' | grep -q . \
       || { echo "FATAL: drv/poll does not call pcache_wake (0012 not compiled in)" >&2; exit 1; }
+    # misc/virtio calls membar_enter (0013; nothing else in virtio does at this rev)
+    elfdump -s $ROOT/kernel/misc/amd64/virtio | awk '$NF=="membar_enter" && $8=="UNDEF"' | grep -q . \
+      || { echo "FATAL: misc/virtio does not call membar_enter (0013 not compiled in)" >&2; exit 1; }
 
     mkdir -p "$out/platform/i86pc" "$out/usr"
     cp -a "$ROOT/kernel" "$out/kernel"
