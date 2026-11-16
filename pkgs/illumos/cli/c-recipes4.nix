@@ -1665,6 +1665,14 @@ YACC
       # woof (UTC) 1980-01-01, in libhdf5.so and libhdf5.settings (cross-host compare, --check SAME on each). In UTC, as NixOS's sandbox is.
       grep -qx 'string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")' CMakeLists.txt || { echo "FATAL: hdf5 CONFIG_DATE anchor" >&2; exit 1; }
       sed -i 's/^string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")$/string (TIMESTAMP CONFIG_DATE "%Y-%m-%d" UTC)/' CMakeLists.txt
+      # h5cc, h5c++, h5hlcc, h5hlc++, libhdf5.settings and libhdf5.so's build-settings text record CMAKE_C/CXX_COMPILER, the build dir's
+      # wrapper ($W/bin64/gcc), and the Fortran module dir under $W (gate B8 FAILs both). The compiler by name, as every other *-config
+      # here records it (conduit), and no module dir: Fortran is off.
+      pc="src/CMakeLists.txt c++/src/CMakeLists.txt hl/src/CMakeLists.txt hl/c++/src/CMakeLists.txt"; st="src/libhdf5.settings.cmake.in src/H5build_settings.cmake.c.in"
+      sed -i 's/^    set (_PKG_CONFIG_COMPILER ''${CMAKE_C_COMPILER})$/    set (_PKG_CONFIG_COMPILER gcc)/; s/^    set (_PKG_CONFIG_COMPILER ''${CMAKE_CXX_COMPILER})$/    set (_PKG_CONFIG_COMPILER g++)/' $pc
+      [ "$(cat $pc | grep -cE '^    set \(_PKG_CONFIG_COMPILER g(cc|\+\+)\)$')" = 4 ] || { echo "FATAL: hdf5 _PKG_CONFIG_COMPILER anchors" >&2; exit 1; }
+      [ "$(cat $st | grep -cE '@CMAKE_(C|CXX)_COMPILER@|@CMAKE_Fortran_MODULE_DIRECTORY@')" = 6 ] || { echo "FATAL: hdf5 settings anchors" >&2; exit 1; }
+      sed -i 's/@CMAKE_C_COMPILER@/gcc/; s/@CMAKE_CXX_COMPILER@/g++/; s/@CMAKE_Fortran_MODULE_DIRECTORY@/none/' $st
       ${cmakeB ("-DHDF5_INSTALL_LIB_DIR=lib/amd64 -DHDF5_INSTALL_CMAKE_DIR=lib/amd64/cmake "
         + "-DBUILD_STATIC_LIBS=OFF -DBUILD_SHARED_LIBS=ON -DHDF5_BUILD_CPP_LIB=ON -DHDF5_BUILD_FORTRAN=OFF -DHDF5_ENABLE_SZIP_SUPPORT=ON "
         + "-DHDF5_ENABLE_PARALLEL=OFF -DHDF5_BUILD_JAVA=OFF -DHDF5_ENABLE_THREADSAFE=OFF -DHDF5_BUILD_HL_LIB=ON -DHDF5_ENABLE_NONSTANDARD_FEATURE_FLOAT16=ON "
@@ -1672,6 +1680,7 @@ YACC
         + "-DZLIB_ROOT=${zlib} -DZLIB_LIBRARY=${zlib}/lib/amd64/libz.so -DZLIB_INCLUDE_DIR=${zlib}/include")}
       for f in "$out"/bin/*-shared; do [ -e "$f" ] || continue; mv "$f" "''${f%-shared}"; done
       ${scrub}
+      if grep -rlF "$W" "$out"; then echo "FATAL: hdf5 names its build dir" >&2; exit 1; fi
       ${chk ''"$out/bin/h5dump" --version'' "h5dump: Version 1\\.14\\.6"}
       # a chunked, deflated dataset written and read back through the C++ API; the szip filter is present
       cat > "$W/t.cc" <<'TPROG'
