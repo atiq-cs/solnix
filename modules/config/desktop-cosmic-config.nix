@@ -83,7 +83,7 @@ in
     X11_EXTRA_RULES_XML = "${s.xkeyboard-config}/share/X11/xkb/rules/base.extras.xml";
     COSMIC_RENDER_DEVICE = cfg.drmDevice;
     # shortcut: Mesa allocates no render-compressed (CCS) buffers. cosmic-comp scanned out Y_TILED_GEN12_RC_CCS_CC
-    # buffers and the panel flashed on every pointer-motion commit (lixi, cosmic6); drop once that is understood.
+    # buffers and the panel flashed on every pointer-motion commit (the X1E5, cosmic6); drop once that is understood.
     INTEL_DEBUG = "noccs";
   };
   environment.generatedEtc = {
@@ -99,7 +99,7 @@ in
   # analog of NixOS's default security.pam.services entry.
 
   # NixOS (services.seatd): a `seat` group may open the seat. The greeter is in it; desktop
-  # users join it with extraGroups = [ "seat" ] (lixi: its desktop user), as on NixOS.
+  # users join it with extraGroups = [ "seat" ] (the X1E5: its desktop user), as on NixOS.
   users.groups.seat = { gid = greeterUid + 2; members = [ "cosmic-greeter" ]; };
   users.groups.cosmic-greeter.gid = greeterUid;
   users.users.cosmic-greeter = {
@@ -136,7 +136,7 @@ in
       start.exec = start "mkdir -p -m 0755 /run/cosmic-greeter /var/lib/cosmic-greeter && chown cosmic-greeter /run/cosmic-greeter /var/lib/cosmic-greeter && ${s.greetd}/bin/greetd --config /etc/greetd/config.toml &";
       requires = [ "svc:/milestone/multi-user:default" "svc:/system/seatd:default" "svc:/application/cosmic-greeter-daemon:default" ];
       # The user's session lives in greetd's contract: at logout cosmic-session SIGKILLs the panel and its applets
-      # abort with cores (measured on lixi), which svc.startd took as greetd failing and restarted it (as ssh.xml).
+      # abort with cores (measured on the X1 Extreme Gen 5), which svc.startd took as greetd failing and restarted it (as ssh.xml).
       ignoreError = [ "core" "signal" ];
     };
   };

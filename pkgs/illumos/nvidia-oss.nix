@@ -46,7 +46,7 @@
 # vendored tree is never edited. Not bound to any device: no image installs or
 # add_drv's these (docs: X1E-NVIDIA-STATUS.md, the supervised first attach).
 # Built from store tools only (gcc 15, binutils-ld, the illumos ld), so a solnix
-# host builds them. Measured 2026-11-10 on lixi: unresolved=0, and against the
+# host builds them. Measured 2026-11-10 on the X1 Extreme Gen 5: unresolved=0, and against the
 # OI-gcc-14 modules of BE 34 the same NEEDED, exports and data/bss sizes; the
 # symbol deltas are gcc 15 inlining (2 RM globals with no outside caller gone,
 # 1 C++ method out of line) and __x86_indirect_thunk_rsi (a unix retpoline).

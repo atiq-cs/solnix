@@ -128,7 +128,7 @@ done
 # MANPATH unset (cron jobs, `ssh host cmd`, SMF methods) illumos man(1) maps /usr/bin, which is sw/bin here, BY INODE
 # to /usr/share/man (usr/src/cmd/man/man.c bintoman[]; info's default is /usr/share/info), so those must be the
 # profile's: the illumos form of NixOS man-db's `MANPATH_MAP /run/current-system/sw/bin /run/current-system/sw/share/man`.
-# Measured on dixi: a cron job's environment is HOME LOGNAME PATH SHELL TZ only (cron.c envinit), and `man ls` in it
+# Measured on a solnix build host: a cron job's environment is HOME LOGNAME PATH SHELL TZ only (cron.c envinit), and `man ls` in it
 # found nothing. The links name the system-path store path, not $TOP/sw: community/zone-install.sh copies this farm
 # into a zone whose store has system.path but not the toplevel, and fails on a link naming anything else.
 lay_usr_share() {   # $1 = the system profile's store path
@@ -388,7 +388,7 @@ mv etc/dacf.conf.new etc/dacf.conf || die "laying /etc/dacf.conf"
 # DRM render nodes are 0666 by minor_perm (wireless-iwx.nix drmPerms, NixOS's udev default). The stock
 # logindevperm(5) hands /dev/dri/* to the console user and back to root:root 0600 at logout, and devfs
 # keeps that chmod as a shadow node in this dataset's /devices, which then wins over minor_perm in every
-# BE cloned from it (measured on lixi: card0/renderD128 root:root 0600 since a console logout on 10-27).
+# BE cloned from it (measured on the X1 Extreme Gen 5: card0/renderD128 root:root 0600 since a console logout on 10-27).
 # So logindevperm keeps card* only (the seat's nodes), and a cloned BE drops its DRM shadow nodes.
 lay_drm_perms() {
   sed 's,/dev/dri/\*,/dev/dri/card[0-9]+,' etc/logindevperm > etc/logindevperm.new && mv etc/logindevperm.new etc/logindevperm \
@@ -605,7 +605,7 @@ fi
 # 7a. the initial PATH. sshd (read_etc_default_login, for sessions that never source
 #     /etc/profile: `ssh host cmd`), su and login all start a session with PATH
 #     (SUPATH for root) from /etc/default/login. The stock value has neither the
-#     setuid copies nor the system profile, so `ssh dixi uptime` ran the store's
+#     setuid copies nor the system profile, so `ssh <host> uptime` ran the store's
 #     non-setuid uptime: "failed to enable privilege bracketing" (measured on the
 #     X1). Same order as /etc/profile.d/solnix-env.sh: wrappers first, then sw.
 if [ -f etc/default/login ]; then
@@ -651,7 +651,7 @@ fi
 #     -O (/home, /export, ... : canmount=on, mountpoint not legacy/none, outside
 #     $POOL/ROOT). zfs mount refuses a non-empty directory, so a file left there makes
 #     filesystem/local fail to mount the real dataset at boot and the BE's stale copy
-#     shows instead (measured on lixi: a seeded <BE>/home/<user>). The -O datasets
+#     shows instead (measured on the X1 Extreme Gen 5: a seeded <BE>/home/<user>). The -O datasets
 #     (<pool>/nix, <pool>/var/*) and the live root have no such problem. Checked on
 #     the BE dataset's own files (its .zfs snapshot), since on the running system the
 #     shared dataset may be mounted over the path and hide them.

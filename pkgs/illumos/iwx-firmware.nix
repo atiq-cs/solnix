@@ -9,7 +9,7 @@
 # 8086:0090, no CDB. iwx has no explicit iwx_dev_info row for it, so
 # iwx_find_device_cfg matches the MAC_TYPE_SO + RF_TYPE_GF + NO_CDB wildcard ->
 # iwx_2ax_cfg_so_gf_a0 -> "iwx-so-a0-gf-a0-77" + "iwx-so-a0-gf-a0.pnvm" (Linux
-# runs so-a0-gf-a0-89 on lixi). gf4 is the AX411 (CDB) pair; ty is the AX210.
+# runs so-a0-gf-a0-89 on the X1 Extreme Gen 5). gf4 is the AX411 (CDB) pair; ty is the AX210.
 # Every AX210-generation cfg needs BOTH a ucode and a PNVM (if_iwxvar.h).
 #
 # Name mapping: OpenBSD keeps the iwx- prefix (iwx-so-a0-gf-a0-77, not

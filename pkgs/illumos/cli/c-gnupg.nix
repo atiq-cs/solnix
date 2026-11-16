@@ -3,7 +3,7 @@
 let
   gpgSrc = name: version: sha256: { url = "https://gnupg.org/ftp/gcrypt/${name}/${name}-${version}.tar.bz2"; inherit sha256; };
   # the bzip2 CLI (bin/bzip2, bunzip2, bzcat; nixChain.bzip2 ships the library only): GNU tar unpacks these .tar.bz2 sources by
-  # running bzip2 from PATH, and a solnix host has none ('lbzip2: Cannot exec', measured on dixi). Same pinned tarball as nixChain.bzip2.
+  # running bzip2 from PATH, and a solnix host has none ('lbzip2: Cannot exec', measured on a solnix build host). Same pinned tarball as nixChain.bzip2.
   bzip2-bin = mkSrcPkg {
     pname = "bzip2-bin"; version = "1.0.8";
     src = { url = "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz";
@@ -75,7 +75,7 @@ in rec {
     deps = [ libgpg-error ];
     flags = "--with-libgpg-error-prefix=${libgpg-error}";
     # tests/Makefile's oidtranstbl.h rule (a header for the noinst test t-crl-parser) reads the BUILD HOST's dumpasn1.cfg from
-    # /etc/dumpasn1 /usr/local/bin /usr/local/share /usr/bin /usr/share. None of them is on chef or lixi, so the table came from
+    # /etc/dumpasn1 /usr/local/bin /usr/local/share /usr/bin /usr/share. None of them is on chef or the X1E5, so the table came from
     # /dev/null; the search list is emptied to make that the answer on every host (nothing installed reads it).
     pre = ''
       sed -i -e 's|for i in /etc/dumpasn1 /usr/local/bin /usr/local/share /usr/bin \\$|for i in \\|' \

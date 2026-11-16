@@ -158,7 +158,7 @@ let
     # nothing before the builder's `export PATH` may resolve a host tool (gate2 A1: env PATH only /nix/store). Exempt: as before.
     PATH = if storeOnly then (if btPath == "" then ntPath else "${btPath}:${ntPath}") else a.PATH;
     # TZ=UTC, next to SOURCE_DATE_EPOCH: with TZ unset illumos libc takes the zone from the build host's /etc/default/init, so
-    # localtime() dates differed by host (hdf5's "Configured on", fonttosfnt's fonts: lixi America/New_York vs woof UTC, recipes7/
+    # localtime() dates differed by host (hdf5's "Configured on", fonttosfnt's fonts: the X1E5 America/New_York vs woof UTC, recipes7/
     # recipes10). NixOS gets UTC from its sandbox (no /etc/localtime). Store-only x86; the seed instance and aarch64 do not move.
   } // (if storeOnly then { TZ = "UTC"; } else { }) // {
     args = map (x: (if storeOnly then cmakeX else (y: y)) (builtins.replaceStrings
@@ -177,7 +177,7 @@ let
     # .la links too (libpng.la -> libpng16.la dangled once the files went: gate B6; recipes1 W5 WAVE6-NOTES 8)
     (if storeOnly then builtins.replaceStrings [ "find \"$out\" -name '*.la' -type f -delete" ] [ "find \"$out\" -name '*.la' \\( -type f -o -type l \\) -delete" ] x else x))) a.args; };
   # cmake builds (the recipe text runs cmake; NixOS: the cmake setup hook comes with cmake in nativeBuildInputs, so only those drvs move).
-  # The env CMAKE_PREFIX_PATH is a PATH-style list: cmake splits it on ':' on Unix, so the ';'-joined one named NO dir (a64s on dixa:
+  # The env CMAKE_PREFIX_PATH is a PATH-style list: cmake splits it on ':' on Unix, so the ';'-joined one named NO dir (a64s on the aarch64 build host:
   # libgit2 found the host /usr/lib/libz.so; x86 w6, chef2 W2 t9: "Could NOT find ZLIB", bundled copy). ':' and solnix-cmake.cmake
   # (lib/amd64 for ABI 64, host prefixes ignored). Measured on chef: t/cmakeprobe.sh, store zlib found per ABI, host never.
   cmakeX = x: if builtins.match ".*cmake.*" build == null || builtins.match ".*CPP_=.*" x == null then x else   # the script arg only
@@ -197,7 +197,7 @@ let
       "sed -i 's@/usr/gnu/bin/@@g' \"$f\";" "/usr/gnu/bin/" "/usr/bin/bash" ]
     [ "ACLOCAL_PATH=${aclocalPath} M4=m4 autoreconf -fi"
       "sed -i 's@/usr/gnu/bin/@@g' \"$f\"; for _b in $(echo \"$btPath\" | tr : ' '); do sed -i \"s@$_b/@@g\" \"$f\"; done;" "" shell ] t;   # INSTALL/TAR=/usr/gnu/bin/x -> x from the store PATH
-    # perl's Config scrub (sed -i 's@/usr/gnu/bin/@@g' "$f";) is kept, not stripped to s@@@g (a GNU sed error; wave6x, dixa perl kjf2kni2),
+    # perl's Config scrub (sed -i 's@/usr/gnu/bin/@@g' "$f";) is kept, not stripped to s@@@g (a GNU sed error; wave6x, the aarch64 host perl kjf2kni2),
     # and also drops each $btPath dir (Configure records the build-tools farm's ln: lns='<farm>/bin/ln -s'), as the de-bake pass below does
     # after the build, so perl's in-build lns check sees the shipped value (main's served aarch64 perl 2rbsvh9j: lns='ln -s').
   # store-only PATH (nativeTools set): the old line is replaced in the builder text, so a recipe without nativeTools keeps its drv.

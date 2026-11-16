@@ -11,7 +11,7 @@
 # Without /var/lib/solnix/build-queue-bearer it never claims.
 # publish (fleet3): a served row whose out is not on cache.solnix.io yet is built here and submitted with this host's own
 # builder id and key (agentId; solnix.builder.identityKeyFile, root-only, never in the store), through the gates in
-# scripts/ (pre-submit-check.sh --leaf, cache-submit.py). On by default for a dedicated, identified builder (dixi, dixa).
+# scripts/ (pre-submit-check.sh --leaf, cache-submit.py). On by default for a dedicated, identified builder (a solnix host, the aarch64 host).
 # evalAnchored (fleet4, protocol v2 (B)): a queue job with no served row at its (pname, version) whose pname and version are what
 # packages.<system>.<attr> evaluates to at the head of main (or 26.11) is built and proposed with an `eval` anchor
 # (pre-submit-check.sh --eval: drv-gate --closure). Off until infra's evaluator is live; dry runs it up to the /begin.
@@ -153,7 +153,7 @@ in
       message = "solnix.cache.build: tickMin/busyTickMin must not exceed tickMax/busyTickMax."; }
       { assertion = cfg.evalAnchored != "on" || cfg.publish == "on";
         message = "solnix.cache.build.evalAnchored = on needs publish = on (the host's key and gates submit it)."; } ];
-    # the generation owns /etc/project: the gate's stock file (./project.stock, sha256 0b4ce25c..., = dixi's and dixa's) + ours
+    # the generation owns /etc/project: the gate's stock file (./project.stock, sha256 0b4ce25c..., = the solnix host's and the aarch64 host's) + ours
     environment.generatedEtc.project = builtins.readFile ./project.stock
       + "solnix-builder:4242:solnix idle queue builder::root:${cap}\n";
     smf.services.solnix-builder = {
@@ -162,7 +162,7 @@ in
       description = "solnix idle-time build-queue drainer (builders.solnix.io)";
       model = "contract";
       # A build that dumps core or dies on a signal is in this service's contract. Without this, svc.startd counts it as the
-      # builder failing and restarts it, killing every in-flight job; four in a row put dixa's builder in maintenance
+      # builder failing and restarts it, killing every in-flight job; four in a row put the aarch64 host's builder in maintenance
       # (2026-11-05 00:53-00:59Z). The same reason as nix-daemon's in nix.nix (5ccd4fd).
       ignoreError = [ "core" "signal" ];
       requires = [ "svc:/milestone/network:default" "svc:/milestone/name-services:default" "svc:/system/filesystem/local:default" "svc:/system/nix-daemon:default" ];

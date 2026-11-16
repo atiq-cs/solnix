@@ -56,7 +56,7 @@ in
           # true only when the service is really installed, so a flag never runs ahead of the code
           CENSUS_seeding = b (config.smf.services ? solnix-seed);
           CENSUS_building = b (config.smf.services ? solnix-builder || config.smf.services ? solnix-builder-zone);
-          CENSUS_builder = b a.builder;   # the operator asserts it: enrolled by hand (dixa/dixi/lixi) or by solnix-builder-identity
+          CENSUS_builder = b a.builder;   # the operator asserts it: enrolled by hand (the aarch64 host/a solnix host/the X1E5) or by solnix-builder-identity
         } // lib.optionalAttrs adv {
           CENSUS_advisories = "true";   # the record's one extra key; absent (not false) when off
           CENSUS_ADVISORIES = "${advPkg}/bin/solnix-advisories";

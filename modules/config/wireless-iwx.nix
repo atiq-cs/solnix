@@ -2,7 +2,7 @@
 #
 #   hardware.wirelessIwx  AX2xx (OpenBSD iwx, src/ports/wifi/iwx)
 #   hardware.wirelessIwm  AC 7260..9560 (OpenBSD iwm, src/ports/wifi/iwm). The X1
-#                         "dixi" carries an AC 9560 (8086:a370), an iwm device,
+#                         the X1 Extreme Gen 1 carries an AC 9560 (8086:a370), an iwm device,
 #                         not iwx; see src/ports/wifi/iwm/STATUS.md.
 #
 # The firmware blobs are unfree-redistributable, so they sit behind the standard
@@ -24,7 +24,7 @@
 # loads firmware, associates (WPA2/CCMP) and passes traffic on the X1 (measured),
 # but it is still young, so attachAtBoot is opt-in and defaults to false -- a
 # fresh solnix install does not auto-bind an experimental driver. Set it true
-# per host (e.g. dixi) to bind the card at boot.
+# per host (e.g. the X1 Extreme Gen 1) to bind the card at boot.
 #
 # wirelessIwx mirrors it: hardware.wirelessIwx.attachAtBoot renders iwx's
 # name_to_major/driver_aliases/minor_perm lines and lays kernel/drv/amd64/iwx +
@@ -182,7 +182,7 @@ in
 
         Defaults to false (opt-in): the driver has never attached on hardware
         (src/ports/wifi/iwm/STATUS.md rung 24 is PLANNED), and the module build
-        needs the illumos toolchain (dixi/EC2), so a config does not pull it
+        needs the illumos toolchain (a solnix build host or EC2), so a config does not pull it
         unless the wifi is actually wanted. Requires allowUnfreeFirmware (the
         firmware is laid into the kernel tree). Set it true on a system where the
         attach has been approved.

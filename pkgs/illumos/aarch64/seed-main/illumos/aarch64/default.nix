@@ -151,7 +151,7 @@ let
   # nix 2.24.15 and its chain, from source with that gcc (./src.nix).
   seed = import ./. { gate = gate'; inherit system; stage = "seed"; };
   # the perl build tool is this set's own store-only perl (homePkgs.perl), not the seed's: the seed perl reads the stage0 PATH, where
-  # dixa's devroot /usr/bin/perl is, and perl 5.42.2's recipe rejects a host perl5 (FATAL on dixa). tools.nix keeps perl off the tool
+  # the aarch64 host's devroot /usr/bin/perl is, and perl 5.42.2's recipe rejects a host perl5 (FATAL on the aarch64 build host). tools.nix keeps perl off the tool
   # PATH of perl's own build closure (perl, gnupatch, zlib), so there is no cycle.
   a64 = if stage == "seed" then null else import ./tools.nix { gate = gate'; libcSlice = libc; inherit ld gcc seed system;
     perl = homePkgs.perl; } // {
@@ -179,7 +179,7 @@ let
         + "sed -i '1s|^#!/usr/bin/perl$|#!/usr/bin/env perl|' $f; head -1 $f | grep -qx '#!/usr/bin/env perl' || { echo 'FATAL: watchman sample #!' >&2; exit 1; }\n"; };
       # quilt runs awk at run time from --with-awk=${world}/usr/bin/nawk (x86: the whole userland); aarch64's world is gate libs only.
       quilt = { build = builtins.replaceStrings [ "${homePkgs.world}/usr/bin/nawk" ] [ "${a64.illumosTools}/bin/nawk" ] args.build; };
-      # dixa's nix.conf has cores = 0 (all cores), so NIX_BUILD_CORES=0 and `gmake -j0` fails ("-j requires a positive integer"):
+      # the aarch64 host's nix.conf has cores = 0 (all cores), so NIX_BUILD_CORES=0 and `gmake -j0` fails ("-j requires a positive integer"):
       # a fixed -j, as lp64Fix gives the other recipes (the job count does not reach the output). And mk-src-pkg deletes the .la FILES, which leaves libpng's lib/libpng.la -> libpng16.la link dangling (gate2 B6): drop it too.
       libpng = { build = let b = builtins.replaceStrings [ "-j\${NIX_BUILD_CORES:-8}" ] [ "-j24" ] args.build; in
         if b == args.build then throw "a64r libpng: -j anchor" else b + "\nrm -f \"$out/lib/libpng.la\"\n"; };
@@ -187,9 +187,9 @@ let
       # shell with ksh's select). NixOS patchShebangs it to the store bash instead; /bin/sh keeps tzdata reference-free.
       tzdata = { build = let b = builtins.replaceStrings [ "gmake -j8 CC=" ] [ "gmake -j8 KSHELL=/bin/sh CC=" ] args.build; in
         if b == args.build then throw "a64r tzdata: gmake anchor" else b + "\nhead -1 $out/bin/tzselect | grep -qx '#!/bin/sh' || { echo 'FATAL: tzselect #! is not /bin/sh' >&2; exit 1; }\n"; };
-      # python3: imports during install and the in-build checks write timestamp-mode pyc (gate2 B10; --check differed on dixa). Ship
+      # python3: imports during install and the in-build checks write timestamp-mode pyc (gate2 B10; --check differed on the aarch64 build host). Ship
       # none, as the served x86 python3 (0 pyc; wave6's 3.13.18 recipe also rm's them first), and write none while checking.
-      # _sysconfigdata named $W (abs_builddir, RUNSHARED: 7 hits on dixa): /no-such-path, as nixpkgs and wave6.
+      # _sysconfigdata named $W (abs_builddir, RUNSHARED: 7 hits on the aarch64 build host): /no-such-path, as nixpkgs and wave6.
       python3 = { build = let a = ''      ln -sf python3 "$out/bin/python"''; b = builtins.replaceStrings [ a ]
           [ (''      find "$out" -type d -name __pycache__ -prune -exec rm -r {} +; export PYTHONDONTWRITEBYTECODE=1'' + "\n"
             # nixpkgs postInstall (and wave6's x86 3.13.18): the recorded build configuration must not name the build dir
@@ -212,12 +212,12 @@ let
       # libxkbcommon's parser needs a yacc: x86 takes the OI host's /usr/bin/bison; here a64h's store bison (as tmux/gdbm/nix)
       libxkbcommon = { nativeTools = (args.nativeTools or [ ]) ++ [ final.bison ]; };
       # dbus's in-build check runs dbus-run-session, which execs `dbus-daemon` from PATH: on x86 that found the OI host's /usr/bin one
-      # (the x86 builder PATH is the host's). On the store-only PATH there is none ("failed to execute ... dbus-daemon", dixa): name
+      # (the x86 builder PATH is the host's). On the store-only PATH there is none ("failed to execute ... dbus-daemon", the aarch64 host): name
       # the daemon just built, so the check tests this dbus and not the host's.
       dbus = { build = let a = ''"$out/bin/dbus-run-session" -- ''; b = builtins.replaceStrings [ a ] [ ''"$out/bin/dbus-run-session" --dbus-daemon="$out/bin/dbus-daemon" -- '' ] args.build; in
         if b == args.build then throw "a64r dbus: anchor" else b; };
       # openssh links base-src's own zlib + openssl (both ABIs, for x86's 32-bit PAM world): one of each per set on aarch64 (srcPkgs', served)
-      # and `install -s` runs `strip` from PATH (x86: the world's illumos strip); the store-only PATH has none (dixa). --disable-strip, as
+      # and `install -s` runs `strip` from PATH (x86: the world's illumos strip); the store-only PATH has none (the aarch64 host). --disable-strip, as
       # nixpkgs' openssh; mk-src-pkg's gstrip --strip-debug pass still runs.
       # and sshd links the proto's libpam + libcrypt (+ libcontract, PAM's NEEDs), which aarch64's gate-libs-home lacks (x86: the world):
       # a gate-libs set of those for openssh alone (as dbus' libbsm), so no other row moves.
@@ -226,7 +226,7 @@ let
       # neomutt's autosetup requires a `strip` on PATH (cc-check-tools ar ranlib strip) but never runs it (Makefile.autosetup has no
       # STRIP): the store `true`, so the check passes without a host tool.
       # Its hcache/hcachever.sh hashes struct text with `openssl md5 -r` (x86: the OI host's /usr/bin/openssl on PATH), else, on SunOS,
-      # `digest -a md5` from PATH: neither is on the store PATH, so HCACHEVER came out "0x" (dixa). coreutils' md5sum (in the farm)
+      # `digest -a md5` from PATH: neither is on the store PATH, so HCACHEVER came out "0x" (the aarch64 host). coreutils' md5sum (in the farm)
       # prints the same digest first, so the version constant is the same value.
       neomutt = { build = "export STRIP=true\n"
         + "grep -q 'prog=\"digest -a md5\"' hcache/hcachever.sh || { echo 'FATAL: neomutt md5prog anchor' >&2; exit 1; }\n"
@@ -240,7 +240,7 @@ let
       # build-tools farm here) became runtime references of bin/lynx (measured: the farm in its closure). Bare names, as the recipe's
       # other ac_cv_path_* pins; the in-build check below fails a lynx that still names the farm.
       # The recipe's own `! strings ... | grep` seed-tools check cannot fail here: no strings(1) on the store PATH ("command not found",
-      # dixa log), so the pipeline is always empty. grep -a on the binary instead, for the seed tools and the farm.
+      # the aarch64 host log), so the pipeline is always empty. grep -a on the binary instead, for the seed tools and the farm.
       lynx = { build = let a = ''! strings "$out/bin/lynx" | grep -qE "/nix/store/[a-z0-9]{32}-solnix-seed-build-tools" \''; b = builtins.replaceStrings [ a ]
           [ ''! grep -aqE "/nix/store/[a-z0-9]{32}-solnix-seed-build-tools" "$out/bin/lynx" \'' ] args.build; in
         # configure itself needs an absolute pkg-config ("expected a pathname"), so the cache entries are de-baked AFTER configure,
@@ -256,7 +256,7 @@ let
       # the served one) and LP64 only, as the set's other libraries.
       libxml2 = { deps = [ srcPkgs.zlib ]; abis = [ "64" ]; };
       # texinfo: the served x86 texinfo has no perl XS (0 .so; its configure found it unbuildable there). On aarch64 configure builds XS
-      # with perl's ccflags, which miss the arm64-gate flags (TLSDESC relocs, dixa), and with no store RUNPATH (the closure gate saw
+      # with perl's ccflags, which miss the arm64-gate flags (TLSDESC relocs, the aarch64 host), and with no store RUNPATH (the closure gate saw
       # /lib/libc.so.1). --disable-perl-xs: the pure-perl texi2any, as x86 ships.
       texinfo = { build = let b = builtins.replaceStrings [ "./configure --prefix=\"$out\" --disable-nls" ]   # perPkg sees the recipe text (pre-lp64Fix)
           [ "./configure --prefix=\"$out\" --disable-nls --disable-perl-xs" ] args.build; in
@@ -267,7 +267,7 @@ let
         + "grep -q 'define ARCH64B \"aarch64\"' lib/dialects/sun/dproc.c || { echo 'FATAL: lsof ARCH64B anchor' >&2; exit 1; }\n" + args.build; };
       # libgit2: cmake found the host's /usr/lib/libz.so + /usr/include ("Found ZLIB: /usr/lib/libz.so", gate L5; also /usr/lib/libpcre.so,
       # unused: REGEX_BACKEND=builtin). mk-src-pkg's env CMAKE_PREFIX_PATH is ';'-joined, which cmake splits on ':' on Unix, so it names
-      # no dir and the default /usr prefix wins (measured on dixa, cmake 4.1.2). Name the store zlib, as the recipe names openssl, and
+      # no dir and the default /usr prefix wins (measured on the aarch64 build host, cmake 4.1.2). Name the store zlib, as the recipe names openssl, and
       # ignore the host prefixes (/ too: else /lib/libz.so); the cache check fails a build that still found a host library.
       libgit2 = { build = let a = "-DUSE_BUNDLED_ZLIB=OFF "; b = builtins.replaceStrings [ a ] [ (a + "-DZLIB_INCLUDE_DIR:PATH=${srcPkgs.zlib}/include "
           + "-DZLIB_LIBRARY:FILEPATH=${srcPkgs.zlib}/lib/libz.so -DCMAKE_IGNORE_PREFIX_PATH='/;/usr;/usr/local;/opt' ") ] args.build; in
@@ -285,7 +285,7 @@ let
       # nspr: _solaris.h/_solaris.cfg have no aarch64 arm (./nspr-aarch64-illumos.patch), and _pth.h's fixed SOLARIS thread priority
       # range makes PR_CreateThread(PR_PRIORITY_HIGH) fail on illumos libc (../patches/nspr/0001-illumos-thread-priority-range.patch: arch-
       # independent; x86 takes it in wave6). LP64 only, and no --enable-64bit (it adds -m64, which the aarch64 gcc rejects). NSPR's own suite (pr/tests
-      # runtests.sh, 101 programs; nixpkgs runs none) must pass: without the priority patch its `switch` test hangs (measured on dixa).
+      # runtests.sh, 101 programs; nixpkgs runs none) must pass: without the priority patch its `switch` test hangs (measured on the aarch64 build host).
       nspr = { abis = [ "64" ]; build = let a = "cd nspr\n"; b = builtins.replaceStrings [ "E=\"\"; [ \"$ABI\" = 64 ] && E=--enable-64bit\n" ] [ "E=\"\"\n" ] args.build; in
         if b == args.build then throw "a64s nspr: --enable-64bit anchor" else
           let c = builtins.replaceStrings [ a ] [ ("patch -p1 < ${./nspr-aarch64-illumos.patch} >&2\npatch -p1 < ${../patches/nspr/0001-illumos-thread-priority-range.patch} >&2\n" + a) ] b; in
@@ -321,7 +321,7 @@ let
       # gmp: the x86 text pins --build=x86_64-pc-solaris2.11 after lp64Fix's aarch64 --build (the last one wins): drop it.
       gmp6 = { build = let b = builtins.replaceStrings [ "--build=x86_64-pc-solaris2.11 " ] [ "" ] args.build; in
         if b == args.build then throw "a64r gmp6: --build anchor" else b; };
-      # builtins/psize.sh times a pipe fill ('psize.aux | sleep 3') and falls back to 512 when that comes back empty: on dixa 2 of 3
+      # builtins/psize.sh times a pipe fill ('psize.aux | sleep 3') and falls back to 512 when that comes back empty: on the aarch64 build host 2 of 3
       # builds got 512, one 16384 (--check differs in bin/bash). Pin the fallback, which the served stage0 bash ships (safe for here-docs).
       bash = { build = "printf '#!/bin/sh\\necho \"#define PIPESIZE 512\"\\n' > builtins/psize.sh\n" + args.build; };
     }.${args.pname} or { };

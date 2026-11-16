@@ -1,5 +1,5 @@
 # desktop/gtk/firefox-oi-patches.nix -- OI oi-userland 7d7fad4aa7 components/web/firefox/patches (Firefox 153.0.4), in sorted
-# (= OI's Makefile glob) order, minus 08-branding.patch. sha256 measured on floki (browser1 ff/p153.sha256).
+# (= OI's Makefile glob) order, minus 08-branding.patch. sha256 measured on the dev host (browser1 ff/p153.sha256).
 { oi }: [
   (oi "01-os-solaris.patch" "1216108e0dfa585e5cee79f8e49d04f886c7fcbb73b49a9c4728458ca4d9e3bf")
   (oi "02-libevent-config.patch" "b0d1014c6de1bd5d47b3d05ccd34216df49849dd9199c77284469508a09ed033")

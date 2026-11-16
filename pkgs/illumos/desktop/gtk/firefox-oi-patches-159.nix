@@ -1,5 +1,5 @@
 # desktop/gtk/firefox-oi-patches-159.nix -- OI oi-userland c8a7cc7d71 ("firefox: update to 159.0") components/web/firefox/patches, in sorted
-# (= OI's Makefile glob) order, for the Release edition (firefox.nix edition = "release"). sha256 measured on floki (ff2 p159.C.sha256).
+# (= OI's Makefile glob) order, for the Release edition (firefox.nix edition = "release"). sha256 measured on the dev host (ff2 p159.C.sha256).
 # Left out: 08-branding (points the welcome page at an OI path, as the ESR list), 05-force-python-version (pins OI's host
 # /usr/bin/python3.14 in ./configure; mach runs configure.py under the store python3), firefox-83-pkgdepend ($ORIGIN in RUNPATH for
 # OI's pkgdepend; firefox.nix puts $out/lib/firefox first in RUNPATH already). 44/44 apply on 159.0 (ff2 dry159.txt).

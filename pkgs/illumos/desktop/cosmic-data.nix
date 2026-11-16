@@ -67,7 +67,7 @@ in rec {
   # GNU FreeFont (nixpkgs freefont_ttf: the same zip, and in NixOS's fonts.enableDefaultPackages). cosmic-text (COSMIC
   # Terminal) draws braille (U+2800-28FF, btm's and htop's graphs) in FreeMono only. No other monospace font here has those
   # glyphs, so it fell back to the proportional DejaVu Sans (0.732 em against 0.600), which misaligned every graph row
-  # (lixi, BE solnix-51).
+  # (the X1E5, BE solnix-51).
   freefont-ttf = data "freefont-ttf-20120503" (fetchurl {
     url = "https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip";
     sha256 = "7c85baf1bf82a1a1845d1322112bc6ca982221b484e3b3925022e25b5cae89af"; }) ''

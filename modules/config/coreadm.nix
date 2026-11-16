@@ -54,7 +54,7 @@ in
     };
     # NixOS bounds cores too (systemd-coredump: MaxUse 10% of the fs, tmpfiles `d /var/lib/systemd/coredump 2w`).
     # The global core ignores RLIMIT_CORE (gate core.c: cg->core_rlimit), so a session ulimit cannot stop them;
-    # the bound is a pruning loop. lixi: a COSMIC logout wrote ~16 cores (2 GB) each time, 118 in a day.
+    # the bound is a pruning loop. the X1E5: a COSMIC logout wrote ~16 cores (2 GB) each time, 118 in a day.
     prune = {
       enable = lib.mkOption { type = lib.types.bool; default = true;
         description = "Prune /var/cores (solnix-core-prune): by age, per program, and total size, oldest first."; };

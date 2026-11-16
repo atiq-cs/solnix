@@ -20,7 +20,7 @@
 # unreadable while powered. The GPU was off, so it starts cool, and unmanaged it heated about 4 C a minute
 # (53 -> 94 C in ten). Anything else that cannot be read still counts as too hot.
 # A boot that STARTS warm reboots at once: the first reading at COLDT (default MAXT - 10) or above means the GPU heats
-# to MAXT before RM can manage it. Measured 2026-11-03 on lixi: 54 -> 80 C in 88 s, powered with no RM. The reboot
+# to MAXT before RM can manage it. Measured 2026-11-03 on the X1 Extreme Gen 5: 54 -> 80 C in 88 s, powered with no RM. The reboot
 # lands in the boot-once fallback, where tzmon powers the dGPU off early. The guard has not written OKFILE yet, so
 # site/solnix-nvidia never starts RM on a warm start. In BE 34 the first sample came 1 s before nvidia's PCI attach.
 # EXPECT_OFF=1 (hardware.graphics.nvidia.rtd3): tzmon keeps its boot-time power-off, ~2 s after the kernel banner,

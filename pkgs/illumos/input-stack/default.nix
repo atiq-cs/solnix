@@ -89,7 +89,7 @@ rec {
             sha256 = "a107adad2101fecac54ac7f9f0e0a0dd155d954193da55c2340c97f2ff1d814e"; };
     linkDeps = [ libevdev ];   # its include/linux/input.h (the BSD headers), build time only
     deps = [ world ];
-    # bzip2: GNU tar unpacks .tar.bz2 through it (a solnix host has none: 'lbzip2: Cannot exec', measured on lixi)
+    # bzip2: GNU tar unpacks .tar.bz2 through it (a solnix host has none: 'lbzip2: Cannot exec', measured on the X1 Extreme Gen 5)
     nativeTools = if bzip2-bin == null then null else [ bzip2-bin ] ++ hostTools;
     build = ''
       # ioctl(2): <sys/ioctl.h> on illumos (glibc declares it via <unistd.h>)

@@ -1,6 +1,6 @@
 # modules/config/community/builder-zone.nix -- solnix.builder.isolation = "zone": the solnix.io queue builder runs as
 # the untrusted user solnix-builder-<shortId> in its own zone, with the zone's own nix-daemon and /nix/store.
-# Why a whole zone (docs: /scratch/solnix/bzone1/design.md, measured on dixi 2026-10-30): solnix builds with
+# Why a whole zone (docs: /scratch/solnix/bzone1/design.md, measured on a solnix build host 2026-10-30): solnix builds with
 # sandbox = false, so build code runs as nixbldN IN THE DAEMON'S ZONE. Through the global zone's daemon a recipe could
 # list /home, read IMDS and reach the tailnet; a zone around the client alone would change nothing. The zone is the
 # coarse stand-in for NixOS's per-build sandbox (one for all of this builder's builds).

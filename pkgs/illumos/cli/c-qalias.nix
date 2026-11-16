@@ -2,7 +2,7 @@
 # copies of a library solnix already builds (fmt_9/_10/_11, isl_0_*), or a nixpkgs override of one (coreutils-prefixed, libjpeg8), each under the queue's attr name as its pname, because a job
 # closes only for a drv whose pname AND version are the job's (infra authority-build.py "eval identity"; catch2_3/gmp6 precedent).
 # Pure aliases of a served drv (gmpxx = gmp6, texinfo7, patch = gnupatch, go_latest, tcl-8_6, isl_0_20 = isl ...) are NOT here: they
-# would publish a duplicate of served content (floki /scratch/solnix/briefs/qlane.md "Finding (qalias)").
+# would publish a duplicate of served content (/scratch/solnix/briefs/qlane.md "Finding (qalias)").
 # Versions, flags and patches are nixpkgs f4a03c0's (the tree the queue's targets follow). Store-only, an in-build check each.
 # A new file, so no served drv moves.
 { base, mkSrcPkg, world, chk, dropDocs, hostTools, cmake, gnupatch, gmp6, autoreconfTools, autoreconf, bzip2-bin, nasm ? null, ... }:

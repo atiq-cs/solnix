@@ -5,7 +5,7 @@
 #     networking.interfaces.<n>.dhcp: that link), so a USB NIC that re-enumerates as usbecmN on another port works;
 #   - wired preferred: dhcpagent ignores the router option on wireless leases (PARAM_IGNORE_LIST=3 below) and the
 #     daemon installs the wireless default only while no wired default exists. dhcpcd uses metrics for this; illumos
-#     has none and round-robins equal default routes (ire_round_robin), which is what lost 68% on lixi;
+#     has none and round-robins equal default routes (ire_round_robin), which is what lost 68% on the X1 Extreme Gen 5;
 #   - wifi kept associated: the wifi modules' join script (mkWifiJoinScript), retried with backoff;
 #   - a wired link whose gateway stops answering loses its default route until the gateway answers again;
 #   - IPv4 hostmodel strong, so a reply leaves by the link that owns its source address.
@@ -64,7 +64,7 @@ in
       # The method returns once the daemon has the network (an address and the default route) or after 60 s; the daemon
       # stays in the service's contract, its output in the SMF log. So the service goes online with the network, which
       # is what smf.networkOnline waits for: NixOS's dhcpcd, wait = "any" (fork after an address, or on its timeout).
-      # 60 s, not dhcpcd's 30: netd associates wifi in the same window; lixi took 12, 17, 12 and 31 s (2026-11-10/11).
+      # 60 s, not dhcpcd's 30: netd associates wifi in the same window; the X1E5 took 12, 17, 12 and 31 s (2026-11-10/11).
       start.exec = ''
         rm -f "$NETD_ONLINE"
         /usr/bin/ksh93 ${./solnix-netd.sh} &

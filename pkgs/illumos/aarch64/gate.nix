@@ -33,7 +33,7 @@ let
     # aa64tls (2026-10-29): the 20260912 proto with three objects rebuilt from the same gate pin: lib/libc.so.1 +
     # lib/ld.so.1 (variant-1 static TLS: each module its own block) and lib/libld.so.4 (an executable keeps GD TLS
     # as GD). Diffs: src/aarch64-arm64-gate-patches/static-tls-20261029/. Until infra hosts this URL, pass protoDir
-    # = the unpacked tarball (same store path, sqf397cb..); bank floki ~/solnix-bank/aa64tls-20261029/proto.
+    # = the unpacked tarball (same store path, sqf397cb..); bank the dev host ~/solnix-bank/aa64tls-20261029/proto.
     url = "https://s3.solnix.io/solnix-cache/ami/aarch64-proto-aa64tls-20261029/proto-root_aarch64.tar.gz";  # flat sha256 81192a7c..
     sha256 = "0d1szk5cf282m1c8220s0iy3hk043nicyhm56fw4wa9rhr9zgwwz";
     name = "illumos-aarch64-gate-proto-src";
@@ -65,7 +65,7 @@ derivation {
   '' ];
   # A FOD, as x86's proto (pkgs/illumos/gate.nix prebuiltProto, served on the CA lane): gcc's out names this path, and an
   # input-addressed proto could only be published as a recipe row, which the whole-sysroot publish gate fails (sbin/init
-  # NEEDs /lib/libpam: it is a sysroot, not a package). Hash = the NAR of the DOF-neutralised copy, measured twice on dixa
+  # NEEDs /lib/libpam: it is a sysroot, not a package). Hash = the NAR of the DOF-neutralised copy, measured twice on the aarch64 build host
   # (dixa4 2026-10-31: build + `nix-store --check` in another build dir, both 10gjyphi..).
   outputHashMode = "recursive";
   outputHashAlgo = "sha256";

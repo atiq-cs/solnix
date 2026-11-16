@@ -2,7 +2,7 @@
 # tailscaled as an SMF contract daemon (root, as NixOS), then tailscale-autoconnect (authKeyFile) and tailscale-set
 # (extraSetFlags) as transients after it. illumos has no tailscale TUN (upstream net/tstun/tstun_stub.go panics there;
 # solnix has no tuntap driver), so tailscaled always runs --tun=userspace-networking (netstack): tailnet TCP to this
-# node's 100.64.x address is forwarded to localhost (sshd on 22, dixi 2026-10-29), and local programs reach the tailnet
+# node's 100.64.x address is forwarded to localhost (sshd on 22, a solnix host 2026-10-29), and local programs reach the tailnet
 # only through tailscaled's SOCKS5/HTTP proxy (extraDaemonFlags --socks5-server=...). New services land disabled after a
 # live switch; reboot (or svcadm enable) to start them.
 { config, lib, pkgs, ... }:
@@ -52,7 +52,7 @@ in
       # the mkdirs in the foreground (a `a && b &` list would background them in a lingering subshell).
       # /var/run/tailscale is 0700 root: tailscaled makes its socket 0666 (it trusts peer creds), but the LocalAPI's
       # `dial` serves ANY local uid. On illumos nix builds run unsandboxed as nixbld, and a derivation reached
-      # floki's sshd over the tailnet through it (bzone1, dixi 2026-10-30). NixOS hides the socket with the build
+      # the dev host's sshd over the tailnet through it (bzone1, a solnix host 2026-10-30). NixOS hides the socket with the build
       # sandbox; here the directory does. Non-root users run the CLI with pfexec.
       start.exec = "mkdir -p -m 0700 /var/lib/tailscale && mkdir -p -m 0700 /var/run/tailscale && chmod 0700 /var/run/tailscale || exit 1\n" + lib.escapeShellArgs ([
         "${cfg.package}/bin/tailscaled" "--tun=${cfg.interfaceName}" "--state=/var/lib/tailscale/tailscaled.state"

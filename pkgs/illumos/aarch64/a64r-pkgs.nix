@@ -6,7 +6,7 @@
 { srcPkgs, homePkgs, a64, final, system, sshWorld, screenWorld }:
 let
   inherit (srcPkgs) mkSrcPkg zlib;
-  # dixa's nix.conf has cores = 0, so NIX_BUILD_CORES=0 and `-j''${NIX_BUILD_CORES:-8}` is gmake -j0 (fails). nixpkgs' setup.sh
+  # the aarch64 host's nix.conf has cores = 0, so NIX_BUILD_CORES=0 and `-j''${NIX_BUILD_CORES:-8}` is gmake -j0 (fails). nixpkgs' setup.sh
   # normalizes a non-positive NIX_BUILD_CORES to the CPU count; same here, for the recipes that read it (libpng: b1's own fix).
   mkCores = a: mkSrcPkg (if a.pname == "libpng" || builtins.match ".*NIX_BUILD_CORES.*" a.build == null then a
     else a // { build = ''[ "''${NIX_BUILD_CORES:-0}" -gt 0 ] 2>/dev/null || NIX_BUILD_CORES=24'' + "\n" + a.build; });
@@ -79,7 +79,7 @@ in
   # batch 2 (a64r b2): python3 and the C tier that needs no meson. Not yet: bdwgc (gcconfig.h: __aarch64__ on a non-Linux/BSD OS is NOSYS, no UNIX_LIKE: a port, then w3m), screen (b7: its own gate libs),
   # whisper-cpp (x86 SIMD flags), lsof
   # (builds with ./default.nix's ARCH64B + zlib fixes, but its in-build `lsof -p $$` needs kvm_open of /dev/kmem, which nixbld on
-  # dixa may not open: "kvm_open ... Permission denied". A host permission; held, not worked around)
+  # the aarch64 host may not open: "kvm_open ... Permission denied". A host permission; held, not worked around)
   inherit (cli) python3 tcl groff texinfo hunspell pinentry-curses fmt catch2_3;
   # libdb1: libdb 2026.10.7.2 (Oracle Berkeley DB 5.3.28's replacement), from cli/c-libdb.nix, on the fixed tcl (its test suite)
   inherit (cli) libdb berkeleydb;

@@ -76,7 +76,7 @@ wifi_gw() {	# $1 link: its lease's router. dhcpinfo hides option 3 when the link
 }
 
 # a bound lease: until dhcpagent binds, the addrobj is already "ok" with ADDR "?" (0.0.0.0, ipadm.c print_sa_cb), and a
-# route via the last lease's router (the saved .dhc) fails "Network is unreachable" (lixi's log, every boot 10-28..11-11)
+# route via the last lease's router (the saved .dhc) fails "Network is unreachable" (the X1E5's log, every boot 10-28..11-11)
 leased() { ipadm show-addr -p -o type,state,addr "$1/" 2>/dev/null | grep -q '^dhcp:ok:[0-9][0-9]*\.'; }
 online() {	# once: NETD_ONLINE when there is a default route and an IPv4 address off lo0. The start method waits for it,
 	# so svc:/site/solnix-netd goes online with the network, as dhcpcd's wait=any forks (smf.networkOnline names netd).
@@ -174,7 +174,7 @@ apply() {
 
 trap 'kill $mon 2>/dev/null; exit 0' TERM INT	# SMF stop (:kill) or a test run
 # Strong host model while netd runs (temporary: a reboot or netd's absence is the stock weak). Under weak, with two
-# links on one subnet, replies for the wired address left by wifi with the wifi MAC: 110 of 110 on lixi (strong: 0).
+# links on one subnet, replies for the wired address left by wifi with the wifi MAC: 110 of 110 on the X1 Extreme Gen 5 (strong: 0).
 # Linux gets the same from dhcpcd's per-interface route metrics.
 ipadm set-prop -t -p hostmodel="${NETD_HOSTMODEL:-strong}" ipv4
 log "start: wifi=${!wjoin[*]} dhcp-links=$NETD_DHCP_LINKS all-wired=$NETD_DHCP_ALL skip=$NETD_SKIP_LINKS"
@@ -185,7 +185,7 @@ while :; do
 	while kill -0 $mon 2>/dev/null; do
 		# a routing-socket message (link, address or route change) or the tick
 		# drain for at most 1 s: with no route, every packet sent is an RTM_MISS, and an unbounded
-		# drain starved apply() for as long as the sender ran (55 s, measured on lixi)
+		# drain starved apply() for as long as the sender ran (55 s, measured on the X1 Extreme Gen 5)
 		if read -t "$NETD_TICK" -p x; then
 			(( e = SECONDS + 1 )); while (( SECONDS < e )) && read -t 0.3 -p x; do :; done
 		fi

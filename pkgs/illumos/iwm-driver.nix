@@ -1,20 +1,20 @@
 # pkgs.solnix.iwm-driver -- the Intel AC 7260..9560 wireless driver (OpenBSD
 # iwm(4) + OpenBSD net80211 + the illumos glue) built as a PURE Nix derivation,
 # plus the wpa-pmk userland PMK deriver. The declarative replacement for the
-# hand-run src/ports/wifi/iwm/build-dixi.sh.
+# hand-run build script in src/ports/wifi/iwm/.
 #
-# WHY A DERIVATION. build-dixi.sh ships the tree to dixi, generates the patched
-# sources with python3/patch on floki first (dixi has neither), gmake's it, and
+# WHY A DERIVATION. the hand-run build script ships the tree to a solnix host, generates the patched
+# sources with python3/patch on the dev host first (a solnix host has neither), gmake's it, and
 # checks symbols against the RUNNING kernel. None of that is reproducible: the
 # toolchain path and the proto headers were hand-pinned, and the "generate on
-# floki, build on dixi" split means the inputs are not captured. This derivation
+# the dev host, build on a solnix build host" split means the inputs are not captured. This derivation
 # captures them: the vendored tree (builtins.path), the gate proto headers, the
 # solnix-dev toolchain and the gate ld are all store-path inputs, so the output
 # is content-addressed by its NAR given those pins.
 #
-# SOURCE GENERATION WITHOUT python3/patch. build-dixi.sh runs gen-illumos-src.py
-# (needs python3) and net80211/gen-illumos-src.sh (needs patch); dixi has NO
-# python3 and NO patch. But dixi HAS git, and the committed .patch files are
+# SOURCE GENERATION WITHOUT python3/patch. the hand-run build script runs gen-illumos-src.py
+# (needs python3) and net80211/gen-illumos-src.sh (needs patch); a solnix host has NO
+# python3 and NO patch. But the build host HAS git, and the committed .patch files are
 # plain unified diffs, so `git apply` regenerates build/*.c byte-for-byte
 # identically to the python/patch output (verified: iwm 1/1 + net80211 10/10
 # "MATCHES"). The builder therefore applies the committed patches with git apply
@@ -22,10 +22,10 @@
 #
 #   iwm   patch: a/if_iwm.c      -> build/if_iwm_illumos.c   (git apply -p1)
 #   n80   patch: orig/<f>.c      -> build/<f>.c              (git apply -p1, x10)
-#   iwx   gen is NOT needed: build-dixi.sh runs only the iwm + net80211 gens.
+#   iwx   gen is NOT needed: the hand-run build script runs only the iwm + net80211 gens.
 #
 # GATE (scripts/check-compat-local.sh logic + the unresolved check, inlined so
-# the build is self-contained, exactly as build-dixi.sh inlines them): the build
+# the build is self-contained, exactly as the hand-run build script inlines them): the build
 # FAILS if the linked module has any unresolved symbol against the reference
 # kernel OR exports any non-interface global (a compat global that escaped
 # iwm.mapfile -- krtld would cross-wire it against i915). This is the brief's
@@ -42,7 +42,7 @@
 # is reproducible. The proto is a DEBUG kernel and so exports a SUPERSET of the
 # shipped non-DEBUG kernel's globals; the module's undefined set (127 symbols per
 # STATUS.md) resolving against it is necessary but, for the few DEBUG-only
-# helpers, not sufficient on its own -- the dixi proof additionally compares
+# helpers, not sufficient on its own -- the build-host proof additionally compares
 # against the running non-DEBUG kernel (STATUS.md rung 5, 0 unresolved there).
 
 { gate                       # the gate proto (usr/include headers + reference kernel)

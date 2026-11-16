@@ -96,7 +96,7 @@ J=$BUILDER_STATE C=0 flake=$BUILDER_FLAKE	# a job's state dir, its cores, the fl
 EA= EB= EC= EN= cx=	# an eval job's attr, branch, commit, flake narHash (set only in its own job); extra completion fields
 log() { print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) builder: $*"; }	# UTC: ksh93's %()T is local time, whatever the Z says
 bounded() {	# bounded <secs> <cmd...>: run it, TERM it after <secs> (illumos has no timeout(1)). A `nix store ls` against
-	# cache.solnix.io hung > 8 min on dixi (2026-10-29, past stalled-download-timeout), which would wedge the loop for good.
+	# cache.solnix.io hung > 8 min on a solnix build host (2026-10-29, past stalled-download-timeout), which would wedge the loop for good.
 	typeset s=$1 p w rc; shift
 	"$@" & p=$!
 	{ sleep "$s"; kill "$p"; } > /dev/null 2>&1 & w=$!
@@ -226,7 +226,7 @@ egress() {	# egress: register this host's egress address for its enrolled key (i
 	# which only the server sees: the last one registered ($BUILDER_STATE/egress), else 192.0.2.1 (TEST-NET-1), and after a 400
 	# the reply's `seen`, signed anew, once. No third-party IP echo. Logged; never fails the builder. Not registered: tried again
 	# BUILDER_EGRESS_WAIT s later, BUILDER_EGRESS_TRIES in all. At boot the first try runs the second network/physical is done,
-	# before the DHCP lease, route and DNS: curl 000 "Could not resolve host" on dixi and melody (fleet12, 2026-11-12).
+	# before the DHCP lease, route and DNS: curl 000 "Could not resolve host" on a solnix build host and melody (fleet12, 2026-11-12).
 	typeset egi egs egr egt egn=0 egk=0 egf=$BUILDER_STATE/egress
 	[[ $BUILDER_EGRESS == 1 ]] || return 0
 	egi=$(cut -d' ' -f2 "$egf" 2> /dev/null); [[ $egi == +([0-9a-fA-F.:]) ]] || egi=192.0.2.1
@@ -399,7 +399,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	# a copy that came from elsewhere (not ultimate) is rebuilt here against itself: SAME makes it this host's build too
 	nix-store --check-validity "$2" 2> /dev/null && ! ultimate "$2" && fr=--rebuild
 	# --rebuild checks EVERY output against the copy here, and nix refuses when one is missing ("some outputs of ... are not valid,
-	# so checking is not possible": dixi harfbuzz, melody glib, memo'd 11-11): build the missing ones first; the next tick compares
+	# so checking is not possible": a solnix host harfbuzz, melody glib, memo'd 11-11): build the missing ones first; the next tick compares
 	[[ -n $fr ]] && for f in $(nix-store -q --outputs "${3%^*}"); do nix-store --check-validity "$f" 2> /dev/null || { fr=; break; }; done
 	# deps first BEFORE the build when the out is here already (its references are known): no (re)build that ends waiting for them
 	if nix-store --check-validity "$2" 2> /dev/null; then
@@ -432,12 +432,12 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	if [[ -s $k && $(cut -f1 "$k") == "$2" && $(cut -f5- "$k") == "$fk" ]]; then log "$1: pre-submit-check ${fa%% *} passed on an earlier tick ($k)"
 	else
 		# the --check builds in this drv's fixed W (/var/tmp/<kind>-<buildKey>) again, maybe as another nixbld uid, which cannot remove
-		# a W the first build left (dixa a64t openssl, 2026-11-04: 13 h memo'd). NixOS's sandbox gives each build its own /build; here
+		# a W the first build left (the aarch64 host a64t openssl, 2026-11-04: 13 h memo'd). NixOS's sandbox gives each build its own /build; here
 		# that W goes first, unless its owner runs any process (a live build). The tick-start sweep cannot: this tick's first build made it.
 		x=$(bounded 120 nix derivation show "${3%^*}" 2> /dev/null | jq -r '.[].env.buildKey // empty'); [[ $x == +([0-9a-f]) ]] || x=
 		[[ -n $x && -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 "$x" | while read -r l; do log "$1: $l"; done
 		# --check builds with this job's cores, as the first build did: with nix.conf cores = 0, NIX_BUILD_CORES is 0, and a recipe's
-		# `gmake -j${NIX_BUILD_CORES:-8}` is `gmake -j0`, which fails (dixi pcre2 (B), 2026-11-06). NIX_CONFIG reaches pre-submit's nix-store.
+		# `gmake -j${NIX_BUILD_CORES:-8}` is `gmake -j0`, which fails (a solnix host pcre2 (B), 2026-11-06). NIX_CONFIG reaches pre-submit's nix-store.
 		( export GATE_STAMP_DIR=$BUILDER_STATE/stamps GATE_PYTHON=$BUILDER_PYTHON GATE_FLAKE=$BUILDER_FLAKE NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }cores = $C"; bounded "$BUILDER_BUILD_SECS" bash "$BUILDER_GATES/scripts/pre-submit-check.sh" $fa "$2" ) > "$fm.presubmit" 2>&1; f=$?
 		if (( f != 0 )) || ! grep -q "^PASS $2 " "$fm.presubmit"; then
@@ -740,7 +740,7 @@ ejob() {	# ejob <pname> <attr> <version> <branch> <rev>: one EVAL row, in its ow
 vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on an eval proposal (condition 4): build packages.<system>.
 	# <attr> at <commit> here (a fresh build, or --rebuild of a copy already here: a second build dir), and only if its NarHash
 	# is the proposal's, claim the job and complete it done with that NarHash and commit. If this host built or proposed the out
-	# itself, the vote says "independence":"same-host" (dixa, the only aarch64 host). Claims only with BUILDER_EVAL=1.
+	# itself, the vote says "independence":"same-host" (the aarch64 host, the only aarch64 host). Claims only with BUILDER_EVAL=1.
 	typeset va=$1 vc=$2 vb=$3 vh=$4 vn=${5:-} vi vr vd vo vm vs=; J=$BUILDER_STATE/job/vote.${1//[!A-Za-z0-9._+-]/_}; mkdir -p "$J" "$BUILDER_STATE/tried"
 	eclone; onbranch "$vc" "$vb" || { log "vote $va: $vc is not on $vb (allowed: $BUILDER_EVAL_BRANCHES): no vote"; return 1; }
 	vi=$(eids "$vb" "$vc") && vi=$(nawk -F'\t' -v a="$va" '$1 == a {print $2 " " $3; exit}' "$vi") && [[ -n ${vi%% *} && -n ${vi#* } ]] ||
@@ -836,7 +836,7 @@ pause() {	# pause [busy]: seconds to the next tick
 	print -r -- $(( lo + (RANDOM * 32768 + RANDOM) % (hi - lo + 1) ))
 }
 nap() {	# nap <secs>: sleep until a deadline, in steps of at most BUILDER_NAP_STEP (60) s. ksh93's SECONDS is wall-clock (gettimeofday,
-	# measured with dtrace on dixi): after a suspend the next step sees the deadline passed (`sleep <secs>` lost 5 h on lixi 11-05).
+	# measured with dtrace on a solnix build host): after a suspend the next step sees the deadline passed (`sleep <secs>` lost 5 h on the X1 Extreme Gen 5 11-05).
 	# A clock stepped back (more left than asked for, past a second of float slack) ends it too, rather than waiting it out.
 	typeset -F nd=$(( SECONDS + $1 )) ns
 	while (( (ns = nd - SECONDS) > 0 && ns <= $1 + 1 )); do sleep $(( ns < ${BUILDER_NAP_STEP:-60} ? ns : ${BUILDER_NAP_STEP:-60} )); done
@@ -854,7 +854,7 @@ ready) mkdir -p "$BUILDER_STATE" && curl -sS -m 60 -o "$BUILDER_STATE/recipes.ts
 esac
 mkdir -p "$BUILDER_STATE" || exit 1
 # at start (boot, restart), none of our builds runs yet: every fixed build dir whose owner has no process is from a killed build,
-# whatever its age (dixi 2026-11-02 17:04Z: a reboot mid-tick left 7 cargo dirs, and their next builds as other uids failed)
+# whatever its age (a solnix host 2026-11-02 17:04Z: a reboot mid-tick left 7 cargo dirs, and their next builds as other uids failed)
 [[ -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 | while read -r l; do log "$l"; done
 # opportunistic: cap the project at BUILDER_CAP_SHARE% of the machine (it runs in it now, so the project is active), so builds
 # that started while it was quiet stay within 2/3 of it when the user gets busy (prctl: replace, or add if none is set).

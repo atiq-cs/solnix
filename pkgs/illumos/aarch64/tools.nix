@@ -10,7 +10,7 @@ let
   sb = "${seed.bash}/bin/bash";
   basePath = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seed.coreutils seed.gnugrep seed.gnused seed.findutils ]);
   plainDrv = name: attrs: script: derivation ({ inherit name system; builder = sb;
-    # trailing true: bash -c execs its last command, and a store coreutils one (ln) as the builder is killed by signal 9 (6/6 on dixa)
+    # trailing true: bash -c execs its last command, and a store coreutils one (ln) as the builder is killed by signal 9 (6/6 on the aarch64 build host)
     args = [ "-c" "set -eu; export PATH=${basePath}; ${sb} ${../path-gate.sh}\n${script}\ntrue" ]; } // attrs);
 in
 rec {
@@ -48,7 +48,7 @@ rec {
   # sh by name (libtool, make) -> the seed bash. Not in the farm: a baked #!.../sh must stay a store path, not become "#!sh".
   shAlias = plainDrv "sh-store" { bash = seed.bash; } "mkdir -p $out/bin; ln -s $bash/bin/bash $out/bin/sh";
   # btPath = ONE farm dir (x86 seedBuildTools' shape): mk-src-pkg de-bakes each btPath entry from every shipped text file, once
-  # per entry, so 15 dirs made ncurses' terminfo pass crawl (measured on dixa, tier 1 stopped). Later paths win a name clash.
+  # per entry, so 15 dirs made ncurses' terminfo pass crawl (measured on the aarch64 build host, tier 1 stopped). Later paths win a name clash.
   buildToolsFarm = plainDrv "solnix-a64-build-tools" { paths = [ seed.gnumake seed.gnutar seed.gnugrep seed.gnused seed.gzip seed.xz
       seed.coreutils seed.findutils seed.diffutils seed.gnupatch seed.gnum4 seed.pkgconf illumosTools ccNames ]; } ''
     mkdir -p $out/bin

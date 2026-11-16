@@ -17,7 +17,7 @@ let
     sha256 = "41bba7dd1793db5a7c2c24de168226d30c4cc969b3d786c353afe55e49d7e5bf"; };
 in {
   # 3.4.8: 30 High/Critical in 3.4.0 fixed. Tests enabled (no no-tests) and the whole suite runs, as nixpkgs' doCheck: 328 files,
-  # 3844 tests on dixa, all pass. (A host-gcc build fails 3 QUIC tests there, on 3.4.0 too; this store-toolchain build passes them.)
+  # 3844 tests on the aarch64 build host, all pass. (A host-gcc build fails 3 QUIC tests there, on 3.4.0 too; this store-toolchain build passes them.)
   openssl = { version = "3.4.8";
     src = src "https://github.com/openssl/openssl/releases/download/openssl-3.4.8/openssl-3.4.8.tar.gz" "9de9ce2f29e584044ae07ab93fc601637be01fdc91d109c5a655ec7419e6022b";
     build = rep "openssl" "gmake install_sw" (''HARNESS_JOBS=16 timeout 5400 gmake test > "$W/ossl-test.out" 2>&1 || { tail -60 "$W/ossl-test.out" >&2; echo "FATAL: openssl gmake test failed" >&2; exit 1; }'' + "\n"
@@ -31,16 +31,16 @@ in {
       + ''grep -E '^# [A-Z]+: ' tests/test-suite.log >&2; grep -Eq '^# PASS: +2[1-9]$' tests/test-suite.log && [ "$(grep -Ec '^# (FAIL|ERROR|XPASS): +0$' tests/test-suite.log)" = 3 ] || { echo "FATAL: xz test counts" >&2; exit 1; }'' + "\ngmake install\n"
       + ''! grep -l /usr/xpg4 "$out"/bin/* | grep . || { echo "FATAL: xz names /usr/xpg4" >&2; exit 1; }'')
       (rep "xz" "--disable-doc" "--disable-doc --enable-path-for-scripts=no" args.build); };
-  # 2.10.0 (11 High in 2.6.4; CVE-2026-115506). Tests built and run (tests/runtests: 5328 checks on dixa), not installed.
+  # 2.10.0 (11 High in 2.6.4; CVE-2026-115506). Tests built and run (tests/runtests: 5328 checks on the aarch64 build host), not installed.
   expat = { version = "2.10.0";
     src = src "https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.xz" "c624ba2998fc65df1163a49641ff3f9ab73138b11641d92c86bee0fb01b1bc7f";
     build = rep "expat" "gmake -j8 && gmake install" (''gmake -j8; gmake -j8 check >&2 || { cat tests/test-suite.log >&2; echo "FATAL: expat gmake check failed" >&2; exit 1; }'' + "\n"
       + ''grep -E 'Checks: [0-9]+, Failed: ' tests/runtests.log >&2; grep -Eq 'Checks: [0-9]{4,}, Failed: 0$' tests/runtests.log || { echo "FATAL: expat runtests" >&2; exit 1; }'' + "\ngmake install")
       (rep "expat" " --without-tests" "" args.build); };
-  # 3.8.7 (CVE-2026-5121/4424; same soname libarchive.so.13). libarchive_test runs in the build (702 tests on dixa). Two fail on
+  # 3.8.7 (CVE-2026-5121/4424; same soname libarchive.so.13). libarchive_test runs in the build (702 tests on the aarch64 build host). Two fail on
   # illumos and may fail here, no others: test_archive_string_conversion_fail_c/_fail_latin1 (new in 3.8) expect iconv(UTF-8 -> 646 or
   # ISO8859-1) to return -1 on U+043F, and illumos iconv returns 1 (the count of non-identical conversions, POSIX) with '?' put in its
-  # place (measured on dixa, a64t step16). Arch-independent libc behaviour, not this bump.
+  # place (measured on the aarch64 build host, a64t step16). Arch-independent libc behaviour, not this bump.
   libarchive = { version = "3.8.7";
     src = src "https://github.com/libarchive/libarchive/releases/download/v3.8.7/libarchive-3.8.7.tar.xz" "d3a8ba457ae25c27c84fd2830a2efdcc5b1d40bf585d4eb0d35f47e99e5d4774";
     build = rep "libarchive" "gmake -j4; gmake install" (''gmake -j4; gmake -j8 libarchive_test; r=0; ./libarchive_test -r "$PWD/libarchive/test" > "$W/la-test.out" 2>&1 || r=$?'' + "\n"
@@ -50,11 +50,11 @@ in {
       args.build; };
   # 3.54.1 (the queue's target). The autoconf tarball is what ships; sqlite's TCL suite needs the full tree, so the release tag's
   # archive is fetched too (its 2290 files == sqlite-src-3540100.zip's, and its generated sqlite3.c == the autoconf one: checked
-  # here, cmp). testrunner.tcl knows no SunOS: SunOS takes its BSD arm. veryquick (330525 tests, 0 errors on dixa) runs on the
+  # here, cmp). testrunner.tcl knows no SunOS: SunOS takes its BSD arm. veryquick (330525 tests, 0 errors on the aarch64 build host) runs on the
   # fixed tcl (build-time only: not in the out). The summary line is printed without its hostname.
   # intarray-1.1b matches the pointer string test1.c makes with sprintf("ptr:%p") against /0 ptr:(0x)?[0-9A-Z]+/ (upper case only;
   # upstream 1f2f8741b7 made the 0x optional for Windows). illumos %p is lower-case hex with no 0x (ptr:fef240), so the test passed only
-  # when the first hex digit was 0-9: 8/12 runs on the a64rows host, 7/12 on dixa, by ASLR (a64rows2 ptrfmt.sh); dixa's build of the
+  # when the first hex digit was 0-9: 8/12 runs on the a64rows host, 7/12 on the aarch64 build host, by ASLR (a64rows2 ptrfmt.sh); the aarch64 host's build of the
   # 4bfc83c drv failed on it. The pattern takes both cases, so the test checks what it means to: a pointer came back.
   sqlite = { version = "3.54.1";
     src = src "https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz" "926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e";

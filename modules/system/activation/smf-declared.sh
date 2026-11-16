@@ -11,13 +11,13 @@
 #   (install-be): SVCCFG_REPOSITORY=<repo> SVCCFG_CONFIGD_PATH=<svc.configd> SVCCFG=<svccfg>. SMF_DECLARED_DRY=1 only logs.
 #
 # illumos SMF has no admin layer to delete: Solaris 11's svccfg listcust/delcust came after the fork, and illumos svccfg
-# has neither (lixi, 2026-11-11: "Unknown command"). `svcadm enable/disable` writes general/enabled into the repository,
+# has neither (the X1E5, 2026-11-11: "Unknown command"). `svcadm enable/disable` writes general/enabled into the repository,
 # `svccfg setprop/setenv` the property itself, and a beadm clone copies the repository. Then nothing the new generation
 # declares replaces them:
 #  - manifest-import never re-applies a profile it holds a hash for, whatever the file now says (manifest_hash.c
 #    mhash_test_file: "we do not reread a profile"), so a new site profile's enables never land on a cloned BE;
 #  - import never changes general/enabled of an existing instance, and keeps the current value of a property that
-#    differs from the last import ("Conflict upgrading ... has different values": site/solnix-builder on lixi kept an
+#    differs from the last import ("Conflict upgrading ... has different values": site/solnix-builder on the X1 Extreme Gen 5 kept an
 #    old BUILDER_GATES store path across generations).
 # So, per declared instance that exists: log what differs from its last-import snapshot (the manifest the toplevel
 # ships), `svccfg revert last-import`, set general/enabled to the declaration, refresh. revert skips NONPERSISTENT

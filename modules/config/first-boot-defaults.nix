@@ -100,7 +100,7 @@ in
     # 7. log rotation: none here. An /etc/logadm.d/solnix.conf was generated until cosmic8 (2026-11-01), with rules for
     # /var/cores/core.* and /var/log/solnix.log. Neither ever ran: logadm reads only /etc/logadm.conf, and logadm-upgrade
     # merges a logadm.d file only when it is a regular -r--r--r-- root:sys file, which a generated-etc link is not
-    # (`logadm -n -v` on lixi listed neither). Nothing writes /var/log/solnix.log. Cores: solnix-core-prune (coreadm.nix).
+    # (`logadm -n -v` on the X1 Extreme Gen 5 listed neither). Nothing writes /var/log/solnix.log. Cores: solnix-core-prune (coreadm.nix).
 
     # 8. nsswitch — hosts: files dns, plus mdns only with solnix.defaults.mdns (mdnsd running; no mdnsd -> slow lookups).
     environment.generatedEtc."nsswitch.conf" = ''
@@ -144,7 +144,7 @@ in
     # 3+7 (SMF): stock base-OS services go in solnix.defaults.enableStockServices, which
     # the site profile enables (ipfilter: modules/config/firewall.nix). Until 2026-10-30
     # nothing read the option, so neither ipfilter nor ntp was ever enabled. ntp is NOT
-    # listed: the world has no ntpd and no network/ntp manifest (measured on dixi), so
+    # listed: the world has no ntpd and no network/ntp manifest (measured on a solnix build host), so
     # enabling it would only make svccfg warn. No NTP client runs until one is packaged.
   };
 }

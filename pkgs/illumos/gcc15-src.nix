@@ -4,7 +4,7 @@
 # Same recipe as ./gcc-src.nix (stage0 compiles cc1/cc1plus, the new xgcc builds libgcc/libstdc++,
 # --with-sysroot=<gate proto>, the out/lib split, the RUNPATH and errno gates, the wave5 reproducibility fixes),
 # with four differences:
-#  * store tools only (infra's dixi trial, 2026-11-02): stage0 is the solnix gcc 14 wrapper, not the host's IPS gcc-14,
+#  * store tools only (infra's solnix-host trial, 2026-11-02): stage0 is the solnix gcc 14 wrapper, not the host's IPS gcc-14,
 #    and PATH is store tools + /usr/bin. No /usr/gnu, no /usr/gcc, no host perl or gas, so a solnix host can build it.
 #  * the source is 15.3.0, which is NixOS 26.05's default gcc (default-gcc-version = 15).
 #  * ALL 39 illumos patches (./patches/gcc-15/: OpenIndiana oi-userland components/developer/gcc-15 0001-0039 at
@@ -26,10 +26,10 @@
 , ld                      # the store link-editor slice (default.nix ld): collect2 runs $ld/usr/bin/ld
 , libcSlice               # pkgs.solnix.libc: RUNPATH target for libc/libm at run time
 , libcExtra               # base-src's illumos-libc-extra: libkstat.so.1, which the drivers NEED
-, stage0                  # BUILD-TIME compiler: srcPkgs.gccWrapper (gcc 14 + gas), the NixOS stage chain (infra's dixi trial fix 1)
+, stage0                  # BUILD-TIME compiler: srcPkgs.gccWrapper (gcc 14 + gas), the NixOS stage chain (infra's solnix-host trial fix 1)
 , binutils                # store gas: --with-as, so the installed gcc needs no host /usr/bin/gas
 , tools                   # store bin dirs, the whole PATH before /usr/bin (no /usr/gnu): seed make/tar/xz/grep/sed/binutils,
-                          # coreutils (cp -P), findutils, gnupatch, perl (make_sunver.pl). Infra's dixi trial fixes 3 and 4.
+                          # coreutils (cp -P), findutils, gnupatch, perl (make_sunver.pl). Infra's solnix-host trial fixes 3 and 4.
 , bash                    # store bash: CONFIG_SHELL (gate2 A1-tool: /usr/bin/bash is the OI host's); the seed instance's bash
 , world                   # the gate userland as a store path: the illumos tools (elfedit elfdump ldd nm od awk digest), as the store
                           # copy of the gate binaries /usr/bin holds, so PATH has no host dir at all (wave6, rows1's finding)

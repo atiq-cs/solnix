@@ -273,7 +273,7 @@ _now_s() { date +%s 2>/dev/null || echo 0; }
 # device IDs below are the AX200/AX201/AX210/AX211 family (Cyclone/Quz/So/Ty);
 # grep the tree rather than trust a driver bind, since no driver attaches yet.
 # Includes the CNVi forms (MAC integrated in the PCH, only the RF companion on
-# M.2) -- notably a370 (AX201 on Comet Lake), MEASURED on the dixi X1 as
+# M.2) -- notably a370 (AX201 on Comet Lake), MEASURED on the X1 Extreme Gen 1 as
 # pci8086,a370 at _SB_.PCI0.CNVW. a370 was MISSING, so this machine's own wifi
 # read as "no card present"; added it (+ 9df0/31dc) so detection is correct.
 have_intel_ax2xx() {
@@ -1815,7 +1815,7 @@ assert_mounted_on_pool "$BEDS" "$ALTROOT" /tmp/solnix-be-mount.err
 # there is NO loader.conf / bootenv.rc knob to override it. screen-#columns/#rows
 # CANNOT be set from any loader-parsed file -- '#' is a comment char in
 # boot/forth/support.4th, so such a line ESYNTAX-errors the loader to the OK
-# prompt (MEASURED on the dixi X1). On a HiDPI panel the firmware picks a large
+# prompt (MEASURED on the X1 Extreme Gen 1). On a HiDPI panel the firmware picks a large
 # mode = small text; a known illumos-loader limitation the installer cannot fix,
 # and SSH is the primary access path regardless. Do NOT prompt for a size we
 # cannot honor.
@@ -2064,7 +2064,7 @@ esac
 # Mounted now at $ALTROOT/var/<x>, so install-be's stock /var lands in them.
 # The crash-dump zvol, as every illumos installer creates one (OpenIndiana/OmniOS: rpool/dump). Outside every BE, so
 # a panic in any generation leaves a dump for savecore. Without it dumpadm falls back to swap, and a solnix install has
-# no swap: a panic left nothing (measured on lixi, 2026-10-25: "Dump device: none (dumps disabled)"). Sized like
+# no swap: a panic left nothing (measured on the X1 Extreme Gen 5, 2026-10-25: "Dump device: none (dumps disabled)"). Sized like
 # OpenIndiana's installer: half of RAM, between 1 and 16 GiB. solnix.dumpadm (modules/config/dumpadm.nix) names it.
 if ! zfs list -H "$POOL/dump" >/dev/null 2>&1; then
   _ramk=$(prtconf 2>/dev/null | awk '/^Memory size/ { print $3 * 1024 }')
@@ -2127,13 +2127,13 @@ mkdir -p "$ALTROOT/boot/solaris" "$ALTROOT/etc/svc/profile/site" "$ALTROOT/nix" 
 # ... doesn't match any instances", rc=1, measured on bhost) and the old
 # `2>/dev/null || true` hid it. A profile naming not-yet-imported services
 # applies rc=0 and takes effect once they are imported (measured).
-#   autofs: gates milestone/multi-user (MEASURED on the dixi X1) and, for
+#   autofs: gates milestone/multi-user (MEASURED on the X1 Extreme Gen 1) and, for
 #           HOME_STYLE=home, would shadow the /home dataset via auto_master.
 #   the RPC services inetd runs (smserver, gss, rstat, ...): off. inetd itself
 #           stays ON, as on every illumos install: it is the restarter of those
 #           services, and with inetd disabled they sat "uninitialized", which
 #           kept multi-user-server's optional_all dependency unsatisfied and the
-#           milestone offline (measured on the KVM-installed dixi; `svcadm
+#           milestone offline (measured on the KVM-installed build host; `svcadm
 #           enable network/inetd` brought multi-user-server online, svcs -x
 #           empty). The old reason for disabling it, a missing libwrap on the
 #           media, is gone: the world now ships it.
@@ -2163,7 +2163,7 @@ log "SMF presets written as a site profile: autofs + inetd-run RPC services off 
 # `comment? = line_pointer c@ [char] # =`) treats '#' as a COMMENT, so a line like
 # `setprop screen-#columns 100` parses as `setprop screen-` + comment, leaving a
 # dangling token -> "Warning: syntax error on /boot/solaris/bootenv.rc" and the
-# loader bails to the OK prompt (MEASURED on the dixi X1: "syntax error ... at 100").
+# loader bails to the OK prompt (MEASURED on the X1 Extreme Gen 1: "syntax error ... at 100").
 # screen-#rows/#cols are RUNTIME env vars the EFI console sets automatically from
 # the firmware's chosen text mode (boot/efi/libefi/efi_console.c:553 setenv), NOT
 # file settings. The ttya-* props are inert when no serial port exists and needed
@@ -2195,7 +2195,7 @@ boot_archive_name="/platform/i86pc/amd64/boot_archive"
 boot_archive.hash_load="NO"
 EOF
 # ⚠️ loader.conf must contain NO '#': support.4th treats it as a comment and a
-# screen-#columns="100" line ESYNTAX-errors the loader (MEASURED on the dixi X1).
+# screen-#columns="100" line ESYNTAX-errors the loader (MEASURED on the X1 Extreme Gen 1).
 if grep -q '#' "$ALTROOT/boot/loader.conf" 2>/dev/null; then
   die "loader.conf contains '#' -- the loader parser treats it as a comment and ESYNTAX-errors"
 fi
@@ -2215,7 +2215,7 @@ echo "installed-console gate OK: console=$TARGET_CONSOLE in loader.conf + booten
 # 3c-3. FIRST-BOOT DEVICE BINDINGS. Installing the machine from its own live media
 # (the common case), the running /etc/path_to_inst describes THIS hardware: it is
 # the device tree that just booted. Reusing it avoids a full re-probe; a forced
-# /reconfigure + empty path_to_inst made the dixi X1's first boot hang 10+ min at
+# /reconfigure + empty path_to_inst made the X1 Extreme Gen 1's first boot hang 10+ min at
 # the loader hand-off (MEASURED). SOLNIX_FORCE_RECONFIGURE=1 for install-here,
 # boot-elsewhere. This is hardware state, not system state, so it is copied.
 # A PUBLIC CLOUD IMAGE is built on one instance type and booted on all of them, so

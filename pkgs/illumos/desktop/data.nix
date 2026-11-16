@@ -3,7 +3,7 @@
 # where nixpkgs fetches the same file. A guard fails a build that installs nothing.
 # Store tools only (desktop/cosmic-data.nix's set: the hostfix tools = seed GNU tar/gzip/xz/sed/grep + coreutils/findutils, then
 # the world): with the OI host PATH (/usr/gnu/bin:/usr/bin) a solnix host had no GNU install and illumos tar ("install: command not
-# found", "tar: blocksize = 0", dixi). bzip2: the store python3's bz2 module (no bzip2 CLI in the hostfix set). ../path-gate.sh.
+# found", "tar: blocksize = 0", a solnix host). bzip2: the store python3's bz2 module (no bzip2 CLI in the hostfix set). ../path-gate.sh.
 { tools, world, python3 }:
 let
   fetchurl = import <nix/fetchurl.nix>;

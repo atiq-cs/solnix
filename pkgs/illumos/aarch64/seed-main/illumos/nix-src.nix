@@ -95,8 +95,8 @@ rec {
   };
 
   # shortcut (x86 only, pinNixCurl): nix links curl, and nix's x86 recipe is still host-PATH (patch, /usr/share/aclocal), so a nix on curl 8.23.0
-  # (q8nfp905) can be built only on an OI host and no host has it: every system toplevel after 4784cde failed to build on dixi
-  # and lixi. nix keeps linking the served 8.10.1 (nix 9ay73nan, served and reproducible) until wave6 makes nix store-only;
+  # (q8nfp905) can be built only on an OI host and no host has it: every system toplevel after 4784cde failed to build on a solnix build host
+  # and the X1E5. nix keeps linking the served 8.10.1 (nix 9ay73nan, served and reproducible) until wave6 makes nix store-only;
   # then nix takes `curl` below again. The 8.23.0 CLI and library (packages.<system>.curl, git) are unchanged.
   curlForNix = mkSrcPkg {
     pname = "curl"; version = "8.10.1";

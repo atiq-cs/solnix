@@ -39,7 +39,7 @@
   # PATH (store gmake/gnutar/gzip/xz/bzip2/gnugrep/gnused/gstrip). Default []
   # keeps the OI buildhost path (/usr/gnu + host decompressors), so NO hash
   # changes for a bhost build beyond the sha256sum->digest + guard-grep fix.
-  # A solnix system (dixi, EC2) injects the store set so it can build with no
+  # A solnix system (a solnix host, EC2) injects the store set so it can build with no
   # /usr/gnu, no host sha256sum/gstrip/gzip. See docs/pending/builders-need-store-tools.md.
   buildTools ? [ ],
   # seedTools: world-FREE store tools for the recipes the world itself depends on (nss: libldap/kmf_nss link it), from the seed instance
@@ -431,7 +431,7 @@ let
   rust198 = mkRust { version = "1.98.0"; stage0 = rustSeedStage; seedStage0 = true;
     sha256 = "271fa73d8174f53d713c46a8310da7bf7cfdcfb8b7cfd1c2b74b84a83ae9fb1e"; };
   # The chain: upstream's 1.98.0 binary stage0 (rustBin198) -> 1.99.0 -> 1.99.1, as nixpkgs (rustc from rustc-bootstrap, never from a
-  # source-built previous stage). rust1990 is build-only: nothing ships it. 1.99.1: infra's dixi trial (sha256 = static.rust-lang.org's).
+  # source-built previous stage). rust1990 is build-only: nothing ships it. 1.99.1: infra's solnix-host trial (sha256 = static.rust-lang.org's).
   rust1990 = mkRust { version = "1.99.0"; binStage0 = rustBin198;
     sha256 = "cc41916a8c84f5d9ec4f55561b44e39f43b647b133f8a6f51be9ea13c83f7036"; };
   # upstream's 1.98.0 stage0 for x86_64-unknown-illumos (static.rust-lang.org dist 2026-08-20), as nixpkgs' rustc-bootstrap: fixed-output
@@ -532,7 +532,7 @@ let
 
   # ---------------------------------------------------------------------------
   # seedBuildTools -- the DEFAULT build-tool set that lets a BARE solnix system
-  # (dixi, an EC2 solnix instance; no /usr/gnu, no host gcc/gstrip/gzip/xz)
+  # (a solnix host, an EC2 solnix instance; no /usr/gnu, no host gcc/gstrip/gzip/xz)
   # build from-source packages. A buildEnv symlink-farm whose bin/ carries every
   # NAME the mk-src-pkg builder resolves from PATH, aliased to the from-source
   # store tools. See docs/pending/builders-need-store-tools.md.
@@ -553,7 +553,7 @@ let
   # `seedSrcPkgs`, a base-src.nix instance pinned to buildTools=[] (the OI/bhost
   # bootstrap path), INDEPENDENT of whatever buildTools this world was given. So
   # a system can set buildTools=seedBuildTools for its OWN srcPkgs while the seed
-  # itself was bootstrapped the bhost way. (dixi's store already holds every one
+  # itself was bootstrapped the bhost way. (the solnix host's store already holds every one
   # of these from the bhost build; a fresh system substitutes them from cache.)
   #
   # NOT PROVIDED FROM SOURCE (would 127 if a build invoked them):
@@ -645,7 +645,7 @@ let
   #   $out/kernel/drv/amd64/iwm   the loadable module
   #   $out/usr/lib/inet/wpa-pmk   the WPA2 PMK deriver (solnix-wifi-join calls it)
   # Only materialised when a config enables hardware.wirelessIwm.attachAtBoot;
-  # the module build is dixi/EC2-only (illumos toolchain), so no amd64-cross
+  # the module build is a solnix host/EC2-only (illumos toolchain), so no amd64-cross
   # config forces it unless the wifi is actually wanted.
   # store tools for the out-of-gate kernel modules (wave6, gate2 A1): GNU coreutils/findutils/sed/grep/patch, git (git apply of the
   # port patches), and the world's illumos bins (nm elfdump ld mcs ...). Replaces /usr/bin:/usr/sbin:/usr/gnu/bin.

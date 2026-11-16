@@ -174,7 +174,7 @@ rec {
     src = { url = "https://mirrors.kernel.org/gnu/gdb/gdb-18.1.tar.xz";
             sha256 = "cd9fc3fe2b47743840e42c1592d3d87f8302eb18639c0b8b4ba0898002e2348f"; };
     # libiconv: gdb converts every string it prints from the host charset to UTF-32 with iconv(3); the world's iconv
-    # modules have no 646/UTF-8 -> UTF-32 (dixi: `print "abc"` gave "Unable to find a valid charset", the OI build host
+    # modules have no 646/UTF-8 -> UTF-32 (a solnix host: `print "abc"` gave "Unable to find a valid charset", the OI build host
     # with 1395 modules printed it). nixpkgs links GNU libiconv off glibc too (as gettext here, base-src.nix).
     deps = [ world ncurses readline zlib graphics.expat nixChain.xz nixChain.zstd xxhash python3 libiconv ];
     nativeTools = [ perl gnupatch pkgconf gnum4 ] ++ hostTools;   # perl: pod2man for the man pages; m4: in-tree gmp's configure

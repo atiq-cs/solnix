@@ -6,7 +6,7 @@
 #
 # Loopback only: inetd's bind_addr = 127.0.0.1 with proto tcp (IPv4 only; libinetsvc set_bind_addr). inetd's
 # `name` must be a services(5) entry (getservbyname; a bare port number is NULL, measured on illumos), so the
-# generation owns /etc/inet/services: the gate's file (./services.stock, sha256 8dded6d9..., the same bytes as dixi's
+# generation owns /etc/inet/services: the gate's file (./services.stock, sha256 8dded6d9..., the same bytes as the solnix host's
 # /etc/inet/services) plus our line. Listed with extra-substituters: nix sorts substituters by Priority (ours 30,
 # cache.solnix.io 50) so ours is tried first, and nothing replaces nix.nix's substituters list.
 { config, lib, pkgs, ... }:
@@ -51,7 +51,7 @@ in
     nix.settings.extra-substituters = [ "http://127.0.0.1:${toString port}" ];
     # cache.solnix.io's nix-cache-info carries no Priority line, so nix gives it 0 and tries it before the proxy's 30
     # (lower = first): with both listed every path came straight from cache.solnix.io and the proxy saw no request
-    # (measured on dixi, 2026-10-29; with ?priority=50 on the origin the same fetch went through the proxy). The
+    # (measured on a solnix build host, 2026-10-29; with ?priority=50 on the origin the same fetch went through the proxy). The
     # per-store ?priority= is nix's own knob. Only nix.nix's default list is rewritten (mkDefault < this); a config
     # that sets its own substituters keeps them.
     nix.settings.substituters = lib.mkOverride 900 [ "https://cache.solnix.io?priority=50" "https://cache.nixos.org" ];

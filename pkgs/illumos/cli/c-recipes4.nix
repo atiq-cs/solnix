@@ -34,13 +34,13 @@ TPROG
     samu -C _b install
   '';
   # X.Org's XORG_MANPAGE_SECTIONS picks SysV (file formats in 4, misc in 5) or traditional man sections by whether the BUILD HOST has
-  # /usr/share/man/man7/attributes.7: lixi does (the world's man pages), woof does not, so libX11/mkfontscale/bdftopcf differed across
+  # /usr/share/man/man7/attributes.7: the X1E5 does (the world's man pages), woof does not, so libX11/mkfontscale/bdftopcf differed across
   # hosts in their man pages only (--check SAME on each). illumos uses traditional sections: pin that answer. xcb-proto/xtrans/libxcb/
   # libxext/libfontenc/font-util run the same probe but install no page whose section it changes (NarHash equal on both hosts).
   manSections = "ac_cv_file__usr_share_man_man7_attributes_7=yes";
   # cmake find_package: mk-src-pkg's cmakeX gives every store-only cmake build ../solnix-cmake.cmake (':'-joined CMAKE_PREFIX_PATH,
-  # lib/amd64, the host prefixes and "/" ignored). Before it reached main, aws-c-cal found OpenSSL on lixi through the build host's
-  # /bin/pkg-config and failed on woof (floki /scratch/solnix/recipes8/AWS-C-CAL-DIAGNOSIS.md); four recipes passed the same answer
+  # lib/amd64, the host prefixes and "/" ignored). Before it reached main, aws-c-cal found OpenSSL on the X1 Extreme Gen 5 through the build host's
+  # /bin/pkg-config and failed on woof (/scratch/solnix/recipes8/AWS-C-CAL-DIAGNOSIS.md); four recipes passed the same answer
   # as flags (storePrefix), removed in wave8. Each asserts in its CMakeCache where cmake found its packages.
   # nasm names each object's STT_FILE symbol after its input path as given (no prefix map), and cmake hands it absolute sources, so
   # a library's .SUNW_ldynsym named the build dir (gate B8): desktop/gtk/base.nix libjpeg-turbo's wrapper, which passes nasm the
@@ -3037,7 +3037,7 @@ printf("ok %s %.8s %s\n", libplist_version(), b, s); plist_mem_free(s); plist_me
 
   # fonttosfnt (MIT): X.Org's bitmap font to OpenType (bitmap-only sfnt) wrapper, on freetype and libfontenc. The release tarball.
   # Its UTC mktime is timegm on glibc only; elsewhere it sets TZ="" and calls mktime, which on illumos reads the BUILD HOST's zone
-  # (/etc/default/init): a font's head timestamps moved by the host's UTC offset (cherry: woof vs lixi, 18000 s). timegm(3C) on __sun.
+  # (/etc/default/init): a font's head timestamps moved by the host's UTC offset (cherry: woof vs the X1E5, 18000 s). timegm(3C) on __sun.
   fonttosfnt = mkSrcPkg {
     pname = "fonttosfnt"; version = "1.2.5";
     src = { url = "https://www.x.org/releases/individual/app/fonttosfnt-1.2.5.tar.xz";

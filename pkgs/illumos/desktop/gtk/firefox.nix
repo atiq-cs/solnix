@@ -30,7 +30,7 @@ let
   }.${edition};
   oi = n: sha256: import <nix/fetchurl.nix> {
     url = "https://raw.githubusercontent.com/OpenIndiana/oi-userland/${ed.oiRev}/components/web/firefox/patches/${n}"; inherit sha256; };
-  # OI's list minus 08-branding (points the welcome page at an OI path). sha256 = floki /scratch/solnix/browser1/ff/p153.sha256
+  # OI's list minus 08-branding (points the welcome page at an OI path). sha256 = /scratch/solnix/browser1/ff/p153.sha256
   # (ESR), /scratch/solnix/ff2/p159.C.sha256 (Release).
   patches = import ed.oiList { inherit oi; };
 in

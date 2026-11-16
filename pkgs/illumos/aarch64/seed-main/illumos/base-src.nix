@@ -505,7 +505,7 @@ rec {
     url = "https://mirrors.kernel.org/gnu/tar/tar-1.35.tar.xz";
     sha256 = "4d62ff37342ec7aed748535323930c7cf94acf71c3591882b26a7ea50f3edc16";
     flags = "--disable-gcc-warnings";
-    nativeTools = hostTools;   # store-only PATH + config.site: chef and dixi probed different locales/iconv/tools (wave4)
+    nativeTools = hostTools;   # store-only PATH + config.site: chef and a solnix host probed different locales/iconv/tools (wave4)
   };
   findutils = gnuTool {
     pname = "findutils"; version = "4.10.0";
@@ -518,7 +518,7 @@ rec {
     url = "https://mirrors.kernel.org/gnu/diffutils/diffutils-3.10.tar.xz";
     sha256 = "90e5e93cc724e4ebe12ede80df1634063c7a855692685919bfe60b556c9bd09e";
     flags = "--disable-gcc-warnings";
-    nativeTools = hostTools;   # store-only PATH + config.site: chef and dixi probed different locales/iconv/O_NOATIME/install (wave4 cfg/diffutils-3.10.diff)
+    nativeTools = hostTools;   # store-only PATH + config.site: chef and a solnix host probed different locales/iconv/O_NOATIME/install (wave4 cfg/diffutils-3.10.diff)
   };
 
   # Install-media tools NixOS's minimal ISO ships (profiles/base.nix,

@@ -67,7 +67,7 @@ in
       # --fork: the daemon returns once the socket listens, so dependents start after it.
       # /var/lib/dbus: machine-id lives there and nothing else makes it (systemd-tmpfiles does on NixOS). No --system: it
       # names the package's own system.conf and dbus-daemon refuses a second --config-file ("already requested"),
-      # measured on lixi 2026-10-29; /etc/dbus-1/system.conf already says <type>system</type>.
+      # measured on the X1 Extreme Gen 5 2026-10-29; /etc/dbus-1/system.conf already says <type>system</type>.
       start.exec = "/usr/bin/bash -c ${lib.escapeShellArg "mkdir -p -m 0755 /var/run/dbus /var/lib/dbus && ${dbus}/bin/dbus-uuidgen --ensure=/var/lib/dbus/machine-id && ${dbus}/bin/dbus-daemon --config-file=/etc/dbus-1/system.conf"}";
       requires = [ "svc:/system/filesystem/local:default" ];
     };

@@ -58,7 +58,7 @@ rec {
     deps = [ glib libpng libjpeg-turbo ];
     linkDeps = pcPriv;
     # glib's bin on PATH (NixOS nativeBuildInputs = [ glib ]): meson finds glib-compile-resources by name; on chef it took OI's
-    # /usr/bin/glib-compile-resources 2.86.5, and a solnix host has none ("Program 'glib-compile-resources' not found", dixi)
+    # /usr/bin/glib-compile-resources 2.86.5, and a solnix host has none ("Program 'glib-compile-resources' not found", a solnix host)
     nativeTools = [ glib ];
     build = ''
       ${tools.charset}
@@ -146,7 +146,7 @@ rec {
   };
 
   # grim 1.5.0 (nixpkgs grim): a Wayland screenshot through ext-image-copy-capture-v1, which cosmic-comp 1.5 serves to
-  # unsandboxed clients (state.rs client_not_sandboxed). The capture the GTK/Firefox panel runs on lixi read back.
+  # unsandboxed clients (state.rs client_not_sandboxed). The capture the GTK/Firefox panel runs on the X1 Extreme Gen 5 read back.
   grim = mkSrcPkg {
     pname = "grim"; version = "1.5.0";
     src = { url = "https://gitlab.freedesktop.org/emersion/grim/-/archive/v1.5.0/grim-v1.5.0.tar.gz";

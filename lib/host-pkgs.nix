@@ -36,7 +36,7 @@ let
   #              build-tool farm, bootstrapped the OI/bhost way (no self-cycle).
   #   solnix   : buildTools=seedBuildTools. Its srcPkgs (and nixChain) build with
   #              store gmake/tar/grep/sed/gstrip/gzip/xz on PATH, so a bare system
-  #              (dixi, EC2; no /usr/gnu) can realise them. See
+  #              (a solnix host, EC2; no /usr/gnu) can realise them. See
   #              docs/pending/builders-need-store-tools.md.
   # wave6: the stdenv compiler is gcc15, built as NixOS builds stdenv: by the previous stage. The seed instance keeps gcc 14
   # (stdenvGcc = "14": gcc-src.nix from the IPS seed) and builds gcc15 from its own store outputs (stage0 = its gcc 14 wrapper,

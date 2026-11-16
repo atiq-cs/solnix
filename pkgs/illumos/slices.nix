@@ -193,7 +193,7 @@ rec {
       # ⚠️ passmgmt is at usr/lib/passmgmt in the proto, NOT usr/sbin/passmgmt
       # (measured; the usr/sbin guess failed the slice build). useradd execs it.
       "usr/lib/passmgmt"
-      # roles are the illumos analog of the wheel group; dixi.nix uses RBAC
+      # roles are the illumos analog of the wheel group; a host configuration uses RBAC
       "usr/sbin/roleadd" "usr/sbin/rolemod" "usr/sbin/roledel"
     ];
   };

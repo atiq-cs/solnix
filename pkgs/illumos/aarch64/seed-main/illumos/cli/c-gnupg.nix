@@ -3,7 +3,7 @@
 let
   gpgSrc = name: version: sha256: { url = "https://gnupg.org/ftp/gcrypt/${name}/${name}-${version}.tar.bz2"; inherit sha256; };
   # the bzip2 CLI (bin/bzip2, bunzip2, bzcat; nixChain.bzip2 ships the library only): GNU tar unpacks these .tar.bz2 sources by
-  # running bzip2 from PATH, and a solnix host has none ('lbzip2: Cannot exec', measured on dixi). Same pinned tarball as nixChain.bzip2.
+  # running bzip2 from PATH, and a solnix host has none ('lbzip2: Cannot exec', measured on a solnix build host). Same pinned tarball as nixChain.bzip2.
   bzip2-bin = mkSrcPkg {
     pname = "bzip2-bin"; version = "1.0.8";
     src = { url = "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz";

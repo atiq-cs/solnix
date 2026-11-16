@@ -66,7 +66,7 @@ let
       <service name="system/update-man-index" version="1" type="service"><instance name="default" enabled="false"/></service>
       <!-- A host, not a router (NixOS runs no routing daemon unless asked). net-routing-setup turns IPv4 routing
            (in.routed, RIP) ON when it finds no default route at boot (always the case when the lease comes late, as
-           on a USB NIC), and then accepts routes any RIP speaker on the LAN advertises. Measured on lixi: a second
+           on a USB NIC), and then accepts routes any RIP speaker on the LAN advertises. Measured on the X1 Extreme Gen 5: a second
            default via another LAN host (e.g. 192.0.2.5), 50% loss and duplicates. ipv4-routing-set=true records an admin choice, so
            routing-setup keeps routing OFF (what `routeadm -d ipv4-routing` persists). -->
       <service name="network/routing-setup" version="1" type="service">
@@ -571,7 +571,7 @@ let
       # Names only (context discarded): interpolating them would make the gate and
       # the from-source gcc BUILD INPUTS of every toplevel, so a config built on the
       # installer media would have to build gcc there (no stage0 compiler on it).
-      # buildCapable images (installer, dixi) deliberately ship the compiler + its
+      # buildCapable images (installer, a solnix host) deliberately ship the compiler + its
       # gate-proto sysroot ("build host in the image"). For them the proto/gcc are
       # INTENTIONAL runtime refs, dropped from the disallowed set. Minimal/production
       # images keep the full gate (the 219 MB build-only proto must never leak in).
@@ -663,7 +663,7 @@ in
     description = ''
       This system intentionally ships a working build toolchain (the from-source
       gcc + its gate-proto sysroot) in its runtime closure -- the "build host in
-      the image" role (configurations/installer.nix, dixi). When true, the toplevel
+      the image" role (configurations/installer.nix, a build host). When true, the toplevel
       closure gate does NOT treat pkgs.solnix.gate / pkgs.solnix.gcc as disallowed
       runtime references (they are present on purpose). When false (the default,
       for minimal/production images), the gate still FATALs if the 219 MB build-only

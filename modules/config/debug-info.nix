@@ -21,7 +21,7 @@
 #     the env var). /etc/gdb/gdbinit is the system gdbinit pkgs.solnix.gdb is
 #     configured with (--with-system-gdbinit, as nixpkgs); gdb never reads /etc/gdbinit.
 #
-# Off by default (NixOS default) to keep the closure small; a config/dixi.nix
+# Off by default (NixOS default) to keep the closure small; a config/a host configuration
 # sets environment.enableDebugInfo = true to get symbols for every package that
 # ships a `debug` output.
 

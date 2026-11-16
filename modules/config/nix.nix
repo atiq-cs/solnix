@@ -27,7 +27,7 @@ let
 
   # extra-<key> lines go after every plain key: nix applies nix.conf top to bottom, so a plain `substituters`
   # line after `extra-substituters` (mapAttrsToList sorts by name) silently drops the extras (measured with
-  # nix 2.24 on dixi, 2026-10-29). NixOS's nixConf renders the extra- keys last for the same reason.
+  # nix 2.24 on a solnix build host, 2026-10-29). NixOS's nixConf renders the extra- keys last for the same reason.
   mkKeyValuePairs =
     attrs:
     let isExtra = k: lib.hasPrefix "extra-" k; line = k: "${k} = ${mkValueString attrs.${k}}";
@@ -105,7 +105,7 @@ in
       builders = lib.mkDefault "";
       max-jobs = lib.mkDefault "auto";
       cores = lib.mkDefault 0;               # use all cores per build (NixOS default).
-      # flakes + the new CLI on by default (Nix 2.24). Matches the maintainer's floki.
+      # flakes + the new CLI on by default (Nix 2.24). Matches the maintainer's the dev host.
       # fetch-closure is REQUIRED: starter.nix / pkgs/illumos/default.nix wire the
       # starter set via builtins.fetchClosure, which is gated behind it;
       # without it a --flake eval FATALs "attribute 'fetchClosure' missing".
@@ -148,7 +148,7 @@ in
       start.exec = "${cfg.package}/bin/nix-daemon --daemon &";
       stop.exec = ":kill";
       # A build that dumps core or dies on a signal is in the daemon's process contract; without this, svc.startd treats it as
-      # the service failing and kills the whole contract, every in-flight build with it (dixi 2026-11-02: one nodejs build's
+      # the service failing and kills the whole contract, every in-flight build with it (a solnix host 2026-11-02: one nodejs build's
       # ld core restarted the daemon and killed 8 builds). NixOS's nix-daemon.service has KillMode=process for the same reason.
       ignoreError = [ "core" "signal" ];
     };

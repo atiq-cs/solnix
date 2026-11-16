@@ -5,7 +5,7 @@
 # PROPRIETARY but redistributable: linux-firmware's LICENSE.i915. It is laid next
 # to the blobs, and the derivation refuses to evaluate without
 # acceptFirmwareLicense, as iwx-firmware does. The OpenBSD port asks for these by
-# name. Without them, measured on lixi 2026-10-27 (first inteldrm attach):
+# name. Without them, measured on the X1 Extreme Gen 5 2026-10-27 (first inteldrm attach):
 #   "Failed to load DMC firmware i915/adlp_dmc.bin ... Disabling runtime power
 #    management"   and   "GuC firmware i915/adlp_guc_70.bin: fetch failed"
 # The modeset itself works without them.

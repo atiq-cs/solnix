@@ -1,6 +1,6 @@
 # pkgs/illumos/sparcv9 -- the native sparcv9 set (lixu: sun's zone), first rung: the gate proto (./gate.nix), its libc slice, and a
 # seed zlib built with OI's gcc 13 (stage0, a host build tool, as x86's seed used /usr/gcc/14), the ld slice and gcc 14.3.0 from
-# source (sv9-2 S2a/S2b: floki /scratch/solnix/lixu3/SPARC-ROWS-PLAN.md). The seed build tools (S2c) and gcc 15 (S2d) come next.
+# source (sv9-2 S2a/S2b: /scratch/solnix/lixu3/SPARC-ROWS-PLAN.md). The seed build tools (S2c) and gcc 15 (S2d) come next.
 # mk-src-pkg.nix's x86 text serves sparcv9 unchanged but for the LP64 lib dir (lib/amd64 -> lib/sparcv9), rewritten here (sparcv9Fix)
 # so the shared file and every x86/aarch64 drv stay as they are.
 { system ? "sparcv9-solaris" }:
@@ -20,7 +20,7 @@ let
   # usr/bin/ld: the proto tarball holds the proto's libraries and headers only (./mk-proto-tarball.sh), so the link-editor driver
   # (26 KB; its libld/liblddbg/libumem/libldstab are in the proto) is pinned on its own: OI developer/linker@0.5.11-2025.0.0.21764,
   # the proto's osnet build (31d3d510), packed in zone lixu like the proto (pkg verify OK, sha1 == the IPS manifest's, two packs
-  # byte-identical; banked floki /scratch/solnix-bank/sv9gcc-20261112/). The same builtin:unpack-channel as ./gate.nix: no host tool.
+  # byte-identical; banked /scratch/solnix-bank/sv9gcc-20261112/). The same builtin:unpack-channel as ./gate.nix: no host tool.
   # shortcut: until infra hosts the URL, `nix-store --add-fixed sha256 proto-ld_sparcv9.tar.gz` first (as ./gate.nix says).
   ldProto = derivation {
     name = "illumos-sparcv9-ld-proto"; system = "builtin"; builder = "builtin:unpack-channel"; channelName = "ld";

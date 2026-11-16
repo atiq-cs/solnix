@@ -21,7 +21,7 @@ list() {	# "<time> <bytes> <path>" per core file, newest first; a name without a
 }
 
 pass() {
-	# -li: ksh93 -i is 32-bit, and 4096 MiB in bytes overflowed it to 0 (every core removed; caught by a dry run on lixi)
+	# -li: ksh93 -i is 32-bit, and 4096 MiB in bytes overflowed it to 0 (every core removed; caught by a dry run on the X1 Extreme Gen 5)
 	typeset -A seen; typeset -li total=0 cap=CORE_MAX_USE_MB*1048576 old n t b
 	typeset p prog
 	old=$(( $(date +%s) - CORE_MAX_AGE_DAYS * 86400 ))

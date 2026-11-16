@@ -1,7 +1,7 @@
 # desktop/gtk/tools.nix -- build tools for the GTK3 stack: meson 1.10.2 (nixpkgs' version; gdk-pixbuf 2.44 needs
 # >= 1.5, graphics/'s 1.4.2 is too old), gperf (fontconfig), nasm (libjpeg-turbo SIMD, Firefox). None ships at run
 # time except as a build input. meson runs on the STORE python3 (cli/c-dev.nix), not /usr/bin/python3.9 as
-# graphics/tools.nix does, so a solnix host with no host python (dixi) can rebuild everything here.
+# graphics/tools.nix does, so a solnix host with no host python (a solnix host) can rebuild everything here.
 { mkSrcPkg, python3, samurai, pkgconf, gnupatch, gettext, bash }:
 rec {
   meson = mkSrcPkg {
@@ -67,7 +67,7 @@ rec {
 
   # For a recipe that runs glib's programs at build time (glib-compile-resources, gdbus-codegen, ...) or in its checks. glib converts
   # argv and file names from the locale codeset; in the C locale that is 646, and libc's iconv opens /usr/lib/iconv/646%UTF-8.so by
-  # absolute path, i.e. the RUNNING host's modules, not the store's. dixi has none: "Conversion from character set 646 to UTF-8 is
+  # absolute path, i.e. the RUNNING host's modules, not the store's. a solnix host has none: "Conversion from character set 646 to UTF-8 is
   # not supported" (gtk3's glib-compile-resources, harfbuzz's hb-shape; measured). CHARSET=UTF-8 makes glib treat the codeset as
   # UTF-8 (gcharset.c), so it copies the bytes and reads no host file (LC_ALL=C.UTF-8 also works, but reads the host's /usr/lib/locale).
   charset = "export CHARSET=UTF-8";

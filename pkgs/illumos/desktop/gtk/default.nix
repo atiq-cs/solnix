@@ -7,7 +7,7 @@ let
   inherit (base) zlib libxml2 gettext nixChain;
   # Every recipe here is store-only (mk-src-pkg nativeTools, NixOS stdenv's PATH): built on chef with the OI host PATH, they
   # took tools a solnix host lacks (gdk-pixbuf's glib-compile-resources from OI's /usr/bin, GNU install/mkdir/nm/dd/ar from
-  # /usr/gnu/bin, cmake/git/unzip from /usr/bin; gtkfix audit), so dixi could not rebuild them. The PATH is the recipe's
+  # /usr/gnu/bin, cmake/git/unzip from /usr/bin; gtkfix audit), so a solnix host could not rebuild them. The PATH is the recipe's
   # nativeTools, then gtkTools, then base.hostTools (coreutils, findutils, the world), and ../../path-gate.sh fails the build on any
   # non-store entry, before and after the recipe's own build. hostTools == [] (the buildTools=[] seed instance): unchanged.
   gtkTools = derivation {

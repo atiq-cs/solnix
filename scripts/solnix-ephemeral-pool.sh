@@ -50,7 +50,7 @@ while IFS='	' read -r ds mp own mode; do
   [ -n "$ds" ] || continue
   zfs list -H -o name "$POOL/$ds" >/dev/null 2>&1 || run zfs create -p -o mountpoint="$mp" "$POOL/$ds" || exit 1
   # A dataset whose mountpoint directory already holds files does not mount (zfs refuses a non-empty dir), and the
-  # chown below would then fix the ROOT disk's directory instead: what happened to dixi's /var/tmp/big after a switch
+  # chown below would then fix the ROOT disk's directory instead: what happened to the solnix host's /var/tmp/big after a switch
   # (builds wrote it on spool before data existed). Move the stray contents aside, then mount; never delete them.
   if [ "$(zfs get -H -o value mounted "$POOL/$ds")" != yes ]; then
     if [ -d "$mp" ] && [ -n "$(ls -A "$mp" 2>/dev/null)" ]; then
