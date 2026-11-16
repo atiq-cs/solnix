@@ -142,7 +142,8 @@ lay_usr_share() {   # $1 = the system profile's store path
     if [ -h "$R$WORLD/usr/share/$e" ]; then ln -s "$(rl "$R$WORLD/usr/share/$e")" "usr/share/$e"
     else ln -s "$WORLD/usr/share/$e" "usr/share/$e"; fi
   done
-  for e in man info; do [ -e "usr/share/$e" ] || ln -s "$1/share/$e" "usr/share/$e"; done
+  # only what the profile has: documentation.info.enable = false leaves no share/info, and a link to it would dangle
+  for e in man info; do [ -e "usr/share/$e" ] || [ ! -d "$R$1/share/$e" ] || ln -s "$1/share/$e" "usr/share/$e"; done
 }
 lay_usr_share "$(attr sw)"
 # per-entry farms for lib dirs whose ld.so.1 must resolve before /nix is mounted.

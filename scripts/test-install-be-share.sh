@@ -19,6 +19,7 @@ grep -q 'usr/bin|usr/sbin|usr/lib|usr/kernel|usr/share) continue' "$IBE" \
   || { echo "FAIL  the /usr loop still links usr/share as one entry"; exit 1; }
 
 old_lay() { rm -f usr/share; ln -s "$WORLD/usr/share" usr/share; }
+old_info_lay() { mkdir -p usr/share; for e in man info; do [ -e "usr/share/$e" ] || ln -s "$1/share/$e" "usr/share/$e"; done; }
 
 # a fake userland (absolute store paths under R, as install-be reads them) and system profile
 R="$W/sr"; WORLD=/nix/store/wwww-illumos-userland; SW=/nix/store/ssss-solnix-system-path
@@ -58,5 +59,13 @@ check fresh        lay_usr_share 1 fresh
 check over-old-link lay_usr_share 1 old-link
 check prev-gen     lay_usr_share 1 prev-gen
 check control-one-link old_lay 0 fresh
+# a profile without share/info (documentation.info.enable = false, the live installer): no /usr/share/info link at all
+SW_NOINFO=/nix/store/nnnn-solnix-system-path; mkdir -p "$R$SW_NOINFO/share/man/man1"
+for f in lay_usr_share old_info_lay; do
+  BE="$W/be.noinfo.$f"; mkdir -p "$BE/usr"; ( cd "$BE" && "$f" "$SW_NOINFO" ) >/dev/null 2>&1
+  if [ -e "$BE/usr/share/info" ] || [ -h "$BE/usr/share/info" ]; then r=dangling; else r=none; fi
+  want=none; [ $f = old_info_lay ] && want=dangling
+  [ $r = $want ] && echo "PASS  no-info profile, $f -> $r" || { echo "FAIL  no-info profile, $f: $r (want $want)"; FAILED=1; }
+done
 
 [ -z "$FAILED" ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }
