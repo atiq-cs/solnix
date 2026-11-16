@@ -335,6 +335,9 @@ in
         # devices milestone: devfsadm must have created the datalink nodes
         # before ipadm/ifconfig can plumb them (gotcha #11's sibling).
         requires = [ "svc:/milestone/devices:default" ];
+        # a static address on a declared VNIC (networking.vnics, crossbow.nix) needs the VNIC first
+        dependencies = lib.optional (config.smf.services ? solnix-crossbow) {
+          name = "solnix-crossbow"; grouping = "optional_all"; restartOn = "none"; fmris = [ "svc:/site/solnix-crossbow:default" ]; };
         start.exec = "${pkgs.writeScript "solnix-net-bringup" ''
           #!/sbin/sh
           . /lib/svc/share/smf_include.sh

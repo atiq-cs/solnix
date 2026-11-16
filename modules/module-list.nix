@@ -30,6 +30,7 @@
   ./config/touchpad-i2c-hid.nix
   ./config/audio-hda.nix
   ./config/networking.nix
+  ./config/crossbow.nix
   ./config/solnix-netd.nix
   ./config/solnix-nm.nix
   ./config/solnix-power.nix
