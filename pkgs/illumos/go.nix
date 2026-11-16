@@ -41,12 +41,18 @@ in rec {
   # nixpkgs' buildGoModule reduced -- `go mod vendor` as a fixed-output derivation, then an
   # offline -mod=vendor build on go_1_26 (./go-pkg-build.sh). vendorHash = null: no vendor dir.
   # storeOnly: accepted and ignored (main's recipes2 flag): in wave6 every goPkg builds on store tools (./go-pkg-build.sh, path-gated).
-  goPkg = { pname, version, src, vendorHash, subPkgs ? ".", check, ldflags ? "", prep ? "", man ? "", goPkgs ? go_1_26, storeOnly ? true }:
+  # tree: instead of src, an in-repo source dir or an unpacked tarball drv (its tree/), copied to $out/tree (cargo.nix localTree's
+  # shape); treeFix runs in the copy. tree = null keeps every existing drv's text.
+  goPkg = { pname, version, src ? null, tree ? null, treeFix ? "", vendorHash, subPkgs ? ".", check, ldflags ? "", prep ? "", man ? "", goPkgs ? go_1_26, storeOnly ? true }:
     let
       srcTar = import <nix/fetchurl.nix> { inherit (src) url sha256; };
       # unpacked by Nix (libarchive, in the daemon), as fetch-tarball.nix does: host `tar xzf` on a solnix
       # system is illumos tar, which execs the absent /usr/bin/gzcat and exits 0 with nothing extracted.
-      srcTree = derivation { name = "${pname}-${version}-src"; system = "builtin"; builder = "builtin:unpack-channel";
+      srcTree = if tree != null then derivation { name = "${pname}-${version}-src"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+        PATH = "${tools}/bin"; inherit treeFix;
+        dir = if builtins.isPath tree then builtins.path { path = tree; name = "${pname}-src-dir"; } else "${tree}/tree";
+        args = [ "-c" "set -eu; mkdir -p $out; cp -RP $dir $out/tree; find $out/tree ! -type l -exec chmod u+w {} +; cd $out/tree; eval \"$treeFix\"" ]; }
+      else derivation { name = "${pname}-${version}-src"; system = "builtin"; builder = "builtin:unpack-channel";
         src = srcTar; channelName = "tree"; };
       common = { system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = srcTree; go = goPkgs; inherit tools python3 world; pathGate = ./path-gate.sh; illumosBin = ./illumos-bin.sh;
         inherit rp; storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; args = [ ./go-pkg-build.sh ]; };
