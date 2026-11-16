@@ -1,13 +1,13 @@
 solnix: zfs -- flush mmap()'d pages before lseek(SEEK_DATA/SEEK_HOLE), so a just-written file is not reported as one
 big hole (and cp(1) does not copy it as zeros).
 
-SYMPTOM (kiwi build hosts on OpenIndiana 2026.04 illumos 3581f14f53, AND lixi on solnix ac45d71fc2b0, 2026-10-27):
+SYMPTOM (the OI build hosts on OpenIndiana 2026.04 illumos 3581f14f53, AND the X1 Extreme Gen 5 on solnix ac45d71fc2b0, 2026-10-27):
 go 1.27.3 built from source segfaulted, SIGILLed, failed "missing stackmap" / "traceback did not unwind" / ld.so.1 "TLS
 requirement failure" -- intermittently, and only for the copy the derivation installs. The installed bin/go had three
 128 KiB records (the dataset recordsize) of zeros where the build tree's copy had code and data
 (runtime.mallocScanTable 0/81 non-zero; a good build of the same source has 81/81).
 
-MECHANISM (reproduced: holetest.c, 5/5 on the build host, 3/3 on lixi; 0/3 with msync):
+MECHANISM (reproduced: holetest.c, 5/5 on the build host, 3/3 on the X1 Extreme Gen 5; 0/3 with msync):
 - Go's linker writes its output through a MAP_SHARED mapping. Those pages sit in the page cache; zfs_putpage turns
   them into dirty dbufs only when they are pushed (fsync, msync, pageout).
 - GNU cp 9.x copies sparse-aware: lseek(SEEK_DATA)/lseek(SEEK_HOLE), then reads only the data extents.

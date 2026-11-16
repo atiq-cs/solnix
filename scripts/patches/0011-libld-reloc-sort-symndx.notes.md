@@ -14,4 +14,4 @@ lands together with the next full rebuild (the bootstrap-tools wave that rebuild
 When that wave builds the proto: apply this patch to the gate source with the same `patch -p1 --fuzz=0` loop
 `kernel-nd.nix` uses (it applies at pin ac45d71 and at illumos master b5661487), then check
 `elfdump -r` of any linked .so: the non-RELATIVE relocations are in output-symbol-index order within each NEEDED run.
-Evidence and the upstream drafts: floki /scratch/solnix/libld1/ (HANDOFF.md, DESIGN.md, upstream/).
+Evidence and the upstream drafts: the libld1 lane notes (HANDOFF.md, DESIGN.md, upstream/).

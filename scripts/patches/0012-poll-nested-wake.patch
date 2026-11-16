@@ -1,6 +1,6 @@
 solnix: recursive /dev/poll (epoll inside epoll) -- make the wakeup of a parent pollcache lossless.
 
-SYMPTOM (greeterclock, lixi BE solnix-32, 2026-11-03): cosmic-greeter's clock and cursor stop updating until the mouse
+SYMPTOM (greeterclock, the X1 Extreme Gen 5 on BE solnix-32, 2026-11-03): cosmic-greeter's clock and cursor stop updating until the mouse
 moves. cosmic-comp's main loop is a calloop epoll that holds the wayland server's own epoll fd, which holds every
 client socket. A client request arriving on that inner epoll did not wake the compositor, which slept in
 epoll_wait(-1) with the request unread. Pointer input (consms, in the OUTER epoll) woke it, it rescanned and found
@@ -12,8 +12,8 @@ mdb -k at the same moment: the client socket's stream head had q_count 0x80 (128
 had PC_POLLWAKE set and bit 54 (that socket) set; the outer pollcache had pc_flag 0x4 (no PC_POLLWAKE), bit 6 (the
 inner epoll fd) set, and one waiter on pc_cv; the pcachelink between them was PCL_VALID. Repro
 (scripts/test-poll-nested-wake.sh + .c: a socket in an epoll in an epoll, one byte written 0-1 us after the reader
-re-enters epoll_wait; a lost wake = the byte unread for the whole 200 ms timeout), stock kernel: dixi 462 of 2400
-nested wakes lost (19%), lixi 146 of 2400, every 300-wake run > 0; the same test with one epoll level lost 0.
+re-enters epoll_wait; a lost wake = the byte unread for the whole 200 ms timeout), stock kernel: a build host 462 of 2400
+nested wakes lost (19%), the X1 Extreme Gen 5 146 of 2400, every 300-wake run > 0; the same test with one epoll level lost 0.
 
 MECHANISM 1 (the parent's wakeup): pollwakeup() -> pollnotify(child) sets the child's bit and PC_POLLWAKE under the child's pc_lock, then
 pcache_wake_parents() did a bare cv_broadcast() on each parent's pc_cv, holding neither the parent's pc_lock nor any
