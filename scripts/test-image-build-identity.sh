@@ -8,15 +8,16 @@ SCRIPT="${1:-$(dirname "$0")/solnix-install}"
 W=$(mktemp -d /tmp/ibid.XXXXXX)
 trap 'find "$W" -mindepth 1 -delete 2>/dev/null; rmdir "$W" 2>/dev/null' EXIT
 FAILED=
-awk '/^if \[ -n "\$\{SOLNIX_IMAGE_BUILD:-\}" \]; then$/,/^prtvtoc -h/' "$SCRIPT" > "$W/block.sh"
+awk '/^if \[ -n "\$\{SOLNIX_IMAGE_BUILD:-\}" \]; then$/,/^TARGET=\$_target0$/' "$SCRIPT" > "$W/block.sh"
 grep -q 'zpool create' "$W/block.sh" && grep -q 'zpool reguid' "$W/block.sh" && bash -n "$W/block.sh" \
-  || { echo "FAIL  extract: anchors moved (want the SOLNIX_IMAGE_BUILD guard through prtvtoc)"; exit 1; }
+  || { echo "FAIL  extract: anchors moved (want the SOLNIX_IMAGE_BUILD guard through the per-disk ESP loop)"; exit 1; }
 
 run() { # run <label> <expect: create|die> <image-build: 1|""> <nodename> <hostid> [reguid-rc]
   local label=$1 expect=$2 ib=$3 nn=$4 hid=$5 rrc=${6:-0}
   ( set -u
-    SOLNIX_IMAGE_BUILD=$ib; POOL=rpool; TARGET=cXtYdZ; ALTROOT=/a; _encfeat=""
-    die() { echo "DIE: $*"; exit 1; }; run_to() { shift; "$@"; }; prtvtoc() { :; }
+    SOLNIX_IMAGE_BUILD=$ib; POOL=rpool; TARGET=cXtYdZ; ALTROOT=/a; _encfeat=""; BOOT_DISKS=cXtYdZ; POOL_COMPRESSION=on
+    die() { echo "DIE: $*"; exit 1; }; run_to() { shift; "$@"; }; prtvtoc() { :; }; log() { :; }
+    pool_vdevs() { echo /dev/dsk/cXtYdZ; }; devfsadm() { :; }; mkfs_esp() { :; }; fstyp() { echo pcfs; }
     uname() { echo "$nn"; }; hostid() { echo "$hid"; }
     zpool() { echo "ZPOOL $1"; [ "$1" = reguid ] && return "$rrc"; return 0; }
     . "$W/block.sh"; echo "REACHED-END"

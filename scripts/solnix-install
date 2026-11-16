@@ -116,6 +116,14 @@ usage: solnix-install [--disk <target>] [--flake <ref>#<attr>]
            bring the network up, re-fetch THIS installer from the release URL, and
            re-exec it with the same args (minus --self-update). Use to pull the
            latest installer without a reflash. No disk is touched by this step.
+
+  Interactive steps (asked on a terminal; each has an environment variable):
+    network     SOLNIX_NET=wired|wifi|skip, SOLNIX_WIFI_SSID, SOLNIX_WIFI_PSK_FILE
+                (Intel Wi-Fi, WPA2 personal: the card is bound for this boot only)
+    time zone   SOLNIX_TIMEZONE=<IANA name, e.g. Europe/Berlin> (default UTC)
+    ZFS layout  SOLNIX_POOL_LAYOUT=single|mirror, SOLNIX_MIRROR_DISK=<disk>,
+                SOLNIX_COMPRESSION=on|off (raidz cannot boot illumos)
+    encryption  SOLNIX_ENCRYPT=none|home     home layout  SOLNIX_HOME_STYLE=home|export
 USAGE
       exit 0 ;;
     --*) echo "unknown option: $1" >&2; exit 2 ;;
@@ -370,6 +378,8 @@ cleanup() {
   # The encryption passphrase is written to a temp keyfile so `zfs create` can read
   # it non-interactively; it must not survive this script under any exit path.
   [ -n "${ENC_KEYFILE:-}" ] && rm -f "$ENC_KEYFILE" 2>/dev/null
+  # the Wi-Fi passphrase typed at the prompt (a file the operator passed in is theirs, not removed)
+  [ -z "${SOLNIX_WIFI_PSK_FILE:-}" ] && [ -n "${WIFI_PSK_FILE:-}" ] && rm -f "$WIFI_PSK_FILE" 2>/dev/null
   umount "$ALTROOT/esp" 2>/dev/null || true
   zfs unmount "$BEDS" 2>/dev/null || zfs unmount -f "$BEDS" 2>/dev/null || true
   for _p in "$POOL" $(zpool list -H -o name 2>/dev/null); do
@@ -437,14 +447,16 @@ trap cleanup EXIT INT TERM
 # staged), so a booted machine has only lo0 until something plumbs a NIC. And
 # ena0, if present, is the EC2 BUILD HOST's virtual NIC baked into the image --
 # it will never get a link on real hardware, so it is skipped explicitly.
-bring_up_network() {
+bring_up_network() {  # [link]: DHCP on that link (the Wi-Fi step passes its own); default: the first wired NIC
   command -v dladm >/dev/null 2>&1 || return 0   # nothing to do without the tools
   command -v ipadm >/dev/null 2>&1 || return 0
 
   # 1. Pick the first physical link that is NOT ena0 (cloud NIC) or lo0. dladm
   #    show-phys lists real, attached datalinks -- a USB-ethernet dongle shows
-  #    here as e1000g0/axf0/usbecm0 once its driver bound.
-  _nic=$(dladm show-phys -p -o link 2>/dev/null \
+  #    here as e1000g0/axf0/usbecm0 once its driver bound. A Wi-Fi link (media
+  #    WiFi, once the network step bound one) is never the wired pick.
+  _nic="${1:-}"
+  [ -n "$_nic" ] || _nic=$(dladm show-phys -p -o link,media 2>/dev/null | awk -F: '$2 != "WiFi" {print $1}' \
          | grep -v -E '^(ena[0-9]|lo[0-9])' | head -1)
   if [ -z "$_nic" ]; then
     log "no wired NIC found to auto-configure (dladm show-phys lists only cloud/loopback)"
@@ -1014,6 +1026,259 @@ check_internet() {
   return 1
 }
 
+# ---------------------------------------------------------------------------
+# MENU HELPERS for the interactive steps (network, time zone, disk, ZFS layout).
+# Plain numbered lists read from stdin: the console is a dumb framebuffer (see
+# PROGRESS UX), so no cursor addressing. Every step also takes an env var, so an
+# unattended install and the tests never prompt.
+# pick_one <title> <lines>: print the lines numbered, read a number, print the
+# chosen line on stdout. Empty input = line 1 (the default). Fails on EOF.
+pick_one() {
+  _po_t=$1; _po_l=$2; _po_n=$(printf '%s\n' "$_po_l" | grep -c .)
+  [ "$_po_n" -ge 1 ] || return 1
+  while : ; do
+    { echo ""; echo "=== $_po_t"; printf '%s\n' "$_po_l" | grep . | awk '{printf "  %2d) %s\n", NR, $0}'
+      printf 'Choice [1-%s] (default 1): ' "$_po_n"; } >&2
+    read -r _po_c || return 1
+    [ -n "$_po_c" ] || _po_c=1
+    case "$_po_c" in *[!0-9]*) echo "  a number, please" >&2; continue ;; esac
+    [ "$_po_c" -ge 1 ] && [ "$_po_c" -le "$_po_n" ] && break
+    echo "  1 to $_po_n, please" >&2
+  done
+  printf '%s\n' "$_po_l" | grep . | sed -n "${_po_c}p"
+}
+# disk_menu <disk>...: one line per disk, "<name>  ~<n> GiB" (prtvtoc of p0)
+disk_menu() {
+  for _dm in "$@"; do
+    _dmz=$(prtvtoc -h "/dev/rdsk/${_dm}p0" 2>/dev/null | awk '$1==2{print $5}')
+    if [ -n "$_dmz" ]; then echo "$_dm  ~$(( _dmz / 2097152 )) GiB"; else echo "$_dm  (size unread)"; fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# NETWORK STEP (wired + Wi-Fi). Wired: bring_up_network (DHCP on the first wired
+# NIC). Wi-Fi: the media carries iwm (AC 7260-9560) and iwx (AX210/AX211) with
+# no driver_aliases line (hardware.wirelessIntel.onMedia), so the card is bound
+# here at run time (docs/x1e-wifi-runtime-bind.md): update_drv -a, then wpa-pmk
+# (the in-kernel WPA2 supplicant takes the PMK), then DHCP on the link. WPA2-PSK
+# only. SOLNIX_NET=wired|wifi|skip, SOLNIX_WIFI_SSID, SOLNIX_WIFI_PSK_FILE (first
+# line = the passphrase) drive it without prompts.
+# The PCI ids each driver claims (src/ports/wifi/iwm/compat pcidevs.h, iwm_devices[];
+# pkgs/illumos/default.nix iwxAliases).
+IWM_IDS="08b1 08b2 08b3 08b4 095a 095b 24f3 24f4 24fb 24fd 2526 3165 3166 31dc 9df0 a370"
+IWX_IDS="2725 2726 51f0 51f1 54f0 7a70 7af0 7e40 7f70"
+WIFI_LINK=""; WIFI_SSID=""; WIFI_PSK_FILE=""
+# wifi_cards: "<driver> <pci-id>" per Intel card present (pcieadm needs no privilege; prtconf -pv as well)
+wifi_cards() {
+  { /usr/lib/pci/pcieadm show-devs -p -o vid,did 2>/dev/null | tr 'A-F' 'a-f' | sed 's/:/,/'
+    prtconf -pv 2>/dev/null | grep -ioE "pci(ex)?8086,[0-9a-f]{4}" | sed 's/^pci\(ex\)\{0,1\}//' | tr 'A-F' 'a-f'; } \
+    | sort -u | while IFS=, read -r _v _d; do
+      [ "$_v" = 8086 ] || continue
+      case " $IWM_IDS " in *" $_d "*) echo "iwm $_d" ;; esac
+      case " $IWX_IDS " in *" $_d "*) echo "iwx $_d" ;; esac
+    done
+}
+# wifi_bind <driver> <id>: bind the card if no link of that driver exists yet; prints the link (iwm0/iwx0)
+wifi_bind() {
+  _wl=$(dladm show-phys -p -o link 2>/dev/null | grep -E "^$1[0-9]+\$" | head -1)
+  if [ -z "$_wl" ]; then
+    log "binding the $1 driver to pciex8086,$2 (this boot only)" >&2   # stdout is the link (captured)
+    run_to 60 update_drv -a -i "\"pciex8086,$2\"" "$1" >&2 2>&1 || true
+    _wi=0; while [ $_wi -lt 15 ]; do
+      _wl=$(dladm show-phys -p -o link 2>/dev/null | grep -E "^$1[0-9]+\$" | head -1); [ -n "$_wl" ] && break
+      sleep 1; _wi=$((_wi + 1)); done
+  fi
+  [ -n "$_wl" ] && echo "$_wl"
+}
+# wifi_join <link> <ssid> <pskfile>: wpa-pmk sets the PMK, the driver associates; up to 4 tries (the AP's status-30)
+wifi_join() {
+  _wj=0
+  while [ $_wj -lt 4 ]; do
+    wpa-pmk -f "$3" "$2" "$1" >/dev/null 2>&1
+    _wk=0; while [ $_wk -lt 8 ]; do
+      [ "$(dladm show-wifi -p -o status "$1" 2>/dev/null)" = connected ] && return 0
+      sleep 2; _wk=$((_wk + 1)); done
+    _wj=$((_wj + 1))
+  done
+  return 1
+}
+network_step() {
+  _ns="${SOLNIX_NET:-}"
+  if [ -z "$_ns" ]; then
+    if [ -t 0 ] && [ -t 1 ]; then
+      _nc=$(wifi_cards)
+      if [ -n "$_nc" ]; then
+        _ns=$(pick_one "Network" "wired (DHCP on a cable or USB-ethernet adapter)
+Wi-Fi ($(echo $_nc | awk '{print $1}') card found; WPA2 personal only)
+no network (install from the media's own store)") || _ns=wired
+      else
+        _ns=$(pick_one "Network (no Intel Wi-Fi card found)" "wired (DHCP on a cable or USB-ethernet adapter)
+no network (install from the media's own store)") || _ns=wired
+      fi
+      case "$_ns" in wired*) _ns=wired ;; Wi-Fi*) _ns=wifi ;; *) _ns=skip ;; esac
+    else
+      _ns=wired
+    fi
+  fi
+  case "$_ns" in
+    skip) log "network: skipped (offline install)"; return 0 ;;
+    wired) bring_up_network; return 0 ;;
+    wifi) : ;;
+    *) die "SOLNIX_NET must be wired, wifi or skip (got '$_ns')" ;;
+  esac
+  command -v wpa-pmk >/dev/null 2>&1 || die "Wi-Fi: wpa-pmk is not on this media; use a wired adapter"
+  set -- $(wifi_cards | head -1)
+  [ $# = 2 ] || die "Wi-Fi: no supported Intel card (iwm: AC 7260-9560, iwx: AX210/AX211) found"
+  WIFI_LINK=$(wifi_bind "$1" "$2") || die "Wi-Fi: the $1 driver did not attach to pciex8086,$2 (dmesg shows why)"
+  log "Wi-Fi link: $WIFI_LINK"
+  WIFI_SSID="${SOLNIX_WIFI_SSID:-}"
+  if [ -z "$WIFI_SSID" ]; then
+    [ -t 0 ] || die "Wi-Fi: SOLNIX_WIFI_SSID is unset and there is no tty to ask on"
+    _scan=$(dladm scan-wifi -p -o essid "$WIFI_LINK" 2>/dev/null | grep . | sort -u)
+    WIFI_SSID=$(pick_one "Wi-Fi network" "$_scan
+other (type the name)") || die "Wi-Fi: no network chosen"
+    if [ "$WIFI_SSID" = "other (type the name)" ]; then printf 'Network name (SSID): ' >&2; read -r WIFI_SSID || WIFI_SSID=""; fi
+  fi
+  [ -n "$WIFI_SSID" ] || die "Wi-Fi: empty network name"
+  WIFI_PSK_FILE="${SOLNIX_WIFI_PSK_FILE:-}"
+  if [ -z "$WIFI_PSK_FILE" ]; then
+    [ -t 0 ] || die "Wi-Fi: SOLNIX_WIFI_PSK_FILE is unset and there is no tty to ask on"
+    WIFI_PSK_FILE=/tmp/solnix-wifi.$$; ( umask 077; : > "$WIFI_PSK_FILE" )
+    while : ; do
+      printf 'Passphrase for %s: ' "$WIFI_SSID" >&2; stty -echo 2>/dev/null; read -r _wp || _wp=""; stty echo 2>/dev/null; echo "" >&2
+      [ ${#_wp} -ge 8 ] && [ ${#_wp} -le 63 ] && break
+      echo "  WPA2 passphrases are 8 to 63 characters" >&2
+    done
+    printf '%s\n' "$_wp" > "$WIFI_PSK_FILE"; _wp=""
+  fi
+  [ -r "$WIFI_PSK_FILE" ] || die "Wi-Fi: cannot read the passphrase file $WIFI_PSK_FILE"
+  log "Wi-Fi: joining '$WIFI_SSID' on $WIFI_LINK"
+  wifi_join "$WIFI_LINK" "$WIFI_SSID" "$WIFI_PSK_FILE" || die "Wi-Fi: could not join '$WIFI_SSID' (wrong passphrase, out of range, or not WPA2-PSK)"
+  bring_up_network "$WIFI_LINK"
+}
+# wifi_save: after install-be, give the installed system the network the media joined, in solnix-nm's
+# shape (modules/config/solnix-nm.nix, src/solnix-nm/src/sys.rs): /etc/wifi/<name>.psk (root 0600, first
+# line the passphrase) + a uuid<TAB>ssid-hex<TAB>pskfile line in /var/lib/solnix-nm/networks. solnix-netd
+# rejoins it at boot when the configuration enables the card (hardware.wirelessIwx/Iwm.attachAtBoot) and
+# services.solnix-nm; otherwise the files are inert, and the log says how to declare the network instead.
+wifi_save() {
+  [ -n "$WIFI_SSID" ] && [ -r "$WIFI_PSK_FILE" ] || return 0
+  case "$WIFI_SSID" in *[!A-Za-z0-9_.-]*|.*) _wn="x$(printf '%s' "$WIFI_SSID" | od -An -tx1 | tr -d ' \n').psk" ;; *) _wn="$WIFI_SSID.psk" ;; esac
+  _wh=$(printf '%s' "$WIFI_SSID" | od -An -tx1 | tr -d ' \n')
+  _wu=$(uuidgen 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n' | sed 's/^\(.\{8\}\)\(.\{4\}\)\(.\{4\}\)\(.\{4\}\)/\1-\2-\3-\4-/')
+  mkdir -p "$ALTROOT/etc/wifi" "$ALTROOT/var/lib/solnix-nm" || return 1
+  ( umask 077; head -1 "$WIFI_PSK_FILE" > "$ALTROOT/etc/wifi/$_wn" ) || return 1
+  chmod 0600 "$ALTROOT/etc/wifi/$_wn"; chmod 0700 "$ALTROOT/etc/wifi"
+  _wl="$ALTROOT/var/lib/solnix-nm/networks"
+  { [ -f "$_wl" ] && grep -v "	$_wh	" "$_wl"; printf '%s\t%s\t%s\n' "$_wu" "$_wh" "/etc/wifi/$_wn"; } > "$_wl.new" && mv "$_wl.new" "$_wl"
+  chmod 0600 "$_wl"
+  log "Wi-Fi: saved '$WIFI_SSID' for the installed system (/etc/wifi/$_wn). It rejoins at boot only if the
+configuration enables the card: hardware.wirelessIwx.attachAtBoot (or Iwm) + services.solnix-nm.enable,
+or declare it: hardware.wirelessIwx.networks.\"<ssid>\".pskFile = \"/etc/wifi/$_wn\";"
+}
+
+# ---------------------------------------------------------------------------
+# TIME ZONE STEP. NixOS's answer: time.timeZone in the configuration is the
+# truth (modules/config/first-boot-defaults.nix renders TZ= into
+# /etc/default/init, a real copy, and exports TZ in the login profile). The
+# installer (a) writes TZ= into the installed /etc/default/init, so the first
+# boot already shows local time, and (b) for a local --flake configuration (a
+# solnix-generate-config directory) writes time.timeZone into its
+# configuration.nix, so the next solnix-rebuild keeps it. A configuration that
+# sets time.timeZone itself wins at the next switch. SOLNIX_TIMEZONE=<IANA name>.
+TIMEZONE=""
+zoneinfo_dir() { for _zd in "$ALTROOT/usr/share/lib/zoneinfo" /usr/share/lib/zoneinfo; do [ -d "$_zd" ] && { echo "$_zd"; return 0; }; done; return 1; }
+# tz_valid <zone>: an IANA name with a compiled zone file (no .., no leading /)
+tz_valid() {
+  case "$1" in ""|/*|*..*|*[!A-Za-z0-9/_+-]*) return 1 ;; esac
+  _zd=$(zoneinfo_dir) || return 1
+  [ -f "$_zd/$1" ]
+}
+timezone_step() {
+  TIMEZONE="${SOLNIX_TIMEZONE:-}"
+  if [ -z "$TIMEZONE" ] && [ -t 0 ] && [ -t 1 ]; then
+    _zd=$(zoneinfo_dir) || { log "no zoneinfo on the media: time zone stays UTC"; TIMEZONE=UTC; return 0; }
+    _tab="$_zd/tab/zone_sun.tab"; [ -r "$_tab" ] || _tab="$_zd/zone1970.tab"
+    _areas=$(awk '!/^#/ && NF>=3 {split($3,a,"/"); print a[1]}' "$_tab" 2>/dev/null | sort -u)
+    _a=$(pick_one "Time zone: region" "UTC
+$_areas") || _a=UTC
+    if [ "$_a" = UTC ]; then TIMEZONE=UTC
+    else
+      _zl=$(awk -v a="$_a" '!/^#/ && NF>=3 && index($3, a "/")==1 {print $3}' "$_tab" | sort -u)
+      TIMEZONE=$(pick_one "Time zone: $_a" "$_zl") || TIMEZONE=UTC
+    fi
+  fi
+  [ -n "$TIMEZONE" ] || TIMEZONE=UTC
+  tz_valid "$TIMEZONE" || die "time zone '$TIMEZONE' is not a zone in $(zoneinfo_dir || echo /usr/share/lib/zoneinfo) (e.g. America/New_York, Europe/Berlin, UTC)"
+  log "time zone: $TIMEZONE"
+}
+# timezone_apply: after install-be. /etc/default/init is a real copy (install-be.sh etc_copy), so it is edited
+# in place; a link (a configuration that took it over) is reported, never written through into the store.
+timezone_apply() {
+  [ -n "$TIMEZONE" ] || return 0
+  _di="$ALTROOT/etc/default/init"
+  if [ -h "$_di" ]; then log "note: /etc/default/init is a link into the configuration; set time.timeZone = \"$TIMEZONE\" there"
+  elif [ -f "$_di" ]; then
+    { grep -v '^[[:space:]]*TZ=' "$_di"; echo "TZ=$TIMEZONE"; } > "$_di.new" && mv "$_di.new" "$_di" && chmod 0644 "$_di" \
+      || die "could not write TZ into $_di"
+    [ "$(grep -c "^TZ=$TIMEZONE\$" "$_di")" = 1 ] || die "/etc/default/init does not carry TZ=$TIMEZONE"
+  else die "the BE has no /etc/default/init"; fi
+  # a local configuration directory (copied to /etc/nixos): record the zone there too, NixOS-style
+  _cn="$ALTROOT/etc/nixos/configuration.nix"
+  if [ -f "$_cn" ] && ! [ -h "$_cn" ]; then
+    if grep -q 'time\.timeZone' "$_cn"; then log "note: /etc/nixos/configuration.nix already sets time.timeZone; left as it is"
+    elif grep -q '^}[[:space:]]*$' "$_cn"; then
+      awk -v z="$TIMEZONE" '{l[NR]=$0} /^}[[:space:]]*$/{last=NR} END{for(i=1;i<=NR;i++){if(i==last) printf "  time.timeZone = \"%s\";   # chosen in solnix-install\n", z; print l[i]}}' \
+        "$_cn" > "$_cn.new" && mv "$_cn.new" "$_cn" && log "time.timeZone = \"$TIMEZONE\" written into /etc/nixos/configuration.nix"
+    fi
+  elif [ "$TIMEZONE" != UTC ]; then
+    log "time zone $TIMEZONE is set for this install; to keep it across rebuilds, set time.timeZone = \"$TIMEZONE\"; in your configuration"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# ZFS LAYOUT STEP. single (default): one whole disk. mirror: two whole disks,
+# each with its own ESP + loader + BIOS boot blocks, so either disk boots alone.
+# raidz is NOT offered: illumos boots only from a single disk or a mirror
+# (zpool_vdev.c: "boot pool can not have more than one vdev"; a raidz boot pool
+# is not supported by the kernel's vdev_is_bootable / spa_vdev_attach). Plus
+# compression (lz4 via compression=on, the default; off on request).
+# SOLNIX_POOL_LAYOUT=single|mirror, SOLNIX_MIRROR_DISK=<disk>, SOLNIX_COMPRESSION=on|off.
+POOL_LAYOUT=single; MIRROR_DISK=""; POOL_COMPRESSION=on; BOOT_DISKS=""
+zfs_layout_step() {
+  POOL_LAYOUT="${SOLNIX_POOL_LAYOUT:-}"; MIRROR_DISK="${SOLNIX_MIRROR_DISK:-}"
+  _others=""; for _d in ${ELIGIBLE_DISKS:-}; do [ "$_d" = "$TARGET" ] || _others="$_others $_d"; done; _others=$(echo $_others)
+  if [ -z "$POOL_LAYOUT" ]; then
+    if [ -n "$MIRROR_DISK" ]; then POOL_LAYOUT=mirror
+    elif [ -n "$_others" ] && [ -t 0 ] && [ -t 1 ]; then
+      _l=$(pick_one "ZFS pool layout" "single disk ($TARGET)
+mirror ($TARGET + one more disk; either disk boots alone)") || _l=single
+      case "$_l" in mirror*) POOL_LAYOUT=mirror ;; *) POOL_LAYOUT=single ;; esac
+    else POOL_LAYOUT=single; fi
+  fi
+  case "$POOL_LAYOUT" in
+    single) MIRROR_DISK="" ;;
+    mirror)
+      if [ -z "$MIRROR_DISK" ]; then
+        [ -n "$_others" ] || die "mirror: no second eligible disk (have: ${ELIGIBLE_DISKS:-none})"
+        [ -t 0 ] || die "mirror: SOLNIX_MIRROR_DISK is unset and there is no tty to ask on"
+        MIRROR_DISK=$(pick_one "Second disk for the mirror (ERASED)" "$(disk_menu $_others)") || die "mirror: no disk chosen"
+        MIRROR_DISK=${MIRROR_DISK%% *}
+      fi
+      [ "$MIRROR_DISK" != "$TARGET" ] || die "mirror: the second disk is the target itself ($TARGET)"
+      case " ${ELIGIBLE_DISKS:-} " in *" $MIRROR_DISK "*) : ;; *)
+        die "mirror: $MIRROR_DISK is not an eligible disk (not the running root, not the boot medium): ${ELIGIBLE_DISKS:-none}" ;; esac ;;
+    raidz*) die "raidz cannot hold an illumos boot pool (single disk or mirror only); install on one disk or a mirror, add a raidz data pool after" ;;
+    *) die "SOLNIX_POOL_LAYOUT must be single or mirror (got '$POOL_LAYOUT')" ;;
+  esac
+  POOL_COMPRESSION="${SOLNIX_COMPRESSION:-on}"
+  case "$POOL_COMPRESSION" in on|off) : ;; *) die "SOLNIX_COMPRESSION must be on or off (got '$POOL_COMPRESSION')" ;; esac
+  BOOT_DISKS="$TARGET${MIRROR_DISK:+ $MIRROR_DISK}"
+  log "ZFS layout: $POOL_LAYOUT ($BOOT_DISKS), compression=$POOL_COMPRESSION"
+}
+# pool_vdevs: the zpool create vdev spec for the chosen layout
+pool_vdevs() { if [ "$POOL_LAYOUT" = mirror ]; then echo "mirror /dev/dsk/$TARGET /dev/dsk/$MIRROR_DISK"; else echo "/dev/dsk/$TARGET"; fi; }
+
 detect_target() {
   [ -n "$TARGET" ] && return 0   # explicit --disk / positional wins
   # AUTO-DETECT the target disk so the operator need not type an identifier.
@@ -1035,10 +1300,17 @@ detect_target() {
     _cands="$_cands $_n"
   done
   _cands=$(echo $_cands)   # trim
+  ELIGIBLE_DISKS="$_cands"   # read by the ZFS layout step (a mirror's second disk)
   _ncand=$(echo $_cands | wc -w | tr -d ' ')
   if [ "$_ncand" = 1 ]; then
     TARGET="$_cands"
     log "auto-selected the only eligible target disk: $TARGET (pass --disk to override)"
+  elif [ "$_ncand" -gt 1 ] && [ -t 0 ] && [ -t 1 ]; then
+    # interactive: list them and ask (never guess among several real disks)
+    TARGET=$(pick_one "Install onto which disk? (the disk is ERASED)" "$(disk_menu $_cands)") \
+      || die "no disk chosen -- nothing was written"
+    TARGET=${TARGET%% *}
+    log "target disk chosen: $TARGET"
   else
     echo "" >&2
     if [ "$_ncand" = 0 ]; then
@@ -1120,7 +1392,8 @@ if [ -n "$GIT_URL" ] || [ -n "$FLAKE_REF" ]; then
     detect_target
     setup_scratch
     setup_media_store
-    bring_up_network
+    network_step
+    [ "${SOLNIX_NET:-}" = skip ] && die "--flake/--git need the network, and SOLNIX_NET=skip was given"
     check_internet || die "no internet access -- see above. NOTHING has been written to any disk."
   fi
 fi
@@ -1569,7 +1842,13 @@ case "$STORE_MODE" in overlay|host) : ;; *) die "SOLNIX_STORE_MODE must be overl
 NIXROOT=/var/tmp/solnix-nixroot   # chroot-store root while copying into <pool>/nix
 NIX_OVERLAID=0
 DAEMON_FMRI=""
-log "installing onto $TARGET (pool $POOL, BE $BEDS); store mode: $STORE_MODE"
+# The interactive steps (NixOS's installer asks the same before touching a disk): network (only when the
+# flake path above did not already bring it up, and only on a tty or with SOLNIX_NET), time zone, ZFS layout.
+if [ -z "$GIT_URL" ] && [ -z "$FLAKE_REF" ] && { [ -n "${SOLNIX_NET:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then network_step; fi
+timezone_step
+zfs_layout_step
+[ -n "$ROOTDISK" ] && [ "${MIRROR_DISK:-}" = "$ROOTDISK" ] && die "refusing to mirror onto the running root disk $MIRROR_DISK"
+log "installing onto $BOOT_DISKS (pool $POOL $POOL_LAYOUT, BE $BEDS); store mode: $STORE_MODE"
 
 # ---------------------------------------------------------------------------
 # 0. tear down any prior attempt on the target (idempotent; the hang fix).
@@ -1622,7 +1901,7 @@ fi
 #     the slice so the GPT relabel below can create the throwaway EFI pool).
 for _p in $(zpool list -H -o name 2>/dev/null); do
   case "$_p" in "$ROOTPOOL"|rpool) continue;; esac
-  if zpool status "$_p" 2>/dev/null | grep -q "$TARGET"; then
+  if zpool status "$_p" 2>/dev/null | grep -qE "$(echo $BOOT_DISKS | tr ' ' '|')"; then
     log "target disk holds imported pool $_p -> destroy"
     run_to 30 zpool destroy -f "$_p" 2>/dev/null || run_to 30 zpool export -f "$_p" 2>/dev/null || true
   fi
@@ -1637,8 +1916,8 @@ _stale=$(run_to 30 zpool import -d "/dev/dsk" 2>/dev/null | awk '/pool:/{print $
 for _p in $_stale; do
   case "$_p" in "$ROOTPOOL"|rpool) continue;; esac
   if run_to 30 zpool import -N -f "$_p" 2>/dev/null; then
-    if zpool status "$_p" 2>/dev/null | grep -q "$TARGET"; then
-      log "destroying stale exported pool $_p on $TARGET"
+    if zpool status "$_p" 2>/dev/null | grep -qE "$(echo $BOOT_DISKS | tr ' ' '|')"; then
+      log "destroying stale exported pool $_p on $BOOT_DISKS"
       run_to 30 zpool destroy -f "$_p" 2>/dev/null || run_to 30 zpool export -f "$_p" 2>/dev/null || true
     else
       run_to 30 zpool export -f "$_p" 2>/dev/null || true
@@ -1668,21 +1947,24 @@ step "partitioning target $TARGET (GPT label + ESP + pool slice)"
 # partition (`fdisk -B <rdsk>p0`) so the subsequent whole-disk `zpool create`
 # has a partition to EFI-label. Harmless where the disk was already labellable.
 _label_ok=0
+for _ldisk in $BOOT_DISKS; do   # every disk of the pool (a mirror: both)
+_label_ok=0
 for _try in 1 2 3 4 5; do
   # whole-disk Solaris2 fdisk table (idempotent); satisfies the "try fdisk" case.
-  run_to 30 fdisk -B "/dev/rdsk/${TARGET}p0" >/dev/null 2>&1 || true
+  run_to 30 fdisk -B "/dev/rdsk/${_ldisk}p0" >/dev/null 2>&1 || true
   devfsadm >/dev/null 2>&1 || true; sync; sleep 1
   # capture the zpool error (was silenced) so a persistent failure is diagnosable
   # from the serial log instead of only 'not settling'.
-  _zerr=$(run_to 60 zpool create -f solnixtmp "/dev/dsk/${TARGET}" 2>&1) && { _label_ok=1; break; }
+  _zerr=$(run_to 60 zpool create -f solnixtmp "/dev/dsk/${_ldisk}" 2>&1) && { _label_ok=1; break; }
   echo "clean EFI label attempt $_try failed; settling device + retrying" >&2
   echo "  zpool create said: ${_zerr:-<no output>}" >&2
   zpool destroy solnixtmp 2>/dev/null || true
   devfsadm >/dev/null 2>&1 || true
   sync; sleep 3
 done
-[ "$_label_ok" = 1 ] || die "clean EFI label failed after 5 attempts (device $TARGET not settling)"
+[ "$_label_ok" = 1 ] || die "clean EFI label failed after 5 attempts (device $_ldisk not settling)"
 run_to 30 zpool destroy solnixtmp 2>/dev/null || true
+done
 # The real label is written by `zpool create -B` below (s0 ESP 256M, s1 zfs, s8 reserved),
 # the same geometry this step used to fmthard, but the pool is then whole_disk=1, so
 # autoexpand / `zpool online -e` can relabel it onto a larger disk (libzfs only relabels
@@ -1740,13 +2022,15 @@ if [ -n "${SOLNIX_IMAGE_BUILD:-}" ]; then
     || die "SOLNIX_IMAGE_BUILD: this host is nodename '$(uname -n)', hostid $(hostid 2>/dev/null); an image's pool records both. Build images on a host with nodename solnix and hostid 0 (zpool history cannot be scrubbed afterwards)."
 fi
 run_to 60 zpool create -f -d -B $_encfeat -o altroot="$ALTROOT" -o cachefile=none -o autoexpand=on \
-  -O compression=on -O atime=off -m none "$POOL" "/dev/dsk/${TARGET}" || die "zpool create failed"
+  -O compression="$POOL_COMPRESSION" -O atime=off -m none "$POOL" $(pool_vdevs) || die "zpool create failed"
 # a fresh create already has a random guid; infra asks for a reguid on every image pool as well (2026-11-15)
 [ -n "${SOLNIX_IMAGE_BUILD:-}" ] && { zpool reguid "$POOL" || die "zpool reguid $POOL failed"; }
-prtvtoc -h "/dev/rdsk/${TARGET}"
-# fresh slice nodes after the label: devfsadm so /dev/rdsk/${TARGET}s0 reflects the
+# fresh slice nodes after the label: devfsadm so /dev/rdsk/<disk>s0 reflects the
 # new vtoc before mkfs_pcfs opens it (stale node = silent no-op).
 devfsadm >/dev/null 2>&1 || true
+_target0=$TARGET
+for TARGET in $BOOT_DISKS; do   # every boot disk gets its own ESP (zpool create -B labelled each one)
+prtvtoc -h "/dev/rdsk/${TARGET}"
 log "mkfs pcfs ESP on ${TARGET}s0"
 mkfs_esp
 if ! fstyp "/dev/rdsk/${TARGET}s0" 2>/dev/null | grep -q pcfs; then
@@ -1756,6 +2040,8 @@ if ! fstyp "/dev/rdsk/${TARGET}s0" 2>/dev/null | grep -q pcfs; then
   fstyp "/dev/rdsk/${TARGET}s0" 2>/dev/null | grep -q pcfs || die "ESP mkfs failed (fstyp=$(fstyp "/dev/rdsk/${TARGET}s0" 2>&1))"
 fi
 log "ESP fstyp: $(fstyp "/dev/rdsk/${TARGET}s0" 2>&1)"
+done
+TARGET=$_target0
 # WHY the explicit feature list (not just -d): on modern illumos `zpool create`
 # AUTO-ACTIVATES com.delphix:log_spacemap (needed for the log spacemap) even under
 # -d, and the bundled loader64.efi's ZFS reader does NOT support log_spacemap ->
@@ -2373,6 +2659,11 @@ if [ -n "$_cfgsrc" ]; then
   fi
 fi
 
+# 3e''. the answers to the time zone and Wi-Fi steps, on the BE install-be laid (after /etc/nixos, so the
+# zone can go into its configuration.nix)
+timezone_apply
+wifi_save || die "could not save the Wi-Fi network for the installed system"
+
 # ---------------------------------------------------------------------------
 # 3f. /home LAYOUT, on the BE that install-be just laid.
 # The autofs SERVICE is preset off by the site profile above. The auto_master line
@@ -2409,9 +2700,11 @@ fi
 # ESP leaves stage1 pointing at LBA 256 with no gptzfsboot there -> a real
 # BIOS/CSM (EC2 metal) reads 1 sector of pcfs garbage and hangs at POST. On
 # Nitro VMs this never surfaced because they UEFI-boot and skip the BIOS chain.
-log "installing UEFI loader on ESP"
 mkdir -p "$ALTROOT/esp"
 devfsadm >/dev/null 2>&1 || true
+_target0=$TARGET
+for TARGET in $BOOT_DISKS; do   # a mirror: both disks boot on their own (UEFI and BIOS)
+log "installing UEFI loader on the ESP of $TARGET"
 mount -F pcfs "/dev/dsk/${TARGET}s0" "$ALTROOT/esp" || die "ESP mount failed (fstyp=$(fstyp "/dev/rdsk/${TARGET}s0" 2>&1))"
 mkdir -p "$ALTROOT/esp/EFI/Boot"
 cp "$ALTROOT/boot/loader64.efi" "$ALTROOT/esp/EFI/Boot/bootx64.efi" || die "loader copy failed"
@@ -2419,6 +2712,8 @@ umount "$ALTROOT/esp"
 log "installing BIOS/CSM stage1+stage2 (pmbr + gptzfsboot) on the ZFS pool slice ${TARGET}s1"
 installboot -fm "$ALTROOT/boot/pmbr" "$ALTROOT/boot/gptzfsboot" "/dev/rdsk/${TARGET}s1" 2>&1 || \
   die "installboot (BIOS stage1/stage2) failed on ${TARGET}s1"
+done
+TARGET=$_target0
 zpool set bootfs="$BEDS" "$POOL"
 # beadm needs the pool mounted + a menu.lst under the pool root (libbe "Invalid
 # path for menu.lst" otherwise); give the pool a mountpoint + seed menu.lst.
@@ -2909,9 +3204,10 @@ run_to 30 zfs unmount "$POOL" 2>/dev/null || true
 run_to 30 zfs unmount "$BEDS" 2>/dev/null || run_to 30 zfs unmount -f "$BEDS" 2>/dev/null || true
 run_to 60 zpool export "$POOL" || run_to 60 zpool export -f "$POOL" || die "zpool export failed"
 trap - EXIT INT TERM   # clean exit: pool exported, nothing to clean up
+[ -z "${SOLNIX_WIFI_PSK_FILE:-}" ] && [ -n "${WIFI_PSK_FILE:-}" ] && rm -f "$WIFI_PSK_FILE" 2>/dev/null
 
-log "DONE: solnix installed on $TARGET (pool $POOL, BE $BEDS, generation 1 = $TOPLEVEL)"
-echo "Remove the install media and boot $TARGET. It should boot to"
+log "DONE: solnix installed on $BOOT_DISKS (pool $POOL $POOL_LAYOUT, BE $BEDS, generation 1 = $TOPLEVEL)"
+echo "Remove the install media and boot $TARGET${MIRROR_DISK:+ (or $MIRROR_DISK)}. It should boot to"
 echo "multi-user-server with /run/current-system -> $TOPLEVEL."
 
 # ---------------------------------------------------------------------------
