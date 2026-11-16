@@ -1,8 +1,10 @@
 # Feature roadmap candidates
 
 What solnix could support beyond today's base, written 2026-11-15 by up1. For each: where the code
-comes from (paths are in **our gate pin `faf916e60c`** unless another source is named; checked with
-`git cat-file -e`), the NixOS option it maps to (checked in the nixpkgs flake on werk,
+comes from (paths are in illumos-gate **`faf916e60c`** unless another source is named; checked with
+`git cat-file -e`; faf916e60c is not our pin: we build `ac45d71fc2`, the `rev` in pkgs/illumos/gate.nix
+and kernel-nd.nix, 145 commits older. Each of the 41 gate paths named below also exists at ac45d71fc2,
+checked 2026-11-16, but code that changed after it is not in what we ship), the NixOS option it maps to (checked in the nixpkgs flake on werk,
 `/nix/store/42h7k7nz90k8hi5qd9mr2ijnfvbircz4-source/nixos/modules`), licence, size and what it
 needs first. The sources are described in docs/illumos-upstreams.md.
 

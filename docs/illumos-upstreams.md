@@ -4,9 +4,12 @@ Checked 2026-11-15 (20:00-21:45 UTC) on werk by up1, against each project's own 
 release notes, through the authenticated GitHub API (`gh api`), the Bitbucket 2.0 API and shallow
 clones (`--depth 50 --filter=blob:none`). "90 d" = commits on the named branch since 2026-08-17,
 counted with the GitHub API's `since=` pager (every commit reachable from the branch, merges included). "Divergence" is
-the GitHub compare API from **our gate pin `faf916e60c`** (illumos-gate, committed 2026-10-14
-"18518 Reduce taskq and context-switch cost of zio pipe") to the fork's branch: "ahead N" = N
-commits the fork has that the pin lacks; "behind M" = pin commits the fork lacks. "Fork-only" is
+the GitHub compare API from illumos-gate **`faf916e60c`** (committed 2026-10-14, "18518 Reduce
+taskq and context-switch cost of zio pipe") to the fork's branch: "ahead N" = N commits the fork
+has that faf916e60c lacks; "behind M" = faf916e60c commits the fork lacks. faf916e60c is NOT our
+gate pin: the kernel and proto we build are `ac45d71fc2` (committed 2026-07-23; `rev` in
+pkgs/illumos/gate.nix and pkgs/illumos/kernel-nd.nix, `uname -v` solnix-ac45d71fc2b0), 145 commits
+behind faf916e60c. Counts against our real pin are larger than the table shows. "Fork-only" is
 the same compare against today's illumos-gate master, so it counts what the fork carries that the
 gate does not have. Anything I could not check is marked **unverified**.
 
