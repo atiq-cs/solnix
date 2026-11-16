@@ -206,6 +206,20 @@ edit cosmic-config src/lib.rs "'            })?;\n        watcher.watch(user_pat
 edit cosmic-config src/lib.rs "'                                        if key.starts_with(\".atomicwrite\") {'" \
   "'                                        if key.is_empty() || key.starts_with(\".atomicwrite\") {'"
 
+# 15. calloop-wayland-source 0.4.1 (every COSMIC client's WaylandSource): after a fatal protocol error, flush and
+#     read_events return WaylandError::Protocol, which 0.4.1 drops (it forwards only Io errors), and wayland-client's
+#     dispatch_pending turns the dispatch error into Ok(0). So process_events returns Ok forever on a dead socket that
+#     stays readable: the client spins instead of exiting (BE 55 on lixi: cosmic-panel looped on "Protocol error 1 on
+#     object cosmic_corner_radius_toplevel_v1@77", 8 MB/s of log, and cosmic-session never restarted it). Linux too:
+#     the upstream fix, Smithay/calloop-wayland-source c52f3fe2 "Stop ignoring non-IO errors" + cab67860 "Permit EINTR"
+#     (merged 2026-10-18, not yet released; remove this item when a release > 0.4.1 is vendored).
+edit calloop-wayland-source src/lib.rs "'    stored_error: Result<(), io::Error>,\\n'" \
+  "'    stored_error: Result<(), calloop::Error>,\\n'"
+edit calloop-wayland-source src/lib.rs "\"            if let Some(Err(WaylandError::Io(err))) = guard.map(ReadEventsGuard::read) {\\n                // If some other thread read events before us, concurrently, that's an expected\\n                // case, so this error isn't an issue. Other error kinds do need to be returned,\\n                // however\\n                if err.kind() != io::ErrorKind::WouldBlock {\\n                    // before_handle_events doesn't allow returning errors\\n                    // For now, cache it in self until process_events is called\\n                    self.stored_error = Err(err);\\n                }\\n            }\\n\"" \
+  "'            if let Some(Err(e)) = guard.map(ReadEventsGuard::read) {\\n                match e {\\n                    WaylandError::Io(err) if err.kind() == io::ErrorKind::WouldBlock => {},\\n                    WaylandError::Io(err) if err.kind() == io::ErrorKind::Interrupted => {},\\n                    err => self.stored_error = Err(wayland_to_calloop_error(err)),\\n                }\\n            }\\n'"
+edit calloop-wayland-source src/lib.rs "'fn flush_queue<D>(queue: &mut EventQueue<D>) -> Result<(), calloop::Error> {\\n    if let Err(WaylandError::Io(err)) = queue.flush() {\\n        // WouldBlock error means the compositor could not process all\\n        // our messages quickly. Either it is slowed\\n        // down or we are a spammer. Should not really\\n        // happen, if it does we do nothing and will flush again later\\n        if err.kind() != io::ErrorKind::WouldBlock {\\n            // in case of error, forward it and fast-exit\\n            log_error!(\"Error trying to flush the wayland display: {}\", err);\\n            return Err(err.into());\\n        }\\n    }\\n    Ok(())\\n}\\n'" \
+  "'fn wayland_to_calloop_error(err: WaylandError) -> calloop::Error {\\n    match err {\\n        WaylandError::Io(e) => calloop::Error::IoError(e),\\n        WaylandError::Protocol(e) => calloop::Error::OtherError(e.into()),\\n    }\\n}\\n\\nfn flush_queue<D>(queue: &mut EventQueue<D>) -> Result<(), calloop::Error> {\\n    match queue.flush() {\\n        Ok(()) => (),\\n        Err(WaylandError::Io(err)) if err.kind() == io::ErrorKind::WouldBlock => {},\\n        Err(WaylandError::Io(err)) if err.kind() == io::ErrorKind::Interrupted => {},\\n        Err(err) => {\\n            log_error!(\"Error trying to flush the wayland display: {}\", err);\\n            return Err(wayland_to_calloop_error(err));\\n        },\\n    }\\n    Ok(())\\n}\\n'"
+
 # re-stamp checksums of every edited file
 sort -u "$V/.illumos-edited" | while read -r c f; do
   new=$(sha256sum "$c/$f" | cut -d' ' -f1); sum="$c/.cargo-checksum.json"
