@@ -10,15 +10,18 @@ struct Rec { joins: StdMutex<Vec<(String, String, Option<String>, Option<String>
              holds: StdMutex<Vec<(String, bool)>>, uid: StdMutex<u32>, connected: StdMutex<Option<String>>, strength: StdMutex<u8>,
              hidden: StdMutex<Vec<String>>,   // BSSIDs the scan also returns with an empty ESSID
              wired: bool, wired_on: StdMutex<bool>, wired_calls: StdMutex<Vec<(String, bool)>>,   // a USB NIC usbecm2, its address on
-             front: StdMutex<bool> }   // a link dladm lists before the others (e1000g0), plugged or not
+             front: StdMutex<bool>,   // a link dladm lists before the others (e1000g0), plugged or not
+             scans: std::sync::atomic::AtomicU32, slow_ms: std::sync::atomic::AtomicU64 }   // links() calls; its delay
 
 struct RecBe(Arc<Rec>);
 impl backend::Backend for RecBe {
     fn links(&self) -> backend::Fut<'_, Vec<sys::Link>> {
+        self.0.scans.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let slow = Duration::from_millis(self.0.slow_ms.load(std::sync::atomic::Ordering::SeqCst));
         let mut v = vec![sys::Link { name: "iwx0".into(), wifi: true, up: true, mac: "00:00:5E:00:53:10".into(), speed_mbps: 0 }];
         if *self.0.front.lock().unwrap() { v.insert(0, sys::Link { name: "e1000g0".into(), wifi: false, up: true, mac: "00:00:5E:00:53:30".into(), speed_mbps: 1000 }); }
         if self.0.wired { v.push(sys::Link { name: "usbecm2".into(), wifi: false, up: true, mac: "00:00:5E:00:53:20".into(), speed_mbps: 100 }); }
-        Box::pin(async move { v })
+        Box::pin(async move { if !slow.is_zero() { tokio::time::sleep(slow).await; } v })
     }
     fn scan<'a>(&'a self, _l: &'a str) -> backend::Fut<'a, Option<Vec<sys::Bss>>> {
         let st = match *self.0.strength.lock().unwrap() { 0 => 80, v => v };
@@ -80,7 +83,8 @@ async fn daemon_with(tag: &str, rec: Rec) -> (Arc<Rec>, Connection, std::path::P
     let name = format!("org.solnix.nmtest.t{}{}", std::process::id(), tag.replace('-', ""));
     let ctx = Arc::new(Ctx { m: Mutex::new(Model { wireless_enabled: true, ..Default::default() }),
         store: sys::Store { dir: d.join("lib"), wifi_dir: d.join("wifi") }, declared: String::new(), conn: conn.clone(),
-        admin_gid: Some(57), be: Box::new(RecBe(rec.clone())), seen: Default::default() });
+        admin_gid: Some(57), be: Box::new(RecBe(rec.clone())), seen: Default::default(),
+        rescans: Default::default(), rescans_started: Default::default() });
     serve(&ctx).await.unwrap();
     conn.request_name(name.as_str()).await.unwrap();
     let client = zbus::connection::Builder::session().unwrap().build().await.unwrap();
@@ -410,5 +414,41 @@ async fn a_device_keeps_its_path_when_another_link_comes_or_goes() {
     let back = path_of(&again, "e1000g0").unwrap();
     assert!(back != front && back != wifi && back != wired, "a new path for the replugged link: {back} ({before:?})");
     assert_eq!(path_of(&again, "iwx0"), Some(wifi), "iwx0 still unmoved");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A burst of calls that each want fresh state costs about one rescan, not one each. When both of lixi's links went down
+/// (BE 53, 2026-11-16 13:56) every client call ran its own dladm/ipadm/netstat set, the replies queued behind each
+/// other, and the system bus refused Settings 155 times ("maximum number of pending replies for :1.50"). Here links()
+/// takes 300 ms (dladm on a link that is going away) and 100 CheckConnectivity calls come at once: all must be answered,
+/// with at most 3 rescans, in well under 100 x 300 ms. A call after the burst still rescans.
+#[tokio::test(flavor = "current_thread")]
+async fn a_burst_of_calls_costs_one_rescan() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let rec = Rec { wired: true, wired_on: StdMutex::new(true), ..Default::default() };
+    let (rec, client, d, _ctx) = daemon_with("burst", rec).await;
+    let dest = dest_of("burst");
+    rec.slow_ms.store(300, SeqCst);
+    let before = rec.scans.load(SeqCst);
+    let t0 = std::time::Instant::now();
+    let mut calls = Vec::new();
+    for _ in 0..100 {
+        let (c, dst) = (client.clone(), dest.clone());
+        calls.push(tokio::spawn(async move {
+            let p = px(&c, &dst, NM, "org.freedesktop.NetworkManager").await;
+            p.call::<_, _, u32>("CheckConnectivity", &()).await
+        }));
+    }
+    let mut ok = 0;
+    for c in calls { if c.await.unwrap().is_ok() { ok += 1; } }
+    let scans = rec.scans.load(SeqCst) - before;
+    let took = t0.elapsed();
+    assert_eq!(ok, 100, "every call answered");
+    assert!(scans <= 3, "100 calls in one burst ran {scans} rescans (want <= 3), {took:?}");
+    assert!(took < Duration::from_secs(5), "answered in {took:?}");
+    rec.slow_ms.store(0, SeqCst);
+    let p = px(&client, &dest, NM, "org.freedesktop.NetworkManager").await;
+    let _: u32 = p.call("CheckConnectivity", &()).await.unwrap();
+    assert!(rec.scans.load(SeqCst) - before > scans, "a later call rescans again");
     let _ = std::fs::remove_dir_all(&d);
 }

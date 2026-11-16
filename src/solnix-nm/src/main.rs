@@ -76,7 +76,9 @@ struct Model {
 }
 
 struct Ctx { m: Mutex<Model>, store: sys::Store, declared: String, conn: Connection, admin_gid: Option<u32>, be: Box<dyn backend::Backend>,
-             seen: std::sync::Mutex<Seen> }
+             seen: std::sync::Mutex<Seen>,
+             rescans: Mutex<u64>,                            // rescans finished; held while one runs (one at a time)
+             rescans_started: std::sync::atomic::AtomicU64 } // rescans started (read without the lock)
 
 impl Model {
     fn conn_path(&mut self, uuid: &str) -> u32 {
@@ -100,7 +102,22 @@ fn wired_uuid(link: &str) -> String { sys::uuid_from(link.as_bytes()) }
 fn wired_id(link: &str) -> String { format!("Wired ({link})") }
 
 /// Rescan the system into the model. `scan`: also run dladm scan-wifi (slow: several seconds).
+/// One rescan at a time. A caller that comes while one runs waits, and if a rescan that started after its call has
+/// finished by then, it uses that one: a burst of calls costs one more set of dladm/ipadm/netstat runs, not one each.
+/// Each D-Bus call that wants fresh state (CheckConnectivity; the applet's and Settings' snapshots after every event)
+/// ran its own: when both links went down on lixi (BE 53, 2026-11-16 13:56) their replies queued behind each other's
+/// runs and the system bus refused one client 155 times ("maximum number of pending replies").
 async fn refresh(ctx: &Ctx, scan: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let started_before = ctx.rescans_started.load(SeqCst);
+    let mut done = ctx.rescans.lock().await;
+    if !scan && *done > started_before { return; }   // a plain rescan never scans: a scan request runs its own
+    ctx.rescans_started.fetch_add(1, SeqCst);
+    refresh_now(ctx, scan).await;
+    *done += 1;
+}
+
+async fn refresh_now(ctx: &Ctx, scan: bool) {
     let links = ctx.be.links().await;
     // Devices/<n> by link name, as NetworkManager keeps a device's path while the device exists and never reuses it. By
     // position in dladm's list, a link that came or went before another one moved it to another path, and a client kept
@@ -855,7 +872,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         admin_gid: group_gid("networkmanager"),
         conn: conn.clone(),
         be: Box::new(backend::Real),
-        seen: Default::default(),
+        seen: Default::default(), rescans: Default::default(), rescans_started: Default::default(),
     });
     serve(&ctx).await?;
     conn.request_name("org.freedesktop.NetworkManager").await?;
