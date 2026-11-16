@@ -514,7 +514,7 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 	mkdir -p "$BUILDER_STATE/pub" "$BUILDER_STATE/stamps" "${fm%/*}"; fl=$fm.submit
 	if [[ -n ${EA:-} ]]; then rowed "$2" && { log "decline $1: a served row names $2: it is published the row way, never --eval"; return 1; }
 	else rowed "$2" || { log "decline $1: $2 is not an out of the served recipes.tsv: never published from here"; return 1; }; fi
-	if [[ -s $fp ]]; then fsubmit "$2" "$fl" --status "$(cut -f1 "$fp")" --poll 0	# one request: the next tick asks again (a 429 is /begin's)
+	if [[ -s $fp ]]; then fsubmit "$2" "$fl" --status="$(cut -f1 "$fp")" --poll 0	# one request: the next tick asks again (a 429 is /begin's)
 		# pub/<out>: <id> <submitted, UTC> <NarHash> <last state> <submitted, epoch> (an entry from before subpoll gets its epoch now)
 		fss=$(sed -n 's/^  status: \([^ ]*\).*/\1/p' "$fl" | tail -1); [[ $fss == +([a-z_]) ]] || fss=	# a state, not "HTTP 503"
 		[[ -n $fss ]] && fz=$(nawk -F'\t' -v s="$fss" -v t="$(printf '%(%s)T' now)" 'BEGIN {OFS = "\t"} NR == 1 {$4 = s; if ($5 == "") $5 = t; print}' "$fp") && print -r -- "$fz" > "$fp"

@@ -487,7 +487,7 @@ PF
 { print "#!$GP"; cat <<'PY'
 import os, sys, subprocess, shutil, tempfile
 W, a = os.environ["FKW"], sys.argv[1:]
-opt = lambda n: a[a.index(n) + 1] if n in a else None
+opt = lambda n: a[a.index(n) + 1] if n in a else next((x.split("=", 1)[1] for x in a if x.startswith(n + "=")), None)
 b, sid, sub = opt("--builder"), opt("--status"), "--submit" in a
 paths = open(opt("--paths")).read().split() if opt("--paths") else []
 log = open(W + "/fk/sublog", "a")
