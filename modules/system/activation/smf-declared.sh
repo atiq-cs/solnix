@@ -45,6 +45,21 @@ props() {   # $1 = instance fmri, $2 = snapshot name, or "" for the editing view
          { $1 = $1; print }' | sort
 }
 
+# The revert copies an SMF <dependent> back as a dependency OF THE SERVICE ON ITSELF: a manifest's <dependent> becomes
+# a dependency pg on the TARGET (milestone/network gets "<svc>-dep0" -> <svc>), and the last-import snapshot also holds
+# that pg on the service, so `revert last-import` restores it there with the service's own fmri as its entity
+# (zones1-b1, 2026-11-16: a throwaway site/zprobe5 with one <dependent>: 0 such pgs after import, 1 after revert;
+# svcs -x then reports a dependency cycle and the service never starts). Delete exactly those pgs; every dependency pg
+# naming another service is left alone. $1 = the instance fmri.
+selfdeps() {   # $1 = instance fmri, $2 = "" (the editing view) or a snapshot name; prints the pg names
+  _s=${1%:*}
+  if [ -n "$2" ]; then _v=$(printf 'select %s\nselectsnap %s\nunselect\n' "$1" "$2"); else _v="select $_s"; fi
+  for _pg in $(printf '%s\nlistpg\n' "$_v" | "$SVCCFG" 2>/dev/null | awk '$2 == "dependency" {print $1}'); do
+    printf '%s\nlistprop %s/entities\n' "$_v" "$_pg" | "$SVCCFG" 2>/dev/null |
+      awk -v pg="$_pg" -v s="$_s" -v i="$1" '{for (f = 3; f <= NF; f++) {n++; if ($f != s && $f != i) o = 1}} END {if (n && !o) print pg}'
+  done
+}
+
 while read -r fmri want; do
   case "$fmri" in svc:/*:*) ;; *) continue ;; esac
   case "$want" in true|false) ;; *) say "bad line for $fmri: '$want'" >&2; rc=1; continue ;; esac
@@ -66,9 +81,27 @@ while read -r fmri want; do
   [ "$cur" = "$want" ] || say "$fmri: general/enabled ${cur:-unset} -> $want"
   [ -n "$rev" ] || [ "$cur" != "$want" ] || continue
   [ -z "${SMF_DECLARED_DRY:-}" ] || continue
+  # the self-dependencies the revert will restore (from the snapshot), deleted in the same session, before the refresh
+  # makes svc.startd read them (a later session lost that race: the service went to maintenance, zones1-b1)
+  sd=""; [ -z "$rev" ] || sd=$(selfdeps "$fmri" last-import)
+  for pg in $sd; do say "$fmri: delete $pg after the revert, a dependency on itself (a reverted <dependent>)"; done
   # one session: revert drops general/enabled (last-import never has it), setprop puts the declared value back.
-  { echo "select $fmri"; [ -z "$rev" ] || echo "$rev"; echo "setprop general/enabled = boolean: $want"; echo refresh; } \
+  { echo "select $fmri"; [ -z "$rev" ] || echo "$rev"
+    [ -z "$sd" ] || { echo "select ${fmri%:*}"; for pg in $sd; do echo "delpg $pg"; done; echo "select $fmri"; }
+    echo "setprop general/enabled = boolean: $want"; echo refresh; } \
     | "$SVCCFG" || { say "FAILED on $fmri" >&2; rc=1; }
+done < "$LIST"
+# every declared service, reverted now or not: a repository cloned from a BE where an earlier smf-declared reverted
+# keeps the self-dependency, and this run reverts nothing when the instance already matches its snapshot
+while read -r fmri want; do
+  case "$fmri" in svc:/*:*) ;; *) continue ;; esac
+  "$SVCCFG" -s "$fmri" listpg >/dev/null 2>&1 </dev/null || continue
+  sd=$(selfdeps "$fmri" "")
+  [ -n "$sd" ] || continue
+  for pg in $sd; do say "${fmri%:*}: delete $pg, a dependency on itself (a reverted <dependent>)"; done
+  [ -z "${SMF_DECLARED_DRY:-}" ] || continue
+  { echo "select ${fmri%:*}"; for pg in $sd; do echo "delpg $pg"; done; echo "select $fmri"; echo refresh; } | "$SVCCFG" \
+    || { say "FAILED to delete the self-dependencies of $fmri" >&2; rc=1; }
 done < "$LIST"
 
 # manifest-import keys a profile's hash by its path (manifest_hash.c mhash_filename_to_propname: no leading /, every
