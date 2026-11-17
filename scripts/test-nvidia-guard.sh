@@ -15,6 +15,7 @@ cat > "$T/bin/kstat" <<EOF
 #!/bin/sh
 s=\${2##*:}; T=$T
 if [ "\$s" = gput_C ] || [ "\$s" = tmp0_C ]; then f=\$T/temp; echo \$((\$(cat \$T/n 2>/dev/null || echo 0) + 1)) > \$T/n
+elif [ "\$s" = rm_up ]; then f=\$T/rm_up  # absent unless a test sets it (a kernel without nvidia-oss patches/0005)
 else f=\$T/\$s; [ -f \$f ] || [ -f \$T/seq.\$s ] || { printf '%s\\t1\\n' "\$2"; exit 0; }; fi
 n=\$(cat \$T/n 2>/dev/null || echo 1)
 if [ -f \$T/seq.\$s ]; then t=\$(sed -n "\${n}p" \$T/seq.\$s); [ -n "\$t" ] || t=\$(tail -1 \$T/seq.\$s)
@@ -27,7 +28,7 @@ chmod +x "$T"/bin/*
 fail=0
 run() {  # name want(reboot|ok|would) temp [env...]; psta/pr3_sta/seq.* files are set by the caller
   name=$1 want=$2; : > "$T/reboots"; : > "$T/log"; printf '%s' "$3" > "$T/temp"; rm -f "$T/n"; shift 3
-  sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin#" "$G" > "$T/g.sh"
+  sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin:$PATH#" "$G" > "$T/g.sh"
   env MAXT=80 INTERVAL=0 SAMPLES=50 LOG="$T/log" OKFILE="$T/ok" "$@" sh "$T/g.sh" > /dev/null 2>&1
   got=ok; grep -q 'would reboot' "$T/log" && got=would; grep -q REBOOT "$T/reboots" && got=reboot
   if [ "$got" = "$want" ]; then echo "PASS $name ($got)"; else echo "FAIL $name: want $want, got $got"; tail -2 "$T/log"; fail=1; fi
@@ -82,14 +83,39 @@ rm -f "$T/psta" "$T/pr3_sta"
 # off at start, then the cold attach powers it on: grace, then a reading below COLDT
 printf '%s\n' -1 -1 -1 48 48 > "$T/seq.gput_C"; printf '%s\n' 0 0 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run cold-attach-on        ok     x SAMPLES=5 EXPECT_OFF=1
-# ... and its first reading after the cold attach at COLDT or above still reboots
-printf '%s\n' -1 -1 72 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
-run cold-attach-warm      reboot x SAMPLES=3 EXPECT_OFF=1
+# ... and once it has been powered with no RM for RMWAIT (3) samples, a first reading at COLDT or above reboots
+printf '%s\n' -1 -1 72 72 72 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run cold-attach-warm      reboot x SAMPLES=5 EXPECT_OFF=1
+# 2026-11-17 13:53Z on lixi (a kernel without rm_up): off at start, the probe powers it on and RM starts, one
+# reading of 70 C 2 s later, off again. The old guard rebooted here; RM init is not an unmanaged GPU.
+printf '%s\n' -1 -1 -1 -1 -1 70 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 0 1 0 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run replay-20261117       ok     x SAMPLES=8 EXPECT_OFF=1
+# ... but at RMMAXT (90) even that one reading reboots
+printf '%s\n' -1 -1 90 -1 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run unmanaged-rmmaxt      reboot x SAMPLES=4 EXPECT_OFF=1
+# RM manages the GPU (rtd3 rm_up 1, nvidia-oss patches/0005): RM throttles, as on Linux (87 C at target there)
+printf '%s\n' -1 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 1 1 1 > "$T/seq.rm_up"
+run rm-managed-hot        ok     x SAMPLES=5 EXPECT_OFF=1
+printf '%s\n' -1 72 85 90 > "$T/seq.gput_C"; run rm-managed-rmmaxt reboot x SAMPLES=4 EXPECT_OFF=1
+printf '%s\n' -1 72 85 93 > "$T/seq.gput_C"; run rm-managed-dryrun would x SAMPLES=4 EXPECT_OFF=1 DRYRUN=1
+# the sensor stops reading while RM manages it: GRACE (5) samples, then too hot
+printf '%s\n' -1 72 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.rm_up"
+run rm-unreadable-grace   ok     x SAMPLES=8 EXPECT_OFF=1 GRACE=5
+printf '%s\n' -1 72 -1 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 1 1 1 1 1 1 1 > "$T/seq.rm_up"
+run rm-unreadable-over    reboot x SAMPLES=9 EXPECT_OFF=1 GRACE=5
+# RM goes down (an RM failure) with the GPU still powered and warm: the unmanaged limits are back after RMWAIT
+printf '%s\n' -1 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 0 0 0 0 > "$T/seq.rm_up"
+run rm-lost-hot           reboot x SAMPLES=6 EXPECT_OFF=1
+printf '%s\n' 0 1 0 0 1 1 > "$T/seq.rm_up"; run rm-back-in-time ok x SAMPLES=6 EXPECT_OFF=1
 rm -f "$T"/seq.*
 # the bring-up (nvidia-up.sh) must refuse to start RM unless the guard renews OKFILE
 U=$(dirname "$G")/nvidia-up.sh
 for c in devfsadm dumpadm mdb; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done; chmod +x "$T"/bin/*
-sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin#" -e "s#sleep 10#sleep 1#" "$U" > "$T/u.sh"
+sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin:$PATH#" -e "s#sleep 10#sleep 1#" "$U" > "$T/u.sh"
 : > "$T/log"; rm -f "$T/ok"; PROBE=/bin/false LOG="$T/log" OKFILE="$T/ok" sh "$T/u.sh" > /dev/null 2>&1
 if grep -q 'guard is not sampling' "$T/log"; then echo "PASS up-without-guard (refused)"; else echo "FAIL up-without-guard"; fail=1; fi
 : > "$T/log"; ( while :; do touch "$T/ok"; /bin/sleep 0.2; done ) & tp=$!
