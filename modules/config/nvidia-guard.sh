@@ -28,9 +28,12 @@
 #   unmanaged. That is 6-9 s with no RM before the first judged reading, +10-14 C at the worst rate, and RMMAXT
 #   applies throughout. On 2026-11-17 the reading came 2 s after the power-on, while RM was still starting.
 # - RM manages it (rm_up 1): RM throttles the GPU to its target, as on Linux, so no 80 C rule. Only the
-#   last-resort RMMAXT (default 90): the EC cut the power after GPUT readings of 92-94 C (2026-10-21,
-#   scripts/patches/0005) and 95 C was read once (2026-11-03), so 90 is 2 C under the lowest reading that preceded
-#   a cut. RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
+#   last-resort RMMAXT (default 90). The EC cut the power after GPUT readings up to 94 C (2026-10-21,
+#   scripts/patches/0005) and once let it read 95 C (2026-11-03): it cuts at about 95 C. A GPU that RM stops
+#   managing heats up to 1.6 C/s, 5 C per 3 s sample, so 90 is the highest limit whose next sample still lands
+#   under 95. RM's own target on Linux is 87 C (X1E Gen 5, RTX 3070 Ti Laptop GPU, nvidia-smi 2026-11-17). If RM
+#   holds lixi at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
+#   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
 #   samples, then counts as too hot.
 # The first-reading rule used to apply to the boot's first reading whoever managed the GPU: on 2026-11-17 it
 # rebooted the X1 Extreme Gen 5 at 70 C (RM itself read 72 C) 2 s after the probe had brought RM up on a GPU tzmon had cut.
