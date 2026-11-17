@@ -376,8 +376,16 @@ rowsha() { nawk -F'\t' -v o="$1" 'NR > 1 && ($9 == o || $10 == o)' "$BUILDER_STA
 refused() {	# refused <tried/drv^o> <out>: is the refusal memo <m>.pub still in force? A memo stands while the served rows naming <out>
 	# are the ones it was made against (<m>.pub.row: "<epoch> <rowsha>") and for BUILDER_REFUSAL_SECS (1 day); a changed row (infra fixed
 	# its deps: lixu zlib-debug, 2026-11-11) or an old memo is retried once, as if never refused. A memo with no .row is stamped now.
-	typeset rft rfr rfs rfn	# rf*: name() functions share the caller's scope
+	# infra's "eval input not published" judges the eval path's walk, not the out (dixa, A18 2026-11-16: 6 attrs held a day after
+	# their rows were served): it ends at once when a served row names <out> (the row path has no such walk) or the input it names is served.
+	typeset rft rfr rfs rfn rfe	# rf*: name() functions share the caller's scope
 	[[ -f $1.pub ]] || return 1
+	if grep -q 'eval input not published' "$1.pub" && { rowed "$2" && rfe="a served row names it" ||
+	    { rfe=$(nawk 'sub(/.*eval input not published[^:]*: */, "") {print $1; exit}' "$1.pub") && [[ $rfe == /nix/store/* ]] &&
+	      served "$rfe" > /dev/null && rfe="$rfe is served now"; }; }; then
+		log "${2#/nix/store/}: its eval refusal ($(head -1 "$1.pub" | cut -c1-200)) no longer stands: $rfe: retried" >&2
+		mv -f "$1.pub" "$1.pub.expired"; rm -f "$1.pub.row"; return 1
+	fi
 	rfn=$(printf '%(%s)T' now) rfs=$(rowsha "$2")
 	[[ -s $1.pub.row ]] || { print -r -- "$rfn $rfs" > "$1.pub.row"; return 0; }
 	read -r rft rfr < "$1.pub.row"
@@ -393,6 +401,12 @@ ultimate() { [[ $(nix path-info --json "$1" 2> /dev/null | jq -r '.[].ultimate')
 # a short-lived memo if one ever shows up
 started() { grep -qF -e "building '${2%^*}'" -e "checking outputs of '${2%^*}'" -e "builder for '${2%^*}'" -e "derivation '${2%^*}' may not be deterministic" "$1"; }
 unserved() { [[ -s $BUILDER_STATE/pub/${1##*/} ]] || ! served "$1" > /dev/null; }	# not served, or our submission of it is pending
+wsw() {	# wsw <pname> <drv>: sweep that drv's fixed W (/var/tmp/<kind>-<buildKey>) by its key, unless its owner runs a process (root,
+	# BUILDER_WSWEEP); $wk = the key (empty: none)
+	wk=$(bounded 120 nix derivation show "$2" 2> /dev/null | jq -r '.[].env.buildKey // empty'); [[ $wk == +([0-9a-f]) ]] || wk=
+	[[ -n $wk && -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 "$wk" | while read -r l; do log "$1: $l"; done
+	return 0
+}
 fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate before a submission; rc 0 with the stage dir in $fst.
 	# fwait=<the unserved references> when it only waits for them (firsts() retries it after a sibling or a dependency publishes)
 	typeset fm=$BUILDER_STATE/tried/${3##*/} f x= w h k fr= fy=
@@ -409,6 +423,9 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	log "$1: first build of $3 ($C cores)${fr:+ (--rebuild: the copy here was not built here)}"
 	bounded "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" $fr --out-link "$J/root-pub" "${3%^*}^*" > "$fm.publog" 2>&1 ||
 	    { x="the first build of $3 failed${fr:+ or differs from the copy here} ($fm.publog)"
+	      # a killed or ENOSPC'd build leaves its fixed W (no EXIT trap ran), and the next build of this drv, maybe as another nixbld
+	      # uid, cannot remove it (melody nodejs 18 GB, 11-15; desk11 llvm-clang): swept now by key, while its owner is idle
+	      wsw "$1" "${3%^*}"
 	      if egrep -q "No space left on device|is not valid|are not valid, so checking|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'" "$fm.publog" || ! started "$fm.publog" "$3"
 	      then log "decline $1: $x: the host or an input, not the out (the drv itself $(started "$fm.publog" "$3" && print started || print 'never started')): not memo'd, a later tick retries"
 	      else print -r -- "$x" > "$fm.pub"; log "decline $1: $x"; fi; return 1; }
@@ -434,8 +451,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 		# the --check builds in this drv's fixed W (/var/tmp/<kind>-<buildKey>) again, maybe as another nixbld uid, which cannot remove
 		# a W the first build left (the aarch64 host a64t openssl, 2026-11-04: 13 h memo'd). NixOS's sandbox gives each build its own /build; here
 		# that W goes first, unless its owner runs any process (a live build). The tick-start sweep cannot: this tick's first build made it.
-		x=$(bounded 120 nix derivation show "${3%^*}" 2> /dev/null | jq -r '.[].env.buildKey // empty'); [[ $x == +([0-9a-f]) ]] || x=
-		[[ -n $x && -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 "$x" | while read -r l; do log "$1: $l"; done
+		wsw "$1" "${3%^*}"; x=$wk
 		# --check builds with this job's cores, as the first build did: with nix.conf cores = 0, NIX_BUILD_CORES is 0, and a recipe's
 		# `gmake -j${NIX_BUILD_CORES:-8}` is `gmake -j0`, which fails (a solnix host pcre2 (B), 2026-11-06). NIX_CONFIG reaches pre-submit's nix-store.
 		( export GATE_STAMP_DIR=$BUILDER_STATE/stamps GATE_PYTHON=$BUILDER_PYTHON GATE_FLAKE=$BUILDER_FLAKE NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
@@ -527,7 +543,12 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 		[[ -n ${EA:-} ]] && set -- "$@" --eval "$EA" "$BUILDER_SYSTEM" "$EC" "$EB" ${EN:+--flake-nar-hash "$EN"}
 		[[ $BUILDER_PUBLISH == 1 ]] && set -- "$@" --submit
 		log "$1: submitting $2 as $BUILDER_PUBLISH_ID$([[ $BUILDER_PUBLISH == dry ]] && print ' (BUILDER_PUBLISH=dry: no /begin)')"
-		fsubmit "$2" "$fl" "${@:4}"; fss=$(sed -n 's/^  status: \([^ ]*\).*/\1/p' "$fl" | tail -1); [[ $fss == +([a-z_]) ]] || fss=
+		fsubmit "$2" "$fl" "${@:4}"
+		# /begin's 403 "address not registered": the egress address changed under a registration (infra's Traefik edge, 2026-11-16 19:57Z:
+		# lixu 403'd until a restart registered it anew): register now, then submit once more (the same stage and slot)
+		[[ $fres == begin-failed && $BUILDER_EGRESS == 1 ]] && grep -q '^  begin: HTTP 403 .*not registered' "$fl" &&
+		    { log "$1: /begin answered 403 (address not registered): registering egress, then submitting $2 once more"; egress; fsubmit "$2" "$fl" "${@:4}"; }
+		fss=$(sed -n 's/^  status: \([^ ]*\).*/\1/p' "$fl" | tail -1); [[ $fss == +([a-z_]) ]] || fss=
 		# not resolved in BUILDER_PUBLISH_POLL_FIRST s (finalizing: the site validates; or tier 1's proposed): later ticks ask its
 		# status (never a second submission of the same out). Written before the slot is let go, so inflight never misses it.
 		# shortcut: a submission that never resolves stays pending; rm $BUILDER_STATE/pub/<out> to submit again

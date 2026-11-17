@@ -59,6 +59,10 @@
 #    publishes them first, bottom-up, in the same tick (gfa <- gfb <- gfc), at most BUILDER_DEPS_MAX new builds a tick; an input
 #    no served row names (directly, or under a rowed one) is never built: the job waits; one refused here holds it.
 #    GF1_BUILDER=<origin/main's solnix-builder.sh, before this change>: it declines gfc "would build 2" (else SKIPped, not passed).
+# 18. bld2 (in 7b and 11G): an "eval input not published" refusal memo ends once a served row names the out or the input it
+#    names is served (any other reason stands); /begin's 403 "address not registered" registers egress and submits once more;
+#    a failed first build's fixed W is swept by its key at once (root). BLD2_BUILDER=<origin/main's solnix-builder.sh, before
+#    bld2>: it holds the memo, fails the 403 and keeps the W (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
 bad=0; ok() { print "ok: $1"; }; no() { print "FAIL: $1"; bad=1; }
@@ -476,6 +480,7 @@ mkdir -p "$W/pflake"; cat > "$W/pflake/flake.nix" <<PF
   in { packages.x86_64-solaris = {
     pubok = t "pubok"; pubok2 = t "pubok2"; pubok3 = t "pubok3"; pubprop = t "pubprop"; pubrej = t "pubrej"; pub429 = t "pub429";
     pubforge = t "pubforge"; pubcorrupt = t "pubcorrupt"; pubx = t "pubx"; pubmut = t "pubmut"; pubdep = dep;
+    pubevm = t "pubevm"; pub403 = t "pub403";
     pubneeds = mk "qb-pubneeds-${W##*/}" "echo building; echo \${dep} > \$out";
     pubflaky = mk "qb-pubflaky-${W##*/}" "echo building; echo \$RANDOM\$\$ > \$out";
     # the pre-wave6 legacy env PATH without the builder's PATH= first statement: drv-gate --leaf FAILs A1 (no ALLOW)
@@ -526,6 +531,8 @@ if not sub or not any(l.split()[:2] == ["READY", p] for l in r.stdout.splitlines
     sys.exit(0)
 log.write(f"BEGIN {p} builder={b}\n"); log.flush()
 nm = os.path.basename(p)[33:].split("-"); n = nm[1]; sid = "-".join(["sid", n] + nm[3:]); stage = opt("--cache-dir")  # sid-mprop-lib: one per output
+if n == "pub403" and not os.path.exists(os.environ.get("BUILDER_STATE", "") + "/egress"):  # bld2: 403 until this state dir registered egress
+    print('  begin: HTTP 403 {"error":"request from an address not registered for this builder"}\n  result: begin-failed'); sys.exit(0)
 if n == "pub429":
     print('  begin: HTTP 429 {"error":"proposal backlog","proposed_bytes":2202009600,"cap":2147483648}\n  result: backoff 900'); sys.exit(0)
 print(f"  submission {sid} staging http://staging.invalid")
@@ -551,7 +558,7 @@ PY
 PF=path:$W/pflake; po7() { jq -r --arg a "$1" '.[$a]' "$W/pouts.json"; }
 nix eval --json "$PF#packages.x86_64-solaris" --apply 'builtins.mapAttrs (n: d: d.outPath)' > "$W/pouts.json" 2> "$W/peval.err" &&
   nix build --no-link "$PF#packages.x86_64-solaris.pubdep" >> "$W/fixture.log" 2>&1 || { no "fixture 7: $(tail -3 "$W/peval.err" "$W/fixture.log")"; }
-P7="pubok pubok2 pubok3 pubprop pubrej pub429 pubforge pubcorrupt pubneeds pubflaky pubgate pubmut"	# pubdep: no row (fleet9's deps first would publish a rowed one)
+P7="pubok pubok2 pubok3 pubprop pubrej pub429 pubforge pubcorrupt pubneeds pubflaky pubgate pubmut pubevm pub403"	# pubdep: no row (fleet9's deps first would publish a rowed one)
 { print -r -- "$H"; for a in $P7; do rec $a 1 y "$(po7 $a)"; done; } > "$W/p.tsv"	# pubx: no row (an unrowed out)
 mkdir -p "$W/hc/registry"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"	# pre-submit-check.sh reads $GATE_CACHE/registry/recipes.tsv
 r7() { typeset s= a; for a; do s="$s${s:+,}$(row $a 1 outdated)"; done; print "{\"rows\":[$s]}"; }
@@ -635,6 +642,51 @@ rm -f "$W/bearer"; tk7 BUILDER_PUBLISH=dry BUILDER_STATE=$W/st7d
 out=$(env BUILDER_PATH="$W/fk:$PATH" FKREAL=$RC BUILDER_RECIPES=$HC/registry/recipes.tsv BUILDER_CACHE=$HC BUILDER_FLAKE=$PF BUILDER_PUBLISH=dry BUILDER_PUBLISH_KEY=$W/hostkey \
   BUILDER_GATES=$W/gates BUILDER_PYTHON=$GP BUILDER_SUBMIT=$W/fk/submit FKW=$W FKGP=$GP BUILDER_STATE=$W/st7x ksh93 "$S" ready pubx "$(po7 pubx)" 2>&1)
 has 'decline pubx: .* is not an out of the served recipes.tsv' && [[ ! -e $(po7 pubx) ]] && ok "NEG an out with no served row: never built or submitted" || no "pubx: $out"
+# --- 7b. bld2. (1) infra's "eval input not published" refusal judges the eval path's walk, not the out: a memo of it on an out
+# a served row names ends at once (dixa, 2026-11-16: 6 A18 attrs held a day after their rows were served), as it does when the
+# input it names is served (refused() alone, below); any other reason stands. (2) /begin 403 "address not registered" (infra's
+# Traefik edge, 11-16 19:57Z: lixu 403'd until a restart registered egress): egress registered in-loop, submitted once more.
+print x > "$W/bearer"
+ev7() { typeset d; d=$(nix eval --raw "$PF#packages.x86_64-solaris.$1.drvPath" 2> /dev/null); mkdir -p "$2/tried"
+  print -r -- "rejected (sid-x): rejected eval input not published (deps first on the drv graph): /nix/store/0wzayjdsylyr8z34855la1ckilqsyhaz-tcl-8.6.16" > "$2/tried/${d##*/}^out.pub"; }
+r7 pubevm > "$W/p7.json"
+if [[ -n ${BLD2_BUILDER:-} ]]; then ev7 pubevm "$W/st7eo"; S0=$S S=$BLD2_BUILDER; tk7 BUILDER_STATE=$W/st7eo; S=$S0
+  [[ $(begun pubevm) == 0 && $(cl7 pubevm) == 0 ]] && has 'held pubevm: newest .*qb-pubevm-.* refused here \(rejected .*eval input not published' &&
+    ok "NEG origin/main's builder ($BLD2_BUILDER): the eval refusal holds the rowed out (stamped: a day), nothing submitted" || no "BLD2 7e: $(print -r -- "$out" | grep ' pubevm')"
+else print "SKIP origin/main eval-memo negative control: BLD2_BUILDER unset (not counted as a pass)"; fi
+ev7 pubevm "$W/st7e"; tk7 BUILDER_STATE=$W/st7e; print -r -- "$out" | grep -E ' pubevm|pubevm-.*: its' | sed 's/^/   7e /'
+[[ $(begun pubevm) == 1 && $(cl7 pubevm) == 1 ]] && has 'pubevm: published' && has 'qb-pubevm-.*: its eval refusal \(rejected .*\) no longer stands: a served row names it: retried' &&
+  ls "$W/st7e/tried/" | grep -q 'qb-pubevm-.*\.pub\.expired$' &&
+  ok "an \"eval input not published\" memo on an out a served row names: dropped at once (.pub.expired), built, published, claimed" || no "7e: $(print -r -- "$out" | grep -E ' pubevm|pubevm-.*: its')"
+# refused() alone: rowed/served stubbed (names ending -rowed / -srv). The input served now ends it; unserved, or another reason, stands.
+rf7() { ( eval "$(sed -n '/^refused() {/,/^}/p' "$1")"; log() { print -r -- "$*"; }; rowsha() { print r; }
+  rowed() { [[ $1 == *-rowed ]]; }; served() { [[ $1 == *-srv ]]; }; rm -f "$W/rf.pub.row" "$W/rf.pub.expired"; print -r -- "$3" > "$W/rf.pub"
+  refused "$W/rf" "/nix/store/$2" > /dev/null 2>&1; r=$?; print "rc=$r$([[ -e $W/rf.pub.expired ]] && print ' dropped')" ) }
+E7="rejected (s): rejected eval input not published (deps first on the drv graph): /nix/store/"
+x=$(rf7 "$S" a-ev "${E7}d-srv"; rf7 "$S" a-ev "${E7}d-unpub"; rf7 "$S" a-rowed "rejected (s): content gate REJECTED: FAIL build-host"; rf7 "$S" a-rowed "${E7}d-unpub")
+[[ $(print -r -- $x) == "rc=1 dropped rc=0 rc=0 rc=1 dropped" ]] &&
+  ok "refused(): an eval refusal ends when its input is served or a row names the out; unserved and unrowed, or another reason, it stands" || no "rf7: $x"
+if [[ -n ${BLD2_BUILDER:-} ]]; then x=$(rf7 "$BLD2_BUILDER" a-ev "${E7}d-srv"); [[ $x == rc=0 ]] && ok "NEG origin/main's refused(): the eval refusal stands, its input served" || no "BLD2 rf7: $x"
+else print "SKIP origin/main refused() negative control: BLD2_BUILDER unset (not counted as a pass)"; fi
+# (2) pub403: the fake site answers /begin 403 "address not registered" until this state dir registered egress (fake egress: 400
+# seen 198.51.100.7, then 200)
+r7 pub403 > "$W/p7.json"
+t403() { find "$W/rq403" -depth -delete 2> /dev/null; mkdir -p "$W/rq403"; tk7 BUILDER_EGRESS=1 BUILDER_EGRESS_WAIT=1 FKREQ=$W/rq403 "$@"; }
+eg403() { cat "$W/rq403"/*/url 2> /dev/null | grep -c '/builder/egress$'; }
+if [[ -n ${BLD2_BUILDER:-} ]]; then S0=$S S=$BLD2_BUILDER; t403 BUILDER_STATE=$W/st7ro; S=$S0
+  [[ $(begun pub403) == 1 && $(eg403) == 0 && $(cl7 pub403) == 0 ]] && has "pub403: submission of .* ended 'begin-failed'" &&
+    ok "NEG origin/main's builder: the 403 ends the submission (begin-failed), no egress until the 6 h timer or a restart" || no "BLD2 403: $(print -r -- "$out" | grep ' pub403')"
+else print "SKIP origin/main 403 negative control: BLD2_BUILDER unset (not counted as a pass)"; fi
+t403 BUILDER_EGRESS=0 BUILDER_STATE=$W/st7r0
+[[ $(begun pub403) == 1 && $(eg403) == 0 && $(cl7 pub403) == 0 ]] && ! has 'registering egress' &&
+  ok "NEG BUILDER_EGRESS=0 (not an identified builder): a 403 is not retried, nothing registered" || no "403 egress off: $(print -r -- "$out" | grep ' pub403')"
+t403 FKE500=1 BUILDER_EGRESS_TRIES=1 BUILDER_STATE=$W/st7r5
+[[ $(begun pub403) == 2 && $(cl7 pub403) == 0 && $(eg403) == 1 ]] && has 'pub403: /begin answered 403 \(address not registered\)' &&
+  ok "the registration fails (500): submitted once more only (2 /begin), not published, no loop" || no "403 egress 500: $(begun pub403) $(eg403) $(print -r -- "$out" | grep ' pub403')"
+t403 BUILDER_STATE=$W/st7r; print -r -- "$out" | grep -E ' pub403|egress' | sed 's/^/   7r /'
+[[ $(begun pub403) == 2 && $(eg403) == 2 && $(cl7 pub403) == 1 ]] && has 'pub403: /begin answered 403 \(address not registered\): registering egress' &&
+  has 'egress: qbhost 198.51.100.7 -> 200' && has 'pub403: published' &&
+  ok "/begin 403 address not registered: egress registered in-loop (400 seen -> 200), submitted once more, published, claimed" || no "403: $(begun pub403) $(eg403) $(print -r -- "$out" | grep -E ' pub403|egress')"
 rm -f "$W/bearer"
 # --- 8. fleet4: eval-anchored jobs (BUILDER_EVAL). Repo3: main M1 -> M2 (evok moves); 26.11 = M1 + K (adds ev2611, with no
 # pname/version attrs: parseDrvName); wave5 = M1 + W5 (adds evoff: on no allowed branch); wave6 = M1 + W6 (adds evw6: allowed
@@ -1018,7 +1070,7 @@ rm -f "$W/bearer"
 # flake: an inputSrc, as drv-gate wants); pubheld: illumos rm wording (/usr/bin, the store's illumos-userland on solnix), and its
 # owner runs a process (kept); pubstfl: a genuine DIFFERS whose log also names ANOTHER key's W (still memo'd).
 if [[ $(/usr/bin/id -u) == 0 ]]; then
-K11=$(printf '%04x' $RANDOM $RANDOM $RANDOM); KS=${K11}0001 KH=${K11}0002 KF=${K11}0003 KW=${K11}0004 KD=${K11}00ff
+K11=$(printf '%04x' $RANDOM $RANDOM $RANDOM); KS=${K11}0001 KH=${K11}0002 KF=${K11}0003 KW=${K11}0004 KX=${K11}0005 KD=${K11}00ff
 SWS=${WSWEEP:-$G/modules/config/community/solnix-wsweep.ksh} CU=${COREUTILS:-/nix/store/vfd9kp6r0f56iz8y73ab6vb0bf2d0890-coreutils-9.7}
 [[ -e $CU ]] || nix-store -r "$CU" > /dev/null 2>&1
 mkdir -p "$W/sflake/cu" "$W/swn" "$W/sws"; cp "$CU/bin/coreutils" "$W/sflake/cu/" && ln -s coreutils "$W/sflake/cu/rm" && ln -s coreutils "$W/sflake/cu/mkdir" || no "fixture 11: no coreutils at $CU"
@@ -1032,12 +1084,13 @@ cat > "$W/sflake/flake.nix" <<SF
     pubsweep = g "pubsweep" "$KW" "echo sweep-${W##*/} > \$out";
     pubheld = sw "pubheld" "$KH" "/usr/bin/rm" "/usr/bin/mkdir" "echo held-${W##*/} > \$out";
     pubstfl = g "pubstfl" "$KF" "echo \"rm: cannot remove '/var/tmp/srcpkg-$KD': Permission denied (a test prints it)\"; echo \$RANDOM\$\$ > \$out";
+    pubfail = g "pubfail" "$KX" "echo 'gmake: write error: No space left on device'; exit 1";
   }; }; }
 SF
 SFL=path:$W/sflake
 nix eval --json "$SFL#packages.x86_64-solaris" --apply 'builtins.mapAttrs (n: d: d.outPath)' > "$W/souts.json" 2> "$W/seval.err" || no "fixture 11: $(tail -3 "$W/seval.err")"
 po11() { jq -r --arg a "$1" '.[$a]' "$W/souts.json"; }
-for a in pubstale pubsweep pubheld pubstfl; do rec $a 1 y "$(po11 $a)"; done >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"
+for a in pubstale pubsweep pubheld pubstfl pubfail; do rec $a 1 y "$(po11 $a)"; done >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"
 # nice, as fbuild calls it for the first build: build, then (SWPLANT=1) leave the W of each SWKEYS <name>:<key> being built, as
 # another build uid (SWUID) would have left it
 { print '#!/bin/sh'; print '/usr/bin/nice "$@"; r=$?'
@@ -1109,7 +1162,18 @@ kill $HOLD; wait $HOLD 2> /dev/null; tk11 BUILDER_STATE=$W/st11d BUILDER_WSWEEP=
 # 11F: a DIFFERS with the sweep on is memo'd too (the sweep ran; the check still differs)
 r7 pubstfl > "$W/p11.json"; tk11 BUILDER_STATE=$W/st11f BUILDER_WSWEEP=$W/sws/wsweep
 (( $(sweeps $KF) == 1 && $(m11 "$W/st11f" pubstfl) == 1 && $(begun pubstfl) == 0 )) && ok "NEG a genuine DIFFERS with the sweep on: memo'd, never submitted" || no "11F: $(print -r -- "$out" | grep ' pubstfl')"
-cw $KS $KH $KF $KW $KD; rm -f "$W/bearer"
+# 11G (bld2): a failed first build (ENOSPC here; or killed: no EXIT trap) leaves its W, its owner idle now: swept by key at once
+# (desk11 llvm-clang "rm: cannot remove ... Permission denied", melody nodejs 18 GB), not left for a later tick's age sweep
+r7 pubfail > "$W/p11.json"
+if [[ -n ${BLD2_BUILDER:-} ]]; then cw $KX; S0=$S S=$BLD2_BUILDER; tk11 BUILDER_STATE=$W/st11go SWPLANT=1 SWKEYS=pubfail:$KX BUILDER_WSWEEP=$W/sws/wsweep; S=$S0
+  (( $(sweeps $KX) == 0 )) && [[ $(wq $KX) == kept ]] && has 'decline pubfail: the first build of ' &&
+    ok "NEG origin/main's builder: the failed first build's W stays (the next build of the drv, as another uid, cannot remove it)" || no "BLD2 11G: $(print -r -- "$out" | grep ' pubfail')"
+else print "SKIP origin/main failed-build sweep negative control: BLD2_BUILDER unset (not counted as a pass)"; fi
+cw $KX; tk11 BUILDER_STATE=$W/st11g SWPLANT=1 SWKEYS=pubfail:$KX BUILDER_WSWEEP=$W/sws/wsweep; print -r -- "$out" | grep ' pubfail' | sed 's/^/   11G /'
+(( $(sweeps $KX) == 1 && $(m11 "$W/st11g" pubfail) == 0 && $(begun pubfail) == 0 )) && [[ $(wq $KX) == gone ]] &&
+  has "pubfail: solnix-wsweep: removing stale /var/tmp/srcpkg-$KX" && has 'decline pubfail: the first build of .*: the host or an input' &&
+  ok "a failed first build's W (another uid's, owner idle): swept by its key right after, not memo'd (ENOSPC: the host's)" || no "11G: sweeps $(sweeps $KX) $(wq $KX): $(print -r -- "$out" | grep ' pubfail')"
+cw $KS $KH $KF $KW $KX $KD; rm -f "$W/bearer"
 else print "SKIP section 11 (stale fixed build dirs): needs root, to own a dir as another uid (not counted as a pass)"; fi
 # --- 12. fleet9: newest row first (infra 2026-11-05 s3, and the A2 deadlock on aarch64). Repo12: main F1 (every attr at batch b1)
 # + C1 (b1's rows) + H (head: a README; it evaluates b1, as dixi's main does W12's older rows); branch w: F2 (b2, and the dp* attrs
