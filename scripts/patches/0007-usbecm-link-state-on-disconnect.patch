@@ -2,14 +2,14 @@ solnix: usbecm -- report link DOWN when the adapter is unplugged (and UP on reco
 other interface.
 
 SYMPTOM (the X1 Extreme Gen 5, Belkin USB-C LAN adapter on usbecm1 next to the AX211 wifi on iwx0, both
-DHCP on 192.168.1.0/24, maintainer 2026-10-26): unplugging the adapter stopped the network. Rebooting with it
+DHCP on the LAN, maintainer 2026-10-26): unplugging the adapter stopped the network. Rebooting with it
 out came up on wifi and worked.
 
 MECHANISM (code reading; measurement pending): usbecm_disconnect_event_cb sets USB_DEV_DISCONNECTED and closes the
 pipes, but never calls mac_link_update(). The MAC layer keeps usbecm1's link UP, so IP never clears IFF_RUNNING
 on it (ip.c DL_NOTE_LINK_DOWN is what clears PHYI_RUNNING). dhcpagent removes an interface's routes only when
 IFF_RUNNING goes away (agent.c process_link_up_down -> pif_status -> remove_routes). So usbecm1's default route,
-its 192.168.1.0/24 route and its address all stay. ire_round_robin spreads flows over the two equal default and
+its LAN route and its address all stay. ire_round_robin spreads flows over the two equal default and
 subnet routes, and some of them keep going to the vanished adapter. The same effect was measured in the other
 direction on the X1 Extreme Gen 5 (wifi disconnected while the wired link stayed up: 68% loss for the minute wifi was gone).
 

@@ -48,7 +48,7 @@
   # fetch the tarball instead (the standalone analog of fetchFromGitHub; this
   # expression uses plain `derivation`, not nixpkgs stdenv, to match the rest of
   # pkgs/illumos and to iterate against the host's Nix directly).
-  rev ? "ac45d71fc2b04a5422e72a14b54dd1e746e7be07"
+  rev ? "4a5822399e3fef44493aeafd9551614e8530b2e8"
 , srcHash ? null          # sha256 of the source tarball. null => srcDir required,
                           # since an unpinned network fetch is not reproducible.
 , srcDir ? null           # local illumos-gate checkout to build from

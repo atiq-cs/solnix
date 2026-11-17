@@ -80,7 +80,7 @@ nix-store --init 2>/dev/null || true
 nix --version 2>&1 | head -1
 
 step "stage 3: illumos-gate source at the pinned rev"
-GATE_REV=ac45d71fc2b04a5422e72a14b54dd1e746e7be07
+GATE_REV=4a5822399e3fef44493aeafd9551614e8530b2e8
 mkdir -p /code && cd /code
 if [ ! -d illumos-gate/.git ]; then
   git clone --quiet https://github.com/illumos/illumos-gate.git illumos-gate > "$LOG/3-clone.log" 2>&1
