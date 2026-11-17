@@ -58,6 +58,11 @@ want "builder dedicated: no cpu-cap in /etc/project" 'solnix-builder:4242:solnix
 want "builder parallelJobs 4 x 3 cores: cap 1200, jobs 4, cores 3" 'cpu-cap=\(privileged,1200,deny\).*"BUILDER_CORES":"3",.*"BUILDER_JOBS":"4"' '[ c.environment.generatedEtc.project c.smf.services.solnix-builder.environment ]' '{ solnix.privacy.enable = false; solnix.cache.build = { parallelJobs = 4; coresPerJob = 3; }; }'
 want "NEG builder tickMin > tickMax rejected" 'tickMin/busyTickMin must not exceed' "$chk" '{ solnix.privacy.enable = false; solnix.cache.build.tickMin = 900; solnix.cache.build.tickMax = 600; }'
 want "builder: started in its project" 'newtask -p solnix-builder' 'c.smf.services.solnix-builder.start.exec' '{ solnix.privacy.enable = false; }'
+# bld2: publishSlots (BUILDER_PUBLISH_SLOTS) from the module, so no host sets it by hand in its SMF env; only when it publishes
+ps='let e = c.smf.services.solnix-builder.environment; in e.BUILDER_PUBLISH_SLOTS or null'
+want "builder publish on: BUILDER_PUBLISH_SLOTS 4 (the default)" '^"4"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; }'
+want "builder publishSlots = 2: BUILDER_PUBLISH_SLOTS 2" '^"2"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; solnix.cache.build.publishSlots = 2; }'
+want "NEG publish off: no BUILDER_PUBLISH_SLOTS" '^null$' "$ps" '{ solnix.privacy.enable = false; }'
 # fleet6: queue auth. bearer unless an identified builder (then both); sshsig/both need builder.enable; the store's ssh-keygen
 qa='let e = c.smf.services.solnix-builder.environment; in [ e.BUILDER_QUEUE_AUTH e.BUILDER_EGRESS (builtins.match "/nix/store/[^/]*-openssh-[^/]*/bin/ssh-keygen" e.BUILDER_SSH_KEYGEN != null) ]'
 want "queueAuth: a community host (not identified): bearer, no egress" '^\["bearer","0",true\]$' "$qa" '{ solnix.privacy.enable = false; }'

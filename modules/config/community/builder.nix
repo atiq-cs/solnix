@@ -64,6 +64,7 @@ let
     BUILDER_FLAKE = cfg.flake;   # null: the script's default (git.solnix.io main), so no host's env moves unless it sets this
   } // lib.optionalAttrs pub {
     BUILDER_GATES = "${gates}"; BUILDER_PYTHON = "${s.python3}/bin/python3";
+    BUILDER_PUBLISH_SLOTS = toString cfg.publishSlots;   # submissions in flight at once (subpoll); hosts set it by hand before
     GATE_GREP_DIR = "${s.gnugrep}/bin";   # publish-gate.sh needs GNU grep (-a -b -o); /usr/bin/grep comes first on its PATH
   };
   cap = lib.optionalString (cfg.cpuCap != null) "project.cpu-cap=(privileged,${toString cfg.cpuCap},deny)";
@@ -109,6 +110,11 @@ in
         scripts/pre-submit-check.sh --leaf (a second build must be identical), submit it with this host's own builder id
         (agentId) and key (solnix.builder.identityKeyFile), wait for it to be promoted, check it as an 8UNr-only client,
         then complete the queue job. dry: everything but the signed /begin. Default: on for a dedicated, identified builder.
+      ''; };
+    publishSlots = lib.mkOption { type = lib.types.ints.positive; default = 4;
+      description = ''
+        First-publish submissions in flight at once (BUILDER_PUBLISH_SLOTS): submitted, not yet answered by the site's
+        validation. One more waits for a later tick, built and gated already.
       ''; };
     evalAnchored = lib.mkOption { type = lib.types.enum [ "off" "on" "dry" ]; default = "off";
       description = ''
