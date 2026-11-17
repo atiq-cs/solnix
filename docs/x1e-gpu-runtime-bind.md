@@ -157,8 +157,8 @@ executor RM's hooks were stubbed without.
 - The guard runs with `EXPECT_OFF=1`: its first sample must see the GPU off (no reading, psta 0, pr3_sta 0).
   Anything powered then, readable or not, means tzmon did not cut it, and it reboots.
 - The guard's limits depend on who manages a powered GPU, from `kstat -p nvidia:0:rtd3:rm_up` (patches/0005):
-  RM manages it (1): RM throttles to its target, as on Linux, and the guard reboots only at 90 C GPUT (the EC cut
-  the power after readings of 92-94 C) or after 10 unreadable samples. No RM (0 or absent) for 3 samples in a row
+  RM manages it (1): RM throttles to its target, as on Linux, and the guard reboots only at 90 C GPUT (the EC cuts
+  at about 95 C, and 90 leaves one 3 s sample at the worst measured rise, 1.6 C/s) or after 10 unreadable samples. No RM (0 or absent) for 3 samples in a row
   (RM init takes 3-4 s): `maxTempC` (80), and 70 C on the first reading of that stretch. 90 C applies throughout.
   On 2026-11-17 the old rule (70 C on the boot's first reading, whoever managed it) rebooted lixi 2 s after RM came
   up on a GPU tzmon had cut; scripts/test-nvidia-guard.sh replays it.
