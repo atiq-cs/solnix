@@ -104,6 +104,8 @@ commits, 2 in illumos-joyent outside the gate, 3 in illumos-omnios, 10 in stloui
 29 in oi-userland and 79 in OpenBSD drm/iwx. Exit 1 means a row printed FETCH-FAILED or BAD-ROW; the
 digest is still written. Run it weekly from cron on a build host (not floki), and hand the digest
 to whoever owns the pin.
+`-p <pin>` adds the drift check (days, ZFS and security commits behind master; exit 3 = DRIFT); the limits
+and the re-pin cadence are in docs/upstream-policy.md.
 
 Unverified, and worth a look before relying on it: who owns SmartOS today (see the table); the
 Ultra 45 under Tribblix SPARC; smartos-live's licence mix; the SPDX ids of the pkgsrc framework,
