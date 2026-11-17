@@ -126,6 +126,11 @@ derivation {
     # Linux refcount_t semantics for kref: a get from 0 or a put below 0 WARNs once with the caller's stack and
     # saturates, so a stray put leaks the object instead of freeing it again (obsd_refcount_warn, obsd_kern.c).
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-refcount.patch" ) >&2
+    # atomic_dec_and_lock with Linux semantics: OpenBSD's tests the count and then decrements, safe only under KERNEL_LOCK.
+    # A get in between made i915_active retire twice, so a context's state object was put twice and freed while the
+    # context still used it (lixi vmdump.5: uvm_obj_wire on the freed uao).
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-declock.patch" ) >&2
+    grep -q 'if (atomic_add_unless(v, -1, 1))' "$O/include/linux/spinlock.h" || { echo "FATAL: obsd-declock.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
     echo "obsd drm $(cat "$O/OPENBSD_REV")" >&2

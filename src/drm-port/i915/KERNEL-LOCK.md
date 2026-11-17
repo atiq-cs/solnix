@@ -69,6 +69,54 @@ nvidia_drm_glue.c). `drm_gem_objects_lookup` and `drm_show_memory_stats`,
 `drm_minors_xa`: `xa_lock`. `execbuffer.c` `__eb_add_lut`'s `idr_find`: under
 `obj->lut_lock`, and the tree itself under `obsd_idr_mtx` now.
 
+## atomic_dec_and_lock (lixi, BE solnix-53, vmdump.5)
+
+`obsd-declock.patch` (`linux/spinlock.h`). OpenBSD's `atomic_dec_and_lock`
+reads the count, and if it is 1, takes the lock and decrements. Under
+KERNEL_LOCK nothing can move the count between the read and the decrement.
+Here something can, and the function then returns 1 (the caller retires)
+with the count left at 1. The patch gives it Linux's semantics: decrement
+unless the count is 1, else take the lock, and return 1 only if the
+decrement reached 0 (as `refcount_dec_and_lock_irqsave` and
+`atomic_dec_and_mutex_lock` in the same tree already do).
+
+The panic: `#pf` in `uvm_obj_wire`, from an execbuf by cosmic-comp pinning
+its render context. In the dump, that intel_context is live, but its
+`ce->state` vma and the vma's GEM object are both freed. The uao that
+`uvm_obj_wire` walked had been freed with the object, and its page array
+had been reused. Just before the panic, the refcount_t check logged
+`refcount_t: addition on 0` from `i915_gem_object_lock` <-
+`__intel_context_do_pin_ww`. The other 21 contexts' state objects were
+alive. `uvm_obj_wire` was the victim, not the cause.
+
+The mechanism, in `i915_active.c` (an execbuf on one CPU, a fence callback
+on another):
+
+1. The callback's `__active_retire` reads `count == 1` and goes for the
+   lock.
+2. The execbuf's `i915_active_acquire` takes the count from 1 to 2
+   (`atomic_add_unless`, its fast path) and gets no reference on the
+   object, because the vma is already active.
+3. The callback decrements 2 -> 1 and runs `__i915_vma_retire`:
+   `i915_vma_put`, one put on the object.
+4. The execbuf's release finds 1, retires again, and puts the object a
+   second time. Two puts for one get: the context's own reference is
+   gone, and the object is freed while `ce->state` still points at it.
+
+The other interleaving (two releases both read 2, both decrement) loses
+the retire, and the object leaks. `i915_vma_close` (open_count) and the
+runtime-pm wakeref tracking call the same function. It was the only
+check-then-act helper in `include/linux`. `atomic_add_unless`, `kref_*`,
+the `llist` ops and `refcount_dec_and_lock_irqsave` are single CAS steps.
+
+`make -C src/drm-port/i915 test-declock OBSD=...` cuts the function out of
+the header, as the build patches it, and runs 16 threads through
+i915_active's acquire/release paths. Each activation takes an object
+reference and each retire drops one, and the owner holds one throughout.
+Patched: 8/8 runs pass. The negative control, the unpatched function,
+fails 8/8: the object is put to 0 while its owner holds it, and there is
+one more retire than there were activations.
+
 ## Known remaining (not fixed here)
 
 - `perf->metrics_idr` (`i915_perf_get_oa_config`, `i915_query` x3) looks up an

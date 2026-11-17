@@ -131,12 +131,38 @@ test-idr: test/test_idr_race.c obsd-idrlock.patch
 	  cat test/idr/neg*.out | grep '^FAIL' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -8; \
 	  test $$neg -eq $(IDR_RUNS) || { echo "NEGATIVE CONTROL DID NOT FAIL EVERY RUN"; exit 1; }
 
+# test-declock: atomic_dec_and_lock from linux/spinlock.h (OBSD = the pinned
+# tree) under threads that acquire and release one i915_active, as an execbuf
+# and a fence callback do (lixi vmdump.5). With obsd-declock.patch it must pass
+# every run; the negative control, the unpatched header, must fail every run.
+DECLOCK_RUNS ?= 8
+DECLOCK_SECS ?= 3
+DECLOCK_CUT = awk '/^atomic_dec_and_lock\(/ {p = 1; print "static inline int"} p {print} p && /^}/ {exit}'
+test-declock: test/test_declock_race.c obsd-declock.patch
+	mkdir -p test/declock/a/include/linux
+	cp $(OBSD)/include/linux/spinlock.h test/declock/a/include/linux/
+	cd test/declock/a && patch -s -p1 -F0 < ../../../obsd-declock.patch
+	$(DECLOCK_CUT) test/declock/a/include/linux/spinlock.h > test/declock/fixed.c
+	$(DECLOCK_CUT) $(OBSD)/include/linux/spinlock.h > test/declock/orig.c
+	@test "`awk '/atomic_add_unless\(v, -1, 1\)/{n++} END{print n+0}' test/declock/fixed.c`" -eq 1 || { echo "FAIL: the fix is not in the cut"; exit 1; }
+	@test "`awk '/^atomic_dec_and_lock\(/{n++} /if \(\*v != 1\)/{n++} END{print n+0}' test/declock/orig.c`" -eq 2 || { echo "FAIL: the region cut moved"; exit 1; }
+	$(CC) $(UFLAGS) -Itest/declock '-DDECLOCK_FN="declock/fixed.c"' -o test/test_declock test/test_declock_race.c -lpthread
+	$(CC) $(UFLAGS) -Itest/declock '-DDECLOCK_FN="declock/orig.c"' -o test/test_declock_neg test/test_declock_race.c -lpthread
+	@i=0; while [ $$i -lt $(DECLOCK_RUNS) ]; do i=$$((i+1)); \
+	  DECLOCK_SECS=$(DECLOCK_SECS) ./test/test_declock || { echo "FAIL: run $$i of $(DECLOCK_RUNS)"; exit 1; }; done
+	@i=0; neg=0; while [ $$i -lt $(DECLOCK_RUNS) ]; do i=$$((i+1)); \
+	  if DECLOCK_SECS=$(DECLOCK_SECS) ./test/test_declock_neg > test/declock/neg$$i.out 2>&1; then :; else neg=$$((neg+1)); fi; done; \
+	  echo "negative control (no obsd-declock.patch): $$neg of $(DECLOCK_RUNS) runs FAIL"; \
+	  cat test/declock/neg*.out | grep '^FAIL' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -6; \
+	  test $$neg -eq $(DECLOCK_RUNS) || { echo "NEGATIVE CONTROL DID NOT FAIL EVERY RUN"; exit 1; }
+
 clean:
 	rm -f $(OBJS) test_pciid test_pciid_neg test_pciid_neg.out \
 	    test_pciid_neg2 test_pciid_neg2.out \
 	    test/test_console test/test_console_neg test/test_console_neg.out \
 	    test/test_console_tem_neg test/test_console_tem_neg.out \
 	    test/test_kref test/test_kref_neg test/kref/neg.out \
-	    test/test_idr test/test_idr_neg test/idr/*.c test/idr/*.out test/idr/a/* test/idr/sys/_null.h
+	    test/test_idr test/test_idr_neg test/idr/*.c test/idr/*.out test/idr/a/* test/idr/sys/_null.h \
+	    test/test_declock test/test_declock_neg test/declock/*.c test/declock/*.out
 
-.PHONY: obj test test-ioc test-console test-kref test-idr probe clean
+.PHONY: obj test test-ioc test-console test-kref test-idr test-declock probe clean
