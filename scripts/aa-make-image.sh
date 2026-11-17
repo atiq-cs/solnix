@@ -121,7 +121,8 @@ FAT_BLK=${BLK_DEVICE/p0/s0}
 # built on a host named solnix with hostid 0 (solnix-image-identity-gate.sh checks the result).
 [ "$(uname -n)" = solnix ] && [ "$(hostid)" = 00000000 ] \
   || { echo "FATAL: build host is nodename $(uname -n) hostid $(hostid); an image pool needs nodename solnix, hostid 0" >&2; exit 1; }
-zpool create -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -o autotrim=off -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
 zpool reguid $POOL
 zfs create -o canmount=noauto -o mountpoint=legacy $POOL/ROOT
 zfs receive -u $POOL/$ROOTFS < $OUT/illumos.zfs

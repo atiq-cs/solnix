@@ -670,7 +670,8 @@ setup_scratch() {
           # one so the whole-disk `zpool create` can EFI-label the disk.
           run_to 30 fdisk -B "/dev/rdsk/${TARGET}p0" >/dev/null 2>&1 || true
           devfsadm >/dev/null 2>&1 || true; sync; sleep 1
-          if run_to 90 zpool create -f -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "/dev/dsk/${TARGET}" 2>/tmp/solnix-scratch.err; then
+          # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+          if run_to 90 zpool create -f -o autotrim=off -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "/dev/dsk/${TARGET}" 2>/tmp/solnix-scratch.err; then
             SCRATCH_ON_TARGET=1; export SCRATCH_ON_TARGET
             log "USB scratch: NVMe-scratch pool 'solnixscratch' created on $TARGET ($(df -k "$_scr_mp" 2>/dev/null | awk 'NR==2{print $4}')KB)"
             _scrpart=""    # pool already created; skip the shared create below
@@ -735,8 +736,9 @@ setup_scratch() {
     # UNLESS the NVMe-scratch fallback above already created solnixscratch (then
     # _scrpart is empty and SCRATCH_ON_TARGET=1).
     if [ -n "$_scrpart" ]; then
-    if ! zpool create -f -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "/dev/dsk/${_scrpart}" 2>/tmp/solnix-scratch.err \
-         && ! zpool create -f -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "$_scrpart" 2>>/tmp/solnix-scratch.err; then
+    # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+    if ! zpool create -f -o autotrim=off -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "/dev/dsk/${_scrpart}" 2>/tmp/solnix-scratch.err \
+         && ! zpool create -f -o autotrim=off -O compression=on -O atime=off -m "$_scr_mp" solnixscratch "$_scrpart" 2>>/tmp/solnix-scratch.err; then
       log "USB scratch: zpool create on $_scrpart failed:"; sed 's/^/    /' /tmp/solnix-scratch.err >&2 2>/dev/null || true
       log "USB scratch: falling back to the RAM ramdisk"
       return 0
@@ -1955,7 +1957,8 @@ for _try in 1 2 3 4 5; do
   devfsadm >/dev/null 2>&1 || true; sync; sleep 1
   # capture the zpool error (was silenced) so a persistent failure is diagnosable
   # from the serial log instead of only 'not settling'.
-  _zerr=$(run_to 60 zpool create -f solnixtmp "/dev/dsk/${_ldisk}" 2>&1) && { _label_ok=1; break; }
+  # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+  _zerr=$(run_to 60 zpool create -f -o autotrim=off solnixtmp "/dev/dsk/${_ldisk}" 2>&1) && { _label_ok=1; break; }
   echo "clean EFI label attempt $_try failed; settling device + retrying" >&2
   echo "  zpool create said: ${_zerr:-<no output>}" >&2
   zpool destroy solnixtmp 2>/dev/null || true
@@ -2021,7 +2024,8 @@ if [ -n "${SOLNIX_IMAGE_BUILD:-}" ]; then
   [ "$(uname -n)" = solnix ] && [ "$(hostid 2>/dev/null)" = 00000000 ] \
     || die "SOLNIX_IMAGE_BUILD: this host is nodename '$(uname -n)', hostid $(hostid 2>/dev/null); an image's pool records both. Build images on a host with nodename solnix and hostid 0 (zpool history cannot be scrubbed afterwards)."
 fi
-run_to 60 zpool create -f -d -B $_encfeat -o altroot="$ALTROOT" -o cachefile=none -o autoexpand=on \
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+run_to 60 zpool create -f -d -B $_encfeat -o altroot="$ALTROOT" -o cachefile=none -o autoexpand=on -o autotrim=off \
   -O compression="$POOL_COMPRESSION" -O atime=off -m none "$POOL" $(pool_vdevs) || die "zpool create failed"
 # a fresh create already has a random guid; infra asks for a reguid on every image pool as well (2026-11-15)
 [ -n "${SOLNIX_IMAGE_BUILD:-}" ] && { zpool reguid "$POOL" || die "zpool reguid $POOL failed"; }

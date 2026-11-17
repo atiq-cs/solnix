@@ -101,7 +101,8 @@ print "Building a GPT-partitioned image"
 
 # This is the easier option, we can just use the -B option to zpool
 # to get it to create an initial FAT partition for us.
-sudo zpool create \
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+sudo zpool create -o autotrim=off \
     -B -o bootsize=256M \
     -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
 

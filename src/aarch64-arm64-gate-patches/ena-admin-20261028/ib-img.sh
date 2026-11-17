@@ -23,7 +23,8 @@ cd /; find $D -depth -delete
 zfs umount bigpool/root-$T; zfs set mountpoint=legacy bigpool/root-$T; zfs snapshot bigpool/root-$T@img
 rm -f $OUT; mkfile 10g $OUT
 D=$(lofiadm -la $OUT); FAT=$(echo $D | sed 's/p0/s0/'); FATR=$(echo $FAT | sed 's,/dsk/,/rdsk/,')
-zpool create -B -t $TMP -m none $POOL ${D%p0}
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -o autotrim=off -B -t $TMP -m none $POOL ${D%p0}
 zfs create -o canmount=noauto -o mountpoint=legacy $TMP/ROOT
 zfs send bigpool/root-$T@img | zfs receive -u $TMP/ROOT/braich
 zfs set canmount=noauto $TMP/ROOT/braich; zfs set mountpoint=legacy $TMP/ROOT/braich

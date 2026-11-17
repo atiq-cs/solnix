@@ -5,6 +5,9 @@
 # a vdev on a slice (whole_disk=0) is left as it is, so it never edits a partition table under a slice.
 # The kernel already does the same at import when autoexpand=on; this makes it explicit and lets other
 # services (site/solnix-dump-size) order after the grow.
+# No services.zfs.trim here: NixOS defaults it on (a weekly `zpool trim`), and illumos 18615 lets a TRIM wipe later
+# writes on nvme/vioblk disks. Nothing solnix ships may run or schedule `zpool trim` until the gate pin carries 18615
+# (scripts/test-autotrim-off.sh enforces it). Pools are created with autotrim=off for 18615 + 18384.
 let
   cfg = config.services.zfs.expandOnBoot;
   pools = if cfg == "all" then "$(zpool list -H -o name)" else lib.escapeShellArgs cfg;

@@ -100,7 +100,8 @@ setup_store() {
     ""|unknown*) : ;;
     *) log "store: ${_stick}s2 is not blank ($(fstyp /dev/rdsk/${_stick}s2 2>&1)); not touching it"; return 1 ;;
   esac
-  run_to 90 zpool create -f -O compression=on -O atime=off -O sync=always \
+  # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+  run_to 90 zpool create -f -o autotrim=off -O compression=on -O atime=off -O sync=always \
        -m "$MNT" "$POOL" "$_dev" 2>>"$LOG"
   # Judge by the result, not create's exit status: the agent no longer waits for
   # multi-user, so fs-local's `zfs mount -va` runs alongside and can mount the new

@@ -178,7 +178,8 @@ BLK_DEVICE=$(lofiadm -la $DISK)
 FAT_RAW=$(echo $BLK_DEVICE | sed 's,/dsk/,/rdsk/,; s/p0/s0/')
 FAT_BLK=$(echo $BLK_DEVICE | sed 's/p0/s0/')
 echo "lofi=$BLK_DEVICE fatraw=$FAT_RAW fatblk=$FAT_BLK"
-zpool create -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -o autotrim=off -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
 zfs create -o canmount=noauto -o mountpoint=legacy $POOL/ROOT
 zfs receive -u $POOL/$ROOTFS < $OUT/illumos.zfs
 zfs set canmount=noauto $POOL/$ROOTFS

@@ -132,7 +132,8 @@ if ! step_done pool; then
     BFDISK=$d; break
   done
   [ -n "$BFDISK" ] || { echo "PREP_FAILED no spare disk"; exit 1; }
-  zpool list -H -o name bfpool >/dev/null 2>&1 || zpool create -f bfpool "$BFDISK"
+  # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+  zpool list -H -o name bfpool >/dev/null 2>&1 || zpool create -f -o autotrim=off bfpool "$BFDISK"
   zfs list bfpool/pgbf >/dev/null 2>&1 || zfs create -o mountpoint=/pgbf bfpool/pgbf
   # /nix also lives on the big pool: a by-name install must never fill the root
   # pool (a near-full root separately wedged a node's loader).

@@ -47,7 +47,7 @@ chk "single: one label, one ESP, one loader copy, one installboot, all on c1d0" 
 chk "TARGET is restored after the per-disk loops" 'grep -q "^REACHED-END TARGET=c1d0$" "$W/r.single.out"'
 run mirror ok - SOLNIX_POOL_LAYOUT=mirror SOLNIX_MIRROR_DISK=c2d0
 chk "mirror: zpool create ... rpool mirror /dev/dsk/c1d0 /dev/dsk/c2d0" 'grep -q " rpool mirror /dev/dsk/c1d0 /dev/dsk/c2d0$" "$W/r.mirror.calls"'
-chk "mirror: BOTH disks labelled (fdisk + throwaway EFI pool each)" '[ $(n mirror "^fdisk -B /dev/rdsk/c1d0p0") -ge 1 ] && [ $(n mirror "^fdisk -B /dev/rdsk/c2d0p0") -ge 1 ] && [ $(n mirror "^zpool create -f solnixtmp /dev/dsk/c2d0$") = 1 ]'
+chk "mirror: BOTH disks labelled (fdisk + throwaway EFI pool each)" '[ $(n mirror "^fdisk -B /dev/rdsk/c1d0p0") -ge 1 ] && [ $(n mirror "^fdisk -B /dev/rdsk/c2d0p0") -ge 1 ] && [ $(n mirror "^zpool create -f -o autotrim=off solnixtmp /dev/dsk/c2d0$") = 1 ]'
 chk "mirror: an ESP on each disk" '[ $(n mirror "^mkfs_esp c1d0$") = 1 ] && [ $(n mirror "^mkfs_esp c2d0$") = 1 ]'
 chk "mirror: the UEFI loader on each ESP and BIOS boot blocks on each s1" '[ $(n mirror "^mount -F pcfs /dev/dsk/c2d0s0") = 1 ] && [ $(n mirror "^loadercopy c2d0$") = 1 ] && [ $(n mirror "^installboot .*/dev/rdsk/c2d0s1$") = 1 ] && [ $(n mirror "^installboot .*/dev/rdsk/c1d0s1$") = 1 ]'
 chk "mirror: bootfs set once, after both disks" '[ $(n mirror "^zpool set bootfs=") = 1 ]'

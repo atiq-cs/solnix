@@ -39,7 +39,8 @@ FAT_RAW=${RAW_DEVICE/p0/s0}
 FAT_BLK=${BLK_DEVICE/p0/s0}
 
 print "Building a GPT-partitioned image"
-zpool create -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -o autotrim=off -B -t $POOL -m $MNT $POOL ${BLK_DEVICE%p0}
 
 print "Populating root"
 

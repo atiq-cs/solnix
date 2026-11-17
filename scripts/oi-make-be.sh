@@ -82,7 +82,8 @@ mkdir -p "$ALTROOT"
 #    alignment; a zpool-created EFI label is sector-addressed and takes fmthard.
 # ---------------------------------------------------------------------------
 log "GPT-labelling $DISK (clean EFI label via throwaway pool)"
-zpool create -f solnixtmp "/dev/dsk/${DISK}" >/dev/null 2>&1 || die "could not create clean EFI label"
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -f -o autotrim=off solnixtmp "/dev/dsk/${DISK}" >/dev/null 2>&1 || die "could not create clean EFI label"
 zpool destroy solnixtmp 2>/dev/null || true
 
 SECTORS="$(prtvtoc -h "/dev/rdsk/${DISK}" 2>/dev/null | awk '$1==8{print $4}')"
@@ -118,7 +119,8 @@ rmdir /tmp/solnix-esp-probe 2>/dev/null || true
 # 3. the pool + BE dataset
 # ---------------------------------------------------------------------------
 log "creating pool $POOL on ${DISK}s1"
-zpool create -f -o altroot="$ALTROOT" -o cachefile=none \
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -f -o altroot="$ALTROOT" -o cachefile=none -o autotrim=off \
   -O compression=on -O atime=off -m none "$POOL" "/dev/dsk/${DISK}s1"
 zfs create -o canmount=off -o mountpoint=legacy "$POOL/ROOT"
 zfs create -o canmount=noauto -o mountpoint=/ "$BEDS"
