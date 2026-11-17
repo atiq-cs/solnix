@@ -1,0 +1,31 @@
+--- a/include/linux/spinlock.h
++++ b/include/linux/spinlock.h
+@@ -36,17 +36,23 @@
+ 	mtx_enter_try(_mtxp) ? 1 : 0;				\
+ })
+ 
++/*
++ * solnix: Linux semantics. OpenBSD's version tests *v and then decrements,
++ * which is only safe under KERNEL_LOCK (a no-op in this port): a get between
++ * the test and the decrement made it return 1 with the count still at 1, so
++ * i915_active retired twice and put the vma's object twice (lixi vmdump.5).
++ */
+ static inline int
+ atomic_dec_and_lock(volatile int *v, struct mutex *mtxp)
+ {
+-	if (*v != 1) {
+-		atomic_dec(v);
++	if (atomic_add_unless(v, -1, 1))
+ 		return 0;
+-	}
+ 
+ 	mtx_enter(mtxp);
+-	atomic_dec(v);
+-	return 1;
++	if (atomic_dec_return(v) == 0)
++		return 1;
++	mtx_leave(mtxp);
++	return 0;
+ }
+ 
+ #define atomic_dec_and_lock_irqsave(_a, _mtxp, _flags)		\
