@@ -4,12 +4,16 @@ See .agent-steering-domains.md for domain-specific steering (local).
 
 ## Where work runs: EC2 solnix instances or arnold, never floki
 
-Host names (maintainer, 2026-10-24; d = EC2, l = local hardware):
-- **dixi**: x86_64 EC2 host (tailnet <tailnet-ip>). **dixa**: aarch64 EC2 host, <ec2-ip>, `ssh dixa` = dixa.ts.example.net:
-no Tailscale on aarch64 illumos (Go is illumos/amd64 only), so nuc routes its /32 (fly-apps headscale README). **dixr**: hosted riscv64 server, headless, no GPU (likely qemu-system-riscv64 on EC2, emulating a many-core, large-RAM virt machine).
-- **lixi**: ThinkPad X1 Extreme Gen 5 (wifi <lan-ip>, tailnet <tailnet-ip>; <lan-ip> is the USB NIC's lease and follows the dongle; i9-12900H, Iris Xe, RTX 3080 Ti, AX211).
-- **arnold**: ThinkPad X1 Extreme Gen 1 (<lan-ip>; i7-8850H, UHD 630, GTX 1050 Ti, AC 9560). It runs Fedora today.
-- **lixr**: Milk-V K3, riscv64 (<lan-ip>).
+Hosts go by label and role here. Their addresses, DNS names and the full host table are in the private
+steering file (`.agent-steering-domains.md`, gitignored; the dev box keeps a copy). Labels since 2026-10-24
+(d = EC2, l = local hardware):
+- **dixi**: the x86_64 EC2 host. **dixa**: the aarch64 EC2 host; no Tailscale on aarch64 illumos (Go is
+illumos/amd64 only), so it is reached another way (private file). **dixr**: hosted riscv64 server, headless, no GPU
+(likely qemu-system-riscv64 on EC2, emulating a many-core, large-RAM virt machine).
+- **lixi**: the maintainer's newer laptop, a ThinkPad X1 Extreme Gen 5 (i9-12900H, Iris Xe, RTX 3080 Ti, AX211).
+- **arnold**: the maintainer's older laptop, a ThinkPad X1 Extreme Gen 1 (i7-8850H, UHD 630, GTX 1050 Ti, AC 9560).
+It runs Fedora today.
+- **lixr**: Milk-V K3, riscv64, on the maintainer's LAN.
 Docs older than 2026-10-24 say "dixi" for arnold and "arnold" for lixi.
 
 Builds, image builds, VMs (KVM/QEMU, bhost) and boot tests run on EC2 instances
@@ -23,16 +27,17 @@ to floki. Image builds that need an OpenIndiana host go on an EC2 OI builder
 restored from R2 (docs/account-migration-lava-to-hotdog.md), and KVM boot tests
 go on an EC2 metal instance (nested virtualization) or real hardware.
 
-The current EC2 account is **compass** (`AWS_PROFILE=compass`, `<aws-account>`, us-west-2), since 2026-11-17; its
-expiry is not known yet (burners live about 7 days). docs/account-migration-melody-to-compass.md. melody
-(`<aws-account>`) ended 2026-11-17 12:05Z. compass is shared with other projects, which run instances in us-east-1:
+The current EC2 account is a burner in us-west-2 (its `AWS_PROFILE` and id are in the private steering file),
+in use since 2026-11-17; its
+expiry is not known yet (burners live about 7 days). docs/account-migration-melody-to-compass.md. The previous
+account ended 2026-11-17 12:05Z. The account is shared with other projects, which run instances in us-east-1:
 work in us-west-2 and touch only Project=solnix resources. An image can't be shared out of a burner (an org SCP denies
-ModifyImageAttribute), so compass gets the x86 EC2 image by importing the banked raw image
+ModifyImageAttribute), so the account gets the x86 EC2 image by importing the banked raw image
 (`/scratch/solnix-bank/img4-20261115/`), and the solnix-ami images only if the maintainer shares them from solnix-ami.
 The durable copies are the raw images banked under `/scratch/solnix-bank/` and in R2.
 Name `AWS_PROFILE` explicitly (sg-guard has
 no default), re-check `describe-instances` before a launch, never a `0.0.0.0/0`/`::/0` rule, ssh ingress from every
-network in `scripts/operator-cidrs.txt` (Comcast plus the Starlink backup, so a Comcast outage doesn't lock us out),
+network in the local, gitignored `scripts/operator-cidrs.txt` (a copy is in the private steering file; Comcast plus the Starlink backup, so a Comcast outage doesn't lock us out),
 and terminate instances
 plus their volumes after. Burner accounts are shared with other tenants (chef had a libxtc instance on day one); touch
 only Project=solnix resources, and check free vCPU before a metal launch.

@@ -213,3 +213,7 @@ src/drm-port/nvidia-oss/nouveau/*.ods
 installer/screenshot-*.png
 docs/hardware/x1-gen5-install/*.png
 __pycache__/
+
+# private, never committed: host table, addresses, account ids (AGENTS.md points here), operator SG CIDRs
+.agent-steering-domains.md
+scripts/operator-cidrs.txt

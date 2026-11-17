@@ -26,7 +26,7 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
   want "ipf: zones may not reach the GZ" 'block in log quick on zgw0 from any to 10.231.0.1/32\\nblock in log quick on zgw0,ena0 from any to ena0/32' 'c.solnix.firewall.extraRules' "{ $Z; }"
   want "a zone on a physical link: no NAT, no etherstub, no gateway" '^\[\[\],\{"zweb0":"ena0"\},false\]$' \
     '[ c.networking.etherstubs (builtins.mapAttrs (_: v: v.link) c.networking.vnics) (c.environment.generatedEtc ? "ipf/ipnat.conf") ]' \
-    '{ solnix.zones.web = { address = "<lan-ip>/24"; link = "ena0"; }; }'
+    '{ solnix.zones.web = { address = "192.0.2.50/24"; link = "ena0"; }; }'
   want "builder zone and solnix.zones share one brand path" '^true$' \
     'c.system.zoneBrands.solnix == c.system.build.solnixZoneBrand' \
     "{ $Z; solnix.privacy.enable = false; solnix.builder.enable = true; solnix.builder.isolation = \"zone\"; solnix.builder.shortId = \"abcd1234\"; solnix.cache.build.zone.dataset = \"spool/zones/b\"; }"

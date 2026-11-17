@@ -47,7 +47,7 @@ now and stay inert. The two hardware builders (the X1 Extreme Gen 5 and the spar
 
 | resource | id | notes |
 |---|---|---|
-| security group | `sg-03f14f35ebb93ada6` (solnix-builders-compass) | tcp/22 from every network in `scripts/operator-cidrs.txt`, added with `scripts/sg-guard.sh authorize` |
+| security group | `sg-03f14f35ebb93ada6` (solnix-builders-compass) | tcp/22 from every network in `scripts/operator-cidrs.txt` (private), added with `scripts/sg-guard.sh authorize` |
 | key pair | `solnix-compass-20261117` | the private half is on the operator hosts only |
 | IAM role `vmimport`, S3 bucket `solnix-vmimport-<aws-account>-20261117` | | for the image import; delete both once the AMI is registered |
 | import-snapshot task | `import-snap-0a0b5ae423c71493t` | img4's raw image; its sha256 matches the bank's `RAW-SHA256` |

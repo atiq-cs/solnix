@@ -9,7 +9,7 @@ woof (`<aws-account>`) expires 2026-11-10 18:43:17Z. The new burner is **melody*
 | resource | id | notes |
 |---|---|---|
 | VPC / subnet | `vpc-0ea918739680d2848` / `subnet-070ed4baedd462b98` (us-west-2a) | the default VPC |
-| security group | `sg-0227c24d0453b8c84` (solnix-builder-sg) | tcp/22 from every `scripts/operator-cidrs.txt` network plus werk <ec2-ip>/32, added with `scripts/sg-guard.sh authorize`; audit CLEAN |
+| security group | `sg-0227c24d0453b8c84` (solnix-builder-sg) | tcp/22 from every `scripts/operator-cidrs.txt` (private) network plus werk <ec2-ip>/32, added with `scripts/sg-guard.sh authorize`; audit CLEAN |
 | key pair | `melody-solnix-20261110` | ed25519, private half on floki `/scratch/solnix-bank/melody-20261110/` (0600) |
 | solnix x86 AMI | `ami-0956c16a8642d6424` (snap `snap-04999ef95b64a7817`) | woof's `ami-0ff69777412bd235e`: raw-p3, toplevel zihdyi9g |
 | OI build host AMI | `ami-057a2254dbec4e4a6` (snap `snap-0f8cfd920213e0a90`) | woof's `ami-031699fcf31595dcd`: OI hipster 2026.10 cloud image + ena, for kernel-nd (/scratch/solnix/lixi11/OI-CLOUDIMAGE-ON-EC2.md) |
