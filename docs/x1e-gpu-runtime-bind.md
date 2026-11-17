@@ -130,7 +130,7 @@ executor RM's hooks were stubbed without.
   The GPU's HDMI audio function (01:00.1) is offlined at attach, before audiohd takes it, and stays offline.
 - On: the next open of /dev/nvidia0 runs `_ON` and waits for the link (Data Link Layer Link Active) and for config
   reads. It restores config space, and RM initialises the GPU as on the first open.
-- Read it from `kstat -p nvidia:0:rtd3` (off, offs, ons), `kstat -p dgputemp:0:ec:psta` (PEG1.PSTA: 1 = power
+- Read it from `kstat -p nvidia:0:rtd3` (off, offs, ons, rm_up), `kstat -p dgputemp:0:ec:psta` (PEG1.PSTA: 1 = power
   GPIO on and reset released) and `pr3_sta`, and from the `rtd3:` lines in /var/adm/messages.
 - The guard accepts a missing GPUT reading only while psta and pr3_sta are both 0 (off). After an off -> on edge
   it allows 10 unreadable samples (30 s). Anything else unreadable still reboots.
@@ -156,6 +156,12 @@ executor RM's hooks were stubbed without.
   writes the BARs before the Resizable BAR control.
 - The guard runs with `EXPECT_OFF=1`: its first sample must see the GPU off (no reading, psta 0, pr3_sta 0).
   Anything powered then, readable or not, means tzmon did not cut it, and it reboots.
+- The guard's limits depend on who manages a powered GPU, from `kstat -p nvidia:0:rtd3:rm_up` (patches/0005):
+  RM manages it (1): RM throttles to its target, as on Linux, and the guard reboots only at 90 C GPUT (the EC cut
+  the power after readings of 92-94 C) or after 10 unreadable samples. No RM (0 or absent) for 3 samples in a row
+  (RM init takes 3-4 s): `maxTempC` (80), and 70 C on the first reading of that stretch. 90 C applies throughout.
+  On 2026-11-17 the old rule (70 C on the boot's first reading, whoever managed it) rebooted lixi 2 s after RM came
+  up on a GPU tzmon had cut; scripts/test-nvidia-guard.sh replays it.
 - Not done: the fine mode (GC6/GCOFF with the framebuffer kept, `=2`), which needs RM's runtime suspend/resume
   callbacks and the NVIDIA GC6 `_DSM`. Also not done: putting the audio function back online.
 
