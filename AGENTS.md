@@ -23,12 +23,13 @@ to floki. Image builds that need an OpenIndiana host go on an EC2 OI builder
 restored from R2 (docs/account-migration-lava-to-hotdog.md), and KVM boot tests
 go on an EC2 metal instance (nested virtualization) or real hardware.
 
-The current EC2 account is **melody** (`AWS_PROFILE=melody`, `<aws-account>`, us-west-2), since 2026-11-10; it
-expires **2026-11-17 12:05:17Z**. docs/account-migration-woof-to-melody.md. woof (`<aws-account>`) expired 2026-11-10
-18:43:17Z. melody holds copies of woof's two AMIs (the solnix x86 raw-p3 image, the OI 2026.10 build host): an image
-can no longer be shared out of a burner (an org SCP denies ModifyImageAttribute), but a snapshot can, so a new account
-gets them as copied snapshots + register-image. The solnix-ami account's credentials are revoked; its images can't be
-shared any more. The durable copies are the raw images banked on floki `/scratch/solnix-bank/` and in R2.
+The current EC2 account is **compass** (`AWS_PROFILE=compass`, `<aws-account>`, us-west-2), since 2026-11-17; its
+expiry is not known yet (burners live about 7 days). docs/account-migration-melody-to-compass.md. melody
+(`<aws-account>`) ended 2026-11-17 12:05Z. compass is shared with other projects, which run instances in us-east-1:
+work in us-west-2 and touch only Project=solnix resources. An image can't be shared out of a burner (an org SCP denies
+ModifyImageAttribute), so compass gets the x86 EC2 image by importing the banked raw image
+(`/scratch/solnix-bank/img4-20261115/`), and the solnix-ami images only if the maintainer shares them from solnix-ami.
+The durable copies are the raw images banked under `/scratch/solnix-bank/` and in R2.
 Name `AWS_PROFILE` explicitly (sg-guard has
 no default), re-check `describe-instances` before a launch, never a `0.0.0.0/0`/`::/0` rule, ssh ingress from every
 network in `scripts/operator-cidrs.txt` (Comcast plus the Starlink backup, so a Comcast outage doesn't lock us out),
