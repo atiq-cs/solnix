@@ -15,19 +15,26 @@ hardware bring-up, or a large syscall surface).
 Rule from AGENTS.md: take NixOS's answer and depart only where illumos can't do the same. Each row
 names the NixOS option the solnix module should mirror.
 
+**State on 2026-11-17.** Five rows have code on main since 11-15, all x86 only. Native zones and
+Crossbow are done and boot-tested on an EC2 solnix host. Docker P1 runs on native zones; no LX yet.
+bhyve and its UEFI firmware are packaged, and a guest has booted only nested (KVM on a metal host,
+solnix inside, bhyve inside that). rshyve builds but has booted no guest. PipeWire is built and
+tested against a fake /dev/dsp on EC2, never on sound hardware. Each row's "Depends on" cell gives
+the commit and what was tested where.
+
 ## Virtualization and containers
 
 | Feature | illumos source | NixOS counterpart | Licence | Size | Depends on |
 |---|---|---|---|---|---|
-| **bhyve VMs** (`bhyve`, `bhyvectl`, `libvmmapi`, `vmm`) | pin: `cmd/bhyve`, `lib/libvmmapi`, `uts/intel/io/vmm` | `virtualisation.libvirtd` (for the QEMU/KVM role); `microvm.nix` (community) for declared VMs | CDDL + BSD-2 (FreeBSD-derived bhyve) | S (package) / M (declarative `virtualisation.bhyve.vms.<name>` module) | UEFI firmware package (OmniOS `bhyve-fw`), VT-x/AMD-V on the host (metal EC2 or arnold) |
+| **bhyve VMs** (`bhyve`, `bhyvectl`, `libvmmapi`, `vmm`) | pin: `cmd/bhyve`, `lib/libvmmapi`, `uts/intel/io/vmm` | `virtualisation.libvirtd` (for the QEMU/KVM role); `microvm.nix` (community) for declared VMs | CDDL + BSD-2 (FreeBSD-derived bhyve) | S (package) / M (declarative `virtualisation.bhyve.vms.<name>` module) | **Packaged, guest boot tested nested only.** `pkgs.solnix.bhyve` (2f0df12a: the gate's bhyve, its libcrypto 1.0 NEEDED retargeted to OpenSSL 3) and `pkgs.solnix.bhyve-firmware` (c797bf2e: UEFI firmware built from illumos/uefi-edk2 source). An Alpine guest booted to login under UEFI in 60 s, nested: a solnix KVM guest on m5zn.metal ran bhyve. Not yet run on bare metal or on the reference laptop. No `virtualisation.bhyve` module yet. Needs VT-x/AMD-V on the host (EC2 x86 metal boots only legacy BIOS; our image is UEFI) |
 | **bhyve-branded zones** (VM inside a zone: jail + resource caps) | brand: illumos-joyent `lib/brand/bhyve`, or OmniOS `omniosorg/pkg5 src/brand/bhyve` (not in the pin, which has only `ipkg labeled sn1 solaris10`) | `containers.<name>` (nixos-containers) as the isolation analog | CDDL | M | bhyve VMs; a zone module (`solnix.zones.<name>`); OmniOS's brand is the smaller port |
-| **PCI passthrough (ppt)** | pin: `uts/intel/io/vmm/io/ppt.c`, `cmd/pptadm` | `boot.kernelParams` `vfio-pci.ids=` + `virtualisation.libvirtd` hostdev | CDDL/BSD-2 | S | bhyve; IOMMU; the device must not be bound to a native driver (`/etc/ppt_matches`) |
-| **viona** (in-kernel virtio-net for bhyve) | pin: `uts/intel/io/viona` | `virtio_net` + `vhost_net` (implicit in libvirtd/QEMU) | CDDL | S (on with bhyve) | bhyve; a VNIC per guest (Crossbow) |
-| **propolis** as the Firecracker-equivalent microVM (docs/design-microvm-bhyve.md) | github.com/oxidecomputer/propolis | `microvm.nix` (`microvm.vms`) / Firecracker | MPL-2.0 | M | bhyve; a propolis rev whose `bhyve-api` matches our vmm ioctl ABI ("running on recent illumos bits is required", propolis README); Rust toolchain (we have one) |
+| **PCI passthrough (ppt)** | pin: `uts/intel/io/vmm/io/ppt.c`, `cmd/pptadm` | `boot.kernelParams` `vfio-pci.ids=` + `virtualisation.libvirtd` hostdev | CDDL/BSD-2 | S | bhyve; IOMMU; the device must not be bound to a native driver (`/etc/ppt_matches`) ppt ships in the kernel slice (name_to_major 219) but has never been exercised. |
+| **viona** (in-kernel virtio-net for bhyve) | pin: `uts/intel/io/viona` | `virtio_net` + `vhost_net` (implicit in libvirtd/QEMU) | CDDL | S (on with bhyve) | bhyve; a VNIC per guest (Crossbow) viona ships in the kernel slice and loads on m5.4xlarge; no guest has used it yet. |
+| **propolis** as the Firecracker-equivalent microVM (docs/design-microvm-bhyve.md) | github.com/oxidecomputer/propolis | `microvm.nix` (`microvm.vms`) / Firecracker | MPL-2.0 | M | bhyve; a propolis rev whose `bhyve-api` matches our vmm ioctl ABI ("running on recent illumos bits is required", propolis README); Rust toolchain (we have one). Meanwhile **rshyve** (TritonDataCenter's Rust bhyve VMM, a drop-in for /usr/sbin/bhyve) is packaged with libtpms (8b9af55b): it builds and its `cargo test` passes 2188 tests, but it has never booted a guest (that needs /dev/vmm) |
 | **libvirt bhyve driver** (virt-manager, `virsh`: the maintainer's nix-config installs `libvirt` and `qemu` in home-manager `_mixins/console`) | libvirt `src/bhyve` | `virtualisation.libvirtd.enable`, `programs.virt-manager.enable` | LGPL-2.1 (libvirt) | M | libvirt's meson enables the driver only when `host_machine.system() == 'freebsd'`, so it needs a port to illumos `bhyvectl`/`libvmmapi` naming, plus our patch or an upstream one. bhyve VMs first |
 | **LX-branded zones** (run Linux binaries unchanged; MUST-HAVE, docs/roadmap.md 2026-10-10) | illumos-omnios `lib/brand/lx` + `uts/common/brand/lx` (OmniOS carries LX on a near-stock gate) or illumos-joyent (also needs `io/vnd`) | none in NixOS (Linux runs Linux natively); nearest is `containers.<name>` | CDDL | L | zone module; an LX image source (TritonDataCenter/lx-images); FreeBSD's linuxulator as a design check |
-| **Docker-compatible containers** | LX zones + an OCI front end; SmartOS's `sdc-docker` (MPL-2.0, active 2026-09) shows the model | `virtualisation.docker`, `virtualisation.podman` (the maintainer's nix-config sets `virtualisation.docker.storageDriver` on floki and meh) | MPL-2.0 / Apache-2.0 | L | LX zones; overlay networking; a ZFS-clone image store |
-| **Native zones as a declarative module** (`ipkg`/`sparse` brand, resource controls: `capped-cpu`, `capped-memory`, `zone.max-lwps`) | pin: `cmd/zonecfg`, `lib/libzonecfg`, `cmd/rcap`, `cmd/zonestat`; vmadm (smartos-live) for the JSON-spec design | `containers.<name>` (`config`, `privateNetwork`, `bindMounts`) | CDDL | M | solnix already has a `solnix` brand for the builder zone (modules/config/community/builder-zone.nix): generalise it |
+| **Docker-compatible containers** | LX zones + an OCI front end; SmartOS's `sdc-docker` (MPL-2.0, active 2026-09) shows the model | `virtualisation.docker`, `virtualisation.podman` (the maintainer's nix-config sets `virtualisation.docker.storageDriver` on floki and meh) | MPL-2.0 / Apache-2.0 | L | **P1 landed, without LX** (d3cd7b7a): `virtualisation.docker`, the docker CLI 29.9.2 and solnix-dockerd, an Engine API subset in which a container is a native solnix-brand zone and an image is a store path. `scripts/test-docker-live.sh` passed 21/21 on an EC2 solnix host. No network, no -t/-i, no pull/build/volumes/ports; Linux images need LX zones |
+| **Native zones as a declarative module** (`ipkg`/`sparse` brand, resource controls: `capped-cpu`, `capped-memory`, `zone.max-lwps`) | pin: `cmd/zonecfg`, `lib/libzonecfg`, `cmd/rcap`, `cmd/zonestat`; vmadm (smartos-live) for the JSON-spec design | `containers.<name>` (`config`, `privateNetwork`, `bindMounts`) | CDDL | M | **Done (x86):** `solnix.zones.<name>` (eba1c498), the NixOS `containers.<name>` analog, on the builder zone's `solnix` brand, with cpu/memory caps, bind mounts and a VNIC behind a NAT gateway. Booted on an EC2 solnix host: a declared zone came up, fetched from the cache through the NAT, and was removed again when the config dropped it |
 | **Nix per-build sandboxing via zones** (close `sandbox = false`, modules/config/nix.nix:102) | zones (pin) + Nix's `sandbox` hook, a new illumos backend in Nix | `nix.settings.sandbox` (NixOS sets `true`, nix-daemon.nix) | LGPL-2.1 (Nix) + CDDL | L | fast zone create/destroy (a ZFS-clone zone root per build), or a cheaper per-build privilege-limited process plus a chroot. The builder zone today is one zone for all of a builder's builds |
 
 ## Networking
@@ -40,7 +47,7 @@ names the NixOS option the solnix module should mirror.
 | **IPMP** (IP multipathing) | pin: `inet/ip/ipmp.c`, `cmd/cmd-inet/usr.sbin/ipmpstat` | `networking.bonds` (closest Linux analog) | CDDL | S | solnix-netd module learns `ipmp` groups |
 | **Link aggregation (802.3ad)** | pin: `uts/common/io/aggr`, `dladm create-aggr` | `networking.bonds` | CDDL | S | solnix-netd |
 | **VLANs** | pin: `dladm create-vlan` | `networking.vlans` | CDDL | S | solnix-netd |
-| **VNICs / etherstubs / flows** (Crossbow) | pin: `uts/common/io/mac`, `cmd/dladm`, `cmd/flowadm` | `networking.macvlans`, `networking.bridges` | CDDL | S | solnix-netd; needed by every zone/VM row above |
+| **VNICs / etherstubs / flows** (Crossbow) | pin: `uts/common/io/mac`, `cmd/dladm`, `cmd/flowadm` | `networking.macvlans`, `networking.bridges` | CDDL | S | **Done (x86):** `networking.{etherstubs,vnics,flows}` (60c5912f), reconciled by site/solnix-crossbow at boot and on switch. Live-tested on an EC2 solnix host and booted with the zones test |
 | **VXLAN overlay** | pin: `uts/common/io/overlay`, `lib/varpd` (illumos-joyent adds more varpd plugins) | `systemd.network` netdev `Kind=vxlan` (no `networking.vxlans`) | CDDL | M | VNICs; a varpd lookup plugin (direct or files) |
 
 ## Storage
@@ -81,7 +88,7 @@ names the NixOS option the solnix module should mirror.
 | **Fingerprint** | none | `services.fprintd` | LGPL-2.1 (fprintd/libfprint) | M | USB generic access (ugen) for libfprint; PAM module |
 | **Webcam** | pin: `uts/common/io/usb/clients/video` (usbvc, UVC) | `hardware.ipu6` (Intel IPU6 laptops) | CDDL | M | V4L2 compatibility layer for PipeWire/apps; the X1 Gen 5 camera may be IPU6 (not UVC): **unverified** |
 | **Bluetooth** | none in the pin; solnix work in progress (src/ports/bluetooth, docs/design-bluetooth.md; roadmap T7.3) | `hardware.bluetooth` | — | L | AX211 firmware load (done per T7.3), HCI transport, a BlueZ-compatible D-Bus API |
-| **PipeWire audio** | pin: `audio_oss.c` (OSS-compatible API); FreeBSD port `audio/pipewire-spa-oss` = shkhln/pw-oss | `services.pipewire` | MIT | M | pw-oss ported from FreeBSD OSS to illumos OSS |
+| **PipeWire audio** | pin: `audio_oss.c` (OSS-compatible API); FreeBSD port `audio/pipewire-spa-oss` = shkhln/pw-oss | `services.pipewire` | MIT | M | **Built, not yet heard.** PipeWire 1.6.9 with a small OSS sink of our own (d714aac0; upstream has no OSS backend and FreeBSD's pw-oss is Rust), WirePlumber 0.5.19 with an OSS monitor and source (6b3396e8), `services.pipewire` for COSMIC (69a54cd8), Settings' Sound page (86e1e334), and greetd granting `/dev/sound` at login (5525a8ef). Tested on EC2 with a pipe standing in for /dev/dsp. Never run on sound hardware; the reference laptop's first sound boot is pending |
 | **NVIDIA hybrid (PRIME offload)** | src/drm-port/nvidia-drm, nvidia-oss | `hardware.nvidia.prime.offload` | NVIDIA OSS kernel modules: MIT/GPL-2.0 dual | L | T6.2 (NVIDIA runtime, in progress); the i915 side (done) |
 
 ## Developer and PostgreSQL
@@ -105,7 +112,8 @@ names the NixOS option the solnix module should mirror.
 1. **Native zones as a declarative module, with VNICs, etherstubs and flows (Crossbow) in solnix-netd.**
    The maintainer keeps asking for zones and Crossbow. LX, docker, bhyve-branded zones, pgfarm and
    build sandboxing all need it first. The code is all in the pin, and the builder-zone brand
-   already shows how to do it. Size M.
+   already shows how to do it. Size M. **Done 2026-11-16:** `solnix.zones.<name>` (eba1c498) and
+   `networking.{etherstubs,vnics,flows}` (60c5912f), boot-tested on an EC2 solnix host.
 2. **TUN/TAP (OmniOS tuntap) plus a kernel-mode Tailscale.** It fixes a gap the maintainer hits
    daily: on solnix, programs can't reach the tailnet without the userspace proxy. It also unlocks
    WireGuard and OpenVPN. The driver is packaged and maintained by OmniOS. Size S-M. Two things to
@@ -120,7 +128,10 @@ names the NixOS option the solnix module should mirror.
 4. **bhyve VMs + viona + ppt as `virtualisation.bhyve`, then the libvirt bhyve driver.** The
    maintainer's nix-config uses libvirt and qemu. bhyve is in the pin; libvirt needs a port, because
    its driver builds only on FreeBSD. ppt is also the way to give a guest the GTX/RTX dGPU until the
-   NVIDIA hybrid row (T6.2) is done. propolis follows as the microVM layer. Size M.
+   NVIDIA hybrid row (T6.2) is done. propolis follows as the microVM layer. Size M. **Started:**
+   bhyve and its firmware are packaged (2f0df12a, c797bf2e) and boot a guest nested; rshyve is
+   packaged (8b9af55b). Still to do: the `virtualisation.bhyve` module, viona and ppt in use, and a
+   guest boot on bare metal.
 5. **RBAC/privileges hardening for SMF services in `smf.services.*`.** This is the systemd-hardening
    analog NixOS modules lean on (`serviceConfig.*`). It's cheap (S-M), it makes every later service
    module safer, and it's the illumos-native part of closing the `sandbox = false` gap until

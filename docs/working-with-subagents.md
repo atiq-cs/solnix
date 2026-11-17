@@ -183,6 +183,16 @@ These are in `/tmp/briefs/COMMON.md` as a reusable preamble; the durable copy is
   Use a bracketed pattern (`pgrep -f '[d]rive3'`) or `ps -eo pid,args`. illumos `ps -ef` cuts
   arguments at 80 characters; use `ps -eo args` or `pargs`.
 
+Measured 2026-11-16/17, one line each:
+
+* **A check script that powers the dGPU on reboots the laptop when it is already hot.** 11-16 12:18Z: the orchestrator ran an after-reboot check on the maintainer's laptop at load 19, the dGPU read 81 C, and the NVIDIA guard rebooted it into the previous BE. Agents don't power the dGPU.
+* **Never scan a multi-GB log end to end on a human's machine.** The same incident: 12 GB session-log scans drove the load to 19. Sample offsets with `dd skip=`, or `tail -c`, under `nice` and `timeout`.
+* **A memory guard must count the ZFS ARC as reclaimable.** A guard reading only vmstat `free` saw 6 GB while the ARC held 32 GB, and stopped a build with 2 GB of anon in use. Use freemem + (ARC size - c_min).
+* **Check `swap -l` on a fresh host before a big build.** Two build hosts had their 48 GB swap zvol but never added it, so /tmp (tmpfs) was only RAM-sized, and llvm, cmake and nodejs failed with ENOSPC. `swap -a` it and add the vfstab line.
+* **A builder whose nodename is "solnix" can't publish.** A rebooted build host came up with the distro's name as its nodename, and publish-gate refuses that (it can't tell a leak from a version string): all 65 of one tier's outs failed the gate. Check `uname -n` after every reboot.
+* **Pass ids as `--flag=<id>`.** About 1 in 32 base64url submission ids starts with '-', which argparse reads as a missing value; the builder's `--status <id>` poll failed on every tick and held 24 publish slots across five builders.
+* **A refusal memo can outlive its cause.** 11-16: an aarch64 builder held 6 outs on 1-day memos from an "eval input not published" refusal after infra had served their rows (A18), so they sat unpublished until the orchestrator moved the memos. The fix, drop such a memo once a served row names the out, is in the bld2 lane.
+
 ## Budget the run
 
 State a tool-use target and what to do when it runs out:

@@ -40,6 +40,20 @@ Dropped (dead), with the date of the last commit: Nexenta `illumos-nexenta` (`re
 via src/drm-port). Searched and not found: a public Tribblix fork of illumos-gate on GitHub, and an
 illumos SPARC gate fork besides Tribblix's patch set.
 
+### What we took from these sources, 2026-11-15 to 11-17
+
+All of it is on main for x86_64. "Tested" names where it ran; nothing here has run on the reference laptop yet.
+
+| Commit | What | Source | Tested |
+|---|---|---|---|
+| eba1c498, 60c5912f | `solnix.zones.<name>` and `networking.{etherstubs,vnics,flows}` (Crossbow) | the pin's zones and `dladm`/`flowadm` | booted on an EC2 solnix host: zone up, cache reached through the NAT, zone removed |
+| d3cd7b7a | `virtualisation.docker`: the docker CLI 29.9.2 and solnix-dockerd, an Engine API subset over native zones | Docker (Apache-2.0); solnix-dockerd is ours | `scripts/test-docker-live.sh` 21/21 on an EC2 solnix host |
+| 2f0df12a | `pkgs.solnix.bhyve`: the gate's bhyve(8), its libcrypto 1.0 NEEDED retargeted to OpenSSL 3 | the pin | builds reproducibly; vmm and viona load on m5.4xlarge |
+| c797bf2e | `pkgs.solnix.bhyve-firmware`, UEFI firmware built from source | illumos/uefi-edk2 `il-edk2-stable202608-1` | an Alpine guest booted under UEFI, nested (KVM on m5zn.metal); not on bare metal |
+| cd70077e | kernel patch 0013: a store-load barrier before virtio reads the device's NO_NOTIFY flag | backport of illumos 18368 alone from illumos-gate 433e6bede6 (that commit's hunks don't apply to our pin) | QEMU/KVM on m5zn.metal, ZFS mirror installs on 2 virtio-blk disks: 9 of 10 stalled without it, 0 of 10 with it |
+| 8b9af55b | rshyve and firehyve, a userspace bhyve VMM in Rust, and libtpms | TritonDataCenter/rshyve master 69173e4c (MPL-2.0) | `cargo test` 2188 pass; no guest boot (needs /dev/vmm) |
+| d714aac0, 6b3396e8, 86e1e334, 5525a8ef, 69a54cd8 | PipeWire 1.6.9 with our own OSS sink, WirePlumber 0.5.19 with an OSS monitor and source, COSMIC's Sound page, greetd granting /dev/sound at login, `services.pipewire` | PipeWire and WirePlumber upstream; the OSS plugin is ours (FreeBSD's pw-oss is out of tree and in Rust) | on EC2 against a pipe standing in for /dev/dsp; never on sound hardware |
+
 ## Userland, packaging and storage
 
 | Project | Repo, branch | Maintained by | Last commit, 90 d | Licence | What solnix takes | Cadence |
