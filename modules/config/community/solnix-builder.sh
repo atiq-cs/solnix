@@ -552,7 +552,8 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 			# a failed --check, so the check's log (nix log: the last build's, measured on chef2) is read for this drv's OWN W only,
 			# which fails a build at its first line (rm; mkdir: GNU or illumos wording): a check that prints another key's W and then
 			# DIFFERS is still memo'd. A host failure is not memo'd: a later tick retries.
-			fy=$(grep -E "No space left on device|is not valid|killed a hung download again" "$fm.presubmit" | head -1)
+			# (the drv gate's served-state probe blind: the cache did not answer it, which says nothing of the out)
+			fy=$(grep -E "No space left on device|is not valid|killed a hung download again|leaf mode cannot judge" "$fm.presubmit" | head -1)
 			[[ -z $fy && -n $x && ,$w, == *,check,* ]] && fy=$(bounded 120 nix log "${3%^*}" 2> /dev/null | grep -E "/var/tmp/[a-z]+-${x}['\"]?[:;] (Permission denied|File exists)" | head -1)
 			[[ -n $fy ]] && { log "decline $1: the host, not the out, failed pre-submit-check.sh ${fa%% *} $2 (${fy:0:200}; $fm.presubmit): not memo'd, a later tick retries"; return 1; }
 			# rc 2 = setup (no python, served file unreachable), or only deps (served since our check): not the out's fault

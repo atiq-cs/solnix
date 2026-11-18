@@ -68,6 +68,7 @@
 #    A hung FOD fetch (no progress for BUILDER_FETCH_STALL s, the hang on its stack) is killed and the step run once more.
 #    BUILDER_MEMORY_HEAVY skips a job that needs more memory than BUILDER_MEM_MB.
 #    An out served elsewhere meanwhile skips pre-submit and the stage.
+#    The drv gate's probe-blind A0 FAIL is the host's, never memo'd.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
@@ -1752,6 +1753,19 @@ tk19s BUILDER_STATE=$W/st19e; print -r -- "$out" | grep ' srvn' | sed 's/^/   19
 [[ $(ps19 "$W/st19e" srvn) == 0 && $(begun srvn) == 0 && $(cl19 "$SV19") == 1 ]] && has "srvn: $SV19 is served now \(published elsewhere\): pre-submit-check" &&
   ok "an out served elsewhere after its first build here: pre-submit and the stage skipped, never submitted, the served out voted and claimed" ||
   no "19e srvn: $(print -r -- "$out" | grep ' srvn')"
+# 19f. The drv gate's served-state probe blind (leaf mode's A0 "cannot judge": the cache did not answer it; cargo-readme on a solnix
+# build host, 2026-11-18) says nothing of the out: a gates copy whose drv-gate prints that line. Never a refusal memo.
+mk19 a0 "a0b = mk \"qb-a0b-${W##*/}\" \"echo a0b-${W##*/} > \$out\" { };"
+AB19=$(e19 a0 a0b); pub19 "a0b@$AB19"; [[ -n $AB19 ]] || no "fixture 19f"
+mkdir -p "$W/gates19"; cp -R "$W/gates/." "$W/gates19/"
+{ print '#!/bin/sh'; print 'echo "FAIL A0 $2: the served-state probe does not see the served CA-lane path /nix/store/x-ca; leaf mode cannot judge"; exit 1'; } > "$W/gates19/scripts/drv-gate.sh"
+r19 a0b > "$W/p19.json"
+if neg19 "probe-blind"; then S0=$S S=$BLD3_BUILDER; tk19 a0 BUILDER_STATE=$W/st19fo BUILDER_GATES=$W/gates19; S=$S0
+  [[ $(ls "$W/st19fo/tried/" 2> /dev/null | grep -c 'qb-a0b-.*\.pub$') == 1 ]] && ok "NEG origin/main's builder: the probe-blind A0 FAIL is memo'd as the out's refusal (a day)" ||
+    no "BLD3 a0b: $(print -r -- "$out" | grep ' a0b')"; fi
+tk19 a0 BUILDER_STATE=$W/st19f BUILDER_GATES=$W/gates19; print -r -- "$out" | grep ' a0b' | sed 's/^/   19f /'
+[[ $(ls "$W/st19f/tried/" 2> /dev/null | grep -c 'qb-a0b-.*\.pub$') == 0 && $(begun a0b) == 0 ]] && has "decline a0b: the host, not the out, failed pre-submit-check.sh --leaf" &&
+  ok "the drv gate's served-state probe blind (leaf mode cannot judge): the host's failure, not memo'd, a later tick retries" || no "19f a0b: $(print -r -- "$out" | grep ' a0b')"
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad

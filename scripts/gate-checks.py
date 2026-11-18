@@ -338,17 +338,23 @@ def check_drv(dp, d, ca_ok):
         if f not in seen: seen.add(f); uniq.append(f)
     return uniq
 
-def served_narinfo(p, _cache={}):
-    """True iff cache.solnix.io has a narinfo for store path p (HTTP 200), False on 404, None if unreachable."""
+def served_narinfo(p, _cache={}, tries=3, wait=10):
+    """True iff cache.solnix.io has a narinfo for store path p (HTTP 200), False on 404, None if unreachable.
+    Any other answer (a timeout, a 429 or 5xx while the cache is busy) is asked again, `tries` times in all, `wait` s more each
+    time: a single blip made leaf mode's A0 probe miss a served CA-lane path and FAIL a good drv (cargo-readme, a solnix
+    build host, 2026-11-18 18:18Z; the same probe saw the path served minutes later)."""
     if p in _cache: return _cache[p]
     import urllib.request, urllib.error
     url = "https://cache.solnix.io/" + p[len(STORE):len(STORE) + 32] + ".narinfo"
-    try:
-        # a User-Agent is required: the cache answers 403 to Python's default one (measured 2026-11-03; curl gets 200)
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "solnix-gate-checks/1"})
-        with urllib.request.urlopen(req, timeout=30) as r: _cache[p] = r.status == 200
-    except urllib.error.HTTPError as e: _cache[p] = False if e.code == 404 else None
-    except OSError: _cache[p] = None
+    for n in range(tries):
+        if n: time.sleep(wait * n)
+        try:
+            # a User-Agent is required: the cache answers 403 to Python's default one (measured 2026-11-03; curl gets 200)
+            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "solnix-gate-checks/1"})
+            with urllib.request.urlopen(req, timeout=30) as r: _cache[p] = r.status == 200
+        except urllib.error.HTTPError as e: _cache[p] = False if e.code == 404 else None
+        except OSError: _cache[p] = None
+        if _cache[p] is not None: break
     return _cache[p]
 
 def run_drv(drvs, out=print, ca_ok=None, mode="closure", served=None):
@@ -1416,6 +1422,31 @@ def nar_bytes(tree):
     return b.getvalue()
 
 # ---- selftest: every check must FAIL a crafted bad input and PASS a good one -------------------------------------------
+def selftest_probe():
+    """served_narinfo against a stubbed urlopen (no network): one 503, then 200 -> True (asked again); 404 -> False at once;
+    503 every time -> None after `tries` asks. The stub counts the asks."""
+    import urllib.request, urllib.error
+    real, bad = urllib.request.urlopen, 0
+    class R:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def stub(answers):
+        n = []
+        def f(req, timeout=None):
+            n.append(1); c = answers[min(len(n), len(answers)) - 1]
+            if c == 200: return R()
+            raise urllib.error.HTTPError(req.full_url, c, "stub", {}, None)
+        return f, n
+    for label, answers, want, asks in (("one 503, then 200: asked again -> served", [503, 200], True, 2),
+                                       ("404: not served, asked once", [404], False, 1),
+                                       ("503 every time: unknown after 3 asks", [503], None, 3)):
+        f, n = stub(answers); urllib.request.urlopen = f
+        try: got = served_narinfo(STORE + "p" * 32 + "-probe-" + str(asks), {}, tries=3, wait=0)
+        finally: urllib.request.urlopen = real
+        ok = got is want and len(n) == asks; bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} drv  A0 probe {label}: {got} after {len(n)}")
+    return bad
 def aterm(outs, idrvs, srcs, builder, args, env, system="x86_64-solaris"):
     q = lambda x: '"' + x.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
     L = lambda xs: "[" + ",".join(xs) + "]"
@@ -1596,6 +1627,7 @@ def selftest():
         lines = []; rc = run_drv([leafroot], out=lines.append, ca_ok=ca, mode="leaf", served=srv)
         ok = rc != 0 and any(l.startswith("FAIL A0") for l in lines); bad += not ok
         print(f"{'ok ' if ok else 'BAD'} drv  {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
+    bad += selftest_probe()
     # build_inputs (eval-anchored deps rule): a non-FOD input's out counts, a FOD's and an unpack-channel-of-FOD's don't,
     # an input of an input counts too
     fod = fake_drv("bifod", fod="0" * 64); unp = fake_drv("biunp", builder="builtin:unpack-channel", idrvs=[fod])
