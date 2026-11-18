@@ -82,7 +82,10 @@ let
       [ "flit-core" "installer" "packaging" "pyproject-hooks" "build" "wheel" "setuptools" ])
     // import ./py-leaves.nix { inherit (python) buildPythonApplication setuptools; inherit chk; };
   # recipes4: tools/libraries the x86 queue has jobs for (a new file, so no served drv moves); gtkMeson: x86 only (null drops it)
-  c10 = if gtkMeson == null then { } else import ./c-recipes4.nix (h // { inherit (c5) python3; inherit (c5) gnupatch; inherit (c9) libxau libxdmcp libpthread-stubs vulkan-headers libogg check libuv utf8cpp libdeflate libedit popt; inherit (c1) bison; inherit (data) tzdata; inherit (c7) tcl fmt; inherit (c3) bzip2-bin; inherit (c1) gnum4; inherit (c5) cmake; inherit (c4) perl; inherit gtkMeson; });
+  c10 = if gtkMeson == null then { } else import ./c-recipes4.nix (h // { inherit (c5) python3; inherit (c5) gnupatch; inherit (c9) libxau libxdmcp libpthread-stubs vulkan-headers libogg check libuv utf8cpp libdeflate libedit popt; inherit (c1) bison; inherit (data) tzdata; inherit (c7) tcl fmt; inherit (c3) bzip2-bin; inherit (c1) gnum4; inherit (c5) cmake; inherit (c4) perl; inherit gtkMeson; }) // cdd3;   # cdd3: on this line, so the lines other lanes edit stay main's
+  # dd3: VA-API/VDPAU tools from the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c10
+  cdd3 = if gtkMeson == null then { } else import ./c-dd3.nix (h // { inherit (c5) python3 gnupatch; inherit (c3) bzip2-bin; inherit gtkMeson;
+    inherit (c9) libxau libxdmcp; inherit (c10) libx11 libxext libxfixes libxcb libvdpau; });
   # qalias: the queue's nixpkgs variant attrs under their own pnames (a new file, so no served
   # drv moves; aarch64 gets them too, unused there)
   cqa = import ./c-qalias.nix (h // { inherit (c5) cmake gnupatch; inherit (c7) gmp6; inherit (c3) bzip2-bin; nasm = if gtkMeson == null then null else gtkMeson.nasm; });
