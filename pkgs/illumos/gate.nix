@@ -69,9 +69,9 @@
   # no build at all. protoUrl is the banked proto tarball, protoTarHash its flat
   # sha256, protoHash the NAR hash of the unpacked tree (fetch-tarball.nix, the
   # nixpkgs fetchzip shape).
-, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-ac45d71fc2-e1-20261102/proto-root_i386-gate-ac45d71fc2-e1.tar.gz"   # E1 (wave5): -xstrip DOF, no .nightly-log; URL proposed to infra, not yet served (the URL is not in any out path)
-, protoTarHash ? "94d80c9aee36b6ba53dce33edb5a0a8e5b4eab147c857714c454672eafef284e"
-, protoHash ? "0gcgvdz97zraxdg3gl0vkbrdcrisx401dbckvkqwwqrgrxw9k8hp"
+, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-20261118/proto-root_i386-gate-4a5822399e.tar.gz"   # 4a5822399e, the E1 method (-xstrip DOF, no .nightly-log); URL proposed to infra, not yet served (the URL is not in any out path)
+, protoTarHash ? "cfed99a575a2a4543db6e8c7e52f1d10e014582b74013caa229539daed38f6c2"
+, protoHash ? "0ingfrnzxapyv2k9ql5zlm6jfsdcf9ww9998mz6wxikbadhsdrqk"
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
