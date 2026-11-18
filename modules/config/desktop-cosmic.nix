@@ -46,6 +46,11 @@ in
       # not yet: unifont (nixpkgs builds it from source) and all of noto-fonts (noto-sans + noto-sans-mono stand in)
       description = "Fonts on the fontconfig path (NixOS: fonts.packages = [ fira noto-fonts open-sans ] + fonts.enableDefaultPackages).";
     };
+    xwayland.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Xwayland support for the COSMIC compositor: X11 apps in the session (NixOS: the same option, default on).";
+    };
     greeter = mkOption {
       type = types.bool;
       default = true;

@@ -42,7 +42,9 @@ in
   }];
 
   solnix.roles = [ "cosmic-desktop" ];
+  # xwayland: NixOS's cosmic module adds it to the core packages when xwayland.enable; cosmic-comp runs `Xwayland` from PATH
   environment.systemPackages = [ s.wayland s.libdrm mesa s.greetd ] ++ cfg.packages ++ cfg.fonts ++ [ fallbackCursorTheme ]
+    ++ lib.optional cfg.xwayland.enable s.xwayland
     # NixOS's cosmic module (adwaita-icon-theme, xdg-user-dirs; xdg.sounds: sound-theme-freedesktop) and graphical-desktop
     # (xdg-utils). Not in cfg.packages, as NixOS keeps them out of its COSMIC list.
     ++ (with s; [ adwaita-icon-theme xdg-user-dirs sound-theme-freedesktop xdg-utils ])
@@ -135,7 +137,9 @@ in
     greetd = {
       enable = true;
       category = "application"; description = "greetd login manager running cosmic-greeter";
-      start.exec = start "mkdir -p -m 0755 /run/cosmic-greeter /var/lib/cosmic-greeter && chown cosmic-greeter /run/cosmic-greeter /var/lib/cosmic-greeter && ${s.greetd}/bin/greetd --config /etc/greetd/config.toml &";
+      # /tmp/.X11-unix + .ICE-unix: where Xwayland's listen socket (smithay binds /tmp/.X11-unix/X<n>, it makes no dir) and libICE's
+      # go. NixOS gets both from systemd-tmpfiles' x11.conf (D 1777 root root); /tmp is a tmpfs here, so they are made at every boot.
+      start.exec = start "${lib.optionalString cfg.xwayland.enable "mkdir -p -m 1777 /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix && "}mkdir -p -m 0755 /run/cosmic-greeter /var/lib/cosmic-greeter && chown cosmic-greeter /run/cosmic-greeter /var/lib/cosmic-greeter && ${s.greetd}/bin/greetd --config /etc/greetd/config.toml &";
       requires = [ "svc:/milestone/multi-user:default" "svc:/system/seatd:default" "svc:/application/cosmic-greeter-daemon:default" ];
       # The user's session lives in greetd's contract: at logout cosmic-session SIGKILLs the panel and its applets
       # abort with cores (measured on the X1 Extreme Gen 5), which svc.startd took as greetd failing and restarted it (as ssh.xml).
