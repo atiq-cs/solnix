@@ -71,6 +71,8 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 # BUILDER_SHARE: the fraction (percent) of the CPUs other work leaves idle that this host may use (100 dedicated, 66 opportunistic).
 : ${BUILDER_SHARE:=100}
 : ${BUILDER_BUILD_SECS:=14400}
+# a fetch child of a build with no progress for BUILDER_FETCH_STALL s is killed and the build run once more (fwatch, bounded -f)
+: ${BUILDER_FETCH_STALL:=1200} ${BUILDER_FETCH_POLL:=60}
 # first publish: off unless set (the module turns it on for dedicated hosts); the key is the host's enrolled ssh-ed25519 key
 : ${BUILDER_PUBLISH:=0} ${BUILDER_PUBLISH_KEY:=/etc/ssh/ssh_host_ed25519_key} ${BUILDER_PUBLISH_ID:=$BUILDER_AGENT}
 # BUILDER_GATES: the dir with scripts/cache-submit.py, pre-submit-check.sh and the gates; BUILDER_SUBMIT: a test hook (the submitter)
@@ -95,12 +97,48 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 J=$BUILDER_STATE C=0 flake=$BUILDER_FLAKE	# a job's state dir, its cores, the flake (locked once per tick)
 EA= EB= EC= EN= cx=	# an eval job's attr, branch, commit, flake narHash (set only in its own job); extra completion fields
 log() { print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) builder: $*"; }	# UTC: ksh93's %()T is local time, whatever the Z says
-bounded() {	# bounded <secs> <cmd...>: run it, TERM it after <secs> (illumos has no timeout(1)). A `nix store ls` against
+bounded() {	# bounded [-f] <secs> <cmd...>: run it, TERM it after <secs> (illumos has no timeout(1)). A `nix store ls` against
 	# cache.solnix.io hung > 8 min on a solnix build host (2026-10-29, past stalled-download-timeout), which would wedge the loop for good.
-	typeset s=$1 p w rc; shift
-	"$@" & p=$!
-	{ sleep "$s"; kill "$p"; } > /dev/null 2>&1 & w=$!
-	wait "$p"; rc=$?; kill "$w" 2> /dev/null; return $rc
+	# -f (a build): fwatch() runs beside it, and when it killed a hung download under the command, the command runs once more
+	# (the fetch with it). Killed again, it fails with a line saying so in its output: the host's fault, never the out's.
+	typeset s p w rc bdf= bdn=0 bdx	# bd*: name() functions share the caller's scope (fbuild's x, f)
+	[[ $1 == -f ]] && { bdf=1; shift; }; s=$1; shift
+	while :; do
+		"$@" & p=$!
+		{ sleep "$s"; kill "$p"; } > /dev/null 2>&1 & w=$!
+		bdx=; [[ -n $bdf ]] && { fwatch "$p" > /dev/null 2>&1 & bdx=$!; }
+		wait "$p"; rc=$?; kill "$w" $bdx 2> /dev/null
+		[[ -n $bdf && -s $J/fetchkill.$p ]] || return $rc
+		bdx=$(<"$J/fetchkill.$p"); rm -f "$J/fetchkill.$p"; (( rc != 0 )) || return 0
+		(( (bdn += 1) < 2 )) || { print -r -- "solnix-builder: killed a hung download again ($bdx): the host's fault (nix 2.24 builtin:fetchurl), not the out's"; return $rc; }
+		print -r -- "solnix-builder: killed a hung download ($bdx): running the step once more"
+	done
+}
+fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illumos can hang a builtin:fetchurl child for good: its
+	# curl worker deadlocks in FileTransfer::download after the fork, and stalled-download-timeout never fires (a solnix build host's
+	# pre-submit --check sat 56 min to 4 h 51 min on a URL that answers 200, 2026-11-18). Every BUILDER_FETCH_POLL s it looks at each
+	# nix or nix-store process under <pid> (a build's fetch child is forked from nix and never exec'd; the gate's own nix-store
+	# --dump too). One whose CPU time, RSS and open-file bytes have not moved for BUILDER_FETCH_STALL s, with the hang on its stack
+	# (builtinFetchurl, or a thread stuck in createInterruptCallback: a nix waiting on a quiet build has neither), is killed (-9), and what it was
+	# fetching goes to $J/fetchkill.<pid> (for bounded) and $BUILDER_STATE/fetch-kills (for the operator). No pstack, no kill.
+	# shortcut: root's nix builds without the daemon, so its children are under <pid>; a builder that goes through nix-daemon
+	# (the zone's user) has them under the daemon, unwatched: walk from the daemon by drv if a zone builder ever hangs so.
+	typeset -A fg ft; typeset fq fs fn ftn
+	while sleep "$BUILDER_FETCH_POLL"; do
+		kill -0 "$1" 2> /dev/null || return 0
+		ftn=$(printf '%(%s)T' now)
+		for fq in $(ps -e -o pid= -o ppid= -o args= | nawk -v r="$1" '{p[$1] = $2; if ($3 ~ /(^|\/)nix(-store)?$/) c[$1]}
+		    END {for (q in c) {x = p[q]; while (x > 1 && x != r) x = p[x]; if (x == r) print q}}'); do
+			fs="$(ps -o time= -o rss= -p "$fq") $(ls -lL "/proc/$fq/fd" 2> /dev/null | nawk '{s += $5} END {print s + 0}')"
+			[[ ${fg[$fq]} == "$fs" ]] || { fg[$fq]=$fs ft[$fq]=$ftn; continue; }
+			(( ftn - ft[$fq] >= BUILDER_FETCH_STALL )) && pstack "$fq" 2> /dev/null | egrep -q 'builtinFetchurl|createInterruptCallback' || continue
+			fn=$(ls -l "/proc/$fq/path/cwd" 2> /dev/null | sed 's/.* -> //; s/.*\/nix-build-//; s/-[0-9]*$//')
+			# the note first: nix may fail the build and exit (ending bounded's wait) the moment the child dies
+			print -r -- "${fn:-pid $fq}, no progress for $(( ftn - ft[$fq] )) s" > "$J/fetchkill.$1"
+			kill -9 "$fq" 2> /dev/null || { rm -f "$J/fetchkill.$1"; continue; }
+			print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) $fq ${fn:-?} no progress for $(( ftn - ft[$fq] )) s" >> "$BUILDER_STATE/fetch-kills"
+		done
+	done
 }
 
 # plan: rows (the listing's JSON) x served recipes -> "<pname> <decision> <detail>" per row. Decisions:
@@ -444,12 +482,12 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 		[[ -z $x ]] || { fwait=$x; log "$1: $2 waits for its references to be served first:$x"; return 1; }
 	fi
 	log "$1: first build of $3 ($C cores)${fr:+ (--rebuild: the copy here was not built here)}"
-	bounded "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" $fr --out-link "$J/root-pub" "${3%^*}^*" > "$fm.publog" 2>&1 ||
+	bounded -f "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" $fr --out-link "$J/root-pub" "${3%^*}^*" > "$fm.publog" 2>&1 ||
 	    { x="the first build of $3 failed${fr:+ or differs from the copy here} ($fm.publog)"
 	      # a killed or ENOSPC'd build leaves its fixed W (no EXIT trap ran), and the next build of this drv, maybe as another nixbld
 	      # uid, cannot remove it (melody nodejs 18 GB, 11-15; desk11 llvm-clang): swept now by key, while its owner is idle
 	      wsw "$1" "${3%^*}"
-	      if egrep -q "No space left on device|is not valid|are not valid, so checking|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'" "$fm.publog" || ! started "$fm.publog" "$3"
+	      if egrep -q "No space left on device|is not valid|are not valid, so checking|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'|killed a hung download again" "$fm.publog" || ! started "$fm.publog" "$3"
 	      then log "decline $1: $x: the host or an input, not the out (the drv itself $(started "$fm.publog" "$3" && print started || print 'never started')): not memo'd, a later tick retries"
 	      else print -r -- "$x" > "$fm.pub"; log "decline $1: $x"; fi; return 1; }
 	[[ -n $fr ]] || ultimate "$2" || { log "decline $1: $2 was not built here (not ultimate)"; return 1; }
@@ -478,14 +516,14 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 		# --check builds with this job's cores, as the first build did: with nix.conf cores = 0, NIX_BUILD_CORES is 0, and a recipe's
 		# `gmake -j${NIX_BUILD_CORES:-8}` is `gmake -j0`, which fails (a solnix host pcre2 (B), 2026-11-06). NIX_CONFIG reaches pre-submit's nix-store.
 		( export GATE_STAMP_DIR=$BUILDER_STATE/stamps GATE_PYTHON=$BUILDER_PYTHON GATE_FLAKE=$BUILDER_FLAKE NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
-}cores = $C"; bounded "$BUILDER_BUILD_SECS" bash "$BUILDER_GATES/scripts/pre-submit-check.sh" $fa "$2" ) > "$fm.presubmit" 2>&1; f=$?
+}cores = $C"; bounded -f "$BUILDER_BUILD_SECS" bash "$BUILDER_GATES/scripts/pre-submit-check.sh" $fa "$2" ) > "$fm.presubmit" 2>&1; f=$?
 		if (( f != 0 )) || ! grep -q "^PASS $2 " "$fm.presubmit"; then
 			w=$(grep -E '^  [a-z]+: FAIL' "$fm.presubmit" | cut -d: -f1 | tr -d ' ' | paste -sd, -)
 			# the host, not the out: a full disk, a path GC'd mid-check, or a W of another uid in the way. pre-submit keeps one line of
 			# a failed --check, so the check's log (nix log: the last build's, measured on chef2) is read for this drv's OWN W only,
 			# which fails a build at its first line (rm; mkdir: GNU or illumos wording): a check that prints another key's W and then
 			# DIFFERS is still memo'd. A host failure is not memo'd: a later tick retries.
-			fy=$(grep -E "No space left on device|is not valid" "$fm.presubmit" | head -1)
+			fy=$(grep -E "No space left on device|is not valid|killed a hung download again" "$fm.presubmit" | head -1)
 			[[ -z $fy && -n $x && ,$w, == *,check,* ]] && fy=$(bounded 120 nix log "${3%^*}" 2> /dev/null | grep -E "/var/tmp/[a-z]+-${x}['\"]?[:;] (Permission denied|File exists)" | head -1)
 			[[ -n $fy ]] && { log "decline $1: the host, not the out, failed pre-submit-check.sh ${fa%% *} $2 (${fy:0:200}; $fm.presubmit): not memo'd, a later tick retries"; return 1; }
 			# rc 2 = setup (no python, served file unreachable), or only deps (served since our check): not the out's fault
@@ -730,11 +768,11 @@ ready() {	# ready <pname> <outs>: 0 when the out ($out) was rebuilt here and is 
 	[[ $nh == "$nar" ]] || { log "decline $1: the local $2 has $nh, cache.solnix.io serves $nar"; return 1; }
 	[[ -f $m ]] && { log "$1: rebuilt and matched on an earlier tick ($m)"; return 0; }
 	mkdir -p "${m%/*}"; log "$1: rebuilding $d ($C cores)"
-	bounded "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" --no-link --rebuild "$d" > "$m.log" 2>&1 ||
+	bounded -f "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" --no-link --rebuild "$d" > "$m.log" 2>&1 ||
 	    { print -r -- "nix build --rebuild $d failed rc=$? ($m.log)" > "$m"
 	      # a full disk or a store path GC'd mid-job says nothing about the recipe: no memo, so a later tick tries again
 	      # (or a fixed W=/var/tmp/<kind>-<buildKey> left by a build killed in a reboot, owned by another nixbld: swept at start)
-	      { egrep -q "No space left on device|not valid, so checking is not possible|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'" "$m.log" || ! started "$m.log" "$d"; } &&
+	      { egrep -q "No space left on device|not valid, so checking is not possible|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'|killed a hung download again" "$m.log" || ! started "$m.log" "$d"; } &&
 	          { rm -f "$m"; log "decline $1: the host, not the recipe, failed the rebuild ($m.log; or an input: the drv never started); will retry"; return 1; }
 	      log "decline $1: $(<"$m")"; return 1; }
 	print ok > "$m"; : > "$J/worked"; log "$1: rebuilt $2 here, identical to the served NAR $nar"
@@ -798,9 +836,9 @@ vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on a
 	if nix-store --check-validity "$vo" 2> /dev/null; then
 		[[ $(nix path-info --json "$vo" 2> /dev/null | jq -r '.[].ultimate') == true ]] && vs=1	# built here before: same-host
 		log "vote $va: rebuilding $vd (a second build dir: --rebuild of the copy here)"
-		bounded "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --no-link --rebuild "$vd" > "$vm.log" 2>&1 || { log "vote $va: --rebuild failed or differs ($vm.log): no vote"; return 1; }
+		bounded -f "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --no-link --rebuild "$vd" > "$vm.log" 2>&1 || { log "vote $va: --rebuild failed or differs ($vm.log): no vote"; return 1; }
 	else log "vote $va: building $vd"
-		bounded "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --out-link "$J/root-vote" "$vd" > "$vm.log" 2>&1 || { log "vote $va: the build failed ($vm.log): no vote"; return 1; }
+		bounded -f "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --out-link "$J/root-vote" "$vd" > "$vm.log" 2>&1 || { log "vote $va: the build failed ($vm.log): no vote"; return 1; }
 	fi
 	nar=$(nix-store -q --hash "$vo"); out=$vo crev=$vc
 	[[ $nar == "$vh" ]] || { log "vote $va: $vo has $nar here, the proposal says $vh: no vote (tell infra: not reproducible)"; return 1; }

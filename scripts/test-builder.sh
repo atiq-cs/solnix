@@ -65,6 +65,7 @@
 #    bld2>: it holds the memo, fails the 403 and keeps the W (else SKIPped, not passed).
 # 19. bld3: a drv path holding '=' is rooted (tomlc99-0.pre+date=...).
 #    A row's out from an attr not named for its pname (go_1_27 for go), found through the rev's eval index.
+#    A hung FOD fetch (no progress for BUILDER_FETCH_STALL s, the hang on its stack) is killed and the step run once more.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
@@ -1665,6 +1666,59 @@ tk19 attr BUILDER_STATE=$W/st19b; print -r -- "$out" | grep " $GX19" | sed 's/^/
   grep -qx "gox${T}$GX19${T}1" "$W"/st19b/eval/*.x86_64-solaris.ids 2> /dev/null &&
   ok "the row's out from an attr not named for the pname (gox), found through the rev's eval index: published, claimed; 0.9 never built" ||
   no "19b: $(print -r -- "$out" | grep " $GX19")"
+# 19c. nix 2.24's builtin:fetchurl child hung 56 min to 4 h 51 min on a solnix build host (a curl worker deadlock; stalled-download-
+# timeout never fires): fwatch kills a fetch child with no progress and the step runs once more. hfa's FOD comes from a local server
+# that hangs its first request for good, hfh's every request. The server is threaded (a hung request does not stop the next); the
+# port is per run, and the FODs' names carry the run's tag (never substituted). BUILDER_FETCH_STALL=20 s here (1200 live).
+HP19=$(( 20000 + RANDOM % 20000 )) FH19=86165608d8a58c9d0e6750524e9b970a0adfdab18645b20873dcbc88f186d9c7; mkdir -p "$W/hf19/bin" "$W/hf19/srv"
+print qb-fetch > "$W/hf19/srv/a"; print qb-fetch > "$W/hf19/srv/h"
+{ print "#!$GP"; cat <<'PY'
+import http.server, os, socketserver, sys, time
+d, port = sys.argv[1], int(sys.argv[2])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        n = self.path.strip("/"); m = os.path.join(d, n + ".hung")
+        open(os.path.join(d, "log"), "a").write(n + "\n")
+        if n == "h" or not os.path.exists(m):
+            open(m, "w").close(); time.sleep(100000)
+        b = open(os.path.join(d, n), "rb").read(); self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
+S(("127.0.0.1", port), H).serve_forever()
+PY
+} > "$W/hf19/srv.py"
+"$GP" "$W/hf19/srv.py" "$W/hf19/srv" "$HP19" > /dev/null 2>&1 & HS19=$!
+trap 'kill $HP $HS19 2> /dev/null; find "$W" -depth -delete' EXIT
+# pstack, as fwatch calls it: the real one, plus the hang signature for this test's fetch children (a deadlocked child shows
+# builtinFetchurl in its frames; this server's hang leaves the child in a read, where the real stack has no such frame)
+{ print '#!/bin/sh'; print '/usr/bin/pstack "$@"; ls -l /proc/$1/path/cwd 2> /dev/null | grep -q "nix-build-qb-hf.-src-" && echo "  nix::builtinFetchurl (test signature)"'; print 'exit 0'; } > "$W/hf19/bin/pstack"
+chmod +x "$W/hf19/bin/pstack"
+mk19 fetch "hfa = mk \"qb-hfa-${W##*/}\" \"read x < \${src \"a\"}; echo \$x > \$out\" { };
+    hfh = mk \"qb-hfh-${W##*/}\" \"read x < \${src \"h\"}; echo \$x > \$out\" { };" \
+  "src = n: import <nix/fetchurl.nix> { url = \"http://127.0.0.1:$HP19/\${n}\"; name = \"qb-hf\${n}-src-${W##*/}\"; sha256 = \"$FH19\"; };"
+HA19=$(e19 fetch hfa) HH19=$(e19 fetch hfh); pub19 "hfa@$HA19" "hfh@$HH19"; [[ -n $HA19 && -n $HH19 ]] || no "fixture 19c: $HA19 $HH19"
+tk19f() { tk19 fetch BUILDER_PATH="$W/hf19/bin:$W/vp:$W/fk:$PATH" BUILDER_FETCH_STALL=20 BUILDER_FETCH_POLL=5 "$@"; }
+r19 hfa > "$W/p19.json"
+if neg19 "hung-fetch"; then : > "$W/hf19/srv/log"; rm -f "$W/hf19/srv/a.hung"; S0=$S S=$BLD3_BUILDER
+  tk19f BUILDER_STATE=$W/st19co BUILDER_BUILD_SECS=90; S=$S0; print -r -- "$out" | grep ' hfa' | sed 's/^/   19co /'
+  [[ $(begun hfa) == 0 && $(cl7 hfa) == 0 && ! -e $HA19 ]] && has "decline hfa: the first build of .* failed" &&
+    ok "NEG origin/main's builder: a hung fetch holds the first build until BUILDER_BUILD_SECS (90 s here; 4 h live), no retry" || no "BLD3 hfa: $(print -r -- "$out" | grep ' hfa')"; fi
+: > "$W/hf19/srv/log"; rm -f "$W/hf19/srv/a.hung"; typeset -F t19=$SECONDS
+tk19f BUILDER_STATE=$W/st19c; t19=$(( SECONDS - t19 )); print -r -- "$out" | grep ' hfa' | sed 's/^/   19c /'
+[[ $(begun hfa) == 1 && $(cl19 "$HA19") == 1 && $(grep -c '^a$' "$W/hf19/srv/log") == 2 ]] && has "hfa: published $HA19 " &&
+  grep -q "qb-hfa-src-.* no progress for" "$W/st19c/fetch-kills" && grep -q 'killed a hung download (.*qb-hfa-src-' "$W/st19c/tried/"*qb-hfa-*.publog &&
+  (( t19 < 600 )) && ok "a hung fetch (no progress, the hang on its stack): killed after BUILDER_FETCH_STALL, the build run once more, published (${t19%.*} s)" ||
+  no "19c hfa: $(print -r -- "$out" | grep ' hfa') $(cat "$W/st19c/fetch-kills" 2> /dev/null)"
+r19 hfh > "$W/p19.json"; : > "$W/hf19/srv/log"; tk19f BUILDER_STATE=$W/st19x; print -r -- "$out" | grep ' hfh' | sed 's/^/   19x /'
+[[ $(begun hfh) == 0 && $(cl7 hfh) == 0 && $(grep -c '^h$' "$W/hf19/srv/log") == 2 ]] && ! ls "$W/st19x/tried/" | grep -q 'qb-hfh-.*\.pub$' &&
+  has "decline hfh: the first build of .* failed .*: the host or an input, not the out .*not memo'd" &&
+  ok "NEG a fetch that hangs every time: killed twice (one retry only), declined as the host's fault, never memo'd" || no "19x hfh: $(print -r -- "$out" | grep ' hfh')"
+# fwatch alone: a busy child that is not nix (its CPU time moves, and no nix argv) is never killed
+x=$( ( eval "$(sed -n '/^fwatch() {/,/^}/p' "$S")"; J=$W/fw19; BUILDER_STATE=$W/fw19; mkdir -p "$J"; BUILDER_FETCH_POLL=1 BUILDER_FETCH_STALL=2
+  /usr/bin/bash -c 'while :; do :; done' & bp=$!; fwatch $$ & fp=$!; sleep 8; kill $fp; kill -0 $bp && print alive; kill $bp
+  [[ -e $J/fetchkill.$$ || -e $W/fw19/fetch-kills ]] && print killed ) 2> /dev/null )
+[[ $x == alive ]] && ok "fwatch never kills a process that is not a nix fetch child (a busy child of the step survives)" || no "fwatch: $x"
+kill $HS19 2> /dev/null
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad
