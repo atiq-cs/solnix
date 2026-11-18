@@ -433,7 +433,7 @@ in
   # writes) and reboots at maxTempC or an unreadable sensor. The bring-up waits for the guard and the dump device,
   # so a first-attach panic leaves a dump.
   (lib.mkIf nvBound {
-    environment.systemPackages = [ s.nvidia-probe ];
+    environment.systemPackages = [ s.nvidia-probe ] ++ lib.optional gfx.nvidia.drm s.libdrm-tests;   # modetest -D /dev/dri/card1
     smf.services.solnix-nvidia-guard = {
       enable = true;
       category = "site";
