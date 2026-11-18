@@ -521,6 +521,8 @@ let
     inherit (cliBase) python3;
     src = repo: sha256: import <nix/fetchurl.nix> {   # = graphics/cosmic.nix's src (same FOD)
       name = "${repo}-epoch-1.5.0.tar.gz"; url = "https://codeload.github.com/pop-os/${repo}/tar.gz/refs/tags/epoch-1.5.0"; inherit sha256; }; };
+  # the nix-config's fonts.packages that solnix lacked (./desktop/fonts.nix), on the same store tools
+  fontsData = import ./desktop/fonts.nix { tools = hostfixTools; inherit world; inherit (cliBase) python3; inherit (cli) bdftopcf mkfontscale; };
   # COSMIC rust programs on rust199 + graphics (./graphics/cosmic.nix).
   cosmic = import ./graphics/cosmic.nix {
     rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;
@@ -1546,6 +1548,8 @@ in
   inherit (cosmicData) fira-sans gyre-fonts noto-fonts-cjk-sans noto-fonts-cjk-serif;
   # nixpkgs fira: a symlinkJoin of fira-mono and fira-sans at fira-sans' version
   fira = buildEnv { name = "fira-4.301"; paths = [ cosmicData.fira-mono cosmicData.fira-sans ]; };
+  inherit (fontsData) nerd-fonts-fira-code nerd-fonts-sauce-code-pro nerd-fonts-ubuntu-mono nerd-fonts-symbols-only fira-go source-serif
+    work-sans ubuntu-classic font-awesome iosevka-bin noto-fonts terminus_font;
   inherit (desktop) pop-launcher cosmic-wallpapers sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts
     noto-fonts-color-emoji xdg-utils xdg-user-dirs solnix-help solnix-nm solnix-power solnix-accounts;
   inherit llvmPackages llvmPackages_23 llvmPackages_21;
