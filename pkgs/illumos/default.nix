@@ -458,6 +458,9 @@ let
     flex = if buildTools == [ ] then null else cliBase.flex;   # mesa's meson needs flex (lexer, meson.build:1955); store flex on a solnix host, /usr/bin/flex on the OI bhost
     gnum4 = if buildTools == [ ] then null else cliBase.gnum4;   # flex invokes m4 -P (GNU); the world's illumos m4 rejects -P. store gnum4 on a solnix host
     bash = if buildTools == [ ] then null else srcPkgs.bash; cmake = if buildTools == [ ] then null else cliBase.cmake; };   # meson's #!, glslang
+  # libdrm's modetest (./libdrm-tests.nix), outside ./graphics so COSMIC's builds keep their source.
+  libdrm-tests = import ./libdrm-tests.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai;
+    gnupatch = if buildTools == [ ] then null else cliBase.gnupatch; };
   # The maintainer's headless CLI set (werk/meh home.packages), from source (./cli).
   # Generic Rust packages on rust199 (./cargo.nix: vendorOf FOD + cargoPkg).
   cargo = import ./cargo.nix {
@@ -1564,6 +1567,7 @@ in
   findutils = srcPkgs.findutilsFinal;   # the user-facing one (final tools); srcPkgs.findutils is the builders' (base-src.nix)
   inherit (srcPkgs) gzip nano rsync smartmontools tree db1 nvi;
   wget = srcPkgs.wgetWith cli.perl;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
+  inherit libdrm-tests;
   inherit (graphics) meson samurai expat libffi wayland wayland-protocols libdrm mesa
     pixman xkeyboard-config libxkbcommon libdisplay-info seatd dbus;
   # cosmic-term with its desktop entry, metainfo and hicolor icons, so it is in the launcher. The desktop entry is build.rs's
