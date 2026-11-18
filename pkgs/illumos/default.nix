@@ -506,6 +506,9 @@ let
     inherit (srcPkgs) mkSrcPkg bash coreutils gnugrep gnused hostname jq hostTools; inherit hostfixTools world; inherit (cliBase) python3; };
   # The GTK 3 / Wayland stack for Firefox (./desktop/gtk): its own dir, so neither COSMIC nor desktop/ outs move.
   gtk = import ./desktop/gtk { base = srcPkgs; inherit graphics cli; inherit (cosmicData) noto-sans; inherit (cargo) cargoPkg; rust = rust199; inherit world; };
+  # The desktop applications from the maintainer's nix-config (./apps): Xwayland and the X/Wayland utilities. Its own dir, so no
+  # graphics/, cli/ or desktop/gtk/ out moves.
+  apps = import ./apps { base = srcPkgs; inherit world graphics cli gtk; };
   # PipeWire + the illumos OSS SPA backend (./audio): its own dir, so no graphics/ or desktop/gtk/ out moves.
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
     inherit (cli) python3 gnupatch lua5_4; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
@@ -1616,4 +1619,4 @@ in
   # the CORE-OS slices, each with a computed DT_NEEDED closure (./slices.nix).
   inherit slices;
   inherit (slices) core-utils oamuser halt smf zfs kernel;
-} // cli
+} // cli // apps

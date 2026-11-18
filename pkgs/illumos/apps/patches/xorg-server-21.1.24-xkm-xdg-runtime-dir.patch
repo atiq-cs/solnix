@@ -1,0 +1,26 @@
+--- a/xkb/ddxLoad.c	2026-11-18 15:57:06.631513327 -0500
++++ b/xkb/ddxLoad.c	2026-11-18 15:57:06.648058184 -0500
+@@ -70,14 +70,20 @@
+     /* Can we write an xkm and then open it too? */
+     if (access(XKM_OUTPUT_DIR, W_OK | X_OK) == 0) {
+         directory = XKM_OUTPUT_DIR;
+-        if (XKM_OUTPUT_DIR[strlen(XKM_OUTPUT_DIR) - 1] != '/')
+-            pathsep = "/";
++    } else {
++        const char *xdg_runtime_dir = getenv("XDG_RUNTIME_DIR");
++
++        if (xdg_runtime_dir && xdg_runtime_dir[0] == '/' &&
++            access(xdg_runtime_dir, W_OK | X_OK) == 0)
++            directory = xdg_runtime_dir;
+     }
+ #else
+     directory = Win32TempDir();
+-    pathsep = "\\";
+ #endif
+ 
++    if (directory && directory[strlen(directory) - 1] != '/')
++        pathsep = "/";
++
+     if (directory)
+         r = snprintf(outdir, size, "%s%s", directory, pathsep);
+     if (r < 0 || r >= size) {
