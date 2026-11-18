@@ -107,11 +107,15 @@ let
     // import ./go-gl2.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }   # gl2: more Go queue leaves (a new file)
     // import ./go-gl3.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }   # gl3: Go tier-B queue leaves (a new file)
     // import ./go-nc1.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }   # nc1: Go tools the maintainer's nix-config uses (a new file)
-    // import ./go-zones2.nix { inherit (goChain) goPkg; inherit chk; };   # zones2: the docker CLI + solnix-dockerd (a new file)
+    // import ./go-zones2.nix { inherit (goChain) goPkg; inherit chk; }   # zones2: the docker CLI + solnix-dockerd (a new file)
+    // import ./go-dd1.nix { inherit (goChain) goPkg go_1_27; inherit chk; };   # dd1: Go tools the maintainer's nix-config uses (a new file)
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1;   # c11, c12, cdd1: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e;   # c11, c12, cdd1, cdd1e: on this line, so the `in` line other lanes edit stays main's
+  # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
+  cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
+    inherit (c2) sqlite; inherit (ti) texinfo; });
   # dd1: C and script tools of the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c11
   cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
     inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });
