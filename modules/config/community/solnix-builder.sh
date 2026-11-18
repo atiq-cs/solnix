@@ -296,8 +296,8 @@ revs() {	# revs <outs>: the commits a job's candidates come from: BUILDER_FLAKE'
 drv_for() {	# drv_for <pname> <outs> <rev|head>: one "<out> <drv>^<output>" line for EVERY output of the packages attr that is one of
 	# <outs>, in the drv's output order (the default output first: the first line is the job's primary, what its completion
 	# names). A row may name a non-default output (gcc's -lib, a wave6 -debug/-man). Evaluated at <rev> of BUILDER_FLAKE (head: this
-	# tick's locked head; evattr keeps the answer per rev). The out must match, so a wrong commit only declines.
-	typeset n=${1%-[0-9]*} a r f=$3 c= w u s=
+	# tick's locked head; evattr keeps the answer per rev). The out must match, so a wrong commit (or attr) only declines.
+	typeset n=${1%-[0-9]*} a r f=$3 c= w u s= e k d
 	[[ $n == openssl3 ]] && n=openssl
 	for w in ${n//-/ }; do if [[ -z $c ]]; then c=$w; else typeset -u u=${w:0:1}; c=$c$u${w:1}; fi; done	# gcc-wrapper -> gccWrapper
 	[[ $f == head ]] && f=$flake || { [[ $BUILDER_FLAKE == *\?* ]] && f="$BUILDER_FLAKE&rev=$f" || f="$BUILDER_FLAKE?rev=$f"; }
@@ -306,6 +306,28 @@ drv_for() {	# drv_for <pname> <outs> <rev|head>: one "<out> <drv>^<output>" line
 		[[ " $s " == *" $a "* ]] && continue; s="$s $a"
 		r=$(evattr "$f" "$a") || continue
 		# one line per output ("<out> <drv>^<output>"): every one that is one of <outs>
+		r=$(print -r -- "$r" | nawk -v o=",$2," 'index(o, "," $1 ",")'); [[ -n $r ]] && { print -r -- "$r"; return 0; }
+	done
+	# Then any attr whose drv is named for one of <outs> (go_1_27 for go-1.27.4, clang-unwrapped for clang-23.1.4-debug, while `go`
+	# and `clang` evaluate to other versions or a wrapper); evattr keeps only those that evaluate to one of <outs>. The candidates
+	# come from an eval index, never a new eval of an old commit's whole packages set (the fetch of its inputs alone took minutes):
+	# the rev's own (eids: "<attr> <pname> <version>", kept per rev), made here for the tick's head only, once per head (a lock, so
+	# the tick's jobs run it once); at an older rev, the one kept from an earlier eval, else the heads' (eindex) attrs of this
+	# pname, any version (an attr name outlives its versions). A git rev only (path: flakes have none).
+	[[ $f == git+*[?\&]rev=+([0-9a-f])* ]] || return 1
+	r=${f##*[?\&]rev=}; r=${r%%\&*} k=$BUILDER_STATE/eval/$r.$BUILDER_SYSTEM.ids w=$k.none e=main
+	[[ $BUILDER_FLAKE == *[?\&]ref=* ]] && { e=${BUILDER_FLAKE##*[?\&]ref=}; e=${e%%\&*}; }
+	if [[ ! -s $k && $f == "$flake" && ! ( -e $w && $(find "$w" -mtime -1 2> /dev/null) == "$w" ) ]]; then
+		mkdir -p "$BUILDER_STATE/pub"; d=0	# a head whose packages set did not evaluate (900 s) is not tried again for a day
+		until mkdir "$BUILDER_STATE/pub/lock.eids.$r" 2> /dev/null; do (( (d += 1) < 200 )) || return 1; sleep 5; done
+		eids "${e:-main}" "$r" > /dev/null || { mkdir -p "${w%/*}"; : > "$w"; }; rmdir "$BUILDER_STATE/pub/lock.eids.$r"
+	fi
+	if [[ -s $k ]]; then c=$(nawk -F'\t' -v o="$2" 'BEGIN {n = split(o, z, ","); for (i = 1; i <= n; i++) {sub(/^\/nix\/store\/[^-]*-/, "", z[i]); w[z[i]]}}
+	    $2 != "" && $3 != "" {k = $2 "-" $3; for (q in w) if (q == k || index(q, k "-") == 1) {print $1; break}}' "$k")
+	else c=$(nawk -F'\t' -v p="$1" -v n="$n" '$4 == p || $4 == n {print $3}' "$BUILDER_STATE/eindex" 2> /dev/null | sort -u); fi
+	for a in $c; do
+		[[ " $s " == *" $a "* ]] && continue; s="$s $a"
+		r=$(evattr "$f" "$a") || continue
 		r=$(print -r -- "$r" | nawk -v o=",$2," 'index(o, "," $1 ",")'); [[ -n $r ]] && { print -r -- "$r"; return 0; }
 	done
 	return 1

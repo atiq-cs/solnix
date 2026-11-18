@@ -64,6 +64,7 @@
 #    a failed first build's fixed W is swept by its key at once (root). BLD2_BUILDER=<origin/main's solnix-builder.sh, before
 #    bld2>: it holds the memo, fails the 403 and keeps the W (else SKIPped, not passed).
 # 19. bld3: a drv path holding '=' is rooted (tomlc99-0.pre+date=...).
+#    A row's out from an attr not named for its pname (go_1_27 for go), found through the rev's eval index.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
@@ -1649,6 +1650,21 @@ if neg19 "'='"; then S0=$S S=$BLD3_BUILDER; tk19 eq BUILDER_STATE=$W/st19ao; S=$
 tk19 eq BUILDER_STATE=$W/st19a; print -r -- "$out" | grep ' eqd' | sed 's/^/   19a /'
 [[ $(begun eqd) == 1 && $(cl19 "$EQ19") == 1 ]] && has "eqd: published ${EQ19%%+*}" &&
   ok "a drv path with '=' (0.pre+date=...): rooted, built, published and claimed" || no "19a eqd: $(print -r -- "$out" | grep ' eqd')"
+# 19b. go and clang declined "no attr ... evaluates to": their rowed outs come from go_1_27 and clang-unwrapped, while `go` and `clang`
+# are other drvs. Here the attr gox evaluates to the job's (pname, version 1); the attr named for the pname is version 0.9.
+GX19=gx${W##*.}	# an attr name: no '.' (bld.XXXXXX's would make it a path)
+mk19 attr "$GX19 = mk \"$GX19-0.9\" \"echo 0.9 > \$out\" { pname = \"$GX19\"; version = \"0.9\"; };
+    gox = mk \"$GX19-1\" \"echo 1 > \$out\" { pname = \"$GX19\"; version = \"1\"; };"
+GO19=$(e19 attr gox) GN19=$(e19 attr "$GX19"); pub19 "$GX19@$GO19"; [[ $GO19 == *-$GX19-1 && $GN19 == *-$GX19-0.9 ]] || no "fixture 19b: $GO19 $GN19"
+r19 "$GX19" > "$W/p19.json"
+if neg19 "attr lookup"; then S0=$S S=$BLD3_BUILDER; tk19 attr BUILDER_STATE=$W/st19bo; S=$S0
+  has "decline $GX19: no packages.x86_64-solaris attr at its commit\(s\) or .* evaluates to $GO19" && [[ $(bg9 "$GO19") == 0 ]] &&
+    ok "NEG origin/main's builder: the rowed out comes from attr gox, and only the attrs named for the pname are tried: declined" || no "BLD3 gx: $(print -r -- "$out" | grep " $GX19")"; fi
+tk19 attr BUILDER_STATE=$W/st19b; print -r -- "$out" | grep " $GX19" | sed 's/^/   19b /'
+[[ $(bg9 "$GO19") == 1 && $(cl19 "$GO19") == 1 && $(cl19 "$GN19") == 0 && ! -e $GN19 ]] && has "$GX19: published $GO19 " &&
+  grep -qx "gox${T}$GX19${T}1" "$W"/st19b/eval/*.x86_64-solaris.ids 2> /dev/null &&
+  ok "the row's out from an attr not named for the pname (gox), found through the rev's eval index: published, claimed; 0.9 never built" ||
+  no "19b: $(print -r -- "$out" | grep " $GX19")"
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad
