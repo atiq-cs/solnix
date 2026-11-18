@@ -122,4 +122,5 @@ if(onig_search(r,s,s+9,s,s+9,g,ONIG_OPTION_NONE)<0) return 1; printf("%d %d\n",g
       /usr/bin/elfdump -e "$out/$LIBSUB/libz.so.1.3.2" | grep -q 'EM_SPARCV9' || { echo "FATAL: libz is not sparcv9" >&2; exit 1; }
     '';
   };
-}; in top // import ./sv3-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; }
+}; sv3 = import ./sv3-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; };
+in top // sv3 // import ./sv4-pkgs.nix { inherit (sv9) mkSrcPkg; inherit (top) zlib; inherit sv3; }
