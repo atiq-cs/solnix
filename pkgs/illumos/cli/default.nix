@@ -105,6 +105,9 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12;   # c11, c12: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1;   # c11, c12, cdd1: on this line, so the `in` line other lanes edit stays main's
+  # dd1: C and script tools of the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c11
+  cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
+    inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });
   ti = import ./texinfo.nix (h // { inherit (c1) gnum4; inherit (c4) perl; }) // cqa;   # cqa: on this line, so the `in` line other lanes edit stays main's
 in c1 // c2 // c3 // c4 // c5 // c6 // c7 // c8 // c9 // c10 // data // ti // (if cargoPkg == null then { } else rust) // (if goChain == null then { } else gotools)
