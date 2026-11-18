@@ -1,0 +1,483 @@
+solnix: carry illumos 18615 (ZFS TRIM can lose later writes on blkdev disks, nvme and vioblk) from its upstream
+review, until it merges.
+
+SOURCE: https://code.illumos.org/c/illumos-gate/+/5273 patch set 2 (commit 1add352062fe, Change-Id
+I726c5445f54d805b84dec6aae563ec0b910ac88f), by George Wilson; Code-Review+1 Matthew Ahrens on patch set 2.
+Issue: https://www.illumos.org/issues/18615. The diff below is that patch set's diff, unchanged.
+
+WHY: vdev_disk_io_start() sends DKIOCFREE without DF_WAIT_SYNC, and blkdev queues the free and returns at once, so
+ZFS treats a TRIM as done before the device acts. A later write to the same blocks can reach the device first and
+the delayed deallocate wipes it: checksum errors, or silent damage on one side of a mirror or raidz until scrub.
+Manual zpool trim and autotrim both hit it. sd (SATA, SAS) and file vdevs are not affected. autotrim=off (main
+1435fbdc) only closes the autotrim half (18384); this closes 18615 for both.
+
+THE CHANGE (upstream's): blkdev's DKIOCFREE waits for every free to complete before it returns (each dfl_iter()
+piece is submitted and biowait()ed; BD_XFER_POLL stays reserved for dump); bd_xfer_alloc() clears i_flags; zio
+dispatches a TRIM to the TRIM issue taskq when vdev_queue would start it in another zio's issue or interrupt
+thread; dkio.h documents that DKIOCFREE returns once the free has completed. New ZTS test trim/trim_ioctl_sync.
+
+APPLIES: at 4a5822399e with patch -p1 --fuzz=0, on its own and after 0001-0012 (and before them). It does NOT
+apply at ac45d71fc2 (zio.c hunk 2), so it rides with the pin1 re-pin. When 18615 merges upstream, drop this patch
+at the next re-pin, as 0013 was dropped for 433e6bede6; if a later patch set replaces it first, refresh from Gerrit.
+
+diff --git a/usr/src/pkg/manifests/system-test-zfstest.p5m b/usr/src/pkg/manifests/system-test-zfstest.p5m
+index 2197230..30d350d 100644
+--- a/usr/src/pkg/manifests/system-test-zfstest.p5m
++++ b/usr/src/pkg/manifests/system-test-zfstest.p5m
+@@ -3140,6 +3140,7 @@
+ file path=opt/zfs-tests/tests/functional/trim/trim.kshlib mode=0444
+ file path=opt/zfs-tests/tests/functional/trim/trim_config mode=0555
+ file path=opt/zfs-tests/tests/functional/trim/trim_integrity mode=0555
++file path=opt/zfs-tests/tests/functional/trim/trim_ioctl_sync mode=0555
+ dir  path=opt/zfs-tests/tests/functional/truncate
+ file path=opt/zfs-tests/tests/functional/truncate/cleanup mode=0555
+ file path=opt/zfs-tests/tests/functional/truncate/setup mode=0555
+diff --git a/usr/src/test/zfs-tests/runfiles/common.run b/usr/src/test/zfs-tests/runfiles/common.run
+index cf922cc..18060cf 100644
+--- a/usr/src/test/zfs-tests/runfiles/common.run
++++ b/usr/src/test/zfs-tests/runfiles/common.run
+@@ -827,7 +827,7 @@
+ 
+ [tests/functional/trim]
+ tests = ['autotrim_integrity', 'autotrim_config', 'autotrim_trim_integrity',
+-    'trim_integrity', 'trim_config']
++    'trim_integrity', 'trim_config', 'trim_ioctl_sync']
+ tags = ['functional', 'trim']
+ 
+ [tests/functional/truncate]
+diff --git a/usr/src/test/zfs-tests/tests/functional/trim/trim_ioctl_sync.ksh b/usr/src/test/zfs-tests/tests/functional/trim/trim_ioctl_sync.ksh
+new file mode 100644
+index 0000000..9084aad
+--- /dev/null
++++ b/usr/src/test/zfs-tests/tests/functional/trim/trim_ioctl_sync.ksh
+@@ -0,0 +1,243 @@
++#!/bin/ksh -p
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# http://www.illumos.org/license/CDDL.
++#
++
++#
++# Copyright 2026 Oxide Computer Company
++#
++
++. $STF_SUITE/include/libtest.shlib
++. $STF_SUITE/tests/functional/trim/trim.kshlib
++
++#
++# DESCRIPTION:
++# Verify that when a TRIM zio frees blocks on a disk with DKIOCFREE, the
++# device has completed the free by the time the ioctl returns.  The TRIM
++# zio completes at that point.  If the device is still working on the
++# free, a later write to the same blocks can reach the device first and
++# be lost.
++#
++# DTrace counts the DKIOCFREE ioctls that TRIM zios send to blkdev, the
++# frees they submit to the device, and how many of those frees complete
++# after their ioctl has returned.  Since such an ioctl waits for the device,
++# it also checks that none of them runs in a zio interrupt taskq, where it
++# would hold up the completion of other I/O.  Sync writes run during the
++# TRIM, so that queued TRIMs are also started from the threads that
++# complete those writes.
++#
++# STRATEGY:
++# 1. Create a pool on a disk, write and remove some files, and TRIM it
++#    for up to TRIM_SECS seconds while writing to files with sync=always.
++# 2. Verify that TRIM issued DKIOCFREE, that no free completed after its
++#    ioctl returned, and that none of the ioctls ran in a zio interrupt
++#    taskq.  Fewer than MIN_IOCTLS ioctls is too few to rely on, and the
++#    test is unsupported.
++#
++
++verify_runnable "global"
++
++DISK1=${DISKS%% *}
++
++OUT=$TEST_BASE_DIR/trim_ioctl_sync.out
++ERR=$TEST_BASE_DIR/trim_ioctl_sync.err
++DSCRIPT=$TEST_BASE_DIR/trim_ioctl_sync.d
++STOP=$TEST_BASE_DIR/trim_ioctl_sync.stop
++
++#
++# TRIM for at most TRIM_SECS seconds and then cancel it, so that the test
++# does not take longer on a bigger or slower disk.  On a 100GB emulated NVMe
++# disk the whole TRIM finishes in less time and sends about 1000 DKIOCFREE
++# ioctls.  A queued TRIM is started from a write's thread only for a few of
++# them, so the test needs at least MIN_IOCTLS to have a fair chance of
++# seeing one.
++#
++TRIM_SECS=60
++MIN_IOCTLS=200
++
++#
++# With sync=always, each full record written is sent with its own sync write
++# zio.  Sixteen writers keep more sync writes queued than the vdev queue lets
++# run at once, so TRIMs queue behind them and are started when a sync write
++# completes, in a zio_write_intr_high thread.  A writer stops once $STOP
++# exists, so that no dd is left writing to the pool.
++#
++function sync_writer # file
++{
++	while [[ ! -e $STOP ]]; do
++		dd if=/dev/urandom of=$1 bs=1024k count=4 2>/dev/null
++	done
++}
++
++function stop_writers
++{
++	touch $STOP
++	wait $wrpids
++	wrpids=
++}
++
++function cleanup
++{
++	[[ -n "$wrpids" ]] && stop_writers
++	[[ -n "$dtpid" ]] && kill -TERM $dtpid 2>/dev/null
++	poolexists $TESTPOOL && destroy_pool $TESTPOOL
++	rm -f $OUT $ERR $DSCRIPT $STOP
++}
++
++log_assert "DKIOCFREE from ZFS returns only after the device frees the blocks"
++log_onexit cleanup
++
++if [[ "$(readlink $DEV_RDSKDIR/${DISK1}s0)" != */blkdev@* ]]; then
++	log_unsupported "$DISK1 is not a blkdev disk"
++fi
++if ! has_unmap $DEV_RDSKDIR/${DISK1}s0; then
++	log_unsupported "$DISK1 does not support TRIM"
++fi
++
++cat >$DSCRIPT <<EOF
++#pragma D option quiet
++#pragma D option dynvarsize=16m
++
++BEGIN
++{
++	@total = sum(0);
++	@frees = sum(0);
++	@late = sum(0);
++	printf("ready\n");
++}
++
++/*
++ * The only DKIOCFREE that vdev_disk_io_start() sends is for a TRIM zio, and
++ * blkdev calls bd_free_space() only for DKIOCFREE.  Count only the test
++ * pool's TRIMs.
++ */
++fbt::vdev_disk_io_start:entry
++/stringof(args[0]->io_spa->spa_name) == "$TESTPOOL"/
++{
++	self->vdisk = 1;
++}
++
++fbt::vdev_disk_io_start:return { self->vdisk = 0; }
++
++/*
++ * Each ioctl gets an id, which active[] holds for the thread while the ioctl
++ * runs.  A free records the id and thread of the ioctl that submitted it, so
++ * its completion can tell whether that ioctl is still running.
++ */
++fbt::bd_free_space:entry
++/self->vdisk/
++{
++	self->id = timestamp;
++	active[curthread] = self->id;
++	this->tq = (taskq_t *)curthread->t_taskq;
++	@taskq[this->tq != NULL ? stringof(this->tq->tq_name) : "-"] = count();
++}
++
++fbt::bd_submit:entry
++/self->id && args[1]->i_public.x_dfl != NULL/
++{
++	pending[args[1]->i_bp] = self->id;
++	owner[args[1]->i_bp] = curthread;
++	@frees = sum(1);
++}
++
++fbt::biodone:entry
++/pending[args[0]]/
++{
++	@late = sum(active[owner[args[0]]] != pending[args[0]]);
++	pending[args[0]] = 0;
++	owner[args[0]] = 0;
++}
++
++fbt::bd_free_space:return
++/self->id/
++{
++	@total = sum(1);
++	active[curthread] = 0;
++	self->id = 0;
++}
++
++END
++{
++	printa("%@d %@d %@d\n", @total, @frees, @late);
++	printa("taskq %s %@d\n", @taskq);
++}
++EOF
++
++dtrace -s $DSCRIPT -o $OUT 2>$ERR &
++dtpid=$!
++typeset -i tries=0
++until grep -q '^ready$' $OUT 2>/dev/null; do
++	((tries++ < 60)) || log_fail "dtrace did not start: $(cat $ERR)"
++	sleep 1
++done
++
++log_must zpool create -f $TESTPOOL $DISK1
++for i in {1..8}; do
++	log_must mkfile 64m /$TESTPOOL/file.$i
++done
++sync_pool $TESTPOOL
++log_must rm /$TESTPOOL/file.*
++sync_pool $TESTPOOL
++log_must zfs set sync=always $TESTPOOL
++rm -f $STOP
++for i in {1..16}; do
++	sync_writer /$TESTPOOL/sync.$i &
++	wrpids="$wrpids $!"
++done
++log_must zpool trim $TESTPOOL
++typeset -i deadline=$(( $(date +%s) + TRIM_SECS ))
++while ! trim_prog_line $TESTPOOL $DISK1 | grep -q completed &&
++    (( $(date +%s) < deadline )); do
++	sleep 1
++done
++#
++# Cancelling waits for the TRIMs in flight, so every DKIOCFREE has returned
++# when it does.  The TRIM may have completed just before.
++#
++if ! zpool trim -c $TESTPOOL 2>/dev/null &&
++    ! trim_prog_line $TESTPOOL $DISK1 | grep -q completed; then
++	log_fail "could not cancel the TRIM"
++fi
++stop_writers
++
++kill -0 $dtpid 2>/dev/null || log_fail "dtrace exited early: $(cat $ERR)"
++kill -TERM $dtpid
++wait $dtpid
++typeset -i dtstatus=$?
++dtpid=
++((dtstatus == 0)) || log_fail "dtrace exited with $dtstatus: $(cat $ERR)"
++log_note "$(cat $OUT)"
++#
++# If DTrace dropped data or hit a probe error, an ioctl or a free may be
++# missing, so the counts are not reliable.
++#
++if grep -qE 'drops|error' $ERR; then
++	log_fail "dtrace lost data: $(cat $ERR)"
++fi
++read -r total frees late <<<"$(awk 'NF == 3 && $1 != "taskq"' $OUT)"
++log_note "$total DKIOCFREE ioctls submitted $frees frees," \
++    "$late completed after the ioctl returned"
++((total > 0)) || log_fail "TRIM issued no DKIOCFREE"
++((late == 0)) || log_fail "$late of $frees frees completed after their" \
++    "DKIOCFREE returned"
++
++#
++# A zio interrupt taskq is named <type>_intr or <type>_intr_high, with a
++# _<n> suffix when there is more than one of them.
++#
++intr=$(awk '$1 == "taskq" && $2 ~ /_intr(_high)?(_[0-9]+)?$/ { n += $3 }
++    END { print n + 0 }' $OUT)
++((intr == 0)) || log_fail "$intr DKIOCFREE ioctls ran in a zio interrupt" \
++    "taskq"
++((total >= MIN_IOCTLS)) || log_unsupported "only $total DKIOCFREE ioctls" \
++    "in $TRIM_SECS seconds, fewer than $MIN_IOCTLS"
++
++log_pass "DKIOCFREE from ZFS returns only after the device frees the blocks"
+diff --git a/usr/src/uts/common/fs/zfs/zio.c b/usr/src/uts/common/fs/zfs/zio.c
+index 948643c..a9ca8d6 100644
+--- a/usr/src/uts/common/fs/zfs/zio.c
++++ b/usr/src/uts/common/fs/zfs/zio.c
+@@ -1739,19 +1739,30 @@
+ 	    flags, &zio->io_tqent);
+ }
+ 
++/*
++ * Is thread one of the pool's taskq threads for I/O type t and taskq type q?
++ */
++static boolean_t
++zio_taskq_thread_member(spa_t *spa, zio_type_t t, zio_taskq_type_t q,
++    kthread_t *thread)
++{
++	spa_taskqs_t *tqs = &spa->spa_zio_taskq[t][q];
++
++	for (uint_t i = 0; i < tqs->stqs_count; i++) {
++		if (taskq_member(tqs->stqs_taskq[i], thread))
++			return (B_TRUE);
++	}
++
++	return (B_FALSE);
++}
++
+ static boolean_t
+ zio_taskq_member(zio_t *zio, zio_taskq_type_t q)
+ {
+-	kthread_t *executor = zio->io_executor;
+-	spa_t *spa = zio->io_spa;
+-
+ 	for (zio_type_t t = 0; t < ZIO_TYPES; t++) {
+-		spa_taskqs_t *tqs = &spa->spa_zio_taskq[t][q];
+-		uint_t i;
+-		for (i = 0; i < tqs->stqs_count; i++) {
+-			if (taskq_member(tqs->stqs_taskq[i], executor))
+-				return (B_TRUE);
+-		}
++		if (zio_taskq_thread_member(zio->io_spa, t, q,
++		    zio->io_executor))
++			return (B_TRUE);
+ 	}
+ 
+ 	return (B_FALSE);
+@@ -3573,6 +3584,26 @@
+ 		if ((zio = vdev_queue_io(zio)) == NULL)
+ 			return (NULL);
+ 
++		/*
++		 * A TRIM waits for the device, so it must run in the TRIM
++		 * issue taskq. vdev_queue_io() and vdev_queue_io_done() can
++		 * start a queued TRIM in another zio's issue or interrupt
++		 * thread, so dispatch it to the TRIM issue taskq. A
++		 * CONFIG_WRITER or PROBE zio is not redirected:
++		 * zio_taskq_dispatch() would send it to the NULL taskq, where
++		 * this check would fail again, and it would be redispatched
++		 * forever.
++		 */
++		if (zio->io_type == ZIO_TYPE_TRIM &&
++		    !(zio->io_flags &
++		    (ZIO_FLAG_CONFIG_WRITER | ZIO_FLAG_PROBE)) &&
++		    !zio_taskq_thread_member(zio->io_spa, ZIO_TYPE_TRIM,
++		    ZIO_TASKQ_ISSUE, curthread)) {
++			zio_vdev_io_reissue(zio);
++			zio_taskq_dispatch(zio, ZIO_TASKQ_ISSUE, B_FALSE);
++			return (NULL);
++		}
++
+ 		if (!vdev_accessible(vd, zio)) {
+ 			zio->io_error = SET_ERROR(ENXIO);
+ 			zio_interrupt(zio);
+diff --git a/usr/src/uts/common/io/blkdev/blkdev.c b/usr/src/uts/common/io/blkdev/blkdev.c
+index cc869cf..d7f25eb 100644
+--- a/usr/src/uts/common/io/blkdev/blkdev.c
++++ b/usr/src/uts/common/io/blkdev/blkdev.c
+@@ -26,7 +26,7 @@
+  * Copyright 2020 Joyent, Inc.
+  * Copyright 2022 OmniOS Community Edition (OmniOSce) Association.
+  * Copyright 2022 Tintri by DDN, Inc. All rights reserved.
+- * Copyright 2023 Oxide Computer Company
++ * Copyright 2026 Oxide Computer Company
+  */
+ 
+ #include <sys/types.h>
+@@ -1020,6 +1020,7 @@
+ 
+ 	xi->i_bp = bp;
+ 	xi->i_func = func;
++	xi->i_flags = 0;
+ 	xi->i_blkno = bp->b_lblkno >> (bd->d_blkshift - DEV_BSHIFT);
+ 
+ 	if (bp->b_bcount == 0) {
+@@ -2179,37 +2180,34 @@
+ 	return (rv);
+ }
+ 
+-static int
+-bd_free_space_done(struct buf *bp)
+-{
+-	freerbuf(bp);
+-	return (0);
+-}
+-
++/*
++ * Submit one free command to the device, which may carry several ranges,
++ * and wait for it to complete before dfl_iter() builds the next. Callers
++ * treat the blocks as freed once DKIOCFREE returns, so a later write to them
++ * must not reach the device first.
++ */
+ static int
+ bd_free_space_cb(dkioc_free_list_t *dfl, void *arg, int kmflag)
+ {
+ 	bd_t		*bd = arg;
+ 	buf_t		*bp = NULL;
+ 	bd_xfer_impl_t	*xi = NULL;
+-	boolean_t	sync = DFL_ISSYNC(dfl) ?  B_TRUE : B_FALSE;
+ 	int		rv = 0;
+ 
+-	bp = getrbuf(KM_SLEEP);
++	if ((bp = getrbuf(kmflag)) == NULL)
++		return (ENOMEM);
+ 	bp->b_resid = 0;
+ 	bp->b_bcount = 0;
+ 	bp->b_lblkno = 0;
+ 
+ 	xi = bd_xfer_alloc(bd, bp, bd->d_ops.o_free_space, kmflag);
++	if (xi == NULL) {
++		rv = geterror(bp);
++		freerbuf(bp);
++		return (rv);
++	}
+ 	xi->i_dfl = dfl;
+ 
+-	if (!sync) {
+-		bp->b_iodone = bd_free_space_done;
+-		bd_submit(bd, xi);
+-		return (0);
+-	}
+-
+-	xi->i_flags |= BD_XFER_POLL;
+ 	bd_submit(bd, xi);
+ 
+ 	(void) biowait(bp);
+diff --git a/usr/src/uts/common/sys/dkio.h b/usr/src/uts/common/sys/dkio.h
+index 6996837..9d821cf 100644
+--- a/usr/src/uts/common/sys/dkio.h
++++ b/usr/src/uts/common/sys/dkio.h
+@@ -25,6 +25,7 @@
+  * Copyright 2017 Nexenta Systems, Inc.  All rights reserved.
+  * Copyright 2012 DEY Storage Systems, Inc.  All rights reserved.
+  * Copyright 2019 Joyent, Inc.
++ * Copyright 2026 Oxide Computer Company
+  */
+ 
+ #ifndef _SYS_DKIO_H
+@@ -542,10 +543,17 @@
+ /*
+  * ioctl to free space (e.g. SCSI UNMAP) off a disk.
+  * Pass a dkioc_free_list_t containing a list of extents to be freed.
++ * DKIOCFREE returns once the free has completed, so a later write to the
++ * freed blocks cannot reach the device before it.
+  */
+ #define	DKIOCFREE	(DKIOC|50)
+ 
+-#define	DF_WAIT_SYNC	0x00000001	/* Wait for full write-out of free. */
++/*
++ * DF_WAIT_SYNC asks that the free be stable before DKIOCFREE returns.  Only
++ * zvol acts on it, by committing the free to the ZIL; other providers ignore
++ * it.
++ */
++#define	DF_WAIT_SYNC	0x00000001
+ typedef struct dkioc_free_list_ext_s {
+ 	uint64_t		dfle_start;
+ 	uint64_t		dfle_length;
+diff --git a/usr/src/uts/common/sys/dkioc_free_util.h b/usr/src/uts/common/sys/dkioc_free_util.h
+index f616303..d2a04f0 100644
+--- a/usr/src/uts/common/sys/dkioc_free_util.h
++++ b/usr/src/uts/common/sys/dkioc_free_util.h
+@@ -25,8 +25,6 @@
+ 
+ #define	DFL_COPYIN_MAX_EXTS	(1024 * 1024)
+ 
+-#define	DFL_ISSYNC(dfl) (((dfl)->dfl_flags & DF_WAIT_SYNC) ? B_TRUE : B_FALSE)
+-
+ /*
+  * Since dkioc_free_list_t and in general DKIOCFREE use bytes to express
+  * values instead of blocks, dkioc_free_info_t uses bytes as well for
