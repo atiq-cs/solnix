@@ -41,6 +41,9 @@
 # parent wakeup had no lock or flag the waiter could test, and a nested scan that found the socket's lock busy skipped
 # it without re-arming its wakeup, so cosmic-comp slept with a client request unread until the mouse moved;
 # scripts/test-poll-nested-wake.sh).
+# 0014-blkdev-trim-wait-18615.patch (illumos 18615, upstream review 5273 patch set 2, unchanged: blkdev's DKIOCFREE
+# returns before the device has freed, so a later write to the same blocks could be wiped by the late deallocate on nvme
+# and vioblk; it now waits for each free, and zio runs a TRIM in the TRIM issue taskq). Drop it once 18615 is upstream.
 # 0013-virtio-flush-notify-membar.patch is gone: its fix (illumos 18368) is upstream in 433e6bede6, which this rev
 # contains; the source check below still asserts the barrier is there.
 #
@@ -61,7 +64,8 @@
               ../../scripts/patches/0008-xhci-readdress-after-port-reset.patch
               ../../scripts/patches/0009-zfs-seek-hole-flush-mmap.patch
               ../../scripts/patches/0010-opteron-pcbe-probe-perfevtsel.patch
-              ../../scripts/patches/0012-poll-nested-wake.patch ]
+              ../../scripts/patches/0012-poll-nested-wake.patch
+              ../../scripts/patches/0014-blkdev-trim-wait-18615.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
 , perlVersion ? "5.42"
@@ -161,6 +165,13 @@ derivation {
     # virtio_queue_flush_locked has a store-load barrier before it reads the device's NO_NOTIFY flag (upstream illumos 18368)
     grep -B12 'viq->viq_dma_device->vqde_flags &' usr/src/uts/common/io/virtio/virtio_main.c | grep -q '^	membar_enter();' \
       || { echo "FATAL: virtio flush-notify barrier (illumos 18368) missing at this rev" >&2; exit 1; }
+    # blkdev's DKIOCFREE waits for each free (no async bd_free_space_done, no BD_XFER_POLL), bd_xfer_alloc clears
+    # i_flags, and zio sends a TRIM to the TRIM issue taskq (0014, illumos 18615). Bare 4a5822399e fails all three.
+    BD=usr/src/uts/common/io/blkdev/blkdev.c
+    if ! grep -q '^	xi->i_flags = 0;' $BD || grep -qE 'bd_free_space_done|xi->i_flags \|= BD_XFER_POLL;' $BD; then
+      echo "FATAL: blkdev DKIOCFREE wait patch (0014, illumos 18615) not applied" >&2; exit 1; fi
+    grep -q '!zio_taskq_thread_member(zio->io_spa, ZIO_TYPE_TRIM,' usr/src/uts/common/fs/zfs/zio.c \
+      || { echo "FATAL: zio TRIM issue-taskq dispatch (0014, illumos 18615) not applied" >&2; exit 1; }
 
     # env file: the gate.nix edits, plus no smatch (its binary lives in the
     # workspace tools proto, which +t does not build).
