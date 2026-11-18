@@ -161,10 +161,14 @@ in
         which makes /dev/dri/card1 and /dev/dri/renderD129 (i915 keeps card0).
         nvidia-drm asks NVKMS for the GPU only while a card1/renderD129 file or
         a buffer from one is open, so with nvidia.rtd3 an unused dGPU still
-        powers off. Not done yet: mmap of buffers (dumb buffers cannot be
-        drawn into), PRIME with i915, fbdev. Connectors read disconnected until
-        the first open. Built and link-checked only; it has not run on
-        hardware. Keep it to a boot-once BE. Needs nvidia.attachAtBoot.
+        powers off. Both nodes open for root only (seatd, pfexec modetest):
+        libdrm's device scan opens every node it may, and each open would
+        power the dGPU. COSMIC is kept to card0
+        (services.desktopManager.cosmic.drmAllowDevices), and libdrm's
+        modetest is installed for a test pattern on the NVIDIA ports. Not done
+        yet: PRIME with i915, fbdev. Connectors read disconnected until the
+        first open. It has not run on hardware. Keep it to a boot-once BE.
+        Needs nvidia.attachAtBoot.
       '';
     };
     nvidia.maxTempC = lib.mkOption {

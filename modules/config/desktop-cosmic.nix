@@ -61,6 +61,19 @@ in
       default = "/dev/dri/card0";
       description = "DRM node the compositor drives (COSMIC_RENDER_DEVICE / smithay's DRM backend).";
     };
+    drmAllowDevices = mkOption {
+      type = types.listOf types.str;
+      default = if config.hardware.graphics.nvidia.drm then [ "card0" ] else [ ];
+      defaultText = lib.literalExpression ''if config.hardware.graphics.nvidia.drm then [ "card0" ] else [ ]'';
+      example = [ "card0" "card1" ];
+      description = ''
+        COSMIC_DRM_ALLOW_DEVICES for the greeter's and the session's cosmic-comp: the /dev/dri
+        nodes (bare names) the compositor may open; [ ] sets nothing, so it opens every card.
+        With nvidia.drm it is card0 only, so nothing opens card1 and the dGPU stays off.
+        cosmic-comp skips an unlisted card only if it resolves as a DRM node, which card1
+        does with nvidia-drm's minor fix (nvidia_drm_minor.h, the same build).
+      '';
+    };
   };
 
   config = mkIf cfg.enable (import ./desktop-cosmic-config.nix { inherit config lib pkgs cfg s mesa greeterUid; });
