@@ -46,6 +46,10 @@
 # and vioblk; it now waits for each free, and zio runs a TRIM in the TRIM issue taskq). Drop it once 18615 is upstream.
 # 0013-virtio-flush-notify-membar.patch is gone: its fix (illumos 18368) is upstream in 433e6bede6, which this rev
 # contains; the source check below still asserts the barrier is there.
+# 0015-lx-kernel-support.patch and 0016-lx-brand-modules.patch (the lx brand from illumos-omnios master
+# 6c1de855b3, CDDL): 0015 is the generic support (the 24 brand_ops hooks and their genunix call sites, the int80
+# syscall entry, drv/inotify, drv/zfd, socketmod/datafilt), 0016 the lx modules, which load only when an
+# lx-branded zone boots. Port notes: floki /scratch/solnix/lx2/PORT.md.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -65,7 +69,9 @@
               ../../scripts/patches/0009-zfs-seek-hole-flush-mmap.patch
               ../../scripts/patches/0010-opteron-pcbe-probe-perfevtsel.patch
               ../../scripts/patches/0012-poll-nested-wake.patch
-              ../../scripts/patches/0014-blkdev-trim-wait-18615.patch ]
+              ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
+              ../../scripts/patches/0015-lx-kernel-support.patch
+              ../../scripts/patches/0016-lx-brand-modules.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
 , perlVersion ? "5.42"
@@ -172,6 +178,16 @@ derivation {
       echo "FATAL: blkdev DKIOCFREE wait patch (0014, illumos 18615) not applied" >&2; exit 1; fi
     grep -q '!zio_taskq_thread_member(zio->io_spa, ZIO_TYPE_TRIM,' usr/src/uts/common/fs/zfs/zio.c \
       || { echo "FATAL: zio TRIM issue-taskq dispatch (0014, illumos 18615) not applied" >&2; exit 1; }
+    # the lx brand: brand_ops has the fork hooks and trap() calls b_pagefault (0015), the int80 entry exists,
+    # and the lx modules are in the build (0016). Bare 4a5822399e + 0001..0014 fails all four.
+    grep -q '(\*b_pagefault)(' usr/src/uts/common/sys/brand.h \
+      && grep -q 'BROP(p)->b_pagefault(p, lwp, addr, fault_type, rw) == 0' usr/src/uts/i86pc/os/trap.c \
+      || { echo "FATAL: lx brand_ops hooks (0015) not applied" >&2; exit 1; }
+    grep -q '^	ENTRY_NP(brand_sys_int80)' usr/src/uts/i86pc/ml/syscall_asm_amd64.S \
+      || { echo "FATAL: lx int80 syscall entry (0015) not applied" >&2; exit 1; }
+    grep -q '^BRAND_KMODS	+= sn1_brand s10_brand lx_brand' usr/src/uts/intel/Makefile.intel \
+      && [ -f usr/src/uts/common/brand/lx/os/lx_brand.c ] \
+      || { echo "FATAL: lx brand modules (0016) not applied" >&2; exit 1; }
 
     # env file: the gate.nix edits, plus no smatch (its binary lives in the
     # workspace tools proto, which +t does not build).
@@ -251,6 +267,15 @@ derivation {
       || { echo "FATAL: $G does not define pcache_wake (0012 not compiled in)" >&2; exit 1; }
     elfdump -s $ROOT/kernel/drv/amd64/poll | awk '$NF=="pcache_wake" && $8=="UNDEF"' | grep -q . \
       || { echo "FATAL: drv/poll does not call pcache_wake (0012 not compiled in)" >&2; exit 1; }
+    # unix defines the brand int80 entry, and every lx module and its generic dependencies were built (0015, 0016)
+    elfdump -s $U | awk '$NF=="brand_sys_int80" && $4=="FUNC" && $8!="UNDEF"' | grep -q . \
+      || { echo "FATAL: unix does not define brand_sys_int80 (0015 not compiled in)" >&2; exit 1; }
+    for m in usr/kernel/brand/amd64/lx_brand usr/kernel/fs/amd64/lx_proc usr/kernel/fs/amd64/lx_sysfs \
+             usr/kernel/fs/amd64/lx_devfs usr/kernel/fs/amd64/lx_cgroup usr/kernel/fs/amd64/lxautofs \
+             usr/kernel/drv/amd64/lx_ptm usr/kernel/drv/amd64/lx_systrace kernel/socketmod/amd64/lx_netlink \
+             usr/kernel/drv/amd64/inotify usr/kernel/drv/amd64/zfd kernel/socketmod/amd64/datafilt; do
+      [ -f "$ROOT/$m" ] || { echo "FATAL: missing lx module $m (0016 not compiled in)" >&2; exit 1; }
+    done
 
     mkdir -p "$out/platform/i86pc" "$out/usr"
     cp -a "$ROOT/kernel" "$out/kernel"
