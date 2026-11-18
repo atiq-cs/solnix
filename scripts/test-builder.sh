@@ -63,6 +63,8 @@
 #    names is served (any other reason stands); /begin's 403 "address not registered" registers egress and submits once more;
 #    a failed first build's fixed W is swept by its key at once (root). BLD2_BUILDER=<origin/main's solnix-builder.sh, before
 #    bld2>: it holds the memo, fails the 403 and keeps the W (else SKIPped, not passed).
+# 19. bld3: a drv path holding '=' is rooted (tomlc99-0.pre+date=...).
+#    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
 bad=0; ok() { print "ok: $1"; }; no() { print "FAIL: $1"; bad=1; }
@@ -1554,7 +1556,7 @@ nix build --no-link "git+file://$R16?ref=main&rev=$R16H#packages.x86_64-solaris.
 rec evdfdep 1 y "$EDF" >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"
 tk16e() { tk8 FKROWS=$W/p16e.json BUILDER_FLAKE="git+file://$R16?ref=main" "$@"; }
 r8 evdf:1 evnr:1 > "$W/p16e.json"
-mu8 "$S" "$W/mut16e.sh" 'for r in $x; do ( EA= EB= EC= EN=; fdep "$1" "/nix/store/$r" && [[ -n $fdv ]] && first "$1" "${fdv%%=*}" "${fdv#*=}" ); done' ':'
+mu8 "$S" "$W/mut16e.sh" 'for r in $x; do ( EA= EB= EC= EN=; fdep "$1" "/nix/store/$r" && [[ -n $fdv ]] && first "$1" "${fdv%%@*}" "${fdv#*@}" ); done' ':'
 S0=$S S=$W/mut16e.sh; tk16e BUILDER_STATE=$W/st16em; S=$S0
 ! cmp -s "$S" "$W/mut16e.sh" && [[ -z $(print -r -- "$sl" | grep '^BEGIN') ]] && has "evdf: eval evdf waits for non-FOD inputs to be published first: .*qb-evdfdep-" &&
   ok "NEG a mutant without eval deps-first: evdf waits for evdfdep forever (no job lists it), nothing begun" || no "mut16e: $(print -r -- "$out" | grep -E ' ev(df|nr)')"
@@ -1622,6 +1624,31 @@ r7 gkc > "$W/p17.json"; tk17 BUILDER_STATE=$W/st17k BUILDER_DEPS_MAX=1; print -r
 tk17 BUILDER_STATE=$W/st17k BUILDER_DEPS_MAX=1; print -r -- "$out" | grep ' gkc' | sed 's/^/   17k2 /'
 [[ $(bg9 "${GO[gka]}") == 0 && $(bg9 "${GO[gkb]}") == 1 && $(bg9 "${GO[gkc]}") == 1 && $(cl7 gkc) == 1 ]] && (( $(ln9 "${GO[gkb]}") < $(ln9 "${GO[gkc]}") )) &&
   ok "the next tick: gkb (its slot back), then gkc published and claimed; gka not submitted again" || no "17k2: $(print -r -- "$out" | grep ' gkc') $(print -r -- "$sl" | grep BEGIN)"
+rm -f "$W/bearer"
+# --- 19. bld3 (2026-11-18): builder fixes that kept the queue builders idle. Each case is a git fixture (drv_for needs a rev) made by
+# mk19 <name> <attr-set body> [let bindings]; BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3> runs each negative control (else SKIPped).
+mk19() { typeset r=$W/r19$1; mkdir -p "$r"; print -r -- "{ outputs = { self }: let
+    mk = name: s: x: derivation ({ inherit name; system = \"x86_64-solaris\"; builder = \"/usr/bin/bash\"; args = [ \"-c\" \"echo building \${name}; \${s}\" ]; } // x);
+    ${3:-}
+  in { packages.x86_64-solaris = { $2 }; }; }" > "$r/flake.nix"
+  git -C "$r" -c user.name=t -c user.email=t@t init -q -b main && git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -q -m F19 || no "fixture 19 $1"; }
+e19() { nix eval --raw "git+file://$W/r19$1?ref=main#packages.x86_64-solaris.$2.outPath" 2> /dev/null; }
+r19() { typeset s= a; for a; do s="$s${s:+,}$(row $a 1 outdated)"; done; print "{\"rows\":[$s]}"; }
+tk19() { typeset f=$1; shift; tk7 FKROWS=$W/p19.json BUILDER_FLAKE="git+file://$W/r19$f?ref=main" "$@"; }
+cl19() { print -r -- "$c" | grep '/complete' | grep -c "\"store_path\":\"$1\""; }
+pub19() { typeset a; for a; do rec "${a%%@*}" 1 y "${a#*@}"; done >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"; }	# rows: <pname>@<out>
+neg19() { [[ -n ${BLD3_BUILDER:-} ]] || { print "SKIP origin/main $1 negative control: BLD3_BUILDER unset (not counted as a pass)"; return 1; }; }
+print x > "$W/bearer"
+# 19a. lixi declined tomlc99 "cannot root" 43 times: `import <drv>` is a Nix path literal, which a '=' ends (0.pre+date=2022-04-04).
+mk19 eq "eqd = mk \"qb-eqd-0.pre+date=2022-04-04-${W##*/}\" \"echo eqd-${W##*/} > \$out\" { };"
+EQ19=$(e19 eq eqd); pub19 "eqd@$EQ19"; [[ $EQ19 == *=2022-04-04* ]] || no "fixture 19a: $EQ19"
+r19 eqd > "$W/p19.json"
+if neg19 "'='"; then S0=$S S=$BLD3_BUILDER; tk19 eq BUILDER_STATE=$W/st19ao; S=$S0
+  has "decline eqd: cannot root .*qb-eqd-0.pre\+date=2022-04-04-" && [[ $(begun eqd) == 0 ]] &&
+    ok "NEG origin/main's builder ($BLD3_BUILDER): a drv path with '=' cannot be rooted (import <path> is a parse error): declined" || no "BLD3 eqd: $(print -r -- "$out" | grep ' eqd')"; fi
+tk19 eq BUILDER_STATE=$W/st19a; print -r -- "$out" | grep ' eqd' | sed 's/^/   19a /'
+[[ $(begun eqd) == 1 && $(cl19 "$EQ19") == 1 ]] && has "eqd: published ${EQ19%%+*}" &&
+  ok "a drv path with '=' (0.pre+date=...): rooted, built, published and claimed" || no "19a eqd: $(print -r -- "$out" | grep ' eqd')"
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad

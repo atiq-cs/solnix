@@ -332,7 +332,8 @@ cand() {	# cand <out> <drv>^<output> <rev> [root], run in $(...): rc 0 and the s
 	typeset d=$2 m x f ins h y=$J/dry-${3:0:12} e=1 xl= xd xo xn t
 	h=$(served "$1") || { pubok || { print -r -- "$1 is not served (a first build is a submission: needs the submit key)"; return 2; }; h=first e=2; }
 	# hold the evaluated drv (and the drvs it references) until the job ends: an eval's temporary root dies with it
-	nix-instantiate --add-root "$J/${4:-root-drv}" --expr "import ${d%^*}" > /dev/null 2>&1 || { print -r -- "cannot root $d"; return $e; }
+	# a string, not a path literal: a store path may hold '=' (tomlc99-0.pre+date=2022-04-04), which ends a Nix path literal
+	nix-instantiate --add-root "$J/${4:-root-drv}" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { print -r -- "cannot root $d"; return $e; }
 	m=$BUILDER_STATE/tried/${d##*/}	# shortcut: a failed build is never retried for that drv; rm the file to retry
 	[[ -f $m && $(<"$m") != ok ]] && { print -r -- "$(<"$m")"; return $(( e == 2 ? 3 : 1 )); }
 	# submitted on an earlier tick (served by now or not): first() polls that submission instead of building again
@@ -580,7 +581,8 @@ firsts() {	# firsts <pname> <drv_for lines>: first-publish every unserved listed
 	# rc 0: every listed out is served and the primary was published now ($nar: claim it); 2: every listed out is served and the
 	# primary was served before (the rebuild path proves it; no build when this host's own build is the served NAR); 1: not yet
 	typeset g gx gt= gz gk= gw gq gr gs= gn=1 gy= gl=${2%%$'\n'*} gp gd; gp=${gl%% *} gd=${gl#* }
-	for g in $(print -r -- "$2" | nawk '{l[NR] = $1 "=" $2} END {for (i = NR; i > 0; i--) print l[i]}'); do gx=${g%=*} gs="$gs $gx"
+	# "<out>@<drv>^<output>" pairs: '@' is in no store path, while '=' is (tomlc99-0.pre+date=2022-04-04)
+	for g in $(print -r -- "$2" | nawk '{l[NR] = $1 "@" $2} END {for (i = NR; i > 0; i--) print l[i]}'); do gx=${g%@*} gs="$gs $gx"
 		unserved "$gx" || continue
 		# refused here before (rejected, a failed gate): this host cannot complete the job; held before any build (a human's)
 		[[ ! -s $BUILDER_STATE/pub/${gx##*/} ]] && refused "$BUILDER_STATE/tried/${g##*/}" "$gx" &&
@@ -589,9 +591,9 @@ firsts() {	# firsts <pname> <drv_for lines>: first-publish every unserved listed
 	done; gz=$gt gs="$gs "
 	while (( gn )) && [[ -n $gt ]]; do gn=0 gw= gq=
 		for g in $gt; do fwait=
-			if first "$1" "${g%=*}" "${g#*=}"; then gn=1 gk="$gk ${g%=*}"; [[ ${g%=*} == "$gp" ]] && gy=$nar
-			elif refused "$BUILDER_STATE/tried/${g##*/}" "${g%=*}"; then	# refused now (first() logged why): a human's, or a row fix
-				[[ " $gz " == *" $g "* ]] && gx="newest ${g%=*}" || gx="its reference ${g%=*}"
+			if first "$1" "${g%@*}" "${g#*@}"; then gn=1 gk="$gk ${g%@*}"; [[ ${g%@*} == "$gp" ]] && gy=$nar
+			elif refused "$BUILDER_STATE/tried/${g##*/}" "${g%@*}"; then	# refused now (first() logged why): a human's, or a row fix
+				[[ " $gz " == *" $g "* ]] && gx="newest ${g%@*}" || gx="its reference ${g%@*}"
 				log "held $1: $gx refused here ($(<"$BUILDER_STATE/tried/${g##*/}.pub"))"; return 1
 			elif [[ -n $fwait ]]; then gw="$gw $g"	# waits for a sibling or a reference: retried after this pass
 				for gr in $fwait; do gr=/nix/store/$gr; [[ $gs == *" $gr "* ]] && continue; gs="$gs$gr "
@@ -600,7 +602,7 @@ firsts() {	# firsts <pname> <drv_for lines>: first-publish every unserved listed
 		done; gt="$gq$gw"	# deps before what waits for them; a proposal, a 429, no slot: polled on a later tick
 	done
 	# each out unserved at the start published AND client-verified now (a promoted out that fails the 8UNr check is served too)
-	for g in $gz; do [[ " $gk " == *" ${g%=*} "* ]] || { [[ $2 == *$'\n'* ]] && log "$1: ${g%=*} is not published yet: the job is claimed once every listed out is"; return 1; }; done
+	for g in $gz; do [[ " $gk " == *" ${g%@*} "* ]] || { [[ $2 == *$'\n'* ]] && log "$1: ${g%@*} is not published yet: the job is claimed once every listed out is"; return 1; }; done
 	[[ -n $gy ]] && { nar=$gy; return 0; }
 	nar=$(served "$gp") || return 1
 	ultimate "$gp" && [[ ! -f $BUILDER_STATE/tried/${gd##*/} && $(nix-store -q --hash "$gp" 2> /dev/null) == "$nar" ]] &&
@@ -608,7 +610,7 @@ firsts() {	# firsts <pname> <drv_for lines>: first-publish every unserved listed
 	return 2
 }
 fdep() {	# fdep <pname> <ref>: may firsts() first-publish <ref>, an unserved reference of an out it publishes? A served row names it,
-	# its deriver is in this store, and it passes cand (served inputs only, never refused here); then fdv="<ref>=<drv>^<output>"
+	# its deriver is in this store, and it passes cand (served inputs only, never refused here); then fdv="<ref>@<drv>^<output>"
 	# (rc 0, the drv rooted for the job; fdv empty when it is served now), else rc 1 (it waits; `held` when refused here: a human's)
 	typeset xv xo xc; fdv=	# x*: name() functions share the caller's scope (fverify has an fo)
 	rowed "$2" && xv=$(nix-store -q --deriver "$2" 2> /dev/null) && [[ $xv == /nix/store/*.drv && -e $xv ]] || return 1
@@ -617,7 +619,7 @@ fdep() {	# fdep <pname> <ref>: may firsts() first-publish <ref>, an unserved ref
 	# shortcut: only a reference valid here (built here as the waiter's input) gets this far; one that is not makes the waiter's dry
 	# run build it (cand rc 2: it waits). Deps first on the drv graph (publish the input before the dry run) if that is ever needed.
 	0) [[ $xc == first ]] || { log "$1: its reference $2 is served now"; return 0; }	# (another job published it): retry the waiter
-	   log "$1: deps first: first-publishing its reference $2 ($xv^$xo), the out of a served row"; fdv="$2=$xv^$xo" ;;
+	   log "$1: deps first: first-publishing its reference $2 ($xv^$xo), the out of a served row"; fdv="$2@$xv^$xo" ;;
 	3) log "held $1: its reference $2 refused here ($xc)"; return 1 ;;
 	*) log "$1: its reference $2 cannot be published here yet: $xc"; return 1 ;;
 	esac
@@ -630,7 +632,7 @@ deps() {	# deps <pname> <cand's $J/deps-<rev>>: deps first on the drv graph (pub
 	# rc 0: an out was published (the caller dry-runs again); 3: one is refused here (`held`); 1: none.
 	typeset ux ul uc ud=1 ui us=${BUILDER_SKIP:-} up	# u*: name() functions share the caller's scope (ready's, firsts' and fbuild's differ)
 	us=${us// /'|'}; mkdir -p "$BUILDER_STATE/pub"
-	for ux in $(nawk '{print $1 "=" $2}' "$2"); do ul=${ux#*=} ux=${ux%%=*}	# a list, not `read`: nothing below may eat it from stdin
+	for ux in $(nawk '{print $1 "@" $2}' "$2"); do ul=${ux#*@} ux=${ux%%@*}	# a list, not `read`: nothing below may eat it from stdin
 		unserved "$ux" && [[ ! -d $BUILDER_STATE/pub/lock.${ux##*/} && ! -d $BUILDER_STATE/pub/lock.wait.${ux##*/} ]] || continue
 		up=$(nawk -F'\t' -v o="$ux" 'NR > 1 && $9 == o {print $1; exit}' "$BUILDER_STATE/recipes.tsv")
 		[[ -n $us && $up == @($us) ]] && { mkdir "$BUILDER_STATE/pub/lock.wait.${ux##*/}" 2> /dev/null &&
@@ -729,7 +731,7 @@ eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<sy
 	r=$(evattr "$f" "$EA") || { log "decline $1: packages.$BUILDER_SYSTEM.$EA does not evaluate at $EB ${EC:0:12}"; return 1; }
 	r=${r%%$'\n'*}	# the default output: what packages.<system>.<attr>.outPath is, and what infra's evaluator anchors
 	out=${r%% *} d=${r#* } crev=$EC m=$BUILDER_STATE/tried/${d##*/}
-	nix-instantiate --add-root "$J/root-first" --expr "import ${d%^*}" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return 1; }
+	nix-instantiate --add-root "$J/root-first" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return 1; }
 	if [[ ! -s $BUILDER_STATE/pub/${out##*/} ]]; then	# not submitted yet
 		served "$out" > /dev/null && { log "decline $1: $out is served already (another publish): a row, then a rebuild vote, later"; return 1; }
 		refused "$m" "$out" && { log "decline $1: its first publish was refused here: $(<"$m.pub")"; return 1; }
@@ -742,7 +744,7 @@ eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<sy
 		# deps first (idle1): an unserved input that a served row names and whose drv is here is first-published now, the row way
 		# (no queue job lists it: glib for cairo/pango, hdf5-cpp for matio). A subshell: fdep/first share this scope (d, f, m, x, EA).
 		# shortcut: only an input whose drv is here (built as this job's input) gets this far, as for fdep on the row path.
-		for r in $x; do ( EA= EB= EC= EN=; fdep "$1" "/nix/store/$r" && [[ -n $fdv ]] && first "$1" "${fdv%%=*}" "${fdv#*=}" ); done
+		for r in $x; do ( EA= EB= EC= EN=; fdep "$1" "/nix/store/$r" && [[ -n $fdv ]] && first "$1" "${fdv%%@*}" "${fdv#*@}" ); done
 		x=; nr=; for r in $i; do served "$r" > /dev/null || { x="$x ${r#/nix/store/}"; rowed "$r" || nr="$nr ${r#/nix/store/}"; }; done
 		[[ -z $x ]] || { log "$1: eval $EA waits for non-FOD inputs to be published first:$x${nr:+ (no served row names:$nr)}"; return 1; }
 		EN=$(bounded 300 nix flake metadata --json "${BUILDER_FLAKE%%\?*}?rev=$EC" 2> /dev/null | jq -r '.locked.narHash // empty')
