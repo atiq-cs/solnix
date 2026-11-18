@@ -2,6 +2,8 @@
 { config, lib, pkgs, cfg, s, mesa, greeterUid }:
 let
   inherit (lib) mkIf concatMapStringsSep;
+  # COSMIC_DRM_ALLOW_DEVICES (cfg.drmAllowDevices), for the greeter's compositor and the session's alike.
+  allowEnv = lib.optionalString (cfg.drmAllowDevices != [ ]) " COSMIC_DRM_ALLOW_DEVICES=${lib.concatStringsSep "," cfg.drmAllowDevices}";
   greeter = s.cosmic-greeter;
   # greetd.toml (NixOS services.greetd.settings): cosmic-greeter-start as the cosmic-greeter user.
   # PATH explicitly: a greetd session gets only the PAM environment (measured: no PATH).
@@ -12,7 +14,7 @@ let
     service = "greetd"
     [default_session]
     user = "cosmic-greeter"
-    command = "/usr/bin/env PATH=/run/current-system/sw/bin:/usr/bin:/usr/sbin XCURSOR_THEME=Pop COSMIC_COMP=${s.cosmic-comp}/bin/cosmic-comp ${greeter}/bin/cosmic-greeter-start"
+    command = "/usr/bin/env PATH=/run/current-system/sw/bin:/usr/bin:/usr/sbin XCURSOR_THEME=Pop${allowEnv} COSMIC_COMP=${s.cosmic-comp}/bin/cosmic-comp ${greeter}/bin/cosmic-greeter-start"
   '';
   # fontconfig: fontdb (cosmic-text) reads /etc/fonts/fonts.conf itself (no libfontconfig).
   fontsConf = ''
@@ -89,6 +91,8 @@ in
     # shortcut: Mesa allocates no render-compressed (CCS) buffers. cosmic-comp scanned out Y_TILED_GEN12_RC_CCS_CC
     # buffers and the panel flashed on every pointer-motion commit (the X1E5, cosmic6); drop once that is understood.
     INTEL_DEBUG = "noccs";
+  } // lib.optionalAttrs (cfg.drmAllowDevices != [ ]) {
+    COSMIC_DRM_ALLOW_DEVICES = lib.concatStringsSep "," cfg.drmAllowDevices;
   };
   environment.generatedEtc = {
     # pop-launcher reads plugins from /etc/pop-launcher/plugins (its src/lib.rs SYSTEM_PLUGINS) as well as its own
