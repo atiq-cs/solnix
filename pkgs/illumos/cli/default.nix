@@ -112,7 +112,11 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e;   # c11, c12, cdd1, cdd1e: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p;   # c11, c12, cdd1, cdd1e, cdd1p: on this line, so the `in` line other lanes edit stays main's
+  # dd1: Python applications + their libraries (a new file, so no served drv moves); x86 only, as cpy. Libraries under nixpkgs' drv names.
+  cdd1p = if gtkMeson == null then { } else let p = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools
+      flit-core packaging wheel; inherit chk; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" ]; in
+    builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
