@@ -488,8 +488,15 @@ wsw() {	# wsw <pname> <drv>: sweep that drv's fixed W (/var/tmp/<kind>-<buildKey
 	[[ -n $wk && -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 "$wk" | while read -r l; do log "$1: $l"; done
 	return 0
 }
+nowsrv() {	# nowsrv <pname> <out> <step>: is <out> served now (another publisher's, while this job built or gated it)? Then rc 0,
+	# fserved=1, logged: the step and those after it are skipped (ghc-9.10.3 on a solnix build host, 2026-11-18: 2 h 53 min in the NAR
+	# scan of an out another publisher had served for hours). Never memo'd; firsts() counts it as served, so the job votes as usual.
+	served "$2" > /dev/null || return 1
+	fserved=1; log "$1: $2 is served now (published elsewhere): $3 and what follows are skipped here"
+}
 fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate before a submission; rc 0 with the stage dir in $fst.
-	# fwait=<the unserved references> when it only waits for them (firsts() retries it after a sibling or a dependency publishes)
+	# fwait=<the unserved references> when it only waits for them (firsts() retries it after a sibling or a dependency publishes);
+	# fserved=1 when the out was served elsewhere meanwhile (nowsrv)
 	typeset fm=$BUILDER_STATE/tried/${3##*/} f x= w h k fr= fy=
 	# a copy that came from elsewhere (not ultimate) is rebuilt here against itself: SAME makes it this host's build too
 	nix-store --check-validity "$2" 2> /dev/null && ! ultimate "$2" && fr=--rebuild
@@ -501,6 +508,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 		for f in $(nix-store -q --references "$2"); do [[ $f == "$2" ]] || served "$f" > /dev/null || x="$x ${f#/nix/store/}"; done
 		[[ -z $x ]] || { fwait=$x; log "$1: $2 waits for its references to be served first:$x"; return 1; }
 	fi
+	nowsrv "$1" "$2" "the first build" && return 1
 	log "$1: first build of $3 ($C cores)${fr:+ (--rebuild: the copy here was not built here)}"
 	bounded -f "$BUILDER_BUILD_SECS" nice -n "$BUILDER_NICE" nix build --option cores "$C" $fr --out-link "$J/root-pub" "${3%^*}^*" > "$fm.publog" 2>&1 ||
 	    { x="the first build of $3 failed${fr:+ or differs from the copy here} ($fm.publog)"
@@ -528,6 +536,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	typeset fk=drv-leaf fa=--leaf; [[ -n ${EA:-} ]] && fk="drv-closure"$'\t'"eval:$EA:$BUILDER_SYSTEM:$EC:$EB" fa="--eval $EA $BUILDER_SYSTEM $EC $EB"
 	h=$(nix-store -q --hash "$2"); k=$BUILDER_STATE/stamps/${h#sha256:}.ok
 	if [[ -s $k && $(cut -f1 "$k") == "$2" && $(cut -f5- "$k") == "$fk" ]]; then log "$1: pre-submit-check ${fa%% *} passed on an earlier tick ($k)"
+	elif nowsrv "$1" "$2" "pre-submit-check (--check, the NAR scan)"; then return 1
 	else
 		# the --check builds in this drv's fixed W (/var/tmp/<kind>-<buildKey>) again, maybe as another nixbld uid, which cannot remove
 		# a W the first build left (the aarch64 host a64t openssl, 2026-11-04: 13 h memo'd). NixOS's sandbox gives each build its own /build; here
@@ -554,6 +563,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	# the cap (subpoll): built and gated (the stamp stands), staged and submitted once fewer are in flight (first1's slot is the check)
 	x=$(inflight); (( x < BUILDER_PUBLISH_SLOTS )) ||
 	    { log "$1: $x submissions in flight, the cap (BUILDER_PUBLISH_SLOTS=$BUILDER_PUBLISH_SLOTS): $2 is submitted on a later tick"; return 1; }
+	nowsrv "$1" "$2" "the stage" && return 1
 	# the stage: a file:// cache holding the out's NAR and narinfo, with its references' served narinfos (nix copy needs them valid there)
 	fst=$(mktemp -d "$BUILDER_STATE/pub/stage.XXXXXX") || return 1
 	for f in $(nix-store -q --references "$2"); do [[ $f == "$2" ]] && continue; x=${f#/nix/store/}
@@ -670,8 +680,9 @@ firsts() {	# firsts <pname> <drv_for lines>: first-publish every unserved listed
 		gt="$gt $g"
 	done; gz=$gt gs="$gs "
 	while (( gn )) && [[ -n $gt ]]; do gn=0 gw= gq=
-		for g in $gt; do fwait=
+		for g in $gt; do fwait= fserved=
 			if first "$1" "${g%@*}" "${g#*@}"; then gn=1 gk="$gk ${g%@*}"; [[ ${g%@*} == "$gp" ]] && gy=$nar
+			elif [[ -n $fserved ]]; then gn=1 gk="$gk ${g%@*}"	# served elsewhere meanwhile: as good as published, for what waits on it
 			elif refused "$BUILDER_STATE/tried/${g##*/}" "${g%@*}"; then	# refused now (first() logged why): a human's, or a row fix
 				[[ " $gz " == *" $g "* ]] && gx="newest ${g%@*}" || gx="its reference ${g%@*}"
 				log "held $1: $gx refused here ($(<"$BUILDER_STATE/tried/${g##*/}.pub"))"; return 1

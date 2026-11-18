@@ -67,6 +67,7 @@
 #    A row's out from an attr not named for its pname (go_1_27 for go), found through the rev's eval index.
 #    A hung FOD fetch (no progress for BUILDER_FETCH_STALL s, the hang on its stack) is killed and the step run once more.
 #    BUILDER_MEMORY_HEAVY skips a job that needs more memory than BUILDER_MEM_MB.
+#    An out served elsewhere meanwhile skips pre-submit and the stage.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
@@ -1732,6 +1733,25 @@ print -r -- "$x" | sed 's/^/   19d /'
   ok "BUILDER_MEMORY_HEAVY nodejs-24=100: SKIP on a 32 GB host, nodejs 22 planned, a 128 GB host plans it, an empty table plans it" || no "19d: $x"
 if neg19 "memory-class"; then x=$(P19=n19a.json S=$BLD3_BUILDER pl19 BUILDER_MEM_MB=32391)
   [[ $x == "nodejs BUILD "* ]] && ok "NEG origin/main's builder: nodejs 24 planned BUILD on a 32 GB host (only a BUILDER_SKIP entry stops it)" || no "BLD3 mem: $x"; fi
+# 19e. A first publish of an out another publisher serves meanwhile (ghc-9.10.3 on a solnix build host: 2 h 53 min of NAR scan for an out
+# served for hours): a nice wrapper publishes srvn's out to the fixture cache right after its first build here. The job skips
+# pre-submit and the stage, never submits, and votes the served out.
+mk19 srv "srvn = mk \"qb-srvn-${W##*/}\" \"echo srvn-${W##*/} > \$out\" { };"
+SV19=$(e19 srv srvn); pub19 "srvn@$SV19"; [[ -n $SV19 ]] || no "fixture 19e"
+mkdir -p "$W/nw19"; { print '#!/bin/sh'; print '/usr/bin/nice "$@"; r=$?'
+  print 'case " $* " in *-qb-srvn-*) nix copy --to "file://$NWHC" "$NWOUT" > /dev/null 2>&1; XDG_CACHE_HOME=$NWX nix store sign --store "file://$NWHC" --key-file "$NWSK" "$NWOUT" > /dev/null 2>&1;; esac'
+  print 'exit $r'; } > "$W/nw19/nice"; chmod +x "$W/nw19/nice"
+tk19s() { tk19 srv BUILDER_PATH="$W/nw19:$W/vp:$W/fk:$PATH" NWHC=$W/hc NWOUT=$SV19 NWSK=$W/sk NWX=$W/fkst/x19 "$@"; }
+ps19() { ls "$1/tried/" 2> /dev/null | grep -c "qb-$2-.*\.drv\^out\.presubmit$"; }
+r19 srvn > "$W/p19.json"
+if neg19 "served-meanwhile"; then S0=$S S=$BLD3_BUILDER; tk19s BUILDER_STATE=$W/st19eo; S=$S0
+  [[ $(ps19 "$W/st19eo" srvn) == 1 ]] && ok "NEG origin/main's builder: the out served elsewhere after its first build, pre-submit (--check, the NAR scan) still runs" ||
+    no "BLD3 srvn: $(print -r -- "$out" | grep ' srvn')"
+  find "$W/hc" -name "$(print -r -- "${SV19#/nix/store/}" | cut -c1-32).narinfo" -exec rm -f {} +; fi	# unserved again
+tk19s BUILDER_STATE=$W/st19e; print -r -- "$out" | grep ' srvn' | sed 's/^/   19e /'
+[[ $(ps19 "$W/st19e" srvn) == 0 && $(begun srvn) == 0 && $(cl19 "$SV19") == 1 ]] && has "srvn: $SV19 is served now \(published elsewhere\): pre-submit-check" &&
+  ok "an out served elsewhere after its first build here: pre-submit and the stage skipped, never submitted, the served out voted and claimed" ||
+  no "19e srvn: $(print -r -- "$out" | grep ' srvn')"
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad
