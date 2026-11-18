@@ -63,6 +63,7 @@
 #include "i915_drmioc.h"
 #include "nvidia_drm_illumos.h"
 #include "nvidia_drm_bar1.h"
+#include "nvidia_drm_minor.h"
 
 /* nvidia-drm.c */
 extern int nv_drm_init(void);
@@ -76,7 +77,8 @@ extern int drmioctl(dev_t, u_long, caddr_t, int, struct proc *);
 
 /*
  * Minor layout of i915_drmioc.h: clone << 16 | inst << 8 | kind. Here "inst"
- * is the GPU's index in nvd_gpus, not the DDI instance (there is one node).
+ * is the N of the node's name, drm-card-base plus the GPU's index in nvd_gpus
+ * (nvidia_drm_minor.h), not the DDI instance (there is one node).
  */
 #define	NVD_MAXGPU	4
 #define	NVD_CTL_MINOR	0xffu	/* kind 255, inst 0, clone 0: the ctl node */
@@ -296,11 +298,11 @@ nvd_start(void)
 		    128 + nvd_card_base + g);
 		if (u < 0 ||
 		    ddi_create_minor_node(dip, card, S_IFCHR,
-		    I915_IL_MINOR(g, I915_IL_CARD, 0), DDI_NT_DISPLAY_DRM, 0) !=
-		    DDI_SUCCESS ||
+		    nvd_minor(nvd_card_base, g, I915_IL_CARD),
+		    DDI_NT_DISPLAY_DRM, 0) != DDI_SUCCESS ||
 		    ddi_create_minor_node(dip, render, S_IFCHR,
-		    I915_IL_MINOR(g, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
-		    DDI_SUCCESS) {
+		    nvd_minor(nvd_card_base, g, I915_IL_RENDER),
+		    DDI_NT_DISPLAY_DRM, 0) != DDI_SUCCESS) {
 			cmn_err(CE_WARN, "nvidia_drm: minor nodes for GPU %d "
 			    "(drm unit %d)", g, u);
 			/* nvidia-drm devices stay registered: see detach */
@@ -366,10 +368,10 @@ nvd_getinfo(dev_info_t *dip, ddi_info_cmd_t cmd, void *arg, void **res)
 static struct nvd_gpu *
 nvd_gpu(dev_t dev)
 {
-	uint32_t g = I915_IL_INST(getminor(dev));
+	int g = nvd_minor_gpu(getminor(dev), nvd_card_base);
 
-	if (!nvd_up || getminor(dev) == NVD_CTL_MINOR ||
-	    g >= (uint32_t)nvd_ngpus)
+	if (!nvd_up || getminor(dev) == NVD_CTL_MINOR || g < 0 ||
+	    g >= nvd_ngpus)
 		return (NULL);
 	return (&nvd_gpus[g]);
 }
@@ -394,7 +396,7 @@ nvd_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 	if (otyp != OTYP_CHR)
 		return (ENXIO);
 	if (m == NVD_CTL_MINOR) {
-		/* the start: root only (drv_priv; the card/renderD minors are 0666) */
+		/* the start: root only (drv_priv), as the card/renderD minors */
 		if ((err = drv_priv(cr)) != 0)
 			return (err);
 		mutex_enter(&nvd_lock);
@@ -408,6 +410,17 @@ nvd_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 		return (ENXIO);		/* clones are never opened by name */
 	if (I915_IL_KIND(m) != I915_IL_CARD && I915_IL_KIND(m) != I915_IL_RENDER)
 		return (ENXIO);		/* no text or dma-buf minors (D2.4) */
+	/*
+	 * Root only (seatd, a pfexec'd test tool), whatever the node's mode.
+	 * The first open allocates the NVKMS device and powers the dGPU
+	 * (patches/0002), and libdrm's illumos device scan opens every DRM
+	 * node it can to read its PCI info (drm_sun_pciinfo), so a node a user
+	 * can open would wake the GPU at every eglInitialize in the session.
+	 * shortcut: root only until that scan stops opening nodes; lift it
+	 * for render offload, which needs a user's renderD129.
+	 */
+	if ((err = drv_priv(cr)) != 0)
+		return (err);
 	if ((clone = id_alloc_nosleep(nvd_clones)) == -1)
 		return (EBUSY);
 	ndev = makedevice(getmajor(*devp),

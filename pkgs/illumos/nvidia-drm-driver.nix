@@ -22,10 +22,12 @@
 #   * SIMD: i915's simd-gate.sh, with drm_cache.c as the only exempt object
 #     (OpenBSD's movntdqa copy inside fpu_kernel_enter/exit);
 #   * test/test_bar1.c: the GEM mmap arithmetic (FB BAR lookup, offset and
-#     range checks) on the X1E's PCI properties.
+#     range checks) on the X1E's PCI properties;
+#   * test/test_minor.c: card1/renderD129's minors resolve to their own names
+#     under libdrm's and drm-rs's mappers, with i915's card0 as the control.
 # Negative controls, each must FAIL: one more unresolved symbol (named), the
-# SIMD gate on the module with one nvidia-drm object rebuilt -msse, and
-# test_bar1 built with each of its two sabotages.
+# SIMD gate on the module with one nvidia-drm object rebuilt -msse,
+# test_bar1 built with each of its two sabotages, and test_minor sabotaged.
 #
 # Not bound to anything: hardware.graphics.nvidia.drm lays it with
 # nvidia_drm.conf.
@@ -103,6 +105,13 @@ derivation {
       if "$W/t/neg_$neg" > "$W/t/neg_$neg.out"; then echo "FATAL: NEGATIVE CONTROL test_bar1 $neg DID NOT FAIL" >&2; exit 1; fi
       echo "gate: negative control (test_bar1 $neg) FAILS as required: $(grep -c '^FAIL ' "$W/t/neg_$neg.out")" >&2
     done
+    # the card/renderD minors (nvidia_drm_minor.h, D2.2a) under libdrm's and drm-rs's mappers, and its negative control
+    gcc -m64 -O2 -Wall -Wextra -Werror -o "$W/t/test_minor" "$S/test/test_minor.c"
+    "$W/t/test_minor" > "$W/t/test_minor.out" || { cat "$W/t/test_minor.out" >&2; echo "FATAL: test_minor" >&2; exit 1; }
+    tail -1 "$W/t/test_minor.out" >&2
+    gcc -m64 -O2 -Wall -Wextra -Werror -DNVD_MINOR_SABOTAGE -o "$W/t/neg_minor" "$S/test/test_minor.c"
+    if "$W/t/neg_minor" > "$W/t/neg_minor.out"; then echo "FATAL: NEGATIVE CONTROL test_minor DID NOT FAIL" >&2; exit 1; fi
+    echo "gate: negative control (test_minor) FAILS as required: $(grep -c '^FAIL ' "$W/t/neg_minor.out")" >&2
 
     F="-m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -ffreestanding -nostdinc -std=gnu11 -O2"
     F="$F -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $C/obsd_prelude.h -I$C"
@@ -220,6 +229,7 @@ derivation {
       echo "objects=$nobj undefined=$nund unresolved=$nreal non-interface-globals=$nleak collisions=$ncol/$nall"
       echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL"
       echo "test_bar1=$(tail -1 "$W/t/test_bar1.out") negctl-test_bar1=FB,RANGE:FAIL"
+      echo "test_minor=$(tail -1 "$W/t/test_minor.out") negctl-test_minor=FAIL"
       grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log
       echo "obsd-drm=$(cat "$O/OPENBSD_REV")"
     } > "$out/share/nvidia-drm/GATE-RESULT.txt"
