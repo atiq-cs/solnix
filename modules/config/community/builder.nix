@@ -52,6 +52,7 @@ let
     BUILDER_CAP_SHARE = lib.optionalString (opp && cfg.cpuCap == null) (toString cfg.share);
     BUILDER_TICK_MIN = toString cfg.tickMin; BUILDER_TICK_MAX = toString cfg.tickMax;
     BUILDER_SKIP = lib.concatStringsSep " " cfg.skipPnames;   # plan() SKIPs these pnames (fleet9: the seed rows)
+    BUILDER_MEMORY_HEAVY = lib.concatStringsSep " " (lib.mapAttrsToList (n: g: "${n}=${toString g}") cfg.memoryHeavy);   # vs prtconf -m
     BUILDER_BUSY_TICK_MIN = toString cfg.busyTickMin; BUILDER_BUSY_TICK_MAX = toString cfg.busyTickMax;
     BUILDER_WSWEEP = "${./solnix-wsweep.ksh}";   # stale fixed build dirs of killed builds (wave4), and one drv's right before its pre-submit --check (fleet8)
     BUILDER_PUBLISH = { off = "0"; on = "1"; dry = "dry"; }.${cfg.publish};
@@ -98,6 +99,13 @@ in
       description = ''
         Queue pnames the builder never plans (ksh93 patterns: *-seed). Default: the seed rows, illumos-early and illumos-userland,
         which no solnix host builds (the seed builder publishes them); each tick spent its whole plan on 17 of them.
+      ''; };
+    memoryHeavy = lib.mkOption { type = lib.types.attrsOf lib.types.ints.positive; default = { "nodejs-24" = 100; };
+      example = { "nodejs-24" = 100; "llvm-*" = 48; };
+      description = ''
+        GB of memory a build needs, by queue pname or <pname>-<version> prefix (ksh93 patterns: nodejs-24 is nodejs 24.x).
+        A host with less physical memory (prtconf -m; swap does not count) never plans such a job, nor builds it as another
+        job's input (BUILDER_MEMORY_HEAVY). nodejs 24 peaks near 100 GB in its link. A static table until builds record peak RSS.
       ''; };
     tickMin = lib.mkOption { type = lib.types.ints.positive; default = if ded then 120 else 600; description = "Seconds between ticks after one with nothing to do: at least ..."; };
     tickMax = lib.mkOption { type = lib.types.ints.positive; default = if ded then 300 else 1800; description = "... and at most (random, so a fleet doesn't poll solnix.io in step)."; };
@@ -153,7 +161,9 @@ in
   config = lib.mkMerge [
   # on every builder host, the zone's too (builder-zone.nix runs the same script with the same env)
   (lib.mkIf a.build { assertions = [ { assertion = cfg.queueAuth == "bearer" || idk;
-    message = "solnix.cache.build.queueAuth = ${cfg.queueAuth} signs with the host's identity key: it needs solnix.builder.enable (an enrolled builder) and isolation = \"none\"."; } ]; })
+    message = "solnix.cache.build.queueAuth = ${cfg.queueAuth} signs with the host's identity key: it needs solnix.builder.enable (an enrolled builder) and isolation = \"none\"."; }
+    { assertion = lib.all (n: builtins.match "[][A-Za-z0-9._+*?-]+" n != null) (lib.attrNames cfg.memoryHeavy);
+      message = "solnix.cache.build.memoryHeavy: each name is a pname pattern ([][A-Za-z0-9._+*?-]+, no spaces or '=')."; } ]; })
   (lib.mkIf (a.build && config.solnix.builder.isolation == "none") {
     assertions = [ { assertion = cfg.tickMin <= cfg.tickMax && cfg.busyTickMin <= cfg.busyTickMax;
       message = "solnix.cache.build: tickMin/busyTickMin must not exceed tickMax/busyTickMax."; }

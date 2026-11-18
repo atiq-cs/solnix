@@ -68,6 +68,8 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 # BUILDER_JOBS: at most this many jobs at once (auto: as many as fit); BUILDER_CORES: nix `cores` per job (0: CPUs / jobs).
 # BUILDER_LOAD_MAX: no job unless fewer CPUs than this are busy (auto: unless C are idle). BUILDER_BUSY: a test hook.
 : ${BUILDER_JOBS:=1} ${BUILDER_CORES:=0} ${BUILDER_NICE:=19} ${BUILDER_NCPU:=$(/usr/sbin/psrinfo | wc -l | tr -d ' ')}
+# BUILDER_MEMORY_HEAVY: "<pname pattern>=<GB>" entries a host with less memory than <GB> never plans (memheavy); BUILDER_MEM_MB: its memory
+: ${BUILDER_MEMORY_HEAVY=nodejs-24=100} ${BUILDER_MEM_MB:=$(/usr/sbin/prtconf -m 2> /dev/null)}	# the module's default when unset (an env from before it)
 # BUILDER_SHARE: the fraction (percent) of the CPUs other work leaves idle that this host may use (100 dedicated, 66 opportunistic).
 : ${BUILDER_SHARE:=100}
 : ${BUILDER_BUILD_SECS:=14400}
@@ -155,15 +157,33 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 #   EVAL <attr> <version> <branch> <rev>  (BUILDER_EVAL on) no served row at that (pname, version, system), and the head <rev> of
 #                    <branch> has packages.<system>.<attr> (drv_for's forms) whose drv pname and version ARE the job's
 #   OTHER-SYSTEM     a system this host does not build
-#   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them)
+#   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them), or BUILDER_MEMORY_HEAVY says it needs
+#                    more memory than this host has
+memheavy() {	# memheavy <pname> <version>, in $(...): rc 0 and "<key> needs <GB> GB, this host has <MB> MB" when a BUILDER_MEMORY_HEAVY
+	# entry ("<key>=<GB>", space-separated; the module's solnix.cache.build.memoryHeavy) asks for more than this host's memory
+	# (BUILDER_MEM_MB, prtconf -m: physical memory; swap does not count, as a link paging through it runs for days). <key> (a
+	# ksh93 pattern) matches the pname, or <pname>-<version> up to a . or - (nodejs-24: nodejs 24.18.0, not nodejs 22 or 240).
+	typeset me mp mg
+	[[ $BUILDER_MEM_MB == +([0-9]) ]] || return 1	# not known (prtconf -m failed): planned as before
+	for me in ${BUILDER_MEMORY_HEAVY:-}; do mp=${me%=*} mg=${me##*=}
+		[[ $mg == +([0-9]) && ( $1 == @($mp) || $1-$2 == @($mp)?([.-]*) ) ]] || continue
+		(( mg * 1024 > BUILDER_MEM_MB )) && { print -r -- "$mp needs $mg GB, this host has $BUILDER_MEM_MB MB"; return 0; }
+	done
+	return 1
+}
+memrow() {	# memrow <out>, in $(...): memheavy for the (pname, version) of the served row that names <out> (an input or reference)
+	typeset mr; mr=$(nawk -F'\t' -v o="$1" 'NR > 1 && $9 == o {print $1 "\t" $2; exit}' "$BUILDER_STATE/recipes.tsv" 2> /dev/null)
+	[[ -n $mr ]] && memheavy "${mr%%$'\t'*}" "${mr#*$'\t'}"
+}
 plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows lists priority DESC, so deferred rows would come first
 	# commit first: IFS=tab collapses empty fields, and it is never empty ("-" when the listing has none)
-	typeset sk=${BUILDER_SKIP:-}; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
+	typeset sk=${BUILDER_SKIP:-} mh; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
 	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit // "-", .pname, .target // .current, .system, .reasons] | @tsv' "$1" |
 	while IFS=$'\t' read -r rc p v s why; do
 		[[ $rc == +([0-9a-f]) && ${#rc} == 40 ]] || rc=-	# a full git sha or nothing: it goes into a flake URL
 		[[ $s == "$BUILDER_SYSTEM" ]] || { print -r -- "$p OTHER-SYSTEM $s"; continue; }
 		[[ -n $sk && $p == @($sk) ]] && { print -r -- "$p SKIP (BUILDER_SKIP)"; continue; }
+		mh=$(memheavy "${p%-"$v"}" "$v") && { print -r -- "$p SKIP (BUILDER_MEMORY_HEAVY: $mh)"; continue; }
 		n=${p%-"$v"}; [[ $n == openssl3 ]] && n=openssl	# the queue's pname for openssl-3 (recipes.tsv says openssl)
 		row=$(nawk -F'\t' -v n="$n" -v v="$v" -v s="$s" '$1==n && $2==v && $8==s {if (!f) f=$7; o=o (o ? "," : "") $9} END {if (o) print f "\t" o}' "$2")
 		[[ -z $row ]] && { print -r -- "$p $(eplan "$n" "$v" "$p")"; continue; }
@@ -674,6 +694,7 @@ fdep() {	# fdep <pname> <ref>: may firsts() first-publish <ref>, an unserved ref
 	# (rc 0, the drv rooted for the job; fdv empty when it is served now), else rc 1 (it waits; `held` when refused here: a human's)
 	typeset xv xo xc; fdv=	# x*: name() functions share the caller's scope (fverify has an fo)
 	rowed "$2" && xv=$(nix-store -q --deriver "$2" 2> /dev/null) && [[ $xv == /nix/store/*.drv && -e $xv ]] || return 1
+	xc=$(memrow "$2") && { log "$1: its reference $2: $xc: never built here (it waits)"; return 1; }
 	xo=$(bounded 120 nix derivation show "$xv" 2> /dev/null | jq -r --arg p "$2" '.[].outputs | to_entries[] | select(.value.path == $p) | .key') && [[ -n $xo ]] || return 1
 	xc=$(cand "$2" "$xv^$xo" "dep-${2:11:12}" "root-dep.${2:11:32}"); case $? in
 	# shortcut: only a reference valid here (built here as the waiter's input) gets this far; one that is not makes the waiter's dry
@@ -688,15 +709,17 @@ deps() {	# deps <pname> <cand's $J/deps-<rev>>: deps first on the drv graph (pub
 	# unserved out listed whose own dry run builds nothing here now (cand: served inputs only), so an input published in the pass
 	# lets the next one go in it. One that waits (its inputs are pending, or have no row) is passed over by every job for the rest of
 	# the tick (pub/lock.wait.<out>), and at most BUILDER_DEPS_MAX new builds start a tick (pub/lock.dep.<n>); the tick-start sweep
-	# removes both. A BUILDER_SKIP row's out (a seed row) is never built here: it waits for the seed builder.
+	# removes both. A BUILDER_SKIP row's out (a seed row), or one BUILDER_MEMORY_HEAVY rules out here, is never built here: it waits.
 	# rc 0: an out was published (the caller dry-runs again); 3: one is refused here (`held`); 1: none.
-	typeset ux ul uc ud=1 ui us=${BUILDER_SKIP:-} up	# u*: name() functions share the caller's scope (ready's, firsts' and fbuild's differ)
+	typeset ux ul uc ud=1 ui us=${BUILDER_SKIP:-} up um	# u*: name() functions share the caller's scope (ready's, firsts' and fbuild's differ)
 	us=${us// /'|'}; mkdir -p "$BUILDER_STATE/pub"
 	for ux in $(nawk '{print $1 "@" $2}' "$2"); do ul=${ux#*@} ux=${ux%%@*}	# a list, not `read`: nothing below may eat it from stdin
 		unserved "$ux" && [[ ! -d $BUILDER_STATE/pub/lock.${ux##*/} && ! -d $BUILDER_STATE/pub/lock.wait.${ux##*/} ]] || continue
 		up=$(nawk -F'\t' -v o="$ux" 'NR > 1 && $9 == o {print $1; exit}' "$BUILDER_STATE/recipes.tsv")
 		[[ -n $us && $up == @($us) ]] && { mkdir "$BUILDER_STATE/pub/lock.wait.${ux##*/}" 2> /dev/null &&
 		    log "$1: deps first: its input $ux is $up's, a BUILDER_SKIP row: never built here (it waits)"; continue; }
+		um=$(memrow "$ux") && { mkdir "$BUILDER_STATE/pub/lock.wait.${ux##*/}" 2> /dev/null &&
+		    log "$1: deps first: its input $ux is $up's: $um: never built here (it waits)"; continue; }
 		uc=$(cand "$ux" "$ul" "dep-${ux:11:12}" "root-dep.${ux:11:32}"); case $? in
 		0) [[ $uc == first ]] || continue ;;	# served now
 		3) log "held $1: its input $ux refused here ($uc)"; return 3 ;;

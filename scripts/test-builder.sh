@@ -66,6 +66,7 @@
 # 19. bld3: a drv path holding '=' is rooted (tomlc99-0.pre+date=...).
 #    A row's out from an attr not named for its pname (go_1_27 for go), found through the rev's eval index.
 #    A hung FOD fetch (no progress for BUILDER_FETCH_STALL s, the hang on its stack) is killed and the step run once more.
+#    BUILDER_MEMORY_HEAVY skips a job that needs more memory than BUILDER_MEM_MB.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
@@ -1719,6 +1720,18 @@ x=$( ( eval "$(sed -n '/^fwatch() {/,/^}/p' "$S")"; J=$W/fw19; BUILDER_STATE=$W/
   [[ -e $J/fetchkill.$$ || -e $W/fw19/fetch-kills ]] && print killed ) 2> /dev/null )
 [[ $x == alive ]] && ok "fwatch never kills a process that is not a nix fetch child (a busy child of the step survives)" || no "fwatch: $x"
 kill $HS19 2> /dev/null
+# 19d. nodejs-24 needs ~100 GB to link: BUILDER_MEMORY_HEAVY="nodejs-24=100" SKIPs nodejs 24.18.0 on a 32 GB host (plan rows only),
+# plans nodejs 22, and a 128 GB host or an empty table plans it.
+{ print -r -- "$H"; rec nodejs 24.18.0 y /nix/store/00000000000000000000000000000001-nodejs-24.18.0; rec nodejs 22.9.0 y /nix/store/00000000000000000000000000000002-nodejs-22.9.0; } > "$W/n19.tsv"
+print "{\"rows\":[$(row nodejs 24.18.0 outdated)]}" > "$W/n19a.json"; print "{\"rows\":[$(row nodejs 22.9.0 outdated)]}" > "$W/n19b.json"
+pl19() { env BUILDER_MEMORY_HEAVY="nodejs-24=100" "$@" ksh93 "$S" plan "$W/$P19" "$W/n19.tsv" 2> /dev/null < /dev/null; }
+x=$(P19=n19a.json pl19 BUILDER_MEM_MB=32391; P19=n19b.json pl19 BUILDER_MEM_MB=32391; P19=n19a.json pl19 BUILDER_MEM_MB=131072; P19=n19a.json pl19 BUILDER_MEM_MB=32391 BUILDER_MEMORY_HEAVY=)
+print -r -- "$x" | sed 's/^/   19d /'
+[[ $(print -r -- "$x" | sed -n 1p) == 'nodejs SKIP (BUILDER_MEMORY_HEAVY: nodejs-24 needs 100 GB, this host has 32391 MB)' && $(print -r -- "$x" | sed -n 2p) == "nodejs BUILD "* &&
+   $(print -r -- "$x" | sed -n 3p) == "nodejs BUILD "* && $(print -r -- "$x" | sed -n 4p) == "nodejs BUILD "* ]] &&
+  ok "BUILDER_MEMORY_HEAVY nodejs-24=100: SKIP on a 32 GB host, nodejs 22 planned, a 128 GB host plans it, an empty table plans it" || no "19d: $x"
+if neg19 "memory-class"; then x=$(P19=n19a.json S=$BLD3_BUILDER pl19 BUILDER_MEM_MB=32391)
+  [[ $x == "nodejs BUILD "* ]] && ok "NEG origin/main's builder: nodejs 24 planned BUILD on a 32 GB host (only a BUILDER_SKIP entry stops it)" || no "BLD3 mem: $x"; fi
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad

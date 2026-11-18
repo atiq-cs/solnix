@@ -49,7 +49,7 @@ want "NEG locality 65 chars rejected" 'locality must be' "$chk" "{ $L = { countr
 want "NEG locality with a quote rejected" 'locality must be' "$chk" "{ $L = { country = \"US\"; locality = \"a\\\\\\\"b\"; }; }"
 want "builder: project with cpu-cap, newtask" 'solnix-builder:4242:.*project.cpu-cap=\(privileged,400,deny\)' 'c.environment.generatedEtc.project' '{ solnix.privacy.enable = false; }'
 # qbuild4: profiles. idle (default) = as before; dedicated = every idle CPU, no cap, short busy ticks; explicit settings win
-be='builtins.removeAttrs c.smf.services.solnix-builder.environment [ "BUILDER_PATH" "CURL_CA_BUNDLE" "BUILDER_AGENT" "BUILDER_STATE" "BUILDER_SYSTEM" "BUILDER_WSWEEP" "BUILDER_EVAL" "BUILDER_PUBLISH" "BUILDER_EGRESS" "BUILDER_PUBLISH_ID" "BUILDER_PUBLISH_KEY" "BUILDER_QUEUE_AUTH" "BUILDER_SSH_KEYGEN" ]'
+be='builtins.removeAttrs c.smf.services.solnix-builder.environment [ "BUILDER_PATH" "CURL_CA_BUNDLE" "BUILDER_AGENT" "BUILDER_STATE" "BUILDER_SYSTEM" "BUILDER_WSWEEP" "BUILDER_EVAL" "BUILDER_PUBLISH" "BUILDER_EGRESS" "BUILDER_PUBLISH_ID" "BUILDER_PUBLISH_KEY" "BUILDER_QUEUE_AUTH" "BUILDER_SSH_KEYGEN" "BUILDER_MEMORY_HEAVY" ]'
 want "builder idle profile: 1 job, loadMax 2, 600-1800 s" '^\{"BUILDER_BUSY_TICK_MAX":"1800","BUILDER_BUSY_TICK_MIN":"600","BUILDER_CAP_SHARE":"","BUILDER_CORES":"0","BUILDER_JOBS":"1","BUILDER_LOAD_MAX":"2","BUILDER_NICE":"19","BUILDER_SHARE":"100","BUILDER_TICK_MAX":"1800","BUILDER_TICK_MIN":"600"\}$' "$be" '{ solnix.privacy.enable = false; }'
 want "builder dedicated: auto jobs of 4 cores, loadMax auto, back to back (busy ticks 10-30 s, idle 120-300 s), share 100" '^\{"BUILDER_BUSY_TICK_MAX":"30","BUILDER_BUSY_TICK_MIN":"10","BUILDER_CAP_SHARE":"","BUILDER_CORES":"4","BUILDER_JOBS":"auto","BUILDER_LOAD_MAX":"auto","BUILDER_NICE":"19","BUILDER_SHARE":"100","BUILDER_TICK_MAX":"300","BUILDER_TICK_MIN":"120"\}$' "$be" '{ solnix.privacy.enable = false; solnix.cache.build.profile = "dedicated"; }'
 want "builder opportunistic: auto jobs of 2 cores, 66% of the idle CPUs, a 66% cap set at start, busy ticks 120-600 s" '^\{"BUILDER_BUSY_TICK_MAX":"600","BUILDER_BUSY_TICK_MIN":"120","BUILDER_CAP_SHARE":"66","BUILDER_CORES":"2","BUILDER_JOBS":"auto","BUILDER_LOAD_MAX":"auto","BUILDER_NICE":"19","BUILDER_SHARE":"66",' "$be" '{ solnix.privacy.enable = false; solnix.cache.build.profile = "opportunistic"; }'
@@ -63,6 +63,11 @@ ps='let e = c.smf.services.solnix-builder.environment; in e.BUILDER_PUBLISH_SLOT
 want "builder publish on: BUILDER_PUBLISH_SLOTS 4 (the default)" '^"4"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; }'
 want "builder publishSlots = 2: BUILDER_PUBLISH_SLOTS 2" '^"2"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; solnix.cache.build.publishSlots = 2; }'
 want "NEG publish off: no BUILDER_PUBLISH_SLOTS" '^null$' "$ps" '{ solnix.privacy.enable = false; }'
+# bld3: memoryHeavy (BUILDER_MEMORY_HEAVY "<pattern>=<GB>"), so no 32 GB host needs a BUILDER_SKIP entry for nodejs by hand
+mh='c.smf.services.solnix-builder.environment.BUILDER_MEMORY_HEAVY'
+want "builder memoryHeavy default: nodejs-24=100" '^"nodejs-24=100"$' "$mh" '{ solnix.privacy.enable = false; }'
+want "builder memoryHeavy set: every entry, pattern=GB" '^"llvm-\*=48 nodejs-24=100"$' "$mh" '{ solnix.privacy.enable = false; solnix.cache.build.memoryHeavy = { "nodejs-24" = 100; "llvm-*" = 48; }; }'
+want "NEG memoryHeavy name with a space: refused" 'memoryHeavy: each name is a pname pattern' "$chk" '{ solnix.privacy.enable = false; solnix.cache.build.memoryHeavy = { "node js" = 100; }; }'
 # fleet6: queue auth. bearer unless an identified builder (then both); sshsig/both need builder.enable; the store's ssh-keygen
 qa='let e = c.smf.services.solnix-builder.environment; in [ e.BUILDER_QUEUE_AUTH e.BUILDER_EGRESS (builtins.match "/nix/store/[^/]*-openssh-[^/]*/bin/ssh-keygen" e.BUILDER_SSH_KEYGEN != null) ]'
 want "queueAuth: a community host (not identified): bearer, no egress" '^\["bearer","0",true\]$' "$qa" '{ solnix.privacy.enable = false; }'
