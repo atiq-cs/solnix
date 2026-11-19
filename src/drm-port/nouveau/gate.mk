@@ -93,13 +93,16 @@ define compile_list
 	done; wait
 endef
 
-$(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nouveau_prelude.h
+$(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nouveau_prelude.h \
+             $(HERE)/port/port-objs.txt $(wildcard $(HERE)/port/*.c)
 	rm -f $(W)/obj/*.o $(W)/obj/*.rc
 	$(call compile_list,$(HERE)/port/objs.txt,$(NV),$(NF),nv-)
 	$(call compile_list,$(W)/drm-files.txt,$(OB),$(DF),drm-)
+	$(call compile_list,$(HERE)/port/port-objs.txt,$(HERE)/port,$(NF),nvport-)
 	cat $(W)/obj/nv-*.rc | awk '$$1==0 {print $$2}' | sort > $(R)/ok.txt
 	cat $(W)/obj/nv-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/fail.txt
 	cat $(W)/obj/drm-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/drm-fail.txt
+	cat $(W)/obj/nvport-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/port-fail.txt
 	touch $@
 objs: $(W)/.objs
 
@@ -138,8 +141,9 @@ negctl: $(W)/.link
 gate: negctl
 	@echo "nouveau gate: objects $$(wc -l < $(R)/ok.txt)/$$(wc -l < $(HERE)/port/objs.txt) compile" \
 	  "(fail $$(wc -l < $(R)/fail.txt)); drm core fail $$(wc -l < $(R)/drm-fail.txt);" \
+	  "port fail $$(wc -l < $(R)/port-fail.txt);" \
 	  "undefined $$(wc -l < $(R)/undef.txt), unresolved vs kernel $$(wc -l < $(R)/unresolved.txt)"
 
 strict: gate
-	@test ! -s $(R)/fail.txt && test ! -s $(R)/drm-fail.txt && test ! -s $(R)/unresolved.txt
+	@test ! -s $(R)/fail.txt && test ! -s $(R)/drm-fail.txt && test ! -s $(R)/port-fail.txt && test ! -s $(R)/unresolved.txt
 

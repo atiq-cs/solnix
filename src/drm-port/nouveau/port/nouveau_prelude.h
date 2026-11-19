@@ -90,4 +90,144 @@ extern int nouveau_i2c_bit_add_bus(struct i2c_adapter *);
 #include <linux/elf.h>
 #include <linux/maple_tree.h>
 
+/*
+ * Small Linux kernel helpers OpenBSD's linux compat lacks (N1b).  Each is
+ * Linux's definition or a direct call into the OpenBSD/illumos equivalent;
+ * the ones with real bodies are in port/nv_linux.c and port/nv_illumos.c.
+ */
+#define kzalloc_obj(obj)		kzalloc(sizeof (obj), GFP_KERNEL)
+#define __mutex_init(l, name, key)	rw_init((l), (name))
+extern int kstrtol(const char *, unsigned int, long *);
+
+/* ioctl number fields in OpenBSD's encoding (sys/ioccom.h). */
+#define _IOC_NR(cmd)			((cmd) & 0xff)
+#define _IOC_SIZE(cmd)			IOCPARM_LEN(cmd)
+
+/* GSP-RM's maxUserVa: the top of the user address space. */
+#define TASK_SIZE			((u64)USERLIMIT)
+
+/*
+ * Linux's reference count on a struct device.  On illumos the device's
+ * lifetime is its attach/detach, which outlasts every nouveau object holding
+ * a reference, so the count is kept (dv_ref) but never frees.
+ */
+#define get_device(d)			({ struct device *__d = (d); \
+					   atomic_inc_int(&__d->dv_ref); __d; })
+#define put_device(d)			atomic_dec_int(&(d)->dv_ref)
+
+/*
+ * Kernel module autoloading.  nouveau asks for an i2c client module only for
+ * external thermal sensors (pre-GSP therm/ic.c) and NV04-era TV encoders
+ * (dispnv04); illumos has no such modules, and on the GPUs in scope (GA10x,
+ * GSP-RM) neither path runs.  Linux returns an error when the module is
+ * missing, and both callers carry on without it.
+ */
+#define I2C_MODULE_PREFIX		"i2c:"
+#define request_module(fmt, ...)	(-ENOENT)
+
+/*
+ * The HDA audio component link (dispnv50 HDMI/DP audio).  Linux's device
+ * link only orders runtime PM between the GPU and its HDA function; illumos
+ * has no device-link graph and no drm_audio_component client yet, so the
+ * link is a record nothing reads.
+ */
+struct device_link { struct device *supplier, *consumer; };
+#define DL_FLAG_STATELESS		0x01
+extern struct device_link *device_link_add(struct device *, struct device *, u32);
+extern void device_link_del(struct device_link *);
+
+/*
+ * Runtime PM (N5).  Until RTD3 under nouveau exists the GPU is never
+ * runtime-suspended, so "get" finds it active (Linux returns 1 for that),
+ * and an autosuspend request has nothing to do.  Hotplug of the GPU's slot
+ * is not something illumos's pcieb does for this device.
+ */
+#define pm_runtime_get(dev)		1
+#define pm_runtime_autosuspend(dev)	0
+#define pci_ignore_hotplug(pdev)	do { } while (0)
+
+/* r570 GSP boot info: is this GPU the firmware's boot display (port/nv_illumos.c)? */
+extern bool nouveau_video_is_primary_device(struct device *);
+#define video_is_primary_device(dev)	nouveau_video_is_primary_device(dev)
+
+/* Apple's gmux display multiplexer exists only in MacBook Pros. */
+#define apple_gmux_present()		false
+
+/* Linux crc32_le() (bit-reflected, polynomial 0xedb88320), port/nv_linux.c. */
+extern u32 crc32_le(u32, const void *, size_t);
+
+/*
+ * PCI helpers.  pci_get_domain_bus_and_slot() is only used by NV04..NV1x
+ * code (dispnv04, ramnv1a) to read host-bridge registers; port/nv_illumos.c
+ * returns a config-space handle for any bus/devfn.
+ */
+extern struct pci_dev *pci_get_domain_bus_and_slot(int, unsigned int, unsigned int);
+#define PCI_VENDOR_ID_NVIDIA		0x10de
+#define PCI_VENDOR_ID_NVIDIA_SGS	0x12d2
+#define PCI_CAP_ID_AGP			PCI_CAP_AGP
+#define pci_find_capability(pdev, cap)	nouveau_pci_find_capability((pdev), (cap))
+extern int nouveau_pci_find_capability(struct pci_dev *, int);
+#define IORESOURCE_MEM_64		0x00100000
+#define pci_resource_flags(pdev, bar)	nouveau_pci_resource_flags((pdev), (bar))
+extern unsigned long nouveau_pci_resource_flags(struct pci_dev *, int);
+
+/*
+ * Case conversion: Linux's linux/ctype.h has it and nouveau's files get it
+ * through other headers; OpenBSD's ctype has only the class table.
+ * nvkm/core/firmware.c lower-cases chip names into firmware paths.
+ */
+static inline int
+tolower(int c)
+{
+	return ((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+}
+
+/* See port/transform.sed: the bridge's link capability, and the backlight's connector. */
+#define nouveau_bus_max_speed(bus)	\
+	((bus)->self != NULL ? pcie_get_speed_cap((bus)->self) : PCI_SPEED_UNKNOWN)
+#define nouveau_bl_connector(bd)	\
+	(&((struct nouveau_encoder *)bl_get_data(bd))->conn->base)
+
+/* Linux 6.x GUID constructor (include/linux/uuid.h), into OpenBSD's guid_t. */
+#define GUID_INIT(a, b, c, d0, d1, d2, d3, d4, d5, d6, d7)		\
+	((guid_t){ { (a) & 0xff, ((a) >> 8) & 0xff, ((a) >> 16) & 0xff,	\
+	  ((a) >> 24) & 0xff, (b) & 0xff, ((b) >> 8) & 0xff, (c) & 0xff,	\
+	  ((c) >> 8) & 0xff, (d0), (d1), (d2), (d3), (d4), (d5), (d6), (d7) } })
+
+/* The PCI expansion ROM (port/nv_illumos.c). */
+extern int pci_enable_rom(struct pci_dev *);
+extern void pci_disable_rom(struct pci_dev *);
+extern void *pci_map_rom(struct pci_dev *, size_t *);
+extern void pci_unmap_rom(struct pci_dev *, void *);
+
+/*
+ * illumos's kernel sprintf() returns its buffer (char *), Linux's returns
+ * the length.  nouveau's callers advance a cursor by the return value.
+ */
+#define sprintf(buf, ...)		snprintf((buf), SIZE_MAX, __VA_ARGS__)
+
+/*
+ * drm_file's pid: obsd-norcu.patch leaves it a plain pointer that OpenBSD's
+ * drm_file.c never sets (a Linux struct pid has no OpenBSD counterpart), so
+ * the client name nouveau builds shows the opening process's pid instead.
+ */
+#define pid_nr(p)			((int)curproc->p_p->ps_pid)
+
+/*
+ * Tegra-only interfaces.  These calls sit in the Tegra SoC paths (gk20a
+ * volt and clk, gp10b ltc, gk20a instmem), which the PCI probe never
+ * reaches: an x86 nouveau only creates them from the Tegra platform device.
+ * Linux's own x86 build compiles the same files against its regulator and
+ * clk stubs, which fail the same way: -ENODEV and 0.
+ */
+struct regulator;
+#define regulator_get_voltage(r)		(-ENODEV)
+#define regulator_set_voltage(r, lo, hi)	(-ENODEV)
+#define tegra_dev_iommu_get_stream_id(dev, sid)	false
+#define DMA_ATTR_WEAK_ORDERING			(1 << 3)
+#define DMA_ATTR_WRITE_COMBINE			(1 << 4)
+#define dma_alloc_attrs(d, s, h, gfp, attrs)	((void)(attrs), NULL)
+#define dma_free_attrs(d, s, v, h, attrs)	do { } while (0)
+#define iommu_map(dom, iova, pa, sz, prot, gfp)	(-ENODEV)
+
 #endif /* _NOUVEAU_PRELUDE_H */

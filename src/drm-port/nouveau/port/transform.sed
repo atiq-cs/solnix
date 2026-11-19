@@ -22,3 +22,29 @@ s/\<LIST_HEAD(\([A-Za-z0-9_]*\));/DRM_LIST_HEAD(\1);/g
 # fields.  nouveau gets its own type (nouveau_prelude.h) and always takes its internal bit-bang path.
 s/\<i2c_algo_bit_data\>/nouveau_i2c_algo_bit_data/g
 s/\<i2c_bit_add_bus(/nouveau_i2c_bit_add_bus(/g
+# Linux's struct page is OpenBSD's struct vm_page (OpenBSD's i915 and amdgpu make the same edit).
+s/\<struct page\>/struct vm_page/g
+# The calling process: Linux's task_struct fields are OpenBSD's struct process fields.
+s/\<current->comm\>/curproc->p_p->ps_comm/g
+s/\<current->pid\>/curproc->p_p->ps_pid/g
+s/\<task_pid_nr(current)/curproc->p_p->ps_pid/g
+# Platform-supplied ROM images (Linux's pdev->rom, from EFI) don't exist on illumos: shadowpci's
+# "platform" source always finds none and nouveau tries the next VBIOS source.
+s/\<pdev->romlen\>/0/g
+s/\<pdev->rom\>/0/g
+# OpenBSD's struct i2c_adapter has no owner and no struct device (it is not a sysfs node).
+/\<i2c\.owner = THIS_MODULE;/d
+/\<i2c\.dev\.parent = device->dev;/d
+# TTM's address space for user mappings: OpenBSD's ttm_device_init() ignores it (its amdgpu passes NULL).
+s/\<dev->anon_inode->i_mapping\>/NULL/g
+# Linux's pci_dev embeds its struct device; OpenBSD's points at the attached drm parent (pdev->_dev, set by
+# drm_attach_pci), whose dv_private is the GPU's dip on illumos.  Platform (Tegra) devices keep &pdev->dev.
+s/&pci_dev->dev\>/pci_dev->_dev/g
+s/ACPI_HANDLE(&pdev->dev)/ACPI_HANDLE(pdev->_dev)/g
+s/nouveau_pmops_\(resume\|suspend\)(&pdev->dev)/nouveau_pmops_\1(pdev->_dev)/g
+s/(&driver_pci, &pdev->dev,/(\&driver_pci, pdev->_dev,/g
+# The upstream link's top speed: Linux caches it in pci_bus; OpenBSD reads the bridge's link capability.
+s/\<pci->pdev->bus->max_bus_speed\>/nouveau_bus_max_speed(pci->pdev->bus)/g
+# The backlight's connector: Linux finds it through the sysfs parent; OpenBSD's backlight_device has no
+# struct device, so it comes from the encoder nouveau registered as the backlight's data.
+s/dev_get_drvdata(bd->dev\.parent)/nouveau_bl_connector(bd)/g

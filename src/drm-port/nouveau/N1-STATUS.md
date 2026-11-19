@@ -1,4 +1,65 @@
-# N1 STATUS: nouveau compiles against the solnix drm core (first gate run, 2026-11-18)
+# N1 STATUS: nouveau compiles against the solnix drm core
+
+## N1b, gate run 5 (nvk2, 2026-11-19)
+
+Measured on nvk2-b1 (compass m5.4xlarge, same toolchain and proto as the first run), `gmake -f gate.mk J=16`:
+
+```
+negative control FAILS as required: 1 extra unresolved symbol, broken include rejected
+nouveau gate: objects 753/758 compile (fail 5); drm core fail 0; port fail 0; unresolved vs kernel 27
+```
+
+The gate now also compiles port/port-objs.txt (port/nv_linux.c, port/nv_illumos.c) with nouveau's flags and
+links them in, so their bodies count against the unresolved list.  All the shims live under
+src/drm-port/nouveau/port/, not obsd-compat/: i915-driver.nix and nvidia-drm-driver.nix take all of
+obsd-compat/ into their sources, so an edit there would rebuild both drivers.
+
+What fills each former gap (none returns a fixed success where the real call could fail):
+
+| interface | how |
+| --- | --- |
+| ioremap, ioremap_wc, iounmap | psm_map_phys_new() with HAT_STRICTORDER or HAT_MERGING_OK (write-combining under PAT); a list records each mapping's size for iounmap |
+| io_mapping_create_wc/free | one ioremap_wc() window; OpenBSD's io_mapping_map_wc() hands out offsets |
+| PCI ROM (pci_map_rom, enable/disable) | the ROM BAR at 0x30: size by the all-ones probe, enable bit 0, ioremap |
+| pci_get_domain_bus_and_slot, pci_find_capability, pci_resource_flags | obsd-compat config access by tag; OpenBSD's capability walk and BAR type |
+| ACPI (_DSM, _ROM, _DOD, MXM) | port/include/linux/acpi.h has ACPICA's object layout, so the Linux names call misc/acpica directly; acpi_check_dsm/evaluate_dsm/evaluate_integer/has_method as Linux's drivers/acpi/utils.c; ACPI_HANDLE(dev) is acpica_get_handle() on the device's dip |
+| struct page | OpenBSD's struct vm_page (transform.sed, as OpenBSD's own amdgpu/i915 ports) |
+| vmap/vunmap | Linux's one-argument vunmap() through a size registry over OpenBSD's vunmap(addr, size) |
+| DMA sync, noncoherent alloc | x86 DMA is coherent and OpenBSD maps 1:1: a memory barrier, and coherent memory |
+| strings, locks, small helpers | kstrndup, kstrtol (ddi_strtol), strscpy 2-arg, tolower, refcount_dec_and_mutex_lock, irq rwlock variants, list_rotate_left, array3_size, crc32_le, GUID_INIT, get_unaligned_le16 |
+| current->comm/pid, pid_nr | OpenBSD's curproc->p_p fields |
+| &pdev->dev | OpenBSD's pdev->_dev, the drm parent device whose dv_private is the dip |
+
+Interfaces that are inert by design, each commented where it is defined:
+- Tegra SoC calls (regulators, Tegra IOMMU stream id, dma_*_attrs, iommu_map): only reachable from the Tegra
+  platform device, which an x86 build never creates; they fail with -ENODEV like Linux's x86 stubs.
+- request_module: no i2c client modules on illumos; only pre-GSP thermal chips and NV04 TV encoders ask.
+- mmu_notifier: SVM is not built.  pm_runtime_get/autosuspend: no runtime PM until N5.
+- video_is_primary_device: false (`shortcut:` comment in nv_illumos.c), true on neither N2 target.
+- ACPI video bus EDID: none (no illumos ACPI video driver); eDP panels are read over DP AUX.
+- Platform ROM (pdev->rom): none on illumos; shadowpci's "platform" source finds nothing and the next source runs.
+
+### Left after run 5
+
+The 5 files that don't compile are the driver's OS-facing glue, where OpenBSD rewrites each Linux driver
+it ports (its amdgpu_drv.c and amdgpu_gem.c carry `#ifdef __linux__` blocks): nouveau_drm.c (file_operations,
+pci_driver, dev_pm_ops, the module init), nouveau_gem.c (the mmap fault handler as a uvm_pagerops pgo_fault,
+as OpenBSD's ttm_bo_vm_fault), nouveau_bo.c (drm_vma_node_unmap), nouveau_vga.c (vga_switcheroo client ops),
+nouveau_uvmm.c (maple tree destroy).  These are N1c: they want an illumos attach file (the i915_illumos.c
+shape) more than more shims.
+
+The 27 unresolved symbols: 21 are defined in those 5 files (nouveau_bo_*, nouveau_gem_*, nouveau_modeset).
+The other 6:
+- nouveau_to_pci_dev: the attach code's (N1c).
+- nouveau_i2c_bit_add_bus: nouveau's software i2c on OpenBSD's i2c_bitbang (N1c; GSP parts use the
+  hardware i2c through RM).
+- i2c_new_client_device, i2c_unregister_device, i2c_client_has_driver: i2c clients for external sensors
+  (pre-GSP only).
+- orderly_poweroff, clk_get_rate: pre-GSP therm and the Tegra clk.
+- hw_power: OpenBSD's power_supply_is_system_supplied() reads its AC-adapter variable; nvkm/subdev/clk/base.c
+  asks it to pick the AC or battery clock profile (pre-GSP).  Needs the illumos AC state (acpi_drv) in N1c.
+
+## First gate run (nvk1, 2026-11-18)
 
 Measured on nvk1-b1 (compass m5.4xlarge, solnix x86 image), gcc 14.3.0 + binutils from
 pkgs.solnix.solnix-dev (k0z9j60k), gate proto 601ihrx7, OpenBSD drm 37a498de, `gmake -f gate.mk J=16`.
