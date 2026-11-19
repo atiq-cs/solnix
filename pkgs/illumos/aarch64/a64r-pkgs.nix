@@ -166,6 +166,25 @@ in
   inherit (fonts') fira-go source-serif work-sans ubuntu-classic font-awesome iosevka-bin freefont-ttf noto-fonts-cjk-sans;
   # a64w11 b2: more cli attrs the aarch64 queue asks for, with their aarch64 fixes (./default.nix perPkg)
   inherit (cliQ) conduit doxygen flamegraph lcms2 libtiff libwebp pfetch;
+  # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
+  inherit (cliQ)
+    banner bar bgpq4 c-ares catdoc ccd2iso cfv cksfv clzip cpputest csv2latex csv2odf diction docbook-xsl-nons dpic dvd-vr
+    findnewest flawfinder fypp fzy gdb genromfs geos git-machete glm gmm guff hexd howard-hinnant-date html2text jpeginfo
+    lesspass-cli libasr libdbi libdvbpsi libexttextcat libiconvDep libidn libitl libpaper libstemmer libudfread libuninameslist
+    libupnp liburcu libwapcaplet libwhich libxslt loadwatch log4cplus lua5_4 mdds memtester micro-httpd mimalloc miscfiles
+    mkrand nbtscan nettle nlopt nrg2iso nsplist pdfcrack perfect-hash pixd protocol pypi-mirror "python3.13-argcomplete"
+    "python3.13-build" "python3.13-calver" "python3.13-certifi" "python3.13-charset-normalizer" "python3.13-click"
+    "python3.13-colorama" "python3.13-defusedxml" "python3.13-docutils" "python3.13-editables" "python3.13-filelock"
+    "python3.13-flit-core" "python3.13-hatch-vcs" "python3.13-hatchling" "python3.13-idna" "python3.13-installer"
+    "python3.13-markdown-it-py" "python3.13-mdurl" "python3.13-multidict" "python3.13-packaging" "python3.13-pathspec"
+    "python3.13-pip" "python3.13-platformdirs" "python3.13-pluggy" "python3.13-poetry-core" "python3.13-pygments"
+    "python3.13-pyproject-hooks" "python3.13-pysocks" "python3.13-python-dateutil" "python3.13-python-magic"
+    "python3.13-requests" "python3.13-requests-toolbelt" "python3.13-rich" "python3.13-setuptools" "python3.13-setuptools-scm"
+    "python3.13-shtab" "python3.13-six" "python3.13-termcolor" "python3.13-tomlkit" "python3.13-trove-classifiers"
+    "python3.13-typing-extensions" "python3.13-urllib3" "python3.13-urwid" "python3.13-userpath" "python3.13-vcs-versioning"
+    "python3.13-wcwidth" "python3.13-wheel" pywalfox-native qdldl qhull rankwidth readexe redo-c rfc-bibtex rgxg rtptools rw
+    safefile sdate sic snore sphinxygen spirv-tools sshping stress syncrclone t1utils talkfilters termbox teseq texi2mdoc
+    tinyxml-2 tivodecode tomlc99 tre txt2tags ucl vttest wbox xe xenomapper xtermcontrol;
 } // builtins.mapAttrs (_: retarget) {
   inherit (desk) sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts noto-fonts-color-emoji cosmic-wallpapers;
   inherit (cosmicData) open-sans hicolor-icon-theme pop-icon-theme cosmic-icons;
