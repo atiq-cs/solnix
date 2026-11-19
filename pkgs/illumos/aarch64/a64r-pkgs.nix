@@ -62,6 +62,12 @@ let
   cosmicData' = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; }))
     { inherit (cosmicData) noto-sans noto-sans-mono fira-mono; };
   rep1 = a: b: s: let r = builtins.replaceStrings [ a ] [ b ] s; in if r == s then throw "a64r retarget: anchor not found: ${a}" else r;
+  # a64w11: desktop/fonts.nix's data fonts (the aarch64 queue's font jobs) and cosmic-data.nix's freefont-ttf and noto-fonts-cjk-sans,
+  # retargeted as cosmicData' (the store tools and the aarch64 python3's zipfile). terminus_font is not here: its Makefile build
+  # takes bdftopcf/mkfontscale through a PATH suffix this retarget does not rewrite.
+  fontsData = import ../desktop/fonts.nix { tools = a64.buildToolsFarm; world = null; python3 = null; bdftopcf = null; mkfontscale = null; };
+  fonts' = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; }))
+    { inherit (fontsData) fira-go source-serif work-sans ubuntu-classic font-awesome iosevka-bin; inherit (cosmicData) freefont-ttf noto-fonts-cjk-sans; };
   # .tar.bz2: x86 decompresses through the store python3's bz2 module; aarch64 uses bzip2-bin (b1's rows were built so, before python3)
   pyBz2 = ''"$python3/bin/python3" -c 'import bz2, shutil, sys; shutil.copyfileobj(bz2.open(sys.argv[1]), sys.stdout.buffer)' "$src" | tar xf -'';
   retarget = d: retarget' d (removeAttrs d.drvAttrs [ "world" "python3" ]);
@@ -156,6 +162,10 @@ in
   inherit (cliQ) cgdb compdb coreutils-prefixed fmt_10 fmt_11 fmt_9 fossil gawk git-filter-repo gnumake42 httpie isl isl_0_23
     isl_0_27 libbacktrace libiberty libiconvReal libid3tag m4 mdp mktorrent mtr nixpkgs-review nnn nyancat pgformatter pipx s3cmd
     tldr urlscan vdpauinfo xmlstarlet yadm zeromq zsync;
+  # a64w11 b2: the aarch64 queue's data fonts (fonts' above)
+  inherit (fonts') fira-go source-serif work-sans ubuntu-classic font-awesome iosevka-bin freefont-ttf noto-fonts-cjk-sans;
+  # a64w11 b2: more cli attrs the aarch64 queue asks for, with their aarch64 fixes (./default.nix perPkg)
+  inherit (cliQ) conduit doxygen flamegraph lcms2 libtiff libwebp pfetch;
 } // builtins.mapAttrs (_: retarget) {
   inherit (desk) sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts noto-fonts-color-emoji cosmic-wallpapers;
   inherit (cosmicData) open-sans hicolor-icon-theme pop-icon-theme cosmic-icons;

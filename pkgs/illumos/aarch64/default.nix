@@ -398,10 +398,29 @@ let
       # a64x: tk's libtk8.6.so and wish NEED libz (via freetype's link line); x86's world provides it, aarch64's has none, so it bound
       # the host /lib/libz.so.1 (closure gate, the a64x host): the set's zlib as a dep (link path + RUNPATH), as lsof.
       tk = { deps = args.deps ++ [ srcPkgs.zlib ]; };
+      # a64w11: doxygen's Release build sets CMAKE_INTERPROCEDURAL_OPTIMIZATION (gcc -flto -ffat-lto-objects); the aarch64 gcc has no
+      # LTO linker plugin for illumos ld ("supported only with linker plugin", the aarch64 host): no IPO. Plus cmakePP's export.
+      doxygen = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + ''
+        [ "$(grep -c '^    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)$' CMakeLists.txt)" = 1 ] || { echo "FATAL: a64w11 doxygen IPO anchor" >&2; exit 1; }
+        sed -i 's/^    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)$/    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION FALSE)/' CMakeLists.txt
+      '' + args.build; };
+      # a64w11: pfetch's check names the OS it runs on; the aarch64 build host carries the stage0 dev root, whose /etc/release
+      # says OmniOS. That is the host, not the package: OmniOS joins the accepted names.
+      pfetch = { build = rep1 "pfetch" "SunOS|illumos|OpenIndiana|solnix" "SunOS|illumos|OpenIndiana|OmniOS|solnix" args.build; };
+      # a64w11: conduit's cmake finds the dev root's /bin/git for its version stamp (gate L5, the aarch64 host): off, as c-recipes4's
+      # cmake recipes do.
+      conduit = { build = rep1 "conduit" "-DENABLE_TESTS=OFF" "-DENABLE_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Git=TRUE" args.build; };
+      # a64w11: flamegraph's .awk tools say #!/usr/bin/awk -f; x86's patchShebangs finds the world's awk on PATH, the aarch64 path runs
+      # none (gate B9, as pkgdiff): the .pl to the deps' perl, the .awk to the store illumos tools' awk.
+      flamegraph = { build = args.build + ''
+        for f in "$out"/bin/*.pl "$out"/bin/*.awk; do chmod u+w "$f"
+          sed -i -e '1s|^#! */usr/bin/perl|#!${homePkgs.cliSet.perl}/bin/perl|' -e '1s|^#! */usr/bin/awk|#!${a64.illumosTools}/bin/awk|' "$f"; done
+        ! grep -lE '^#! */usr/bin/(perl|awk)' "$out"/bin/* | grep -q . || { echo "FATAL: a64w11 flamegraph host #!" >&2; exit 1; }
+      ''; };
     } // builtins.listToAttrs (map (n: { name = n; value = cmakePP; })   # a64x: the new cmake attrs with store deps (cmakePP below)
       [ "aws-c-compression" "aws-c-sdkutils" "aws-checksums" "cfitsio" "gflags" "libzip" "plutosvg" "taglib" "uriparser"
         "aws-c-cal" "uvwasi" "rtrlib" "lunasvg" "primecount" "capnproto" "msgpack-cxx"
-        "miniupnpc" "protobuf" "srt" "hdrhistogram_c" "woff2" "libebml" ])
+        "miniupnpc" "protobuf" "srt" "hdrhistogram_c" "woff2" "libebml" "libwebp" "libtiff" ])
     ).${args.pname} or { };
       # a64x: the a64h path exports CMAKE_PREFIX_PATH ';'-joined, which cmake splits on ':' on Unix, so find_package sees no store dep
       # (game-music-emu: "ZLib library not found", the aarch64 host). x86's cmakeX joins with ':'; per recipe here, so no served aarch64 drv moves.
