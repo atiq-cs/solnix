@@ -112,7 +112,9 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p;   # c11, c12, cdd1, cdd1e, cdd1p: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n: on this line, so the `in` line other lanes edit stays main's
+  # dd1: neovim (a new file, so no served drv moves); x86 only, as c11
+  cdd1n = if gtkMeson == null then { } else import ./c-dd1-nvim.nix (h // { inherit (c5) cmake gnupatch; inherit (c9) libuv; inherit (c10) utf8proc; });
   # dd1: Python applications + their libraries (a new file, so no served drv moves); x86 only, as cpy. Libraries under nixpkgs' drv names.
   cdd1p = if gtkMeson == null then { } else let p = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools
       flit-core packaging wheel; inherit chk; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" ]; in
