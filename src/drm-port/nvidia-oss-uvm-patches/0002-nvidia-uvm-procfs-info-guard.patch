@@ -1,0 +1,24 @@
+nvidia_uvm: skip the per-GPU procfs info file when there is no procfs
+
+init_gpu() calls init_procfs_files(), which creates <gpu>/info and fails
+with NV_ERR_OPERATING_SYSTEM when the entry is NULL.  Unlike its
+neighbours (init_procfs_dirs, init_parent_procfs_dir, the channel
+manager's), it does not first check uvm_procfs_is_enabled().  illumos has
+no procfs for UVM: kernel-illumos/nvidia-uvm/lkpi/nv-procfs.h makes every
+NV_CREATE_PROC_* return NULL and CONFIG_PROC_FS is not defined, so every
+UVM_REGISTER_GPU failed with NV_ERR_OPERATING_SYSTEM (measured on an EC2
+A10G: "uvm_gpu.c:1703 init_gpu ... Failed to init procfs files").  This
+adds the same guard the other procfs initializers have.
+
+--- a/kernel-open/nvidia-uvm/uvm_gpu.c
++++ b/kernel-open/nvidia-uvm/uvm_gpu.c
+@@ -1134,6 +1134,9 @@
+ 
+ static NV_STATUS init_procfs_files(uvm_gpu_t *gpu)
+ {
++    if (!uvm_procfs_is_enabled())
++        return NV_OK;
++
+     gpu->procfs.info_file = NV_CREATE_PROC_FILE("info", gpu->procfs.dir, gpu_info_entry, gpu);
+     if (gpu->procfs.info_file == NULL)
+         return NV_ERR_OPERATING_SYSTEM;
