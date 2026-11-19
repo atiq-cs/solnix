@@ -517,6 +517,12 @@ let
   llvmSets = import ./llvm { inherit (srcPkgs) mkSrcPkg hostTools; inherit (cli) cmake python3 gnupatch; inherit (gtk) ninja;
     inherit world gcc ld libc; gate = gate'; };
   inherit (llvmSets) llvmPackages_23 llvmPackages_21;
+  mesaNvk = import ./mesa-nvk {
+    inherit (srcPkgs) mkSrcPkg pkgconf zlib hostTools; inherit (graphics) expat libffi wayland libdrm;
+    tools = import ./graphics/tools.nix { inherit (srcPkgs) mkSrcPkg bash; inherit (cli) python3 gnupatch; };
+    wayland-protocols = apps.wayland-protocols_1_49; inherit (cli) python3 gnupatch bison flex gnum4 cmake spirv-tools
+    spirv-headers vulkan-headers vulkan-loader; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
+    rust = rust199; inherit (cargo) cargoPkg; gate = gate'; meson = gtk.meson_1_10; inherit world; };
   llvmPackages = llvmPackages_23;
   # COSMIC's fonts and icon themes on store tools only (./desktop/cosmic-data.nix). The host-PATH graphics/cosmic-data.nix is
   # deleted (wave6 rebuilds COSMIC: its fixups = ./. input moves anyway); gtk took its noto-sans 5d35mbxi from there.
@@ -1542,6 +1548,8 @@ in
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
   inherit nouveau-driver nouveauFirmware;
+  # NVK + zink for nouveau (./mesa-nvk, N3): its own Mesa 26.3.1, so the shipped mesa 24.0.9 does not move.
+  inherit (mesaNvk) mesa-nvk spirv-llvm-translator bindgen-cli;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;

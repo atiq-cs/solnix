@@ -1,0 +1,416 @@
+diff -ruN a/include/drm-uapi/drm.h b/include/drm-uapi/drm.h
+--- a/include/drm-uapi/drm.h	2026-11-18 10:56:09.000000000 -0500
++++ b/include/drm-uapi/drm.h	2026-11-19 17:59:57.416107645 -0500
+@@ -45,7 +45,9 @@
+ 
+ #include <stdint.h>
+ #include <sys/types.h>
+-#if defined(__GNU__)
++#if defined(__sun)
++#include "linux-ioctl-compat.h"
++#elif defined(__GNU__)
+ #include <sys/ioctl.h>
+ #else
+ #include <sys/ioccom.h>
+diff -ruN a/include/drm-uapi/linux-ioctl-compat.h b/include/drm-uapi/linux-ioctl-compat.h
+--- a/include/drm-uapi/linux-ioctl-compat.h	1969-12-31 19:00:00.000000000 -0500
++++ b/include/drm-uapi/linux-ioctl-compat.h	2026-11-19 17:59:57.439090514 -0500
+@@ -0,0 +1,36 @@
++/* Linux _IOC encoding shim for illumos -- matches drm-port/src/uapi/drm/drm.h. */
++#ifndef _SOLNIX_LINUX_IOCTL_COMPAT_H_
++#define _SOLNIX_LINUX_IOCTL_COMPAT_H_
++#include <stdint.h>
++#include <sys/types.h>
++typedef int8_t   __s8;   typedef uint8_t  __u8;
++typedef int16_t  __s16;  typedef uint16_t __u16;
++typedef int32_t  __s32;  typedef uint32_t __u32;
++typedef int64_t  __s64;  typedef uint64_t __u64;
++#define _IOC_NRBITS   8
++#define _IOC_TYPEBITS 8
++#define _IOC_SIZEBITS 14
++#define _IOC_DIRBITS  2
++#define _IOC_NRSHIFT   0
++#define _IOC_TYPESHIFT (_IOC_NRSHIFT + _IOC_NRBITS)
++#define _IOC_SIZESHIFT (_IOC_TYPESHIFT + _IOC_TYPEBITS)
++#define _IOC_DIRSHIFT  (_IOC_SIZESHIFT + _IOC_SIZEBITS)
++#define _IOC_NONE  0U
++#define _IOC_WRITE 1U
++#define _IOC_READ  2U
++#define _IOC(dir,type,nr,size) \
++  (((dir)<<_IOC_DIRSHIFT)|((type)<<_IOC_TYPESHIFT)|((nr)<<_IOC_NRSHIFT)|((size)<<_IOC_SIZESHIFT))
++#define _IOC_TYPECHECK(t) (sizeof(t))
++#undef _IO
++#undef _IOR
++#undef _IOW
++#undef _IOWR
++#define _IO(type,nr)         _IOC(_IOC_NONE,(type),(nr),0)
++#define _IOR(type,nr,size)   _IOC(_IOC_READ,(type),(nr),(_IOC_TYPECHECK(size)))
++#define _IOW(type,nr,size)   _IOC(_IOC_WRITE,(type),(nr),(_IOC_TYPECHECK(size)))
++#define _IOWR(type,nr,size)  _IOC(_IOC_READ|_IOC_WRITE,(type),(nr),(_IOC_TYPECHECK(size)))
++#define _IOC_NR(nr)   (((nr) >> _IOC_NRSHIFT) & ((1 << _IOC_NRBITS)-1))
++#define _IOC_TYPE(nr) (((nr) >> _IOC_TYPESHIFT) & ((1 << _IOC_TYPEBITS)-1))
++#define _IOC_SIZE(nr) (((nr) >> _IOC_SIZESHIFT) & ((1 << _IOC_SIZEBITS)-1))
++#define _IOC_DIR(nr)  (((nr) >> _IOC_DIRSHIFT) & ((1 << _IOC_DIRBITS)-1))
++#endif
+diff -ruN a/src/compiler/clc/meson.build b/src/compiler/clc/meson.build
+--- a/src/compiler/clc/meson.build	2026-11-18 10:56:09.000000000 -0500
++++ b/src/compiler/clc/meson.build	2026-11-19 17:59:57.435295132 -0500
+@@ -20,7 +20,9 @@
+     # LLVM 16 changed to only using a major version
+     clang_version_dir = dep_llvm.version().split('.')[0]
+   endif
+-  clang_resource_dir = join_paths(llvm_libdir, 'clang', clang_version_dir, 'include')
++  clang_resource_dir = join_paths(run_command(prog_python, '-c',
++    'import os; print(os.environ.get("MESA_CLANG_RESOURCE_PREFIX", "@0@"))'.format(llvm_libdir),
++    check : true).stdout().strip(), 'clang', clang_version_dir, 'include')
+ 
+   opencl_c_base_h = custom_target(
+     'opencl-c-base.h',
+diff -ruN a/src/gallium/auxiliary/util/u_screen.c b/src/gallium/auxiliary/util/u_screen.c
+--- a/src/gallium/auxiliary/util/u_screen.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/gallium/auxiliary/util/u_screen.c	2026-11-19 17:59:57.437556951 -0500
+@@ -175,7 +175,8 @@
+ 
+    caps->throttle = true;
+ 
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_MANAGARM)
++/* solnix: dma-buf fds on illumos (src/drm-port obsd_file.c). */
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_MANAGARM || DETECT_OS_SOLARIS)
+    if (pscreen->get_screen_fd) {
+       uint64_t cap;
+       int fd = pscreen->get_screen_fd(pscreen);
+diff -ruN a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+--- a/src/gallium/drivers/zink/zink_screen.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/gallium/drivers/zink/zink_screen.c	2026-11-19 17:59:57.438932684 -0500
+@@ -1192,7 +1192,8 @@
+    }
+ 
+    caps->dmabuf =
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD)
++/* solnix: dma-buf fds on illumos (src/drm-port obsd_file.c). */
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS)
+       screen->info.have_KHR_external_memory_fd &&
+       screen->info.have_EXT_external_memory_dma_buf &&
+       screen->info.have_EXT_queue_family_foreign
+@@ -2526,7 +2527,8 @@
+    return ret == VK_SUCCESS ? sem : VK_NULL_HANDLE;
+ }
+ 
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD)
++/* solnix: dma-buf fds on illumos (src/drm-port obsd_file.c). */
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS)
+ static int
+ zink_resource_get_dma_buf(struct zink_screen *screen, struct zink_resource *res)
+ {
+@@ -2554,7 +2556,8 @@
+ zink_screen_export_dmabuf_semaphore(struct zink_screen *screen, struct zink_resource *res, bool write)
+ {
+    VkSemaphore sem = VK_NULL_HANDLE;
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD)
++/* solnix: dma-buf fds on illumos (src/drm-port obsd_file.c). */
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS)
+    struct dma_buf_export_sync_file export = {
+       .flags = write ? DMA_BUF_SYNC_RW : DMA_BUF_SYNC_READ,
+       .fd = -1,
+@@ -2603,7 +2606,8 @@
+ bool
+ zink_screen_import_dmabuf_semaphore(struct zink_screen *screen, struct zink_resource *res, VkSemaphore sem, bool write)
+ {
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD)
++/* solnix: dma-buf fds on illumos (src/drm-port obsd_file.c). */
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS)
+    const VkSemaphoreGetFdInfoKHR get_fd_info = {
+       .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+       .semaphore = sem,
+diff -ruN a/src/util/anon_file.c b/src/util/anon_file.c
+--- a/src/util/anon_file.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/anon_file.c	2026-11-19 17:59:57.422615947 -0500
+@@ -38,7 +38,7 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ 
+-#if defined(HAVE_MEMFD_CREATE) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(HAVE_MEMFD_CREATE) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__sun)
+ #include <sys/mman.h>
+ #elif DETECT_OS_ANDROID
+ #include <sys/syscall.h>
+@@ -203,6 +203,20 @@
+    fd = shm_mkstemp(template);
+    if (fd != -1)
+       shm_unlink(template);
++#elif defined(__sun)
++   /* illumos has no memfd_create: a POSIX shm object (libc keeps it in /tmp, which is swap-backed
++    * tmpfs, and sets FD_CLOEXEC), unlinked at once, so it needs no XDG_RUNTIME_DIR. */
++   char name[64];
++   static unsigned seq;
++   for (int i = 0; i < 100; i++) {
++      snprintf(name, sizeof(name), "/mesa-%ld-%u", (long)getpid(),
++               __atomic_fetch_add(&seq, 1, __ATOMIC_RELAXED));
++      fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
++      if (fd != -1 || errno != EEXIST)
++         break;
++   }
++   if (fd != -1)
++      shm_unlink(name);
+ #endif
+ 
+     /*
+diff -ruN a/src/util/build_id.c b/src/util/build_id.c
+--- a/src/util/build_id.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/build_id.c	2026-11-19 17:59:57.424432310 -0500
+@@ -30,6 +30,7 @@
+ #include <string.h>
+ 
+ #include "macros.h"
++#include "mesa-blake3.h"
+ 
+ #if  DETECT_OS_APPLE
+ #include <mach-o/loader.h>
+@@ -162,11 +163,33 @@
+    if (!build_id_find_uuid_command(&data))
+       return NULL;
+ #else
+-   if (!dl_iterate_phdr(build_id_find_nhdr_callback, &data))
++   if (dl_iterate_phdr(build_id_find_nhdr_callback, &data))
++      return data.note;
++#ifdef __sun
++   /* illumos ld has no --build-id, so the object carries no GNU note. Stand
++    * in a hash of its path (blake3, cut to sha1's 20 bytes): a /nix/store path changes with every input, as a
++    * build-id does, which is what the users (driver UUIDs, the shader disk
++    * cache key) rely on.
++    * shortcut: one slot per copy of this file (each driver .so links its own
++    * libmesa_util and asks for itself); a second object would overwrite it. */
++   static struct {
++      struct build_id_note n;
++      uint8_t sha1[20];
++   } fallback;
++   blake3_hash h;
++   if (!info.dli_fname)
+       return NULL;
++   fallback.n.nhdr.n_namesz = 4;
++   fallback.n.nhdr.n_descsz = 20;
++   fallback.n.nhdr.n_type = NT_GNU_BUILD_ID;
++   memcpy(fallback.n.name, "GNU", 4);
++   _mesa_blake3_compute(info.dli_fname, strlen(info.dli_fname), h);
++   memcpy(fallback.sha1, h, sizeof(fallback.sha1));
++   return &fallback.n;
++#else
++   return NULL;
++#endif
+ #endif /* DETECT_OS_APPLE */
+-
+-   return data.note;
+ }
+ 
+ unsigned
+diff -ruN a/src/util/futex.c b/src/util/futex.c
+--- a/src/util/futex.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/futex.c	2026-11-19 17:59:57.417969281 -0500
+@@ -114,6 +114,38 @@
+    return futex(addr, FUTEX_WAIT, value, &tsrel, NULL);
+ }
+ 
++#elif defined(__sun)
++
++/* illumos has no futex(2): one process-wide mutex + condvar. futex_wake
++ * broadcasts, futex_wait rechecks the word under the lock; every caller
++ * loops, so spurious wakeups are harmless (src/drm-port/anv/ANV-STATUS.md). */
++#include <errno.h>
++#include <pthread.h>
++#include <time.h>
++
++static pthread_mutex_t futex_mtx = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t futex_cnd = PTHREAD_COND_INITIALIZER;
++
++int futex_wake(uint32_t *addr, int count)
++{
++   (void)addr; (void)count;
++   pthread_mutex_lock(&futex_mtx);
++   pthread_cond_broadcast(&futex_cnd);
++   pthread_mutex_unlock(&futex_mtx);
++   return 0;
++}
++
++int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
++{
++   int ret = 0;
++   pthread_mutex_lock(&futex_mtx);
++   if (*(volatile uint32_t *)addr == (uint32_t)value)
++      ret = timeout ? pthread_cond_timedwait(&futex_cnd, &futex_mtx, timeout)
++                    : pthread_cond_wait(&futex_cnd, &futex_mtx);
++   pthread_mutex_unlock(&futex_mtx);
++   return ret == ETIMEDOUT ? ETIMEDOUT : 0;
++}
++
+ #elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+ 
+ #include <windows.h>
+diff -ruN a/src/util/futex.h b/src/util/futex.h
+--- a/src/util/futex.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/futex.h	2026-11-19 17:59:57.417269548 -0500
+@@ -33,6 +33,8 @@
+ #define UTIL_FUTEX_SUPPORTED 1
+ #elif defined(__OpenBSD__)
+ #define UTIL_FUTEX_SUPPORTED 1
++#elif defined(__sun)
++#define UTIL_FUTEX_SUPPORTED 1
+ #elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+ #define UTIL_FUTEX_SUPPORTED 1
+ #else
+diff -ruN a/src/util/libsync.h b/src/util/libsync.h
+--- a/src/util/libsync.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/libsync.h	2026-11-19 17:59:57.418577967 -0500
+@@ -36,6 +36,9 @@
+ #include <string.h>
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
++#ifdef __sun
++#include "../../include/drm-uapi/linux-ioctl-compat.h"
++#endif
+ #include <unistd.h>
+ #include <stdlib.h>
+ #include <time.h>
+diff -ruN a/src/util/macros.h b/src/util/macros.h
+--- a/src/util/macros.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/macros.h	2026-11-19 17:59:57.419291271 -0500
+@@ -32,6 +32,9 @@
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <string.h>
++#ifdef __sun
++#include <alloca.h>
++#endif
+ 
+ #ifdef _GAMING_XBOX
+ #define strdup _strdup
+diff -ruN a/src/util/u_atomic.h b/src/util/u_atomic.h
+--- a/src/util/u_atomic.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/u_atomic.h	2026-11-19 17:59:57.419979787 -0500
+@@ -20,7 +20,7 @@
+  * locally coded assembly, compiler intrinsic or ultimately a
+  * mutex-based implementation.
+  */
+-#if defined(__sun)
++#if defined(__sun) && !defined(__GNUC__)
+ #define PIPE_ATOMIC_OS_SOLARIS
+ #elif defined(_MSC_VER)
+ #define PIPE_ATOMIC_MSVC_INTRINSIC
+diff -ruN a/src/util/u_thread.c b/src/util/u_thread.c
+--- a/src/util/u_thread.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/u_thread.c	2026-11-19 17:59:57.420695044 -0500
+@@ -176,7 +176,7 @@
+ int64_t
+ util_thread_get_time_nano(thrd_t thread)
+ {
+-#if defined(HAVE_PTHREAD) && !defined(__APPLE__) && !defined(__HAIKU__) && !defined(__managarm__)
++#if defined(HAVE_PTHREAD) && !defined(__APPLE__) && !defined(__HAIKU__) && !defined(__managarm__) && !defined(__sun)
+    struct timespec ts;
+    clockid_t cid;
+ 
+diff -ruN a/src/util/xxhash.h b/src/util/xxhash.h
+--- a/src/util/xxhash.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/util/xxhash.h	2026-11-19 17:59:57.433542130 -0500
+@@ -1704,11 +1704,11 @@
+ 
+ #ifndef XXH_NO_XXH3
+ 
+-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) /* >= C11 */
+-#  define XXH_ALIGN(n)      _Alignas(n)
+-#elif defined(__cplusplus) && (__cplusplus >= 201103L) /* >= C++11 */
++#if defined(__cplusplus) && (__cplusplus >= 201103L) /* >= C++11 */
+ /* In C++ alignas() is a keyword */
+ #  define XXH_ALIGN(n)      alignas(n)
++#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) /* >= C11 */
++#  define XXH_ALIGN(n)      _Alignas(n)
+ #elif defined(__GNUC__)
+ #  define XXH_ALIGN(n)      __attribute__ ((aligned(n)))
+ #elif defined(_MSC_VER)
+@@ -2496,7 +2496,7 @@
+ 
+ /* note: use after variable declarations */
+ #ifndef XXH_STATIC_ASSERT
+-#  if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)    /* C11 */
++#  if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__cplusplus)    /* C11 */
+ #    define XXH_STATIC_ASSERT_WITH_MESSAGE(c,m) do { _Static_assert((c),m); } while(0)
+ #  elif defined(__cplusplus) && (__cplusplus >= 201103L)            /* C++11 */
+ #    define XXH_STATIC_ASSERT_WITH_MESSAGE(c,m) do { static_assert((c),m); } while(0)
+diff -ruN a/src/vulkan/runtime/vk_image.c b/src/vulkan/runtime/vk_image.c
+--- a/src/vulkan/runtime/vk_image.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/vulkan/runtime/vk_image.c	2026-11-19 17:59:57.436926909 -0500
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -196,7 +196,7 @@
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff -ruN a/src/vulkan/runtime/vk_image.h b/src/vulkan/runtime/vk_image.h
+--- a/src/vulkan/runtime/vk_image.h	2026-11-18 10:56:09.000000000 -0500
++++ b/src/vulkan/runtime/vk_image.h	2026-11-19 17:59:57.436057010 -0500
+@@ -80,7 +80,7 @@
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_SOLARIS
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's
+diff -ruN a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+--- a/src/vulkan/wsi/wsi_common_wayland.c	2026-11-18 10:56:09.000000000 -0500
++++ b/src/vulkan/wsi/wsi_common_wayland.c	2026-11-19 17:59:57.431423613 -0500
+@@ -287,8 +287,10 @@
+    switch (id) {
+       case CLOCK_MONOTONIC:
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
++#ifdef CLOCK_MONOTONIC_RAW
+       case CLOCK_MONOTONIC_RAW:
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_KHR;
++#endif
+       default:
+          /* Default fallback. Will likely not be used, but is safe to use. */
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+@@ -301,8 +303,10 @@
+    switch (id) {
+       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR:
+          return CLOCK_MONOTONIC;
++#ifdef CLOCK_MONOTONIC_RAW
+       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_KHR:
+          return CLOCK_MONOTONIC_RAW;
++#endif
+       default:
+          /* Default fallback. Will not be used. */
+          return 0;
+@@ -2170,7 +2174,11 @@
+          /* We could deal with esoteric clock domains by exposing VK_TIME_DOMAIN_SWAPCHAIN or PRESENT_STAGE_LOCAL,
+           * but that requires a lot more scaffolding, and there's no need to add extra complexity if we can
+           * get away with this. */
+-         if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_MONOTONIC_RAW)
++         if (clock_id != CLOCK_MONOTONIC
++#ifdef CLOCK_MONOTONIC_RAW
++             && clock_id != CLOCK_MONOTONIC_RAW
++#endif
++             )
+             break;
+ 
+          /* Presentation timing spec talks about the reported time targeting "pixel being visible".

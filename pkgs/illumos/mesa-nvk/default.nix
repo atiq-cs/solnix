@@ -1,0 +1,177 @@
+# mesa-nvk/default.nix -- pkgs.solnix.mesa-nvk: Mesa 26.3.1 with NVK (nouveau Vulkan) and the zink gallium driver,
+# for NVIDIA GPUs under the nouveau kernel driver (src/drm-port/nouveau, N3).  A separate derivation, so the shipped Mesa
+# 24.0.9 (iris + anv, graphics/mesa.nix) does not move.  NixOS enables NVK the same way: "nouveau" in mesa's
+# vulkanDrivers and "zink" in galliumDrivers (nixpkgs pkgs/development/libraries/mesa/default.nix).
+#
+# What NVK on 26.x needs, as nixpkgs' mesa takes it:
+#   - Rust (NAK, NVK's shader compiler, and nil): rust199, bindgen-cli >= 0.71.1 (0.72.1 here), cbindgen;
+#   - mesa-clc, the OpenCL C compiler NVK's internal kernels are built with (meson.build with_driver_using_cl):
+#     LLVM + clang 23.1.4 (llvmPackages_23, served) and SPIRV-LLVM-Translator.  libclc is NOT needed: only rusticl and
+#     microsoft-clc read it (meson.build dep_clc);
+#   - the crates.io sources of mesa's Rust subprojects, given to meson as a package cache (MESON_PACKAGE_CACHE_DIR), as
+#     nixpkgs' mesa-rust-package-cache does; each one's sha256 is the one in its subprojects/*-rs.wrap;
+#   - python mako, packaging and PyYAML (u_format_parse.py).
+# libdrm stays the core-only graphics/libs.nix one: NVK and the winsys use only core libdrm (drmSyncobj*, drmGetDevices2,
+# drmCommand*), so no libdrm_nouveau and no libdrm move.
+#
+# The illumos edits are one patch (mesa-26.3.1-illumos.patch, generated from the 24.0.9 set re-anchored on 26.3.1
+# plus what 26.x and NVK/zink add; each hunk says why).  Two build settings differ from nixpkgs because our LLVM does: the
+# store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives in its own store path (llvmPackages split), so mesa-clc is
+# pointed at clang's lib/ and bundles the OpenCL C headers.
+# Its own directory, not graphics/: COSMIC's recipes take graphics/ whole as a source path (fixups), so a new file there
+# would rebuild every COSMIC package (measured with lane-push-check).
+{ mkSrcPkg, tools, pkgconf, zlib, expat, libffi, wayland, wayland-protocols, libdrm, hostTools, gnupatch, python3,
+  bison, flex, gnum4, cmake, ninja, llvmPackages, rust, cargoPkg, cbindgen, spirv-tools, spirv-headers, vulkan-headers,
+  vulkan-loader, gate, meson, world }:
+let
+  inherit (llvmPackages) llvm clang;
+  fetch = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
+  gh = repo: ref: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/${ref}"; inherit sha256; };
+
+  # SPIRV-LLVM-Translator (Apache-2.0 with LLVM exception): LLVMSPIRVLib, mesa-clc's LLVM IR -> SPIR-V step, as nixpkgs
+  # (shared, external build on the store LLVM).  LLVM's libs are in its lib/, not lib/amd64 (the dir mk-src-pkg's RUNPATH
+  # takes from deps), and the translator installs to lib/ as well (it ignores CMAKE_INSTALL_LIBDIR), so both get -R here.  23.1.3 is the release for LLVM 23; it needs the SPIR-V headers at the
+  # commit it pins (spirv-headers-tag.conf), which are newer than the store spirv-headers 1.4.363.0 (that one lacks
+  # OpSubgroupBitcastShuffleINTEL: measured), so their source tree is passed in as nixpkgs' srcOnly spirv-headers.
+  spirvHeadersSlt = fetch "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/cb42dec3830d3ac67fa449ecdc0c0f73d5e74498"
+    "117010e525fe36b1ce006e0e58a6e0a3b415aabc9179d912b92737f41f3f994f";
+  spirv-llvm-translator = mkSrcPkg {
+    pname = "spirv-llvm-translator"; version = "23.1.3";
+    src = gh "KhronosGroup/SPIRV-LLVM-Translator" "refs/tags/v23.1.3" "9ed57de3f31c575c836bef8f05ce5dfa98a8d80e64d948a02aac83c2e124f842";
+    deps = [ llvm ]; nativeTools = [ cmake ninja python3 ] ++ hostTools;
+    build = ''
+      mkdir "$TMPDIR/sph" && tar -C "$TMPDIR/sph" -xzf ${spirvHeadersSlt}
+      SPH=$(ls -d "$TMPDIR"/sph/SPIRV-Headers-*)
+      cmake -S . -B _b -G Ninja -DCMAKE_INSTALL_PREFIX="$out" -DCMAKE_INSTALL_LIBDIR=lib/amd64 -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DLLVM_DIR=${llvm}/lib/cmake/llvm -DBUILD_SHARED_LIBS=YES \
+        -DLLVM_SPIRV_BUILD_EXTERNAL=YES -DLLVM_INCLUDE_TESTS=OFF -DLLVM_EXTERNAL_SPIRV_HEADERS_SOURCE_DIR="$SPH" \
+        -DBASE_LLVM_VERSION=23.1.0 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON "-DCMAKE_INSTALL_RPATH=$out/lib;${llvm}/lib" >&2
+      ninja -C _b -j''${NIX_BUILD_CORES:-8} >&2 && ninja -C _b install >&2
+      ls "$out"/lib*/libLLVMSPIRVLib.so* > /dev/null || { echo "FATAL: no libLLVMSPIRVLib" >&2; exit 1; }
+      ls "$out"/lib*/pkgconfig/LLVMSPIRVLib.pc > /dev/null || { echo "FATAL: no LLVMSPIRVLib.pc" >&2; exit 1; }
+      # translate a real LLVM module to SPIR-V and back
+      printf 'target triple = "spir64-unknown-unknown"\ndefine spir_kernel void @k(ptr addrspace(1) %%p) {\n  store i32 7, ptr addrspace(1) %%p\n  ret void\n}\n' > "$TMPDIR/k.ll"
+      ${llvm}/bin/llvm-as "$TMPDIR/k.ll" -o "$TMPDIR/k.bc"
+      "$out/bin/llvm-spirv" "$TMPDIR/k.bc" -o "$TMPDIR/k.spv"
+      "$out/bin/llvm-spirv" -r "$TMPDIR/k.spv" -o "$TMPDIR/r.bc"
+      ${llvm}/bin/llvm-dis "$TMPDIR/r.bc" -o - | grep -q 'spir_kernel void @k' || { echo "FATAL: llvm-spirv round trip" >&2; exit 1; }
+    '';
+  };
+
+  # bindgen-cli (BSD-3-Clause): mesa's rust.bindgen() for NAK/nil/NVK, on libclang 23 (nixpkgs rust-bindgen).
+  bindgen-cli = cargoPkg {
+    pname = "bindgen-cli"; version = "0.72.1";
+    src = { url = "https://codeload.github.com/rust-lang/rust-bindgen/tar.gz/refs/tags/v0.72.1";
+            sha256 = "4ffb17061b2d71f19c5062d2e17e64107248f484f9775c0b7d30a16a8238dfd1"; };
+    vendorHash = "sha256-Y6V+GUrJbceFNG7LJJVyDVX/sVVAHAmVdpG3hapB5P8=";   # nvk5-b1 rust199 cargo vendor --locked
+    pkg = "bindgen-cli"; bins = "bindgen"; libs = [ clang llvm ];
+    env = "export LIBCLANG_PATH=${clang}/lib";
+    check = ''"$out/bin/bindgen" --version | grep -qx 'bindgen 0.72.1' || { echo "FATAL: bindgen --version" >&2; exit 1; }'';
+  };
+
+  # PyYAML (MIT), the pure-Python package only (lib/yaml): mesa's format tables parse YAML with it, and fall back from
+  # the C loader to SafeLoader when the extension is absent (u_format_parse.py).
+  pyyaml = mkSrcPkg {
+    pname = "pyyaml"; version = "6.0.3";
+    src = { url = "https://files.pythonhosted.org/packages/05/8e/961c0007c59b8dd7729d542c61a4d537767a59645b82a0b521206e1e25c2/pyyaml-6.0.3.tar.gz";
+            sha256 = "d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f"; };
+    nativeTools = [ python3 ] ++ hostTools;
+    build = ''
+      mkdir -p "$out/lib/python" && cp -r lib/yaml "$out/lib/python/"
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$out/lib/python" python3 -c 'import yaml; assert yaml.safe_load("a: [1, 2]") == {"a": [1, 2]}' \
+        || { echo "FATAL: yaml does not import" >&2; exit 1; }
+    '';
+  };
+
+  # mesa's Rust subprojects: [ file url sha256 ] from subprojects/<name>-rs.wrap.
+  crates = [
+    [ "bitflags-2.9.1.tar.gz" "https://static.crates.io/crates/bitflags/2.9.1/download" "1b8e56985ec62d17e9c1001dc89c88ecd7dc08e47eba5ec7c29c7b5eeecde967" ]
+    [ "cfg-if-1.0.0.tar.gz" "https://static.crates.io/crates/cfg-if/1.0.0/download" "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd" ]
+    [ "equivalent-1.0.1.tar.gz" "https://static.crates.io/crates/equivalent/1.0.1/download" "5443807d6dff69373d433ab9ef5378ad8df50ca6298caf15de6e52e24aaf54d5" ]
+    [ "errno-0.3.12.tar.gz" "https://static.crates.io/crates/errno/0.3.12/download" "cea14ef9355e3beab063703aa9dab15afd25f0667c341310c1e5274bb1d0da18" ]
+    [ "hashbrown-0.14.1.tar.gz" "https://static.crates.io/crates/hashbrown/0.14.1/download" "7dfda62a12f55daeae5015f81b0baea145391cb4520f86c248fc615d72640d12" ]
+    [ "indexmap-2.2.6.tar.gz" "https://static.crates.io/crates/indexmap/2.2.6/download" "168fb715dda47215e360912c096649d23d58bf392ac62f73919e831745e40f26" ]
+    [ "libc-0.2.185.tar.gz" "https://static.crates.io/crates/libc/0.2.185/download" "52ff2c0fe9bc6cb6b14a0592c2ff4fa9ceb83eea9db979b0487cd054946a2b8f" ]
+    [ "log-0.4.27.tar.gz" "https://static.crates.io/crates/log/0.4.27/download" "13dc2df351e3202783a1fe0d44375f7295ffb4049267b0f3018346dc122a1d94" ]
+    [ "mach2-0.7.0.tar.gz" "https://static.crates.io/crates/mach2/0.7.0/download" "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3" ]
+    [ "once_cell-1.8.0.tar.gz" "https://static.crates.io/crates/once_cell/1.8.0/download" "692fcb63b64b1758029e0a96ee63e049ce8c5948587f2f7208df04625e5f6b56" ]
+    [ "paste-1.0.14.tar.gz" "https://static.crates.io/crates/paste/1.0.14/download" "de3145af08024dea9fa9914f381a17b8fc6034dfb00f3a84013f7ff43f29ed4c" ]
+    [ "pest-2.8.0.tar.gz" "https://static.crates.io/crates/pest/2.8.0/download" "198db74531d58c70a361c42201efde7e2591e976d518caf7662a47dc5720e7b6" ]
+    [ "pest_derive-2.8.0.tar.gz" "https://static.crates.io/crates/pest_derive/2.8.0/download" "d725d9cfd79e87dccc9341a2ef39d1b6f6353d68c4b33c177febbe1a402c97c5" ]
+    [ "pest_generator-2.8.0.tar.gz" "https://static.crates.io/crates/pest_generator/2.8.0/download" "db7d01726be8ab66ab32f9df467ae8b1148906685bbe75c82d1e65d7f5b3f841" ]
+    [ "pest_meta-2.8.0.tar.gz" "https://static.crates.io/crates/pest_meta/2.8.0/download" "7f9f832470494906d1fca5329f8ab5791cc60beb230c74815dff541cbd2b5ca0" ]
+    [ "proc-macro2-1.0.86.tar.gz" "https://static.crates.io/crates/proc-macro2/1.0.86/download" "5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77" ]
+    [ "quote-1.0.35.tar.gz" "https://static.crates.io/crates/quote/1.0.35/download" "291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef" ]
+    [ "remain-0.2.12.tar.gz" "https://static.crates.io/crates/remain/0.2.12/download" "1ad5e011230cad274d0532460c5ab69828ea47ae75681b42a841663efffaf794" ]
+    [ "roxmltree-0.20.0.tar.gz" "https://static.crates.io/crates/roxmltree/0.20.0/download" "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97" ]
+    [ "rustc-hash-2.1.1.tar.gz" "https://static.crates.io/crates/rustc-hash/2.1.1/download" "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d" ]
+    [ "rustix-1.1.4.tar.gz" "https://static.crates.io/crates/rustix/1.1.4/download" "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190" ]
+    [ "syn-2.0.87.tar.gz" "https://static.crates.io/crates/syn/2.0.87/download" "25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d" ]
+    [ "thiserror-2.0.11.tar.gz" "https://static.crates.io/crates/thiserror/2.0.11/download" "d452f284b73e6d76dd36758a0c8684b1d5be31f92b89d07fd5822175732206fc" ]
+    [ "thiserror-impl-2.0.11.tar.gz" "https://static.crates.io/crates/thiserror-impl/2.0.11/download" "26afc1baea8a989337eeb52b6e72a039780ce45c3edfcc9c5b9d112feeb173c2" ]
+    [ "ucd-trie-0.1.6.tar.gz" "https://static.crates.io/crates/ucd-trie/0.1.6/download" "ed646292ffc8188ef8ea4d1e0e0150fb15a5c2e12ad9b8fc191ae7a8a7f3c4b9" ]
+    [ "unicode-ident-1.0.12.tar.gz" "https://static.crates.io/crates/unicode-ident/1.0.12/download" "3354b9ac3fae1ff6755cb6db53683adb661634f67557942dea4facebec0fee4b" ]
+    [ "windows-link-0.2.0.tar.gz" "https://static.crates.io/crates/windows-link/0.2.0/download" "45e46c0661abb7180e7b9c281db115305d49ca1709ab8242adf09666d2173c65" ]
+    [ "windows-sys-0.61.1.tar.gz" "https://static.crates.io/crates/windows-sys/0.61.1/download" "6f109e41dd4a3c848907eb83d5a42ea98b3769495597450cf6d153507b166f0f" ]
+    [ "xml-1.2.1.tar.gz" "https://static.crates.io/crates/xml/1.2.1/download" "b8aa498d22c9bbaf482329839bc5620c46be275a19a812e9a22a2b07529a642a" ]
+    [ "zerocopy-0.8.13.tar.gz" "https://static.crates.io/crates/zerocopy/0.8.13/download" "67914ab451f3bfd2e69e5e9d2ef3858484e7074d63f204fd166ec391b54de21d" ]
+    [ "zerocopy-derive-0.8.13.tar.gz" "https://static.crates.io/crates/zerocopy-derive/0.8.13/download" "7988d73a4303ca289df03316bc490e934accf371af6bc745393cf3c2c5c4f25d" ]
+  ];
+  crateLinks = builtins.concatStringsSep "\n" (map (c: "ln -s ${fetch (builtins.elemAt c 1) (builtins.elemAt c 2)} \"$TMPDIR/pkgcache/${builtins.elemAt c 0}\"") crates);
+in
+{
+  inherit spirv-llvm-translator bindgen-cli;
+  mesa-nvk = mkSrcPkg {
+    pname = "mesa-nvk"; version = "26.3.1";
+    src = { url = "https://archive.mesa3d.org/mesa-26.3.1.tar.xz";
+            sha256 = "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"; };
+    # world: rustc links the Rust parts (NAK, nil) against libumem, which is the userland's (as every cargoPkg's RUNPATH)
+    deps = [ zlib expat wayland libdrm vulkan-loader world ];
+    linkDeps = [ wayland-protocols libffi spirv-tools spirv-headers vulkan-headers llvm clang spirv-llvm-translator ];
+    nativeTools = [ pkgconf python3 bison flex gnum4 gnupatch cmake ninja rust bindgen-cli cbindgen llvm wayland ] ++ hostTools;
+    build = ''
+      patch -p1 < ${./mesa-26.3.1-illumos.patch}
+      mkdir "$TMPDIR/pkgcache"
+      ${crateLinks}
+      export MESON_PACKAGE_CACHE_DIR="$TMPDIR/pkgcache"
+      export PYTHONPATH=${tools.mako}/lib/python:${tools.markupsafe}/lib/python:${tools.packaging}/lib/python:${pyyaml}/lib/python
+      # mesa-clc and bindgen: clang's headers and libclang-cpp live in the clang store path, not LLVM's libdir
+      export LIBCLANG_PATH=${clang}/lib LIBRARY_PATH=${clang}/lib CPLUS_INCLUDE_PATH=${clang}/include
+      export MESA_CLANG_RESOURCE_PREFIX=${clang}/lib
+      export BINDGEN_EXTRA_CLANG_ARGS="-isystem ${clang}/lib/clang/23/include -isystem ${gate}/usr/include"
+      # build-time tools (mesa_clc, vtn_bindgen2) run from the build tree before install
+      export LD_LIBRARY_PATH=${clang}/lib:${llvm}/lib:${spirv-llvm-translator}/lib:${spirv-llvm-translator}/lib/amd64
+      # meson 1.10 (mesa 26 needs >= 1.5; graphics/tools.nix's mesonBuild is 1.4.2) and ninja: samurai rejects the
+      # depfiles rustc writes for meson's Rust targets ("bad depfile: multiple outputs", measured)
+      export PATH="${meson}/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
+      meson setup _b --prefix="$out" --libdir=lib/amd64 --buildtype=release --wrap-mode=nodownload -Db_ndebug=true \
+        ${builtins.concatStringsSep " " [
+        "-Dvulkan-drivers=nouveau -Dgallium-drivers=zink -Dplatforms=wayland -Degl=enabled -Dgbm=enabled"
+        "-Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dglx=disabled -Dglvnd=disabled"
+        "-Dllvm=enabled -Dshared-llvm=enabled -Ddraw-use-llvm=false -Dcpp_rtti=false"
+        "-Dmesa-clc=enabled -Dmesa-clc-bundle-headers=enabled -Dintel-rt=disabled"
+        "-Dvideo-codecs= -Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled"
+        "'-Dc_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__ -Wno-error=incompatible-pointer-types -Wno-error=pointer-sign'"
+        "'-Dcpp_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__'"
+        "'-Dc_link_args=-lsocket -lnsl' '-Dcpp_link_args=-lsocket -lnsl' -Drust_args=-Clink-arg=-lsocket"
+      ]}
+      ninja -C _b -j''${NIX_BUILD_CORES:-16}
+      ninja -C _b install
+      # The products N3 needs, checked so a build without them fails.
+      for f in lib/amd64/libvulkan_nouveau.so lib/amd64/libgallium-26.3.1.so lib/amd64/libEGL.so.1 lib/amd64/libGLESv2.so.2 \
+               lib/amd64/libgbm.so.1 share/vulkan/icd.d/nouveau_icd.x86_64.json; do
+        [ -e "$out/$f" ] || { echo "FATAL: mesa-nvk did not install $f" >&2; exit 1; }
+      done
+      grep -q "\"library_path\": \"$out/lib/amd64/libvulkan_nouveau.so\"" "$out/share/vulkan/icd.d/nouveau_icd.x86_64.json" \
+        || { echo "FATAL: nouveau ICD json path" >&2; exit 1; }
+      # NAK is in the driver (its Rust symbols), and zink is in the gallium megadriver
+      nm -p "$out/lib/amd64/libvulkan_nouveau.so" | grep -c nak_compile_shader | grep -qv '^0$' || { echo "FATAL: no NAK in NVK" >&2; exit 1; }
+      nm -p "$out/lib/amd64/libgallium-26.3.1.so" | grep -c zink_create_screen | grep -qv '^0$' || { echo "FATAL: no zink" >&2; exit 1; }
+      # mesa-clc is build-only: NVK must not need LLVM or clang at run time
+      for l in "$out"/lib/amd64/*.so*; do
+        [ -h "$l" ] && continue
+        ! elfdump -d "$l" | grep NEEDED | grep -q -E 'libLLVM|libclang|LLVMSPIRV' || { echo "FATAL: $l needs LLVM at run time" >&2; exit 1; }
+      done
+    '';
+  };
+}
