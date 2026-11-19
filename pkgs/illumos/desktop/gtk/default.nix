@@ -30,7 +30,8 @@ let
     build = "/usr/bin/bash ${../../path-gate.sh}\n" + a.build + "\n/usr/bin/bash ${../../path-gate.sh}\n";
   });
   tools = import ./tools.nix { inherit mkSrcPkg gettext; inherit (cli) python3 gnupatch; inherit (graphics) samurai; inherit (base) pkgconf bash; };
-  b = import ./base.nix { inherit mkSrcPkg tools zlib graphics nixChain; inherit (cli) python3 cmake; inherit noto-sans; };
+  b = import ./base.nix { inherit mkSrcPkg tools zlib graphics nixChain; inherit (cli) python3 cmake; inherit noto-sans;
+    giTools = { inherit (cli) flex bison; setuptools = cli."python3.13-setuptools"; }; };
   g = import ./gfx.nix { inherit mkSrcPkg tools zlib graphics nixChain libxml2; base = b; };
   dev = import ./devtools.nix { inherit mkSrcPkg tools cargoPkg zlib nixChain world; inherit (base) openssl; inherit (cli) python3; };
   llvm-clang = import ./llvm.nix { inherit mkSrcPkg tools world; inherit (cli) cmake python3 gnupatch; };
@@ -38,4 +39,4 @@ let
   ff = edition: import ./firefox.nix { inherit mkSrcPkg tools cli rust llvm-clang zlib nixChain graphics world noto-sans libpulseaudio edition;
     inherit (dev) cbindgen nodejs; gtk = b // g; };
   firefox-esr = ff "esr"; firefox = ff "release";
-in removeAttrs b [ "ftPriv" ] // g // dev // { inherit llvm-clang firefox firefox-esr gtkTools; inherit (tools) gperf nasm ninja; meson_1_10 = tools.meson; }
+in removeAttrs b [ "ftPriv" "giEnv" "giNative" "giSh" "giFeat" "giBool" "glib0" "mkGlib" "mkGi" "gi0" ] // g // dev // { inherit llvm-clang firefox firefox-esr gtkTools; inherit (tools) gperf nasm ninja; meson_1_10 = tools.meson; }

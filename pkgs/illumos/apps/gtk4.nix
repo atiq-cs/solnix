@@ -5,12 +5,12 @@
 # 7f81d69's; sources pinned by sha256, equal to nixpkgs' flat (or, for a GitHub tag archive, NAR) hash. x86 only, store-only, introspection off (the GI tier is
 # held for the graphics wave that turns introspection on in glib/gtk3/pango, as NixOS has it).
 { base, world, graphics, cli, gtk, mkSrcPkg, hostTools, pkgconf, chk, anchor, tprog, autoreconfTools, autoreconf, mesonTools
-, mesonBuild, ... }:
+, mesonBuild, giNative, giSh, ... }:
 let
   inherit (base) zlib libxml2 gettext;
   inherit (base.nixChain) curl xz zstd bzip2 brotli;
   inherit (graphics) wayland libxkbcommon mesa libdrm pixman libffi expat dbus;
-  inherit (gtk) glib pcre2 libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy at-spi2-core;
+  inherit (gtk) glib pcre2 libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy at-spi2-core gobject-introspection;
   inherit (cli) libtiff libdeflate lerc libwebp;
   inherit (gtk) gperf;
   fetch = url: sha256: { inherit url sha256; };
@@ -33,9 +33,9 @@ rec {
   graphene = mkSrcPkg {
     pname = "graphene"; version = "1.10.8";
     src = gnome "graphene/1.10/graphene-1.10.8.tar.xz" "a37bb0e78a419dcbeaa9c7027bcff52f5ec2367c25ec859da31dfde2928f279a";
-    deps = [ glib ]; linkDeps = [ pcre2 libffi zlib ]; nativeTools = [ glib ] ++ mesonTools;
-    build = ''
-      ${mesonBuild "-Dgtk_doc=false -Dgobject_types=true -Dintrospection=disabled -Dtests=false -Dinstalled_tests=false -Dc_args=-D__EXTENSIONS__"}
+    deps = [ glib ]; linkDeps = [ pcre2 libffi zlib ] ++ giNative; nativeTools = [ glib ] ++ mesonTools ++ giNative;
+    build = ''${giSh}
+      ${mesonBuild "-Dgtk_doc=false -Dgobject_types=true -Dintrospection=enabled -Dtests=false -Dinstalled_tests=false -Dc_args=-D__EXTENSIONS__"}
       ${tprog ''#include <graphene.h>
 #include <stdio.h>
 int main(void){ graphene_matrix_t m; graphene_point_t p = GRAPHENE_POINT_INIT(1, 2), r;
@@ -159,14 +159,17 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
     pname = "gtk4"; version = "4.22.4";
     src = gnome "gtk/4.22/gtk-4.22.4.tar.xz" "51bd9f60c7d23a665a556c7364c21fb2e4e282566b3e7e092455e8f910330893";
     deps = gtkBase ++ [ graphene libtiff ];
-    linkDeps = pcPriv ++ tiffPriv ++ [ graphics.wayland-protocols ];
-    nativeTools = [ glib gettext libxml2 wayland cli.gnupatch ] ++ mesonTools;
-    build = ''
+    linkDeps = pcPriv ++ tiffPriv ++ [ graphics.wayland-protocols ] ++ giNative;
+    nativeTools = [ glib gettext libxml2 wayland cli.gnupatch ] ++ mesonTools ++ giNative;
+    build = ''${giSh}
       export CHARSET=UTF-8 PYTHONHASHSEED=0
       mkdir -p "$W/inc/linux"; cp ${evdev}/input.h ${evdev}/input-event-codes.h "$W/inc/linux/"
-      ${mesonBuild "-Dx11-backend=false -Dwayland-backend=true -Dbroadway-backend=false -Dmedia-gstreamer=disabled -Dprint-cups=disabled -Dprint-cpdb=disabled -Dvulkan=disabled -Dcloudproviders=disabled -Dsysprof=disabled -Dtracker=disabled -Dcolord=disabled -Daccesskit=disabled -Dintrospection=disabled -Ddocumentation=false -Dscreenshots=false -Dman-pages=false -Dbuild-demos=true -Dbuild-testsuite=false -Dbuild-examples=false -Dbuild-tests=false \"-Dc_args=-I$W/inc -D__EXTENSIONS__\" '-Dc_link_args=-lsocket -lnsl'"}
+      ${mesonBuild "-Dx11-backend=false -Dwayland-backend=true -Dbroadway-backend=false -Dmedia-gstreamer=disabled -Dprint-cups=disabled -Dprint-cpdb=disabled -Dvulkan=disabled -Dcloudproviders=disabled -Dsysprof=disabled -Dtracker=disabled -Dcolord=disabled -Daccesskit=disabled -Dintrospection=enabled -Ddocumentation=false -Dscreenshots=false -Dman-pages=false -Dbuild-demos=true -Dbuild-testsuite=false -Dbuild-examples=false -Dbuild-tests=false \"-Dc_args=-I$W/inc -D__EXTENSIONS__\" '-Dc_link_args=-lsocket -lnsl'"}
       grep -q '^#define GDK_WINDOWING_WAYLAND' "$out/include/gtk-4.0/gdk/gdkconfig.h" || { echo "FATAL: no Wayland backend" >&2; exit 1; }
       ! grep -q '^#define GDK_WINDOWING_X11' "$out/include/gtk-4.0/gdk/gdkconfig.h" || { echo "FATAL: X11 backend built" >&2; exit 1; }
+      # the GIR and typelib (introspection): Gtk-4.0 loads and names its library by store path
+      GI_TYPELIB_PATH="$out/lib/amd64/girepository-1.0$(for d in $depsArg; do printf ':%s/lib/amd64/girepository-1.0' "$d"; done)" g-ir-inspect --print-shlibs --version=4.0 Gtk \
+        | grep -qx "shlib: $out/lib/amd64/libgtk-4.so.1" || { echo "FATAL: Gtk-4.0 typelib" >&2; exit 1; }
       grep -q 'HAVE_LINUX_INPUT_H' _b/config.h || { echo "FATAL: gtk4 did not find the evdev header" >&2; exit 1; }
       ${tprog ''#include <gtk/gtk.h>
 #include <stdio.h>
@@ -189,12 +192,12 @@ int main(void){ printf("ok %u.%u.%u %d\n", gtk_get_major_version(), gtk_get_mino
     pname = "libadwaita"; version = "1.9.3";
     src = gnome "libadwaita/1.9/libadwaita-1.9.3.tar.xz" "fc59b37028fe0126308e7b805d2f6e4e80227080a1797715e5e6286b8111e723";
     deps = gtkBase ++ [ gtk4 graphene appstream libfyaml libxmlb ];
-    linkDeps = pcPriv ++ tiffPriv ++ [ libtiff libxml2 curl zstd xz ];
-    nativeTools = [ glib gettext sassc ] ++ mesonTools;
-    build = ''
+    linkDeps = pcPriv ++ tiffPriv ++ [ libtiff libxml2 curl zstd xz ] ++ giNative;
+    nativeTools = [ glib gettext sassc ] ++ mesonTools ++ giNative;
+    build = ''${giSh}
       export CHARSET=UTF-8
       "$BASH" ${../version-script-mapfile.sh} wrap
-      ${mesonBuild "-Dintrospection=disabled -Dvapi=false -Ddocumentation=false -Dtests=false -Dexamples=false --wrap-mode=nofallback"}
+      ${mesonBuild "-Dintrospection=enabled -Dvapi=false -Ddocumentation=false -Dtests=false -Dexamples=false --wrap-mode=nofallback"}
       ${tprog ''#include <adwaita.h>
 #include <stdio.h>
 int main(void){ printf("ok %u.%u.%u %.3f\n", adw_get_major_version(), adw_get_minor_version(), adw_get_micro_version(), adw_lerp(1, 3, 0.25)); return 0; }''

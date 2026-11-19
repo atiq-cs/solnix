@@ -3,7 +3,7 @@
 { mkSrcPkg, tools, base, zlib, graphics, nixChain, libxml2 }:
 let
   m = tools.mesonBuild;
-  inherit (base) glib pcre2 libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz;
+  inherit (base) glib pcre2 libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz giNative giSh giFeat giBool;
   inherit (graphics) libffi expat pixman wayland wayland-protocols libxkbcommon mesa dbus;
   # .pc Requires.private chains (glib -> pcre2/libffi, freetype -> png/bz2/brotli): link-time lookups only
   pcPriv = [ pcre2 libffi zlib libpng libjpeg-turbo nixChain.bzip2 nixChain.brotli expat ];
@@ -35,11 +35,11 @@ rec {
     src = { url = "https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz";
             sha256 = "342385b6ca3b7c73455d7c80a13b7dbe4489e00bc3bd4c5bd6ed4dce421e374a"; };
     deps = [ glib harfbuzz fribidi fontconfig freetype cairo ];
-    linkDeps = pcPriv ++ [ pixman ];
-    nativeTools = [ glib ];   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
+    linkDeps = pcPriv ++ [ pixman ] ++ giNative;
+    nativeTools = [ glib ] ++ giNative;   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
     build = ''
-      ${tools.charset}
-      ${m "-Dintrospection=disabled -Ddocumentation=false -Dman-pages=false -Dbuild-testsuite=false -Dbuild-examples=false -Dxft=disabled -Dlibthai=disabled -Dsysprof=disabled -Dfontconfig=enabled -Dfreetype=enabled -Dcairo=enabled"}
+      ${tools.charset}${giSh}
+      ${m "-Dintrospection=${giFeat} -Ddocumentation=false -Dman-pages=false -Dbuild-testsuite=false -Dbuild-examples=false -Dxft=disabled -Dlibthai=disabled -Dsysprof=disabled -Dfontconfig=enabled -Dfreetype=enabled -Dcairo=enabled"}
       # render a line through pango-view with the source's DejaVu test font, to a PNG
       mkdir -p "$TMPDIR/fc"; cp tests/fonts/DejaVuSans.ttf "$TMPDIR/fc/"
       printf '<?xml version="1.0"?><fontconfig><dir>%s</dir><cachedir>%s</cachedir></fontconfig>\n' "$TMPDIR/fc" "$TMPDIR/fcc" > "$TMPDIR/fonts.conf"
@@ -56,17 +56,17 @@ rec {
     src = { url = "https://download.gnome.org/sources/gdk-pixbuf/2.44/gdk-pixbuf-2.44.8.tar.xz";
             sha256 = "919f529512961a12e81cd4b4b466a48c3933469e7f9a310c6513cd4fb252ba3c"; };
     deps = [ glib libpng libjpeg-turbo ];
-    linkDeps = pcPriv;
+    linkDeps = pcPriv ++ giNative;
     # glib's bin on PATH (NixOS nativeBuildInputs = [ glib ]): meson finds glib-compile-resources by name; on chef it took OI's
     # /usr/bin/glib-compile-resources 2.86.5, and a solnix host has none ("Program 'glib-compile-resources' not found", a solnix host)
-    nativeTools = [ glib ];
+    nativeTools = [ glib ] ++ giNative;
     build = ''
-      ${tools.charset}
+      ${tools.charset}${giSh}
       # gettext is in illumos libc (as in glibc; gtk3 checks libc first). gdk-pixbuf always adds -lintl, which NEEDs
       # libintl.so.1, a libc filter the store libc slice does not carry (closure gate FAIL: /lib/64/libintl.so.1, measured).
       grep -q "^intl_dep = cc.find_library('intl', required: false)" meson.build || { echo "FATAL: gdk-pixbuf intl anchor" >&2; exit 1; }
       sed -i "s/^intl_dep = cc.find_library('intl', required: false)/intl_dep = []/" meson.build
-      ${m "-Dpng=enabled -Djpeg=enabled -Dtiff=disabled -Dgif=enabled -Dothers=enabled -Dglycin=disabled -Dandroid=disabled -Dbuiltin_loaders=all -Dgio_sniffing=false -Dintrospection=disabled -Ddocumentation=false -Dman=false -Dtests=false -Dinstalled_tests=false -Dthumbnailer=disabled"}
+      ${m "-Dpng=enabled -Djpeg=enabled -Dtiff=disabled -Dgif=enabled -Dothers=enabled -Dglycin=disabled -Dandroid=disabled -Dbuiltin_loaders=all -Dgio_sniffing=false -Dintrospection=${giFeat} -Ddocumentation=false -Dman=false -Dtests=false -Dinstalled_tests=false -Dthumbnailer=disabled"}
       cat > "$TMPDIR/t.c" <<'EOF'
     #include <gdk-pixbuf/gdk-pixbuf.h>
     int main(int c, char **v) { GError *e = NULL; for (int i = 1; i < c; i++) { GdkPixbuf *p = gdk_pixbuf_new_from_file(v[i], &e);
@@ -101,11 +101,11 @@ rec {
     src = { url = "https://download.gnome.org/sources/at-spi2-core/2.62/at-spi2-core-2.62.1.tar.xz";
             sha256 = "cca6b6a86e4389d89b370288761ce2385ddeceb10c4412da78689bc30c88af2d"; };
     deps = [ glib dbus libxml2 ];
-    linkDeps = pcPriv;
-    nativeTools = [ glib ];   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
+    linkDeps = pcPriv ++ giNative;
+    nativeTools = [ glib ] ++ giNative;   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
     build = ''
-      ${tools.charset}
-      ${m "-Dx11=disabled -Duse_systemd=false -Ddefault_bus=dbus-daemon -Ddbus_daemon=${dbus}/bin/dbus-daemon -Ddocs=false -Dintrospection=disabled -Dgtk2_atk_adaptor=false -Dc_args=-D__EXTENSIONS__ '-Dc_link_args=-lsocket -lnsl'"}
+      ${tools.charset}${giSh}
+      ${m "-Dx11=disabled -Duse_systemd=false -Ddefault_bus=dbus-daemon -Ddbus_daemon=${dbus}/bin/dbus-daemon -Ddocs=false -Dintrospection=${giFeat} -Dgtk2_atk_adaptor=false -Dc_args=-D__EXTENSIONS__ '-Dc_link_args=-lsocket -lnsl'"}
       for pc in atk atspi-2 atk-bridge-2.0; do
         [ -f "$out/lib/amd64/pkgconfig/$pc.pc" ] || { echo "FATAL: at-spi2-core did not install $pc.pc" >&2; exit 1; }
       done
@@ -121,16 +121,16 @@ rec {
     src = { url = "https://download.gnome.org/sources/gtk/3.24/gtk-3.24.52.tar.xz";
             sha256 = "80931fa472a77b9a164f6740e3c0b444fac6770054632d35a7ff9d679e5e7b9f"; };
     deps = [ glib cairo pango harfbuzz fribidi fontconfig freetype gdk-pixbuf libepoxy at-spi2-core wayland libxkbcommon mesa ];
-    linkDeps = pcPriv ++ [ wayland-protocols pixman graphics.libdrm dbus libxml2 ];
+    linkDeps = pcPriv ++ [ wayland-protocols pixman graphics.libdrm dbus libxml2 ] ++ giNative;
     # + libxml2's xmllint: glib-compile-resources' xml-stripblanks (NixOS gtk3 nativeBuildInputs has libxml2; chef's build took the OI
     # host's /usr/bin/xmllint silently, store-only builds warned "XMLLINT is not set" and kept the blanks)
-    nativeTools = [ glib libxml2 ];   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
+    nativeTools = [ glib libxml2 ] ++ giNative;   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
     build = ''
-      ${tools.charset}
+      ${tools.charset}${giSh}
       ${tools.path}
       export PATH=${wayland}/bin:$PATH   # wayland-scanner
       patch -p1 < ${./patches/gtk-3.24.52-illumos-evdev-codes.patch}
-      ${m "-Dwayland_backend=true -Dx11_backend=false -Dbroadway_backend=false -Dquartz_backend=false -Dwin32_backend=false -Dxinerama=no -Dcloudproviders=false -Dprofiler=false -Dtracker3=false -Dcolord=no -Dprint_backends=file,lpr -Dintrospection=false -Dgtk_doc=false -Dman=false -Ddemos=true -Dexamples=false -Dtests=false -Dinstalled_tests=false '-Dc_link_args=-lsocket -lnsl'"}
+      ${m "-Dwayland_backend=true -Dx11_backend=false -Dbroadway_backend=false -Dquartz_backend=false -Dwin32_backend=false -Dxinerama=no -Dcloudproviders=false -Dprofiler=false -Dtracker3=false -Dcolord=no -Dprint_backends=file,lpr -Dintrospection=${giBool} -Dgtk_doc=false -Dman=false -Ddemos=true -Dexamples=false -Dtests=false -Dinstalled_tests=false '-Dc_link_args=-lsocket -lnsl'"}
       grep -q 'GDK_WINDOWING_WAYLAND' "$out/include/gtk-3.0/gdk/gdkconfig.h" || { echo "FATAL: no Wayland backend" >&2; exit 1; }
       ! grep -q '^#define GDK_WINDOWING_X11' "$out/include/gtk-3.0/gdk/gdkconfig.h" || { echo "FATAL: X11 backend built" >&2; exit 1; }
       # headless: link a program through gtk+-wayland-3.0.pc; with no compositor gtk_init_check must say FALSE (the real
