@@ -71,7 +71,8 @@ let
   # .tar.bz2: x86 decompresses through the store python3's bz2 module; aarch64 uses bzip2-bin (b1's rows were built so, before python3)
   pyBz2 = ''"$python3/bin/python3" -c 'import bz2, shutil, sys; shutil.copyfileobj(bz2.open(sys.argv[1]), sys.stdout.buffer)' "$src" | tar xf -'';
   retarget = d: retarget' d (removeAttrs d.drvAttrs [ "world" "python3" ]);
-  retarget' = d: attrs: derivation (a64.plain (attrs // { inherit system; tools = a64.buildToolsFarm;
+  # x86's data drvs carry pname/version (wave11); aarch64 drops them until its rebuild, so its served drvs stay put.
+  retarget' = d: attrs0: let attrs = removeAttrs attrs0 [ "pname" "version" ]; in derivation (a64.plain (attrs // { inherit system; tools = a64.buildToolsFarm;
     # the recipe's PATH line -> the store tools + bzip2, gated (data.nix gates it already, cosmic-data.nix does not: one gate each)
     args = map (x: if x == "-c" then x else rep1 ''export PATH="$tools/bin:$world/bin:$world/usr/bin";'' ''export PATH="$tools/bin:${final.bzip2-bin}/bin"; /usr/bin/bash ${../path-gate.sh};''
       (builtins.replaceStrings [ pyBz2 ''export PATH="$tools/bin:$world/bin:$world/usr/bin"; /usr/bin/bash ${../path-gate.sh};'' ]
@@ -122,7 +123,7 @@ in
   inherit (ginputS) xkeyboard-config libxkbcommon libdisplay-info seatd;
   inherit (base) smartmontools libxml2;   # libxml2: on the set's zlib (./default.nix perPkg)
   inherit (desk) xdg-utils xdg-user-dirs;
-  solnix-help = derivation (a64.plain (desk.solnix-help.drvAttrs // { inherit system; }));
+  solnix-help = derivation (a64.plain (removeAttrs desk.solnix-help.drvAttrs [ "pname" "version" ] // { inherit system; }));
   # a64w: c-qnew5.nix + c-qnew6.nix (every attr has an aarch64 job at the x86 target), and the c-recipes3/4 inputs aarch64 has jobs for
   inherit (cliQ) dos2unix argp-standalone lzlib gengetopt halibut libestr libnxml tnt jama liblockfile base16-schemes base24-schemes m4ri tie
     libndtypes wdiff c-stdaux updfparser libee libmrss lockfile-progs m4rie libxnd c-siphash plzip tarlz pkgdiff id3lib id3v2 help2man libiff

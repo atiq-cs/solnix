@@ -217,6 +217,7 @@ let
       throw "nvidia-oss-modules needs kernel (pkgs.solnix.kernelNd) and gate (the gate proto)"
     else derivation ({
       name = if uvm then "nvidia-oss-cuda-modules-615.71.09" else "nvidia-oss-modules-615.71.09";
+      pname = if uvm then "nvidia-oss-cuda-modules" else "nvidia-oss-modules"; version = "615.71.09";
       inherit system illumosSrc kernel gate rmSrc kmodDev ld xz;
       nvossSrc = nvossSrc;
       # the modules are object code: no store path in them (the __FILE__ and

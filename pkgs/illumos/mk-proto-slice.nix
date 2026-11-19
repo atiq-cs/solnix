@@ -96,7 +96,7 @@ let
   # RUNPATH section for the measurement.
 in
 derivation {
-  inherit name;
+  inherit name; pname = name;
   inherit system;                    # arg (literal default), not currentSystem: elfdump/elfedit run ON illumos.
   builder = "/usr/bin/bash";
   PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";

@@ -18,6 +18,10 @@
 # store set so it can build with no /usr/gnu. Threaded to mkSrcPkg below.
 
 let
+  # pname/version for nixpkgs-style readers, on x86 only: aarch64 reuses these drvs and stays unmoved until its rebuild
+  # (a null attr name drops the attr).
+  pnameKey = if system == "x86_64-solaris" then "pname" else null;
+  versionKey = if system == "x86_64-solaris" then "version" else null;
   mkSrcPkg = if mkSrcPkgA != null then mkSrcPkgA else if aarch64
     then args: import ./mk-src-pkg.nix { inherit gate gcc buildTools aarch64; runtimeLibDirs = [ "${libcSlice}/lib" ]; } (args // { inherit system; })
     else args: import ./mk-src-pkg.nix {
@@ -261,7 +265,7 @@ let
   # does not carry, copied from the gate. The world links its own copies of these
   # to the files here, so a process maps each library once.
   libcExtra = derivation {
-    name = "illumos-libc-extra"; system = "x86_64-solaris"; inherit gate;
+    name = "illumos-libc-extra"; ${pnameKey} = "illumos-libc-extra"; system = "x86_64-solaris"; inherit gate;
     libc = libcSlice;
     builder = "/usr/bin/bash";
     args = [ "-c" ''
@@ -421,7 +425,7 @@ let
   # Linking uses the gcc's built-in /usr/bin/ld (the gate's link-editor in the
   # system profile); headers and crt objects come from its sysroot, the gate proto.
   gccWrapper = derivation {
-    name = "gcc-wrapper-${gcc.version}"; system = "x86_64-solaris";
+    name = "gcc-wrapper-${gcc.version}"; ${pnameKey} = "gcc-wrapper"; ${versionKey} = gcc.version; system = "x86_64-solaris";
     inherit gcc binutils; gccLib = gcc.lib;
     builder = "/usr/bin/bash";
     # store coreutils (+ the world for its runtime) on PATH, not /usr/bin (OpenIndiana's on an OI host). The seed instance
@@ -465,7 +469,7 @@ let
   # gate .p5m), so a solnix PATH had no vi. This links the POSIX one, which is
   # what a NixOS user's vi (vim in vi mode, or nvi) behaves closest to.
   vi = derivation {
-    name = "illumos-vi"; system = "x86_64-solaris"; world = needWorld;
+    name = "illumos-vi"; ${pnameKey} = "illumos-vi"; system = "x86_64-solaris"; world = needWorld;
     builder = "/usr/bin/bash";
     PATH = "${coreutils}/bin";   # store-only (wave6, gate2 A1); the seed instance has no vi
     args = [ "-c" ''
@@ -547,7 +551,7 @@ let
   # htop is maintained and carries an upstream illumos/Solaris backend. prstat is
   # the native illumos equivalent and stays in the world.
   top = derivation {
-    name = "top-htop-3.4.1"; inherit system; inherit htop;
+    name = "top-htop-3.4.1"; ${pnameKey} = "top-htop"; ${versionKey} = "3.4.1"; inherit system; inherit htop;
     builder = "/usr/bin/bash";
     PATH = "${coreutils}/bin";   # store-only (wave6, gate2 A1)
     args = [ "-c" "/usr/bin/bash ${./path-gate.sh} && mkdir -p $out/bin && ln -s $htop/bin/htop $out/bin/top && true" ];   # true: see cacert
@@ -920,7 +924,7 @@ let
   # bare name: the same fallback GNU inetutils' hostname -f gives an
   # unresolvable host. Every other use goes to the system's hostname.
   hostname = derivation (plain {
-    name = "hostname-f"; inherit system;
+    name = "hostname-f"; ${pnameKey} = "hostname-f"; inherit system;
     builder = "/usr/bin/bash";
     # store-only build (wave6, gate2 A1). The wrapper it writes still execs /usr/bin/hostname AT RUN TIME: the running system's.
     PATH = "${coreutils}/bin:${needWorld}/usr/bin";
@@ -954,7 +958,7 @@ let
   # the path, so the home-manager option subcommand is the one that is missing;
   # inetutils' role (hostname -f) is the hostname shim above.
   home-manager = derivation (plain {
-    name = "home-manager-26.05-db7d5e2"; inherit system;
+    name = "home-manager-26.05-db7d5e2"; ${pnameKey} = "home-manager"; ${versionKey} = "26.05-db7d5e2"; inherit system;
     # tests/ (1.9 MB, ~2,700 files) is dropped: only the module tree, lib and the
     # script are read at run time. nixpkgs' package keeps the whole source as
     # HOME_MANAGER_PATH; this departs from it to fit the installer media.

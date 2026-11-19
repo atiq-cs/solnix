@@ -9,7 +9,7 @@
 }:
 
 derivation {
-  name = "dgputemp";
+  name = "dgputemp"; pname = "dgputemp";
   inherit system gate kernelNd solnixDev ld src;
   utsSrc = "${kernelNd.src}/usr/src/uts";
   builder = "/usr/bin/bash";

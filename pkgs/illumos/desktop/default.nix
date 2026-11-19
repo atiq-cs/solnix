@@ -96,7 +96,7 @@ in (import ./data.nix { tools = hostfixTools; inherit world python3; }) // (impo
   # cosmic-wallpapers (data, NixOS 1.x: share/backgrounds/cosmic). The JPEGs are git-LFS objects; GitHub's archive
   # serves them resolved, so the guard fails on an LFS pointer (a text file) instead of shipping one.
   cosmic-wallpapers = derivation {
-    name = "cosmic-wallpapers-1.5.0"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    name = "cosmic-wallpapers-1.5.0"; pname = "cosmic-wallpapers"; version = "1.5.0"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = fetchurl { name = "cosmic-wallpapers-epoch-1.5.0.tar.gz"; inherit (gh "cosmic-wallpapers" "decdaf0b17fd1fda7de5adf763bb68ef46c39daae1bd627330f66cf1a679b99d") url sha256; };
     tools = hostfixTools; inherit world;   # store tools only (data.nix says why)
     args = [ "-c" ''

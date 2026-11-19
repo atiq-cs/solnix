@@ -27,6 +27,7 @@
 
 { gate                      # store path of solnix.gate proto (GATE A $out)
 , name                      # component name -> store name is plain <name>
+, pname ? null              # the pname attr; null (aarch64, sparc) keeps those drvs unmoved
 , files                     # list of proto-relative paths (files/dirs) to copy
 , srcRoot ? null            # copy `files` from here instead of the gate proto.
                             #   null = the gate proto (the common case). Set to
@@ -78,7 +79,7 @@ let
   extraFilesArg = builtins.concatStringsSep " "
     (map (e: "${e.src}>${e.dst}") extraFiles);
 in
-derivation {
+derivation ((if pname == null then { } else { inherit pname; }) // {
   # Store name is plain <name> (no illumos-/solnix- prefix); the store hash
   # disambiguates. Canonical namespace is pkgs.solnix.* (see
   # .kiro/steering/nix-conventions.md "Package namespace").
@@ -172,4 +173,4 @@ derivation {
     fi
     echo "relocated RUNPATH -> $runpath" >&2
   '' ];
-}
+})

@@ -54,7 +54,7 @@
 }:
 
 derivation {
-  name = "nouveau-driver";
+  name = "nouveau-driver"; pname = "nouveau-driver";
   inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
   # The module is a copy of object code: it must name no store path.
   allowedReferences = [ ];

@@ -8,7 +8,7 @@
 let
   fetchurl = import <nix/fetchurl.nix>;
   data = name: url: sha256: script: derivation {
-    inherit name tools world python3; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    inherit name tools world python3; inherit (builtins.parseDrvName name) version; pname = (builtins.parseDrvName name).name; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = fetchurl { inherit url sha256; };
     args = [ "-c" ''
       set -eu; export PATH="$tools/bin:$world/bin:$world/usr/bin"; /usr/bin/bash ${../path-gate.sh}; mkdir w; cd w

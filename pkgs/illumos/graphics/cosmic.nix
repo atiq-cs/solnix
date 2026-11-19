@@ -31,7 +31,7 @@ let
   realLibinput = if inputStack == null then [ ] else [ inputStack.libudev-solnix inputStack.libinput inputStack.libevdev inputStack.mtdev ];
   cargoApp = { pname, version, src, vendor, libs, required, stubs ? false, realInput ? (if stubs then realUdev else [ ]), features ? "", prep ? "", bins, wrap ? "", NO_SOFTBUFFER_KMS ? "",
                cargoArgs ? "", install ? "", check ? "", appFixups ? "", env ? { } }: (a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); })) ({
-    name = "${pname}-${version}"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    name = "${pname}-${version}"; inherit pname version; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = unpack src; inherit vendor rust gate tools python3 world;
     # the shebang of what ships (the bin/ wrappers, start-cosmic): the store bash itself, as nixpkgs' patchShebangs writes.
     # $tools is a build-time farm whose bin/ also links into the seed build tools (a second world in every closure that
