@@ -1,0 +1,34 @@
+nvidia_uvm: declare thread_splitstack() so the module compiles on illumos-gate
+
+uvm_illumos_stack.c takes thread_splitstack() as a weak reference and falls
+back to the caller's stack when the running kernel lacks it.  The function is
+SmartOS's (illumos-joyent declares it in <sys/proc.h>); illumos-gate has no
+declaration, so gcc rejects the bare identifier and nvidia_uvm does not
+compile.  This adds SmartOS's prototype in the file itself.  krtld resolves an
+undefined weak symbol to 0 (krtld/kobj.c skips the "undefined symbol" error for
+STB_WEAK), so uvm_stack_split_needed() sees NULL and every UVM path runs on
+the caller's stack, as kernel-illumos/TODO.md describes.  The build asserts
+that the prototype is present and that the module's only reference to the
+symbol is weak.
+
+Only nvidia-oss-cuda (pkgs/illumos/nvidia-oss.nix) applies the patches in
+this directory; they live outside src/drm-port/nvidia-oss so that the MIT
+modules' inputs do not change.
+
+--- a/kernel-illumos/nvidia-uvm/uvm_illumos_stack.c
++++ b/kernel-illumos/nvidia-uvm/uvm_illumos_stack.c
+@@ -35,6 +35,14 @@
+ 
+ #include <sys/proc.h>
+ 
++/*
++ * SmartOS declares thread_splitstack() in <sys/proc.h>; illumos-gate has no
++ * such function.  The prototype lets the weak reference below bind, krtld
++ * resolves an undefined weak symbol to 0, and uvm_stack_split_needed() then
++ * keeps every UVM path on the caller's stack.
++ */
++extern void thread_splitstack(void (*)(void *), void *, size_t);
++
+ #pragma weak thread_splitstack
+ 
+ /* Split when less than this is left; the split stack is UVM_THREAD_STACK_SIZE. */

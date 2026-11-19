@@ -853,7 +853,7 @@ let
   # (./nvidia-oss.nix). Headers come from kernelNd's own illumos-gate source.
   # No config installs or binds these: first attach is supervised by hand
   # (nvidia before nvidia_modeset; see X1E-NVIDIA-STATUS.md).
-  nvidia-oss-modules = (import ./nvidia-oss.nix {
+  nvidiaOssArgs = {
     illumosSrc = kernelNd.src;
     kernel = kernelNd;
     gate = gate';
@@ -866,7 +866,14 @@ let
     };
     inherit ld kmodPath; pathGate = kmodGate;
     xz = srcPkgs.nixChain.xz;
-  }).nvidia-oss-modules;
+  };
+  nvidia-oss-modules = (import ./nvidia-oss.nix nvidiaOssArgs).nvidia-oss-modules;
+  # nvidiaOssCudaModules enableCuda -- the same modules plus nvidia_uvm, which is
+  # GPL-2.0-only: an opt-in leaf like iwmFirmware, refused unless enableCuda is
+  # true, and named by no system closure.  The modules' kernel must match the
+  # running kernel exactly (they link against kernelNd's symbols).
+  nvidiaOssCudaModules = enableCuda:
+    (import ./nvidia-oss.nix (nvidiaOssArgs // { inherit enableCuda; })).nvidia-oss-cuda-modules;
   # pkgs.solnix.nvidia-drm-driver -- nvidia-drm (MIT) over the OpenBSD drm
   # layer i915 runs on (./nvidia-drm-driver.nix, src/drm-port/nvidia-drm):
   # kernel/drv/amd64/nvidia_drm, card<N>/renderD<128+N> for each GPU NVKMS
@@ -1530,7 +1537,7 @@ in
   inherit (bluetooth) btintelfw hcitest;
   # iwx wifi (AX2xx): module only; mkIwxDriversDb/mkIwxKernel below.
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
-  inherit nvidia-oss-modules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
+  inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
