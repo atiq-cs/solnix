@@ -152,6 +152,10 @@ in
     libmpdclient re2c tk libspnav libsixel bstring canfigger cgif frozen libebml libmicrodns lyra lzop parson pystring directx-headers
     simde;
   inherit (cli) which;   # c-recipes3.nix: wdiff's test suite runs it (./default.nix perPkg); its own aarch64 job
+  # a64w11 b1: cli attrs x86 already builds that the aarch64 queue has jobs for at the x86 version (C, script and Python leaves)
+  inherit (cliQ) cgdb compdb coreutils-prefixed fmt_10 fmt_11 fmt_9 fossil gawk git-filter-repo gnumake42 httpie isl isl_0_23
+    isl_0_27 libbacktrace libiberty libiconvReal libid3tag m4 mdp mktorrent mtr nixpkgs-review nnn nyancat pgformatter pipx s3cmd
+    tldr urlscan vdpauinfo xmlstarlet yadm zeromq zsync;
 } // builtins.mapAttrs (_: retarget) {
   inherit (desk) sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts noto-fonts-color-emoji cosmic-wallpapers;
   inherit (cosmicData) open-sans hicolor-icon-theme pop-icon-theme cosmic-icons;
