@@ -38,6 +38,10 @@ TPROG
     samu -C _b -j''${NIX_BUILD_CORES:-8}
     samu -C _b install
   '';
-  h = { inherit base world graphics cli gtk mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild; };
+  # GObject introspection (wave11): g-ir-scanner on the build PATH and the deps' GIRs on XDG_DATA_DIRS (desktop/gtk/base.nix giEnv)
+  giNative = [ gtk.gobject-introspection ];
+  giSh = "\n" + ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
+  h = { inherit base world graphics cli gtk mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild
+    giNative giSh; };
 in
 import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h

@@ -2,6 +2,9 @@
 # versions and tarballs; illumos fixes from OI oi-userland where upstream still needs them).
 { mkSrcPkg, tools, zlib, python3, cmake, graphics, nixChain, noto-sans
 , a64Fonts ? false   # aarch64 (a64r-pkgs.nix): freetype 2.14.3 + fontconfig 2.18.1 until the aarch64 lane bumps them (served A rows)
+  # GObject introspection (wave11): { flex, bison, setuptools } turns it on, as NixOS builds glib and the GTK stack; null (aarch64,
+  # whose a64r imports this file) keeps every drv as it was until the aarch64 rebuild.
+, giTools ? null
 }:
 let m = tools.mesonBuild; inherit (graphics) libffi expat;
   # x86: freetype 2.15.0 (.sig Werner Lemberg E30674707856409FF1948010BE6C3AAC63AD8E3F) and fontconfig 2.18.3 (sha256 = upstream's
@@ -10,8 +13,17 @@ let m = tools.mesonBuild; inherit (graphics) libffi expat;
     else { v = "2.15.0"; h = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"; };
   fcV = if a64Fonts then { v = "2.18.1"; h = "2300f3dbfa7253b3a44f4feecdbc8dfa45dde5dc2cfb71fceaf31f394cb41031"; }
     else { v = "2.18.3"; h = "4f7b554a38cdf78c033f666c8871f3749e14a094f65a07f630c91ed0b43d35e3"; };
+  gi = giTools != null;
 in
 rec {
+  # what a recipe adds for its GIR (empty without introspection, so those drvs keep their text)
+  giNative = if gi then [ gobject-introspection ] else [ ];
+  giSh = if gi then "\n" + giEnv else "";   # appended to a line: without GI the build text is byte-identical
+  giFeat = if gi then "enabled" else "disabled";
+  giBool = if gi then "true" else "false";
+  # The shell line a GIR-building recipe runs: g-ir-scanner and g-ir-compiler find the GIRs of the recipe's deps (glib's
+  # GLib-2.0, harfbuzz's HarfBuzz-0.0, ...) through XDG_DATA_DIRS, as NixOS's gobject-introspection setup hook sets it.
+  giEnv = ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
   # freetype2.pc Requires.private zlib/libpng/libbrotlidec: pkg-config needs them to answer at all (link time only)
   ftPriv = [ zlib libpng nixChain.brotli nixChain.bzip2 ];
 
@@ -35,7 +47,12 @@ rec {
   # GFileMonitor uses its polling fallback. OI's patches that upstream still lacks: ipv6 getaddrinfo family check
   # and iconv_close(-1) (illumos 14937). libintl from the gate (libc), iconv = libc's (OI and NixOS both use the libc
   # iconv; GNU libiconv's iconv.h declares const char ** and glib's g_iconv fails -Wincompatible-pointer-types, measured).
-  glib = mkSrcPkg {
+  # glib 2.88.1. With introspection, as NixOS: gi0 (gobject-introspection on glib0, a glib without it) is the build tool
+  # that makes glib's own GLib/GObject/Gio/GModule GIRs; everything else then uses the final gobject-introspection, built on
+  # this glib, so one process never loads two libglibs.
+  glib = if gi then mkGlib gi0 else glib0;
+  glib0 = mkGlib null;
+  mkGlib = giTool: mkSrcPkg ({
     pname = "glib"; version = "2.88.1";
     src = { url = "https://download.gnome.org/sources/glib/2.88/glib-2.88.1.tar.xz";
             sha256 = "51ab804c56f6eab3e5045c774d1290ac5e4c923d4f9a3d8e33123bee45c1840e"; };
@@ -46,7 +63,7 @@ rec {
       ${tools.path}
       patch -p1 < ${./patches/glib-2.88.1-illumos-ipv6-check.patch}
       patch -p1 < ${./patches/glib-2.88.1-illumos-iconv-close.patch}
-      ${m "-Dxattr=false -Dselinux=disabled -Dlibmount=disabled -Ddtrace=disabled -Dsystemtap=disabled -Dsysprof=disabled -Dintrospection=disabled -Dman-pages=disabled -Ddocumentation=false -Dtests=false -Dglib_debug=disabled -Dlibelf=disabled -Dnls=enabled -Dbsymbolic_functions=false '-Dc_link_args=-lsocket -lnsl'"}
+      ${m "-Dxattr=false -Dselinux=disabled -Dlibmount=disabled -Ddtrace=disabled -Dsystemtap=disabled -Dsysprof=disabled -Dintrospection=${if giTool == null then "disabled" else "enabled"} -Dman-pages=disabled -Ddocumentation=false -Dtests=false -Dglib_debug=disabled -Dlibelf=disabled -Dnls=enabled -Dbsymbolic_functions=false '-Dc_link_args=-lsocket -lnsl'"}
       # the python tools (gdbus-codegen, glib-mkenums, glib-genmarshal) name the store python3, as nixpkgs' patchShebangs
       for f in "$out"/bin/*; do head -c 64 "$f" | grep -q '^#!/usr/bin/env python3' && sed -i "1s@.*@#!${python3}/bin/python3@" "$f"; done
       "$out/bin/glib-mkenums" --version | grep -q '2\.88' || { echo "FATAL: glib-mkenums (store python3 shebang)" >&2; exit 1; }
@@ -64,7 +81,39 @@ rec {
         -L"$out/lib/amd64" -Wl,-R,"$out/lib/amd64" -lgio-2.0 -lgobject-2.0 -lglib-2.0
       CHARSET=UTF-8 "$TMPDIR/t" | grep -qx 'glib-ok a%20b' || { echo "FATAL: glib round trip" >&2; exit 1; }
     '';
+  } // (if giTool == null then { } else { nativeTools = [ giTool ];
+    # gobject-introspection-1.0.pc Requires glib-2.0: glib0 answers that (the build tool's own glib)
+    linkDeps = [ giTool glib0 ]; }));
+
+  # gobject-introspection 1.86.0 (LGPL-2.0-or-later / MIT; nixpkgs' version): g-ir-scanner, g-ir-compiler and libgirepository.
+  # Four illumos fixes, each measured on a solnix host: -D__EXTENSIONS__ (flex's scannerlexer.c includes signal.h under a
+  # feature macro that hides siginfo_t); glib's .pc private deps on the pc path; distutils, which giscanner imports and Python
+  # 3.12 dropped, from setuptools' vendored copy (NixOS propagates setuptools into the scanner's python), linked beside giscanner
+  # so the installed g-ir-scanner finds it too; and OI's patch for illumos ld, which has no --no-as-needed and links every -l
+  # anyway. Plus nixpkgs' absolute_shlib_path.patch (lib/amd64 here): the GIRs name their libraries by store path, so a typelib
+  # loads with no LD_LIBRARY_PATH.
+  mkGi = g: mkSrcPkg {
+    pname = "gobject-introspection"; version = "1.86.0";
+    src = { url = "https://download.gnome.org/sources/gobject-introspection/1.86/gobject-introspection-1.86.0.tar.xz";
+            sha256 = "920d1a3fcedeadc32acff95c2e203b319039dd4b4a08dd1a2dfd283d19c0b9ae"; };
+    deps = [ g libffi ]; linkDeps = [ pcre2 zlib ];
+    nativeTools = [ g giTools.flex giTools.bison python3 ];
+    build = ''
+      ${tools.path}
+      patch -p1 < ${./patches/gobject-introspection-1.86.0-illumos-no-as-needed.patch}
+      patch -p1 < ${./patches/gobject-introspection-1.86.0-absolute-shlib-path.patch}
+      ST=${giTools.setuptools}/lib/python3.13/site-packages
+      mkdir -p "$TMPDIR/pydu"; ln -s "$ST/setuptools/_distutils" "$TMPDIR/pydu/distutils"
+      # PYTHONPATH skips setuptools' .pth hook that would install the distutils shim; jaraco & co. come from its _vendor
+      export PYTHONPATH="$TMPDIR/pydu:$ST:$ST/setuptools/_vendor"
+      ${m "-Dcairo=disabled -Ddoctool=disabled -Dgtk_doc=false -Dtests=false -Dbuild_introspection_data=true -Dc_args=-D__EXTENSIONS__"}
+      GD="$out/lib/amd64/gobject-introspection"; ln -s "$ST/setuptools/_distutils" "$GD/distutils"; ln -s "$ST/setuptools" "$GD/setuptools"
+      for v in "$ST"/setuptools/_vendor/*/; do ln -s "$v" "$GD/$(basename "$v")"; done
+      env -u PYTHONPATH "$out/bin/g-ir-scanner" --version | grep -q "^g-ir-scanner 1\\.86\\.0" || { echo "FATAL: g-ir-scanner --version" >&2; exit 1; }
+    '';
   };
+  gi0 = mkGi glib0;
+  gobject-introspection = if gi then mkGi glib else null;
 
   libpng = mkSrcPkg {
     pname = "libpng"; version = "1.6.58";
@@ -163,11 +212,11 @@ rec {
     src = { url = "https://github.com/harfbuzz/harfbuzz/releases/download/13.2.1/harfbuzz-13.2.1.tar.xz";
             sha256 = "6695da3eb7e1be0aa3092fe4d81433a33b47f4519259c759d729e3a9a55c1429"; };
     deps = [ glib freetype ];
-    linkDeps = [ pcre2 libffi ] ++ ftPriv;
-    nativeTools = [ glib ];   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
+    linkDeps = [ pcre2 libffi ] ++ ftPriv ++ giNative;
+    nativeTools = [ glib ] ++ giNative;   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
     build = ''
-      ${tools.charset}
-      ${m "-Dcairo=disabled -Dchafa=disabled -Dicu=disabled -Dgraphite=disabled -Dgraphite2=disabled -Dintrospection=disabled -Ddocs=disabled -Dtests=disabled -Dbenchmark=disabled -Dglib=enabled -Dgobject=enabled -Dfreetype=enabled -Draster=disabled '-Dc_link_args=-lm' '-Dcpp_link_args=-lm'"}
+      ${tools.charset}${giSh}
+      ${m "-Dcairo=disabled -Dchafa=disabled -Dicu=disabled -Dgraphite=disabled -Dgraphite2=disabled -Dintrospection=${giFeat} -Ddocs=disabled -Dtests=disabled -Dbenchmark=disabled -Dglib=enabled -Dgobject=enabled -Dfreetype=enabled -Draster=disabled '-Dc_link_args=-lm' '-Dcpp_link_args=-lm'"}
       "$out/bin/hb-shape" test/api/fonts/OpenSans-Regular.ttf 'fi' | grep -q '^\[' || { echo "FATAL: hb-shape" >&2; exit 1; }
     '';
   };
