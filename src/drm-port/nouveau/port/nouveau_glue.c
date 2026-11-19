@@ -12,6 +12,9 @@
 #include <drm/drm_device.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
+#include "nouveau_drv.h"
+#include "nouveau_chan.h"
+#include "nouveau_fence.h"
 
 static struct drm_file *
 glue_file(dev_t odev)
@@ -94,4 +97,49 @@ nouveau_glue_pollhead_clean(dev_t odev)
 
 	if (fp != NULL)
 		pollhead_clean(&fp->rsel.si_ph);
+}
+
+/*
+ * One fence on chan, waited for twice over: first by polling (nouveau's busy
+ * wait), which shows the channel ran the push buffer and the GPU released
+ * the fence semaphore; then a second fence by sleeping (the lazy wait), which
+ * completes only when the GPU's non-stall interrupt reaches nouveau's handler
+ * and its event work signals the fence.
+ */
+static void
+glue_selftest_chan(struct nouveau_drm *drm, struct nouveau_channel *chan,
+    const char *what)
+{
+	struct nouveau_fence *fence = NULL;
+	hrtime_t t0;
+	int busy, lazy;
+
+	if (chan == NULL) {
+		NV_INFO(drm, "selftest: %s: no channel\n", what);
+		return;
+	}
+	t0 = gethrtime();
+	busy = nouveau_fence_new(&fence, chan);
+	if (busy == 0) {
+		busy = nouveau_fence_wait(fence, false, false);
+		nouveau_fence_unref(&fence);
+	}
+	lazy = nouveau_fence_new(&fence, chan);
+	if (lazy == 0) {
+		lazy = nouveau_fence_wait(fence, true, false);
+		nouveau_fence_unref(&fence);
+	}
+	NV_INFO(drm, "selftest: %s channel %d: busy fence %d, lazy fence %d, "
+	    "%lld us\n", what, chan->chid, busy, lazy,
+	    (long long)((gethrtime() - t0) / 1000));
+}
+
+/* The bring-up self test (nouveau.conf selftest=1): each kernel channel. */
+void
+nouveau_glue_selftest(struct drm_device *dev)
+{
+	struct nouveau_drm *drm = nouveau_drm(dev);
+
+	glue_selftest_chan(drm, drm->channel, "gr");
+	glue_selftest_chan(drm, drm->cechan, "ce");
 }

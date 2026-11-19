@@ -7,8 +7,8 @@
  *   _init/_fini/_info: modlinkage for the "nouveau" driver; _init brings up
  *     the OpenBSD compat layer (obsd_compat_init).
  *   attach (DDI): pci_config_setup, check the node is an NVIDIA display
- *     controller, create the card0 and renderD128 minors.  Nothing touches the
- *     GPU yet: no BAR is mapped and no firmware is read.
+ *     controller, create the card<N> and renderD<128+N> minors.  Nothing
+ *     touches the GPU yet: no BAR is mapped and no firmware is read.
  *   first open of card0 or renderD128: the nouveau attach
  *     (nouveau_obsd_attach in the port patch of nouveau_drm.c: drm_attach_pci,
  *     then nvkm_device_pci_new and nouveau_drm_device_init, which boots
@@ -31,6 +31,7 @@
 #include <sys/conf.h>
 #include <sys/stat.h>
 #include <sys/id_space.h>
+#include <sys/kstat.h>
 #include <obsd_prelude.h>
 #include "i915_drmioc.h"
 
@@ -45,6 +46,7 @@ extern int nouveau_glue_chpoll(dev_t, short, int, short *, struct pollhead **);
 extern void nouveau_glue_pollhead_clean(dev_t);
 extern int nouveau_glue_open_count(struct drm_device *);
 extern void nouveau_glue_drm_free(struct drm_device *);
+extern void nouveau_glue_selftest(struct drm_device *);
 
 #define	NOUVEAU_IL_MAXUNIT	4	/* obsd_glue.c OBSD_DRM_MAXUNIT */
 #define	PCI_VENDOR_NVIDIA	0x10de
@@ -63,6 +65,17 @@ struct nouveau_il {
 	kmutex_t		il_lock;	/* drm attach, detach */
 	int			il_drm_state;	/* 0 not tried, 1 up, -1 failed */
 	int			il_drmunit;	/* drm_cd unit */
+	kstat_t			*il_intr_ks;	/* nouveau:<inst>:intr */
+};
+
+/*
+ * The interrupt counters of one instance, as kstat nouveau:<inst>:intr:
+ * every call of the handler, and the calls nvkm claimed (IRQ_HANDLED).
+ * A fixed line is shared, so unclaimed calls are other devices' interrupts.
+ */
+struct nouveau_il_intr_kstat {
+	kstat_named_t	ik_calls;
+	kstat_named_t	ik_claimed;
 };
 
 static void *nouveau_il_state;
@@ -70,6 +83,28 @@ static void *nouveau_il_state;
 static id_space_t *nouveau_il_clones;
 /* Instance of each interrupt cookie (nouveau_il_irq_dip). */
 static dev_info_t *nouveau_il_dips[NOUVEAU_IL_MAXUNIT];
+
+/*
+ * Count one call of nouveau's interrupt handler for the instance behind
+ * cookie irq (nouveau_il_irq_dip's numbering).  Called by the interrupt
+ * trampoline in port/nv_illumos.c, at interrupt level.
+ */
+void
+nouveau_il_intr_note(unsigned int irq, int claimed)
+{
+	struct nouveau_il *il;
+	struct nouveau_il_intr_kstat *ik;
+
+	if (irq == 0 || irq > NOUVEAU_IL_MAXUNIT)
+		return;
+	il = ddi_get_soft_state(nouveau_il_state, (int)irq - 1);
+	if (il == NULL || il->il_intr_ks == NULL)
+		return;
+	ik = il->il_intr_ks->ks_data;
+	atomic_inc_64(&ik->ik_calls.value.ui64);
+	if (claimed)
+		atomic_inc_64(&ik->ik_claimed.value.ui64);
+}
 
 /* PCI bus/dev/fn of the node, from the first "reg" entry's phys.hi. */
 static int
@@ -107,7 +142,8 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	struct nouveau_il *il;
 	uint16_t ven;
 	uint32_t class;
-	int inst = ddi_get_instance(dip), bus, d, fn;
+	int inst = ddi_get_instance(dip), bus, d, fn, base;
+	char card[16], render[16];
 
 	if (cmd != DDI_ATTACH)
 		return (DDI_FAILURE);
@@ -133,15 +169,35 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	il->il_drmunit = -1;
 	mutex_init(&il->il_lock, NULL, MUTEX_DRIVER, NULL);
 
-	if (ddi_create_minor_node(dip, "card0", S_IFCHR,
+	/*
+	 * The names are global (/dev/dri/<name>, devlink.tab's
+	 * ddi_display:drm rule), so they count from "drm-card-base"
+	 * (nouveau.conf, default 0), as nvidia_drm.conf's: a hybrid laptop
+	 * where i915 is card0 sets 1.
+	 */
+	base = ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "drm-card-base", 0) + inst;
+	(void) snprintf(card, sizeof (card), "card%d", base);
+	(void) snprintf(render, sizeof (render), "renderD%d", 128 + base);
+	if (ddi_create_minor_node(dip, card, S_IFCHR,
 	    I915_IL_MINOR(inst, I915_IL_CARD, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS ||
-	    ddi_create_minor_node(dip, "renderD128", S_IFCHR,
+	    ddi_create_minor_node(dip, render, S_IFCHR,
 	    I915_IL_MINOR(inst, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS) {
 		ddi_remove_minor_node(dip, NULL);
 		mutex_destroy(&il->il_lock);
 		goto fail;
+	}
+	il->il_intr_ks = kstat_create("nouveau", inst, "intr", "misc",
+	    KSTAT_TYPE_NAMED, sizeof (struct nouveau_il_intr_kstat) /
+	    sizeof (kstat_named_t), 0);
+	if (il->il_intr_ks != NULL) {
+		struct nouveau_il_intr_kstat *ik = il->il_intr_ks->ks_data;
+
+		kstat_named_init(&ik->ik_calls, "calls", KSTAT_DATA_UINT64);
+		kstat_named_init(&ik->ik_claimed, "claimed", KSTAT_DATA_UINT64);
+		kstat_install(il->il_intr_ks);
 	}
 	nouveau_il_dips[inst] = dip;
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
@@ -217,6 +273,13 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 		return (ENXIO);
 	}
 	il->il_drm_state = 1;
+	/*
+	 * "selftest=1" in nouveau.conf: run a fence on each kernel channel
+	 * (nouveau_glue.c) once, right after the attach.  For bring-up hosts.
+	 */
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "selftest", 0) != 0)
+		nouveau_glue_selftest(il->il_drm);
 	return (0);
 }
 
@@ -241,6 +304,8 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	}
 	mutex_exit(&il->il_lock);
 	nouveau_il_dips[inst] = NULL;
+	if (il->il_intr_ks != NULL)
+		kstat_delete(il->il_intr_ks);
 	ddi_remove_minor_node(dip, NULL);
 	mutex_destroy(&il->il_lock);
 	pci_config_teardown(&il->il_cfg);

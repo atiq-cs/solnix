@@ -1,0 +1,182 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * nv_busdma.c -- the part of OpenBSD's bus_dma(9) that TTM calls, on the
+ * obsd-compat page allocator (obsd_vm.c uvm_pglistalloc).
+ *
+ * nouveau puts its push buffers and every GART buffer in TTM_PL_TT, and
+ * OpenBSD's TTM backs those with bus_dma: ttm_sg_tt_init creates one map per
+ * ttm_tt, and ttm_pool_alloc_page allocates each 2^order run with
+ * bus_dmamem_alloc, loads it with bus_dmamap_load_raw and finds its pages
+ * with PHYS_TO_VM_PAGE.  obsd-compat stubs those calls (obsd_glue.c), so the
+ * first GART buffer failed and channel creation returned -ENOMEM.
+ * port/obsd-compat-busdma.patch drops the stubs from nouveau's private copy
+ * of obsd-compat; i915 and nvidia-drm keep theirs.
+ *
+ * Memory comes from uvm_pglistalloc, so every page is one obsd_vm.c knows:
+ * PHYS_TO_VM_PAGE, vmap and kmap work on it as on any other TTM page.  A
+ * segment's bus address is its physical address, as OpenBSD's dma_map_page
+ * already assumes on this port.  NB: that needs untranslated DMA, which the
+ * gate's rootnex.conf gives (immu-enable="false"; illumos's immu is Intel
+ * VT-d only).
+ *
+ * Only the calls TTM makes are here.  bus_dmamap_load, bus_dmamem_map,
+ * bus_dmamem_unmap and bus_dmamem_mmap stay obsd-compat stubs: nouveau's
+ * dma_alloc_coherent is its own (port/nv_illumos.c), and nothing else in
+ * this module maps a bus_dma buffer.
+ */
+#include <linux/types.h>
+
+/*
+ * A map with room for maxsegs segments.  struct bus_dmamap ends in
+ * dm_segs[1], so the allocation is that struct plus maxsegs - 1 more
+ * segments, and the header remembers the count for bus_dmamap_destroy.
+ */
+struct nv_dmamap {
+	int			nm_maxsegs;
+	struct bus_dmamap	nm_map;		/* last: dm_segs runs on */
+};
+
+static size_t
+nv_dmamap_size(int maxsegs)
+{
+	return (offsetof(struct nv_dmamap, nm_map.dm_segs) +
+	    (size_t)maxsegs * sizeof (bus_dma_segment_t));
+}
+
+int
+bus_dmamap_create(bus_dma_tag_t t, bus_size_t size, int nsegments,
+    bus_size_t maxsegsz, bus_size_t boundary, int flags, bus_dmamap_t *mapp)
+{
+	struct nv_dmamap *nm;
+
+	(void) t; (void) size; (void) maxsegsz; (void) boundary;
+	*mapp = NULL;
+	if (nsegments < 1)
+		return (EINVAL);
+	nm = kmem_zalloc(nv_dmamap_size(nsegments),
+	    (flags & BUS_DMA_NOWAIT) ? KM_NOSLEEP : KM_SLEEP);
+	if (nm == NULL)
+		return (ENOMEM);
+	nm->nm_maxsegs = nsegments;
+	*mapp = &nm->nm_map;
+	return (0);
+}
+
+void
+bus_dmamap_destroy(bus_dma_tag_t t, bus_dmamap_t map)
+{
+	struct nv_dmamap *nm;
+
+	(void) t;
+	if (map == NULL)
+		return;
+	nm = (struct nv_dmamap *)((char *)map - offsetof(struct nv_dmamap,
+	    nm_map));
+	kmem_free(nm, nv_dmamap_size(nm->nm_maxsegs));
+}
+
+/*
+ * Load segments bus_dmamem_alloc returned.  With no IOMMU the bus view of a
+ * segment is the segment itself, so loading copies them into the map.
+ */
+int
+bus_dmamap_load_raw(bus_dma_tag_t t, bus_dmamap_t map, bus_dma_segment_t *segs,
+    int nsegs, bus_size_t size, int flags)
+{
+	struct nv_dmamap *nm;
+	int i;
+
+	(void) t; (void) flags;
+	nm = (struct nv_dmamap *)((char *)map - offsetof(struct nv_dmamap,
+	    nm_map));
+	if (nsegs < 1 || nsegs > nm->nm_maxsegs)
+		return (EFBIG);
+	for (i = 0; i < nsegs; i++)
+		map->dm_segs[i] = segs[i];
+	map->dm_nsegs = nsegs;
+	map->dm_mapsize = size;
+	return (0);
+}
+
+void
+bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
+{
+	(void) t;
+	map->dm_nsegs = 0;
+	map->dm_mapsize = 0;
+}
+
+/*
+ * size bytes of pages, as at most nsegs physically contiguous segments.
+ * nsegs == 1 asks uvm_pglistalloc for one contiguous run; otherwise the
+ * pages may be scattered and adjacent ones are merged into a segment.
+ * Without BUS_DMA_64BIT the pages lie below 4 GB, as on OpenBSD amd64.
+ *
+ * A contiguous run of more than one page only waits for memory when it
+ * cannot fail fast: Linux TTM asks for high orders with __GFP_NORETRY and
+ * drops to a lower order when one fails, and a sleeping contig_alloc can
+ * wait a long time for a free 2 MB run that a lower order does not need.
+ */
+int
+bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
+    bus_size_t boundary, bus_dma_segment_t *segs, int nsegs, int *rsegs,
+    int flags)
+{
+	paddr_t high = (flags & BUS_DMA_64BIT) ? (paddr_t)-1 : 0xffffffffUL;
+	struct pglist plist;
+	struct vm_page *pg, *prev = NULL;
+	int pla = 0, n = -1;
+
+	(void) t;
+	if (size == 0 || nsegs < 1)
+		return (EINVAL);
+	if ((flags & BUS_DMA_NOWAIT) || (nsegs == 1 && size > PAGE_SIZE))
+		pla |= UVM_PLA_NOWAIT;
+	else
+		pla |= UVM_PLA_WAITOK;
+	if (flags & BUS_DMA_ZERO)
+		pla |= UVM_PLA_ZERO;
+	TAILQ_INIT(&plist);
+	if (uvm_pglistalloc(size, 0, high, alignment, boundary, &plist, nsegs,
+	    pla) != 0)
+		return (ENOMEM);
+
+	/* Merge physically adjacent pages into segments. */
+	TAILQ_FOREACH(pg, &plist, pageq) {
+		if (prev != NULL &&
+		    VM_PAGE_TO_PHYS(pg) == VM_PAGE_TO_PHYS(prev) + PAGE_SIZE) {
+			segs[n].ds_len += PAGE_SIZE;
+		} else if (++n < nsegs) {
+			segs[n].ds_addr = VM_PAGE_TO_PHYS(pg);
+			segs[n].ds_len = PAGE_SIZE;
+			segs[n]._ds_va = 0;
+		} else {
+			uvm_pglistfree(&plist);
+			return (EFBIG);
+		}
+		prev = pg;
+	}
+	*rsegs = n + 1;
+	return (0);
+}
+
+/* Free what bus_dmamem_alloc returned: every page of every segment. */
+void
+bus_dmamem_free(bus_dma_tag_t t, bus_dma_segment_t *segs, int nsegs)
+{
+	struct pglist plist;
+	struct vm_page *pg;
+	bus_size_t off;
+	int i;
+
+	(void) t;
+	TAILQ_INIT(&plist);
+	for (i = 0; i < nsegs; i++) {
+		for (off = 0; off < segs[i].ds_len; off += PAGE_SIZE) {
+			pg = PHYS_TO_VM_PAGE(segs[i].ds_addr + off);
+			VERIFY3P(pg, !=, NULL);
+			TAILQ_INSERT_TAIL(&plist, pg, pageq);
+		}
+	}
+	uvm_pglistfree(&plist);
+}

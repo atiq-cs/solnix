@@ -316,12 +316,17 @@ struct nv_irq {
 };
 static struct nv_irq nv_irqs[4];
 
+/* port/nouveau_illumos.c: the instance's nouveau:<inst>:intr kstat. */
+extern void nouveau_il_intr_note(unsigned int, int);
+
 static int
 nv_irq_trampoline(void *a)
 {
 	struct nv_irq *ni = a;
+	int claimed = ni->handler((int)ni->irq, ni->arg) == IRQ_HANDLED;
 
-	return (ni->handler((int)ni->irq, ni->arg) == IRQ_HANDLED);
+	nouveau_il_intr_note(ni->irq, claimed);
+	return (claimed);
 }
 
 int

@@ -26,8 +26,9 @@ What N1c added:
 | the five OS-glue files | port/nouveau-glue.patch, applied in gate.mk's tree step, in OpenBSD's `#ifdef __linux__` / `#else` style: nouveau_drm.c keeps the Linux pci_driver, fops and dev_pm_ops under `__linux__` and adds nouveau_obsd_attach/detach (amdgpu_attach's shape: drm_attach_pci, then nvkm_device_pci_new and nouveau_drm_device_init); nouveau_gem.c's fault handler is a uvm pgo_fault (amdgpu_gem_fault's shape); nouveau_bo.c revokes user mappings as OpenBSD's ttm_bo_unmap_virtual; nouveau_vga.c's switcheroo client ops are Linux-only, as OpenBSD's i915_switcheroo.c; nouveau_ttm.c sets the TTM bus and DMA tags, as radeon_ttm_init. nouveau_uvmm.c needed no edit: __mt_destroy is a port/ function |
 | the illumos attach | port/nouveau_illumos.c, i915_illumos.c's shape: DDI attach checks for an NVIDIA display controller and makes card0/renderD128; the nouveau attach (GSP boot) runs on the first open; cdev ioctls through i915's Linux-to-OpenBSD ioctl decoder; detach runs the Linux remove path. Bound to nothing |
 | to_pci_dev | the drm softc drm_attach_pci made is nouveau's struct device; its drm_device holds the pci_dev |
-| interrupts | request_irq/free_irq on obsd-compat's pci_intr_* (MSI only: OpenBSD's pci_enable_msi reports success, so nvkm re-arms MSI) |
-| coherent DMA | dma_alloc_coherent on ddi_dma_mem_alloc (OpenBSD's goes through bus_dma, which obsd-compat does not implement): GSP-RM's queues and radix3 table, the falcon images |
+| interrupts | request_irq/free_irq on obsd-compat's pci_intr_*: MSI where the node offers it, else the fixed line (the A10G); kstat nouveau:<inst>:intr counts them |
+| coherent DMA | dma_alloc_coherent on ddi_dma_mem_alloc (OpenBSD's goes through bus_dma's map/mmap calls, which obsd-compat does not implement): GSP-RM's queues and radix3 table, the falcon images |
+| TTM's bus_dma | port/nv_busdma.c: bus_dmamap_create/destroy/load_raw/unload and bus_dmamem_alloc/free on obsd-compat's pages, in place of the stubs in nouveau's compat copy (port/obsd-compat-busdma.patch) |
 | VM_BIND region map | port/nv_maple.c, the maple tree calls on a sorted list; port/test/test_maple.c tests it (two mutations fail it) |
 | software i2c | i2c_bit_add_bus over nvkm's own bit-banger (CONFIG_NOUVEAU_I2C_INTERNAL); i2c clients made with no driver, as Linux with none loaded |
 | AC power | power_supply_is_system_supplied: the ACPI AC adapters' _PSR (ACPI0003) |
@@ -73,6 +74,40 @@ ENOMEM (gr and ce, so no acceleration yet; the likely path is the push buffer's 
 bus_dma, which obsd-compat does not implement), and the fixed line logs `psm: set_irq: _SRS failed` (EC2's ACPI
 routing for INTx; no interrupt has been seen to arrive yet).  The detach path logs `drm_dev_unplug: stub` and an
 `!xa_empty(&drm_minors_xa)` warning from OpenBSD's drm_drv.c.
+
+## N2, second session on an EC2 g5.2xlarge (nvk4b, 2026-11-19)
+
+The ENOMEM was TTM, as suspected.  nouveau's push buffers are GART buffers (TTM_PL_TT); OpenBSD's TTM backs a
+ttm_tt with bus_dma (ttm_sg_tt_init creates a map, ttm_pool_alloc_page calls bus_dmamem_alloc and
+bus_dmamap_load_raw), and obsd-compat stubs those, so nouveau_sgdma_create_ttm returned NULL and ttm_tt_create
+returned -ENOMEM.  port/nv_busdma.c implements the six calls TTM makes on obsd-compat's uvm_pglistalloc pages (so
+PHYS_TO_VM_PAGE, vmap and kmap work on them), and port/obsd-compat-busdma.patch drops the stubs from nouveau's
+private compat copy.  obsd-compat/ is unchanged, so i915 and nvidia-drm do not move.
+
+Module 4qa3xljk (pr/nvk4), g5.2xlarge (g5.xlarge had no capacity in us-west-2a/b/c), three loads in a row:
+
+```
+drm: drm: MM: using COPY for buffer copies
+drm: drm: selftest: gr channel 1: busy fence 0, lazy fence 0, 176 us
+drm: drm: selftest: ce channel 2: busy fence 0, lazy fence 0, 2871 us
+nouveau:0:intr:calls 3   nouveau:0:intr:claimed 2
+```
+
+- Channels: gr (channel 1) and ce (channel 2) are created, and nouveau uses the copy engine for buffer moves.
+- GPU work: with selftest=1 in nouveau.conf, a fence on each channel completes both by polling (the GPU ran the
+  push buffer and released the fence semaphore) and by sleeping (the GPU's non-stall interrupt reached nouveau's
+  handler, which signalled the fence).
+- Interrupts: the fixed line (IRQ 10, level, `::interrupts` shows nouveau#0 at IPL 9) delivers.  kstat
+  nouveau:<inst>:intr counts handler calls and the calls nvkm claimed.  Negative control: with selftest=0 the same
+  attach counts 0 and 0, so the claimed interrupts are the selftest's lazy fences.
+- `psm: set_irq: _SRS failed` is harmless here: apic_acpi_irq_configure tries _SRS on the link device first
+  (apic_unconditional_srs), and when EC2's firmware refuses it, falls back to the link's current _CRS IRQ
+  (mp_platform_common.c), which is the line that delivered above.
+- Unload: modunload succeeds after each open and the next open boots the GSP again.  The detach still logs
+  `drm_dev_unplug: stub` and the `!xa_empty(&drm_minors_xa)` warning, as in the first session.
+- /dev/dri: the minor names count from nouveau.conf's drm-card-base (default 0; 1 where i915 is card0), and
+  share/nouveau/devlink.tab carries the type-only ddi_display:drm rule; with it added, devfsadm made
+  /dev/dri/card0 and renderD128.
 
 ## N1b, gate run 5 (nvk2, 2026-11-19)
 

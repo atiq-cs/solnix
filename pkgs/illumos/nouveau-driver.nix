@@ -29,6 +29,7 @@
 #
 # OUTPUT:
 #   $out/kernel/drv/amd64/nouveau  the loadable kernel module
+#   $out/share/nouveau/            nouveau.conf and its devlink.tab line
 #   $out/.nouveau-gate             what was checked
 { gate                       # the gate proto (usr/include + reference kernel)
 , kernelNd                   # pkgs.solnix.kernelNd: the kernel the images ship
@@ -96,11 +97,13 @@ derivation {
       fi
     done
     [ "$nok" -eq "$nall" ] || { echo "FATAL: $nok of $nall nouveau objects" >&2; exit 1; }
-    for a in nvport-nouveau_illumos.o nvport-nouveau_glue.o nvport-nv_maple.o; do
+    for a in nvport-nouveau_illumos.o nvport-nouveau_glue.o nvport-nv_maple.o nvport-nv_busdma.o; do
       [ -f "$W/obj/$a" ] || { echo "FATAL: $a not built" >&2; exit 1; }
     done
-    # GFP_DMA32 pages below 4 GB (nouveau's fb flush page); this copy only, so i915's compat is unchanged.
+    # GFP_DMA32 pages below 4 GB (nouveau's fb flush page), and TTM's bus_dma calls from port/nv_busdma.c
+    # in place of the stubs; this copy only, so i915's compat is unchanged.
     ( cd "$C" && patch -p1 --no-backup-if-mismatch -F0 < "$N/port/obsd-compat-dma32.patch" ) >&2
+    ( cd "$C" && patch -p1 --no-backup-if-mismatch -F0 < "$N/port/obsd-compat-busdma.patch" ) >&2
     ( cd "$C" && gmake obj GATE_INC="$gate/usr/include" ) > "$T/compat.log" 2>&1 \
       || { tail -20 "$T/compat.log" >&2; exit 1; }
     grep -q -- '-mno-sse' "$T/compat.log" || { echo "FATAL: obsd-compat built without -mno-sse" >&2; exit 1; }
@@ -189,9 +192,12 @@ derivation {
     OBJDUMP=gobjdump sh "$SG" nouveau "$EXB" $(cat objs.txt) > simd.log 2>&1 || { cat simd.log >&2; echo "FATAL: SIMD gate" >&2; exit 1; }
     grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log >&2
 
-    mkdir -p "$out/kernel/drv/amd64"
+    mkdir -p "$out/kernel/drv/amd64" "$out/share/nouveau"
     cp nouveau "$out/kernel/drv/amd64/nouveau"
     chmod 0555 "$out/kernel/drv/amd64/nouveau"
+    # nouveau.conf (drm-card-base, selftest) and the devlink.tab(5) line that gives its DRM minors
+    # /dev/dri/ names (the type-only rule i915's driver DB adds; a host without i915 needs it).
+    cp "$N/port/nouveau.conf" "$N/port/devlink.tab" "$out/share/nouveau/"
     {
       echo "objects=$nobj nouveau=$nok/$nall undefined=$nund unresolved-proto=$np unresolved-kernel-nd=$nn"
       echo "non-interface-globals=$nleak collisions=$ncol/$nkall"

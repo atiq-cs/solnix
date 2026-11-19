@@ -126,13 +126,15 @@ cc1: $(W)/.tree
 	cd $(NV) && $(CC) $(NF) -c $(CCONLY) -o $(CCOUT)
 
 # nouveau links a private copy of the compat objects with port/obsd-compat-dma32.patch (GFP_DMA32 pages
-# below 4 GB), so obsd-compat/ itself, which i915 and nvidia-drm build from, is unchanged.  W is fresh
-# per run (see the header), so compat/ is new here.
-$(W)/compat/obsd_kern.o: $(HERE)/port/obsd-compat-dma32.patch
+# below 4 GB) and port/obsd-compat-busdma.patch (TTM's bus_dma calls are port/nv_busdma.c's), so
+# obsd-compat/ itself, which i915 and nvidia-drm build from, is unchanged.  W is fresh per run (see the
+# header), so compat/ is new here.
+$(W)/compat/obsd_kern.o: $(HERE)/port/obsd-compat-dma32.patch $(HERE)/port/obsd-compat-busdma.patch
 	mkdir -p $(W)/compat && cp $(COMPAT)/*.c $(COMPAT)/*.h $(COMPAT)/Makefile $(W)/compat/
 	for d in dev lib machine sys uvm ddb; do cp -R $(COMPAT)/$$d $(W)/compat/; done
 	chmod -R u+w $(W)/compat
 	cd $(W)/compat && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-compat-dma32.patch
+	cd $(W)/compat && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-compat-busdma.patch
 	cd $(W)/compat && gmake obj GATE_INC=$(INC) CC=$(CC)
 
 $(W)/.link: $(W)/.objs $(W)/compat/obsd_kern.o
