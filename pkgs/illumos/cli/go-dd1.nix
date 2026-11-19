@@ -34,4 +34,14 @@ in {
       cp src/install/bash_autocomplete $out/share/bash-completion/completions/croc
       cp src/install/zsh_autocomplete $out/share/zsh/site-functions/_croc'';
     check = chk ''"$out/bin/croc" --version'' "^croc version v?11\\.5\\.5"; };
+  # chroma (MIT): the syntax highlighter CLI (cmd/chroma, its own module: nixpkgs' modRoot). Its go.mod replaces the chroma library
+  # with ../../, the repo root; goPkg builds the module at the tree's top, so cmd/chroma becomes the tree and the rest of the repo
+  # (the library module) moves inside it as chroma-v2/, the replace pointed there (a nested go.mod: its own module).
+  chroma = pkg { goPkgs = go_1_27; pname = "chroma"; version = "2.27.0";
+    tree = unpacked "chroma-2.27.0" (gh "alecthomas/chroma" "refs/tags/v2.27.0" "45deb53e12a92cea43e797ed3d1edde0bf6ca7492d454126506e35e8822863a1");
+    treeFix = ''grep -qx "replace github.com/alecthomas/chroma/v2 => ../../" cmd/chroma/go.mod || { echo "FATAL: chroma replace anchor" >&2; exit 1; }
+      cd ..; mv tree repo; mv repo/cmd/chroma tree; mv repo tree/chroma-v2; sed -i "s#=> ../../\$#=> ./chroma-v2#" tree/go.mod'';
+    vendorHash = "sha256-PaIA/8Vb/M3hq19hn+GZ7rm9UBh12hNWv8+7AyslX1w="; subPkgs = ".";
+    ldflags = "-X=main.version=2.27.0 -X=main.commit=v2.27.0 -X=main.date=1970-01-01T00:00:00Z";
+    check = chk ''"$out/bin/chroma" --version && printf "x = 1\\n" > t.py && "$out/bin/chroma" -f html -l python t.py'' "class=\"chroma\""; };
 }

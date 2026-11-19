@@ -82,7 +82,7 @@ in rec {
   nixpkgs-review = buildPythonApplication { pname = "nixpkgs-review"; version = "4.0.0"; src = gh "Mic92/nixpkgs-review" "refs/tags/4.0.0" "4c1d0d2af1363af264ec4b8c6c16c499ee71fb3af8ed4c65206fa61ab893a1bd";
     build-system = [ setuptools ]; dependencies = [ argcomplete ];
     check = run ''"$out/bin/nixpkgs-review" --help'' "usage: nixpkgs-review"; };
-  # --- httpie and its libraries
+  # --- httpie, pipx, urlscan and their libraries
   pip = lib { pname = "pip"; version = "26.2.2"; src = gh "pypa/pip" "refs/tags/26.2.2" "b505949bb27827b32f54c9f1f5ca660a6fae3fde61cbe0a971975a3ed34a7ee1";
     prep = "find . -type f -name '*.exe' -delete"; build-system = [ flit-core ]; pythonImportsCheck = [ "pip" ];   # nixpkgs' postPatch
     check = chk ''PYTHONPATH="$out/lib/python3.13/site-packages" "$out/bin/pip" --version'' "^pip 26\\.2\\.2 "; };
@@ -128,4 +128,47 @@ in rec {
     postInstall = ''mkdir -p "$out/share/bash-completion/completions"; cp extras/httpie-completion.bash "$out/share/bash-completion/completions/http"'';
     pythonImportsCheck = [ "httpie" ];
     check = run ''HOME="$W" "$out/bin/http" --offline --ignore-stdin POST example.org/x a=1'' "^POST /x HTTP/1\\.1"; };
+  typing-extensions = lib { pname = "typing-extensions"; version = "4.16.0"; src = gh "python/typing_extensions" "refs/tags/4.16.0" "4d569f4d4bcd3d26345e0d92cfd14ce1f1302cac2f62a5a7e337c06fb0fdc1ea";
+    build-system = [ flit-core ]; pythonImportsCheck = [ "typing_extensions" ]; };
+  click = lib { pname = "click"; version = "8.4.2"; src = gh "pallets/click" "refs/tags/8.4.2" "d5635f9b7999806a02bd323fc7a9f8c4b1cb5f600b2967d4e7e5dbb106b1c216";
+    build-system = [ flit-core ]; pythonImportsCheck = [ "click" ]; };
+  colorama = lib { pname = "colorama"; version = "0.4.6"; src = pypi "colorama" "0.4.6" "08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44";
+    build-system = [ hatchling ]; pythonImportsCheck = [ "colorama" ]; };
+  docutils = lib { pname = "docutils"; version = "0.23";
+    src = { url = "https://downloads.sourceforge.net/docutils/docutils-0.23.tar.gz"; sha256 = "746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e"; };
+    build-system = [ flit-core ]; pythonImportsCheck = [ "docutils" ]; };
+  filelock = lib { pname = "filelock"; version = "4.2.4"; src = gh "tox-dev/filelock" "refs/tags/4.2.4" "55aec1093f4db483d73340efc9f9b0ceaaa2726f9d63c9c42e4342bd9266526d";
+    prep = scm "4.2.4"; build-system = [ hatchling hatch-vcs ]; pythonImportsCheck = [ "filelock" ]; };
+  platformdirs = lib { pname = "platformdirs"; version = "4.11.3"; src = gh "tox-dev/platformdirs" "refs/tags/4.11.3" "8172825d8938b067266909f9097f29dce4641e616be281e00d143a8180f11d3f";
+    prep = scm "4.11.3"; build-system = [ hatchling hatch-vcs ]; pythonImportsCheck = [ "platformdirs" ]; };
+  userpath = lib { pname = "userpath"; version = "1.9.2"; src = pypi "userpath" "1.9.2" "6c52288dab069257cc831846d15d48133522455d4677ee69a9781f11dbefd815";
+    build-system = [ hatchling ]; dependencies = [ click ]; pythonImportsCheck = [ "userpath" ]; };
+  # pipx (MIT): installs Python applications in isolated venvs, with its man page (built by its hatch hook with docutils) and,
+  # as nixpkgs, bash/zsh/fish completions from argcomplete. Check: --version, and `pipx environment` naming a $HOME venv dir.
+  pipx = buildPythonApplication { pname = "pipx"; version = "1.16.6"; src = gh "pypa/pipx" "refs/tags/1.16.6" "297fafcaec90d12deee8fed86d17c017cb51fd68abc600d489f3d46ecb3270a4";
+    prep = scm "1.16.6"; build-system = [ docutils hatchling hatch-vcs ];
+    dependencies = [ argcomplete colorama filelock packaging platformdirs userpath ];
+    postInstall = ''
+      mkdir -p "$out/share/bash-completion/completions" "$out/share/zsh/site-functions" "$out/share/fish/vendor_completions.d"
+      rpa="${argcomplete}/bin/register-python-argcomplete"
+      "$rpa" pipx --shell bash > "$out/share/bash-completion/completions/pipx"
+      "$rpa" pipx --shell zsh > "$out/share/zsh/site-functions/_pipx"
+      "$rpa" pipx --shell fish > "$out/share/fish/vendor_completions.d/pipx.fish"
+    '';
+    pythonImportsCheck = [ "pipx" ];
+    check = run ''"$out/bin/pipx" --version && HOME="$W" "$out/bin/pipx" environment --value PIPX_HOME'' "^/.*pipx"; };
+  # wcwidth: its pure-Python wheel (WCWIDTH_NO_EXTENSION, upstream's switch); its optional C accelerator _wcwidth_c.abi3.so came
+  # out different build to build (--check DIFFERS on dd1-b1, that file alone), and the pure module has the same API
+  wcwidth = lib { pname = "wcwidth"; version = "0.9.2"; src = gh "jquast/wcwidth" "refs/tags/0.9.2" "350cf4bdb1181ccbe94f7ef2f188134a892ab3bdf156f6e872f60487e0b19b8a";
+    prep = "export WCWIDTH_NO_EXTENSION=1"; build-system = [ setuptools ]; pythonImportsCheck = [ "wcwidth" ]; };
+  # urwid: nixpkgs' postPatch (pytest addopts off) is for its tests, which this does not run
+  urwid = lib { pname = "urwid"; version = "4.0.11"; src = gh "urwid/urwid" "refs/tags/4.0.11" "6dfa70d083817e719b63d061344fdbda3a4551cef0ccb9dce00b8f3e0db2c343";
+    prep = scm "4.0.11"; build-system = [ setuptools setuptools-scm ]; dependencies = [ typing-extensions wcwidth ]; pythonImportsCheck = [ "urwid" ]; };
+  # urlscan (GPL-2.0-or-later): extracts URLs from a mail message for a terminal browser (neomutt's urlview). Check: -n (no UI)
+  # lists a sample message's URL.
+  urlscan = buildPythonApplication { pname = "urlscan"; version = "1.0.9"; src = gh "firecat53/urlscan" "refs/tags/1.0.9" "24ec5d86a32abc960e183afbaad7ae6dbb5333b09a18a9406a3f73fb6bd7d6f9";
+    prep = scm "1.0.9"; build-system = [ hatchling hatch-vcs ]; dependencies = [ urwid ];
+    postInstall = ''mkdir -p "$out/share/man/man1"; cp urlscan.1 "$out/share/man/man1/"'';
+    pythonImportsCheck = [ "urlscan" ];
+    check = run ''printf 'From: a@b\nSubject: t\n\nsee https://solnix.io/x now\n' > m && "$out/bin/urlscan" -n m'' "^https://solnix\\.io/x$"; };
 }
