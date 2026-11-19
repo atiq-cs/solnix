@@ -183,10 +183,26 @@ in
         libdrm's device scan opens every node it may, and each open would
         power the dGPU. COSMIC is kept to card0
         (services.desktopManager.cosmic.drmAllowDevices), and libdrm's
-        modetest is installed for a test pattern on the NVIDIA ports. Not done
-        yet: PRIME with i915, fbdev. Connectors read disconnected until the
-        first open. It has not run on hardware. Keep it to a boot-once BE.
-        Needs nvidia.attachAtBoot.
+        modetest is installed for a test pattern on the NVIDIA ports. card1's
+        buffers export and import as dma-buf fds on card1 itself; not done yet:
+        PRIME with i915, fbdev. Connectors read disconnected until the first
+        open. It has not run on hardware. Keep it to a boot-once BE. Needs
+        nvidia.attachAtBoot.
+      '';
+    };
+    nvidia.extendDesktop = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Extend the COSMIC desktop to monitors on the NVIDIA ports: the
+        session's cosmic-comp may open card1 as well as card0
+        (COSMIC_DRM_ALLOW_DEVICES=card0,card1); the login screen stays on
+        card0. COSMIC still renders on the Intel GPU, and smithay copies each
+        frame for card1 through the CPU, because card1's GBM is Mesa's
+        kms_swrast and cross-driver PRIME is not ported. The session opens
+        card1 at login, which powers the dGPU until logout, monitor or not.
+        Takes effect at the first login on a system built with it. Needs
+        nvidia.drm.
       '';
     };
     nvidia.maxTempC = lib.mkOption {
@@ -230,6 +246,12 @@ in
     message = ''
       hardware.graphics.nvidia.modeset and .drm run on the bound nvidia driver
       and its RM: they need hardware.graphics.nvidia.attachAtBoot.
+    '';
+  } {
+    assertion = !cfg.nvidia.extendDesktop || cfg.nvidia.drm;
+    message = ''
+      hardware.graphics.nvidia.extendDesktop lets COSMIC use card1, which
+      nvidia-drm makes: it needs hardware.graphics.nvidia.drm.
     '';
   } {
     assertion = !cfg.nvidia.drm || cfg.nvidia.modeset;

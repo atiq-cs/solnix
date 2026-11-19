@@ -74,7 +74,8 @@ in
       description = ''
         COSMIC_DRM_ALLOW_DEVICES for the greeter's and the session's cosmic-comp: the /dev/dri
         nodes (bare names) the compositor may open; [ ] sets nothing, so it opens every card.
-        With nvidia.drm it is card0 only, so nothing opens card1 and the dGPU stays off.
+        With nvidia.drm it is card0 only, so nothing opens card1 and the dGPU stays off;
+        hardware.graphics.nvidia.extendDesktop adds card1 for the session (not the greeter).
         cosmic-comp skips an unlisted card only if it resolves as a DRM node, which card1
         does with nvidia-drm's minor fix (nvidia_drm_minor.h, the same build).
       '';

@@ -4,6 +4,10 @@ let
   inherit (lib) mkIf concatMapStringsSep;
   # COSMIC_DRM_ALLOW_DEVICES (cfg.drmAllowDevices), for the greeter's compositor and the session's alike.
   allowEnv = lib.optionalString (cfg.drmAllowDevices != [ ]) " COSMIC_DRM_ALLOW_DEVICES=${lib.concatStringsSep "," cfg.drmAllowDevices}";
+  # hardware.graphics.nvidia.extendDesktop: the session may open nvidia-drm's card1 too; the greeter keeps allowEnv.
+  # An empty list already allows every card.
+  sessionAllow = if config.hardware.graphics.nvidia.extendDesktop && cfg.drmAllowDevices != [ ]
+    then lib.unique (cfg.drmAllowDevices ++ [ "card1" ]) else cfg.drmAllowDevices;
   greeter = s.cosmic-greeter;
   # greetd.toml (NixOS services.greetd.settings): cosmic-greeter-start as the cosmic-greeter user.
   # PATH explicitly: a greetd session gets only the PAM environment (measured: no PATH).
@@ -91,8 +95,8 @@ in
     # shortcut: Mesa allocates no render-compressed (CCS) buffers. cosmic-comp scanned out Y_TILED_GEN12_RC_CCS_CC
     # buffers and the panel flashed on every pointer-motion commit (the X1E5, cosmic6); drop once that is understood.
     INTEL_DEBUG = "noccs";
-  } // lib.optionalAttrs (cfg.drmAllowDevices != [ ]) {
-    COSMIC_DRM_ALLOW_DEVICES = lib.concatStringsSep "," cfg.drmAllowDevices;
+  } // lib.optionalAttrs (sessionAllow != [ ]) {
+    COSMIC_DRM_ALLOW_DEVICES = lib.concatStringsSep "," sessionAllow;
   };
   environment.generatedEtc = {
     # pop-launcher reads plugins from /etc/pop-launcher/plugins (its src/lib.rs SYSTEM_PLUGINS) as well as its own
