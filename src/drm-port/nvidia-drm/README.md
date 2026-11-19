@@ -94,15 +94,39 @@ plus `drm_gem_mmap_obj` give on Linux. Pieces:
 
 Built and gated, not run on hardware yet.
 
+## dma-buf fds on card1 (PRIME export and self-import)
+
+`DRM_IOCTL_PRIME_HANDLE_TO_FD` on card1 gives a dma-buf fd, and `PRIME_FD_TO_HANDLE` on card1 takes it back (the
+same GEM object, OpenBSD's own-export path of `drm_gem_prime_import_dev`). smithay exports every scanout buffer of a
+card1 output that way, and Mesa's kms_swrast imports it, so COSMIC cannot drive card1 without it.
+
+- The fds are obsd-compat's `obsd_file.c`, nvidia-drm's own copy: attach registers this node with
+  `obsd_dmabuf_register`, as i915's attach does for card0. Each fd is a spec vnode at minor
+  `slot<<16 | 0<<8 | I915_IL_DMABUF`, opened only by `fdinsert`.
+- `nvidia_drm_dmabuf.h`: every cdev entry tests for a dma-buf minor first. Open succeeds only for a live slot, close
+  (specfs calls it once, at the last close of the slot) drains the fds' references, `prop_op` gives `lseek(SEEK_END)`
+  the size, poll is ready, ioctl answers `DMA_BUF_IOCTL_SYNC` only. read and devmap refuse them.
+- An fd of another driver (i915's dma-buf, a plain file) is EBADF: `fd_getfile` matches only this module's major.
+  That matters, because OpenBSD's import of a foreign dma-buf panics (its `notyet` branch).
+- Lifetime: an export holds the GEM object, and the object holds the NVKMS device, so the dGPU stays powered while any
+  dma-buf fd of a card1 buffer is open, and powers off after the last one closes.
+- `test/test_dmabuf.c` runs the unchanged `obsd_file.c` and OpenBSD `drm_linux.c`'s dma-buf functions (cut by name)
+  with the shell's `nvidia_drm_dmabuf.h`, over a kernel model in `test/dmabuf/` (fd table, specfs open and last
+  close, a poisoning allocator). Cases: fd then handle closed, handle first, a framebuffer scanned out past every
+  close, self-import into the same and another DRM file, two exports plus a dup, slot reuse, foreign fds. Three
+  sabotages must fail: a close that never drains (the leak), an open that drops the fd's reference (the early free),
+  and BE 60's routing.
+
 ## Not ported yet (they fail at run time with an error, never a fake success)
 
 - GEM mmap of anything but nvkms memory in video memory: sysmem nvkms objects (mapped by page on Linux), dma-buf
   imports and user memory get EOPNOTSUPP from the devmap path (D2.3, below).
 - Importing user memory (page pinning) and `nv_drm_vmap` of page lists: the compat `vmap()` takes OpenBSD
   `vm_page`s.
-- `drm_prime_pages_to_sg` (PRIME, D2.4); `prime_dup` between two NVIDIA GPUs (OpenBSD's `dma_buf` has no `owner`).
+- `drm_prime_pages_to_sg` and cross-driver PRIME with i915 (D2.4); `prime_dup` between two NVIDIA GPUs (OpenBSD's
+  `dma_buf` has no `owner`).
 - The `DRM_IOCTL_MODE_REVOKE_LEASE` hook (Linux `file_operations` only).
 - fbdev emulation (`nvidia-drm-sunos.h` refuses to build with it).
-- dma-buf fds (PRIME, D2.4): the shell has no dma-buf minor.
+- mmap of a dma-buf fd (ENXIO; Mesa's kms_swrast maps through `MAP_DUMB` on card1 instead).
 - A GPU that appears after the start gets no minor nodes (one enumeration).
 - Detach: refused once started, as for i915.

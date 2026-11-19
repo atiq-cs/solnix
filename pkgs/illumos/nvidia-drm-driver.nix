@@ -24,10 +24,15 @@
 #   * test/test_bar1.c: the GEM mmap arithmetic (FB BAR lookup, offset and
 #     range checks) on the X1E's PCI properties;
 #   * test/test_minor.c: card1/renderD129's minors resolve to their own names
-#     under libdrm's and drm-rs's mappers, with i915's card0 as the control.
+#     under libdrm's and drm-rs's mappers, with i915's card0 as the control;
+#   * test/test_dmabuf.c: card1's dma-buf fds (PRIME export, self-import, every
+#     close and release order, a framebuffer scanned out past every close,
+#     slot reuse, foreign fds refused) on the unchanged obsd-compat
+#     obsd_file.c and OpenBSD drm_linux.c's dma-buf functions.
 # Negative controls, each must FAIL: one more unresolved symbol (named), the
 # SIMD gate on the module with one nvidia-drm object rebuilt -msse,
-# test_bar1 built with each of its two sabotages, and test_minor sabotaged.
+# test_bar1 built with each of its two sabotages, test_minor sabotaged, and
+# test_dmabuf with each of its three (a leak, an early free, BE 60's routing).
 #
 # Not bound to anything: hardware.graphics.nvidia.drm lays it with
 # nvidia_drm.conf.
@@ -112,6 +117,21 @@ derivation {
     gcc -m64 -O2 -Wall -Wextra -Werror -DNVD_MINOR_SABOTAGE -o "$W/t/neg_minor" "$S/test/test_minor.c"
     if "$W/t/neg_minor" > "$W/t/neg_minor.out"; then echo "FATAL: NEGATIVE CONTROL test_minor DID NOT FAIL" >&2; exit 1; fi
     echo "gate: negative control (test_minor) FAILS as required: $(grep -c '^FAIL ' "$W/t/neg_minor.out")" >&2
+    # card1's dma-buf fds: the unchanged obsd_file.c and drm_linux.c dma-buf functions over test/dmabuf's kernel model
+    mkdir -p "$W/t/db"; cp -r "$S/test/dmabuf/." "$W/t/db/"; cp "$P/obsd-compat/obsd_file.c" "$W/t/db/"
+    for f in dmabuf_close dma_buf_export dma_buf_get dma_buf_put dma_buf_fd get_dma_buf fd_install get_unused_fd_flags put_unused_fd; do
+      awk -v f="$f" '{ if (index($0, f "(") == 1) { p = 1; print prev } prev = $0 } p { print } p && /^}/ { exit }' "$O/drm_linux.c"
+    done > "$W/t/db/dl_cut.c"
+    [ "$(grep -c '^}' "$W/t/db/dl_cut.c")" -eq 9 ] || { echo "FATAL: drm_linux.c dma-buf cut: not 9 functions" >&2; exit 1; }
+    TDB="-m64 -O2 -Wall -Werror -Wno-format-truncation -I$W/t/db"
+    gcc $TDB -o "$W/t/test_dmabuf" "$S/test/test_dmabuf.c"
+    "$W/t/test_dmabuf" > "$W/t/test_dmabuf.out" 2>&1 || { cat "$W/t/test_dmabuf.out" >&2; echo "FATAL: test_dmabuf" >&2; exit 1; }
+    tail -1 "$W/t/test_dmabuf.out" >&2
+    for neg in 1 2 3; do
+      gcc $TDB -DNVD_DMABUF_SABOTAGE=$neg -o "$W/t/neg_dmabuf$neg" "$S/test/test_dmabuf.c"
+      if "$W/t/neg_dmabuf$neg" > "$W/t/neg_dmabuf$neg.out" 2>&1; then echo "FATAL: NEGATIVE CONTROL test_dmabuf $neg DID NOT FAIL" >&2; exit 1; fi
+      echo "gate: negative control (test_dmabuf $neg) FAILS as required: $(grep -c '^FAIL' "$W/t/neg_dmabuf$neg.out")" >&2
+    done
 
     F="-m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -ffreestanding -nostdinc -std=gnu11 -O2"
     F="$F -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $C/obsd_prelude.h -I$C"
@@ -230,6 +250,7 @@ derivation {
       echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL"
       echo "test_bar1=$(tail -1 "$W/t/test_bar1.out") negctl-test_bar1=FB,RANGE:FAIL"
       echo "test_minor=$(tail -1 "$W/t/test_minor.out") negctl-test_minor=FAIL"
+      echo "test_dmabuf=$(tail -1 "$W/t/test_dmabuf.out") negctl-test_dmabuf=LEAK,EARLYFREE,ROUTE60:FAIL"
       grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log
       echo "obsd-drm=$(cat "$O/OPENBSD_REV")"
     } > "$out/share/nvidia-drm/GATE-RESULT.txt"
