@@ -30,6 +30,14 @@ extern void nv_drm_sunos_pollhead_clean(dev_t);
 extern int nv_drm_sunos_gem_map(dev_t, uint64_t, uint64_t, void **,
     uint64_t *, uint64_t *);
 extern void nv_drm_sunos_gem_put(void *);
+/*
+ * dma-buf fds (nvidia_drm_dmabuf.h): the cdev's open/close/prop_op of a
+ * dma-buf minor, by slot; obsd_file.c's registration at attach.
+ */
+extern int nv_drm_sunos_dmabuf_open(uint32_t);
+extern void nv_drm_sunos_dmabuf_close(uint32_t);
+extern int64_t nv_drm_sunos_dmabuf_size(uint32_t);
+extern void obsd_dmabuf_register(dev_info_t *, major_t, int);
 
 /* the hooks nvidia-drm-sunos.h declares */
 extern struct drm_device *nv_drm_sunos_dev_alloc(const struct drm_driver *,
