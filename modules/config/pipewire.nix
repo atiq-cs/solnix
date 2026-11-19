@@ -14,6 +14,13 @@
 #     lightdm apply through di_devperm_login(3DEVINFO); greetd does the same at session open (greetd-illumos.py),
 #     so this module needs no audio group (NixOS has none for PipeWire either).
 #   * No rtkit (no polkit/rtkit on solnix): PipeWire runs at normal priority and says so in its log.
+#   * Level: the illumos audio framework puts its own software gain on every client stream, the "volume"
+#     control, created at 75 (audio_ctrl.c audio_dev_add_soft_volume), which its dB table maps to -12.5 dB
+#     (audio_client.c). PipeWire's node volume is already the software stage, so at 100 % the stream reached the
+#     codec 12.5 dB down, and audiohd starts its codec output controls (speaker, headphones) at 75 % of their
+#     steps, about 16 dB more (lixi: quiet speakers). On Linux, PipeWire at 100 % drives the codec at 0 dB (the
+#     ALSA mixer follows the sink volume) with nothing in between. A boot service does the same here: the
+#     framework gain and every output control to 100, so PipeWire's volume is the only one that moves.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.pipewire;
@@ -37,6 +44,18 @@ let
     while [ ! -S "$XDG_RUNTIME_DIR/${sock}" ] && [ $i -lt 100 ]; do /usr/bin/sleep 0.1; i=$((i + 1)); done
     exec ${cmd}
   ''}";
+  # Every audio device's framework gain and output controls to 100 (see the header). audioctl prints one device
+  # per line, "<name> (<description>)" or "<name>"; a control the device lacks is skipped. A stereo control takes
+  # one value for both channels.
+  outputLevels = pkgs.writeScript "solnix-audio-levels" ''
+    #!/usr/bin/sh
+    /usr/bin/audioctl list-devices 2>/dev/null | while read -r dev rest; do
+      for c in volume speaker headphones front line-out; do
+        /usr/bin/audioctl set-control -d "$dev" $c 100 2>/dev/null && echo "$dev: $c 100"
+      done
+    done
+    exit 0
+  '';
 in
 {
   options.services.pipewire = {
@@ -65,6 +84,15 @@ in
   };
 
   config = mkIf cfg.enable {
+    smf.services.solnix-audio-levels = {
+      enable = true;
+      category = "site";
+      description = "solnix: audio framework gain and codec outputs to 100, so PipeWire's volume is the only one";
+      model = "transient";
+      start = { exec = "${outputLevels}"; timeoutSeconds = 60; };
+      stop.exec = ":true";
+      requires = [ "svc:/system/device/audio:default" ];
+    };
     environment.systemPackages = [ cfg.package ] ++ lib.optional cfg.wireplumber.enable cfg.wireplumber.package;
     environment.generatedEtc = {
       "xdg/autostart/pipewire.desktop" = autostart "PipeWire" "${cfg.package}/bin/pipewire";
