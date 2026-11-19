@@ -398,6 +398,12 @@ let
       # a64x: tk's libtk8.6.so and wish NEED libz (via freetype's link line); x86's world provides it, aarch64's has none, so it bound
       # the host /lib/libz.so.1 (closure gate, the a64x host): the set's zlib as a dep (link path + RUNPATH), as lsof.
       tk = { deps = args.deps ++ [ srcPkgs.zlib ]; };
+      fastfetch = cmakePP // { deps = args.deps ++ [ fastfetchWorld srcPkgs.zlib ]; };
+      iperf3 = { deps = args.deps ++ [ iperfWorld ]; };
+      # a64w11: optipng's hand-written configure rejects the autoconf --build lp64Fix adds to "./configure --prefix=": an option
+      # first escapes that rewrite, as rhash.
+      optipng = { build = rep1 "optipng" "./configure --prefix=\"$out\" --with-system-zlib" "./configure --with-system-zlib --prefix=\"$out\"" args.build; };
+      redir = { deps = args.deps ++ [ redirWorld ]; };   # a64w11: the host libwrap (closure gate)
       # a64w11: doxygen's Release build sets CMAKE_INTERPROCEDURAL_OPTIMIZATION (gcc -flto -ffat-lto-objects); the aarch64 gcc has no
       # LTO linker plugin for illumos ld ("supported only with linker plugin", the aarch64 host): no IPO. Plus cmakePP's export.
       doxygen = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + ''
@@ -448,6 +454,11 @@ let
     '' ];
   });
   screenWorld = srcPkgs.mkGateLibs "illumos-gate-libs-screen" "libcrypt.so.1 libutempter.so.1";   # screen's (perPkg)
+  # a64w11: fastfetch's SunOS link line (-lsocket -lkstat -lproc -ldevinfo) and iperf3's libsctp: gate libs the aarch64 world
+  # lacks, so both bound the host's (closure gate, the aarch64 host). Their own sets, as screen's; perPkg passes each to its recipe.
+  fastfetchWorld = srcPkgs.mkGateLibs "illumos-gate-libs-fastfetch" "libsocket.so.1 libkstat.so.1 libproc.so.1 libdevinfo.so.1";
+  iperfWorld = srcPkgs.mkGateLibs "illumos-gate-libs-iperf3" "libsctp.so.1 libsocket.so.1 libnsl.so.1";
+  redirWorld = srcPkgs.mkGateLibs "illumos-gate-libs-redir" "libwrap.so.1 libsocket.so.1 libnsl.so.1";
   # one ncurses/readline/libiconv/less/sqlite per set, as NixOS has (the seed keeps its served duplicates): base-src's and cli's
   # copies are srcPkgs', and nixChain links the set's sqlite 3.50.4 (homePkgs.sqlite) instead of its own 3.46.1.
   shared = if stage == "seed" then { } else { inherit (srcPkgs) ncurses readline libiconv less; };
@@ -484,7 +495,8 @@ in
 homePkgs // (if stage == "seed" then { } else final // {
   # the build-only tools under their pnames (solnix-builder.sh drv_for finds an attr by pname, _ or camelCase)
   illumos-build-tools = a64.illumosTools; cc-store-names = a64.ccNames; sh-store = a64.shAlias; solnix-a64-build-tools = a64.buildToolsFarm;
-  illumos-libc-extra = nssLibcExtra; }   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
+  illumos-libc-extra = nssLibcExtra;   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
+  illumos-gate-libs-fastfetch = fastfetchWorld; illumos-gate-libs-iperf3 = iperfWorld; illumos-gate-libs-redir = redirWorld; }   # a64w11
   # x86-served recipes on the store-only aarch64 set (a64r): the same recipe files (./a64r-pkgs.nix)
   // import ./a64r-pkgs.nix { inherit srcPkgs homePkgs a64 final system sshWorld screenWorld; }) // {
   gate = gate';
