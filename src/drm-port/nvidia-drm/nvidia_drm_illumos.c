@@ -64,6 +64,7 @@
 #include "nvidia_drm_illumos.h"
 #include "nvidia_drm_bar1.h"
 #include "nvidia_drm_minor.h"
+#include "nvidia_drm_dmabuf.h"
 
 /* nvidia-drm.c */
 extern int nv_drm_init(void);
@@ -328,6 +329,8 @@ nvd_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		mutex_exit(&nvd_lock);
 		return (DDI_FAILURE);
 	}
+	/* this module's own obsd_file.c: card1's dma-buf fds (PRIME) */
+	obsd_dmabuf_register(dip, ddi_driver_major(dip), 0);
 	nvd_dip = dip;
 	mutex_exit(&nvd_lock);
 	ddi_report_dev(dip);
@@ -370,8 +373,8 @@ nvd_gpu(dev_t dev)
 {
 	int g = nvd_minor_gpu(getminor(dev), nvd_card_base);
 
-	if (!nvd_up || getminor(dev) == NVD_CTL_MINOR || g < 0 ||
-	    g >= nvd_ngpus)
+	if (!nvd_up || getminor(dev) == NVD_CTL_MINOR ||
+	    nvd_minor_is_dmabuf(getminor(dev)) || g < 0 || g >= nvd_ngpus)
 		return (NULL);
 	return (&nvd_gpus[g]);
 }
@@ -404,12 +407,15 @@ nvd_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 		mutex_exit(&nvd_lock);
 		return (err);
 	}
+	/* only fdinsert's VOP_OPEN opens these, in the exporting process */
+	if (nvd_minor_is_dmabuf(m))
+		return (nv_drm_sunos_dmabuf_open(I915_IL_CLONE(m)));
 	if ((g = nvd_gpu(*devp)) == NULL)
 		return (ENXIO);
 	if (I915_IL_CLONE(m) != 0)
 		return (ENXIO);		/* clones are never opened by name */
 	if (I915_IL_KIND(m) != I915_IL_CARD && I915_IL_KIND(m) != I915_IL_RENDER)
-		return (ENXIO);		/* no text or dma-buf minors (D2.4) */
+		return (ENXIO);		/* no text minors */
 	/*
 	 * Root only (seatd, a pfexec'd test tool), whatever the node's mode.
 	 * The first open allocates the NVKMS device and powers the dGPU
@@ -448,6 +454,11 @@ nvd_close(dev_t dev, int flag, int otyp, cred_t *cr)
 	(void) flag; (void) otyp; (void) cr;
 	if (m == NVD_CTL_MINOR)
 		return (0);
+	/* the slot's last fd is gone: drop the export's references */
+	if (nvd_minor_is_dmabuf(m)) {
+		nv_drm_sunos_dmabuf_close(I915_IL_CLONE(m));
+		return (0);
+	}
 	if (g == NULL)
 		return (ENXIO);
 	if (I915_IL_CLONE(m) == 0)
@@ -479,6 +490,12 @@ nvd_chpoll(dev_t dev, short events, int anyyet, short *reventsp,
 {
 	struct nvd_gpu *g = nvd_gpu(dev);
 
+	if (nvd_minor_is_dmabuf(getminor(dev))) {
+		/* as i915: implicit fences are not waited for; always ready */
+		(void) anyyet; (void) phpp;
+		*reventsp = events & (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
+		return (0);
+	}
 	if (g == NULL || I915_IL_CLONE(getminor(dev)) == 0)
 		return (ENXIO);
 	return (nv_drm_sunos_chpoll(nvd_odev(g, dev), events, anyyet,
@@ -495,6 +512,12 @@ nvd_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr, int *rval)
 	int err;
 
 	(void) cr;
+	if (nvd_minor_is_dmabuf(getminor(dev))) {
+		/* as i915: DMA_BUF_IOCTL_SYNC is a no-op, the rest ENOTTY */
+		*rval = 0;
+		return (I915_LIOC_TYPE((uint32_t)cmd) == 'b' &&
+		    ((uint32_t)cmd & 0xffu) == 0 ? 0 : ENOTTY);
+	}
 	if (g == NULL || I915_IL_CLONE(getminor(dev)) == 0)
 		return (ENXIO);
 	if (i915_ioc_xlate((uint32_t)cmd, &x) != 0)
@@ -734,6 +757,25 @@ nvd_segmap(dev_t dev, off_t off, struct as *as, caddr_t *addrp, off_t len,
 	    flags, cr));
 }
 
+/*
+ * prop_op(9E): specfs sizes a character device from its "Size" property
+ * (spec_size), which is what lseek(fd, 0, SEEK_END) on a dma-buf fd returns.
+ * Mesa's kms_swrast reads an imported buffer's size that way.
+ */
+static int
+nvd_prop_op(dev_t dev, dev_info_t *dip, ddi_prop_op_t op, int flags,
+    char *name, caddr_t valuep, int *lengthp)
+{
+	int64_t sz;
+
+	if (dev != DDI_DEV_T_ANY && dev != DDI_DEV_T_NONE &&
+	    nvd_minor_is_dmabuf(getminor(dev)) &&
+	    (sz = nv_drm_sunos_dmabuf_size(I915_IL_CLONE(getminor(dev)))) >= 0)
+		return (ddi_prop_op_size(dev, dip, op, flags, name, valuep,
+		    lengthp, (uint64_t)sz));
+	return (ddi_prop_op(dev, dip, op, flags, name, valuep, lengthp));
+}
+
 static struct cb_ops nvd_cb_ops = {
 	.cb_open = nvd_open,
 	.cb_close = nvd_close,
@@ -747,7 +789,7 @@ static struct cb_ops nvd_cb_ops = {
 	.cb_mmap = nodev,
 	.cb_segmap = nvd_segmap,
 	.cb_chpoll = nvd_chpoll,
-	.cb_prop_op = ddi_prop_op,
+	.cb_prop_op = nvd_prop_op,
 	.cb_str = NULL,
 	.cb_flag = D_NEW | D_MP | D_64BIT | D_DEVMAP,
 	.cb_rev = CB_REV,

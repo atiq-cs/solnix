@@ -34,6 +34,9 @@
 #include <drm/drm_file.h>
 #include <drm/drm_drv.h>
 #include "nvidia_drm_illumos.h"
+#include "../i915/i915_drmioc.h"
+#define	NVD_DMABUF_GLUE
+#include "nvidia_drm_dmabuf.h"
 
 dev_info_t *
 nv_drm_sunos_gpu_dip(const struct NvKmsKapiGpuInfo *gpu_info)
@@ -153,4 +156,23 @@ void
 nv_drm_sunos_gem_put(void *obj)
 {
 	drm_gem_object_put(obj);
+}
+
+/* dma-buf fds (PRIME): the shell's entry points, nvidia_drm_dmabuf.h's code. */
+int
+nv_drm_sunos_dmabuf_open(uint32_t slot)
+{
+	return (nvd_dmabuf_open(slot));
+}
+
+void
+nv_drm_sunos_dmabuf_close(uint32_t slot)
+{
+	nvd_dmabuf_close(slot);
+}
+
+int64_t
+nv_drm_sunos_dmabuf_size(uint32_t slot)
+{
+	return (nvd_dmabuf_size(slot));
 }
