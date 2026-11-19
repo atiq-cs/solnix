@@ -121,7 +121,10 @@ let
   # dd1: Python applications + their libraries (a new file, so no served drv moves); x86 only, as cpy. Libraries under nixpkgs' drv names.
   cdd1p = if gtkMeson == null then { } else let p = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools
       flit-core packaging wheel; inherit chk; inherit (base.nixChain) cacert; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" "pipx" "urlscan" ]; in
-    builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
+    builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
+    // ctg1;
+  # tg1: tinygrad (a new file, so no served drv moves); x86 only, as cpy
+  ctg1 = import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk; };
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
