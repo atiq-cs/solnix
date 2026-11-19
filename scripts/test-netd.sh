@@ -22,6 +22,8 @@
 #  (g) a wired link up with a cached lease that carries nothing (gateway silent, no packet in) loses its default to
 #      wifi within NETD_MISS probes; a gateway that ignores ICMP on a link that takes in packets keeps it. NEG: OLD_REV's
 #      probe never arms (BE 53, 2026-11-16: 6.5 h on a dead usbecm1).
+#  (h) a USB NIC whose hub port reports no device (cfgadm "empty") is unplumbed, so its link can go and its address is
+#      free for the replugged dongle's new link; plugged USB and PCI links are untouched. NEG: OLD_REV keeps it.
 #
 #   sh scripts/test-netd.sh [repo]   # floki: functions from the tree and OLD_REV (git), the start methods by nix eval
 #   NETD_FILES=dir sh scripts/test-netd.sh   # dir holds new.sh old.sh new.m old.m (an illumos host: NETD_SH=/sbin/sh)
@@ -29,9 +31,9 @@
 # Exits 0 on pass, 1 on any FAIL.
 set -u
 F=${1:-$(cd "$(dirname "$0")/.." && pwd)}
-OLD_REV=${NETD_OLD_REV:-ccf0b2d758b448d0806fa24260093d45dde095b2}	# main before the lease-address fix and the online point
+OLD_REV=${NETD_OLD_REV:-2a4a0cbf9998d7fabe4f20705276fe49a4d25ea6}	# main before the lease-address fix and the online point
 SH=${NETD_SH:-sh}
-T=$(mktemp -d); trap 'find "$T" -depth -type f -exec rm -f {} + ; find "$T" -depth -type d -exec rmdir {} +' EXIT
+T=$(mktemp -d); trap 'find "$T" -depth \( -type f -o -type l \) -exec rm -f {} + ; find "$T" -depth -type d -exec rmdir {} +' EXIT
 bad=0
 ok() { echo "ok: $1"; }
 no() { echo "FAIL: $1"; [ -s "$T/log" ] && sed 's/^/    | /' "$T/log"; bad=1; }
@@ -285,6 +287,45 @@ grun new icmp 1; cp "$NB/log" "$T/log"
 grun old dead 0; cp "$NB/log" "$T/log"
 ! grep -q 'demoted\|-ifp iwx0' "$NB/log" && ok "(g) NEG $OLD_REV's probe never arms: the default stays on the dead link" ||
   no "(g) NEG the old probe demoted it"
+# (h) an unplugged USB NIC: the dongle left xhci1 port 3 (lixi 2026-11-19: cfgadm usb2/3 "empty configured"), its
+# usbecm0 stayed IP-plumbed with the lease's address, and the replug's usbecm1 (High-Speed, another controller) could
+# not take that address. Fixed: apply() unplumbs usbecm0 (disable-if -t, temporary) and does not plumb it back; the
+# plugged usbecm1 and a PCI link are left alone. NEG: OLD_REV's apply() keeps usbecm0 plumbed. The fixture is lixi's.
+mkdir -p "$T/hbin" "$T/hdev"
+X=/pci@0,0/pci8086,51b0@1d/pci8086,1136@0/pci8086,1136@2/pci8086,1138@0
+ln -s "../devices$X/device@3:usbecm0" "$T/hdev/usbecm0"
+ln -s ../devices/pci@0,0/pci17aa,22f8@14/device@1:usbecm1 "$T/hdev/usbecm1"
+ln -s ../devices/pci@0,0/pci8086,15bb@1f,6:e1000g0 "$T/hdev/e1000g0"
+cat > "$T/hbin/cfgadm" <<E
+#!/bin/sh
+[ "\$*" = "-l -s cols=ap_id:r_state:physid" ] || exit 1
+echo 'Ap_Id                          Receptacle   Phys_Id'
+echo 'usb1/1                         connected    /devices/pci@0,0/pci17aa,22f8@14:1'
+echo 'usb2/3                         empty        /devices$X:3'
+E
+cat > "$T/hbin/ipadm" <<E
+#!/bin/sh
+case "\$1" in
+disable-if) echo "\$*" >> "\$NB/calls"; grep -v "^\$3:" "\$NB/ifs" > "\$NB/ifs.n"; mv "\$NB/ifs.n" "\$NB/ifs" ;;
+*) exec "$T/dbin/ipadm" "\$@" ;;
+esac
+E
+chmod +x "$T/hbin"/*
+hrun() { # hrun <new|old> <name>: two applies with the dongle gone from usb2/3 and back as usbecm1 on usb1/1
+  st "h-$2"; : > "$NB/calls"
+  printf '%s\n' iwx0:WiFi:up usbecm0:Ethernet:down usbecm1:Ethernet:up e1000g0:Ethernet:down > "$NB/phys"
+  printf '%s\n' lo0:ok usbecm0:failed usbecm1:ok e1000g0:ok > "$NB/ifs"; echo 'usbecm1/dhcp:ok' > "$NB/addrs"
+  ( cd "$NB" && NB=$NB NETD_DEV=$T/hdev NETD_WIFI=iwx0=/bin/true NETD_DHCP_ALL=1 NETD_SKIP_LINKS= NETD_DHCP_LINKS= NETD_DRY=1 \
+    "$KSH" -c ". '$T/$1.d'; PATH=$T/hbin:$T/ebin:$T/dbin:\$PATH; apply; wait; apply; wait" > "$NB/log" 2>&1 ) ; }
+hrun new new; cat "$NB/log" "$NB/calls" > "$T/log"
+[ "$(grep -c 'disable-if -t usbecm0' "$NB/calls")" = 1 ] && ! grep -q 'create-if -t usbecm0' "$NB/calls" &&
+  grep -q 'usbecm0: device unplugged: unplumbed' "$NB/log" &&
+  ok "(h) an unplugged dongle's stale usbecm0 is unplumbed once and not plumbed back" || no "(h) usbecm0 not unplumbed"
+grep -E -q '(disable|create|enable)-if -t (usbecm1|e1000g0)$' "$NB/calls" &&
+  no "(h) touched the plugged usbecm1 or a PCI link" || ok "(h) the plugged usbecm1 and a PCI link are left alone"
+hrun old old; cat "$NB/calls" > "$T/log"
+! grep -q 'disable-if' "$NB/calls" && grep -qx 'usbecm0:failed' "$NB/ifs" &&
+  ok "(h) NEG $OLD_REV's apply() keeps the unplugged usbecm0 plumbed" || no "(h) NEG the old apply() unplumbed it"
 fi
 
 [ $bad = 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
