@@ -1,5 +1,6 @@
 # graphics/libs.nix -- the C libraries under the Wayland/Mesa stack, from source.
-{ mkSrcPkg, tools, pkgconf, zlib, world, perl ? null, hostTools ? [ ], gnupatch ? null, python3 ? null }:
+# wl124: libwayland 1.24.0 + wayland-protocols 1.49 (x86, wave11); false keeps 1.23.1 + 1.38 (aarch64, until its rebuild).
+{ mkSrcPkg, tools, pkgconf, zlib, world, perl ? null, hostTools ? [ ], gnupatch ? null, python3 ? null, wl124 ? false }:
 let m = tools.mesonBuild; pc = "export PATH=${pkgconf}/bin:$PATH";
   # patch is on /usr/gnu/bin on the OI bhost (gnupatch==null -> no-op); a solnix host has no /usr/gnu, so put the store patch on PATH.
   pp = if gnupatch == null then "" else "export PATH=${gnupatch}/bin:$PATH";
@@ -34,10 +35,11 @@ rec {
   # libwayland-{client,server,egl,cursor} + wayland-scanner. One illumos patch:
   # wl_os_socket_peercred via getpeerucred(3C) (wayland #errors otherwise).
   # epoll/signalfd/timerfd are native on illumos, so no epoll-shim.
-  wayland = mkSrcPkg {
-    pname = "wayland"; version = "1.23.1";
-    src = { url = "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.23.1/downloads/wayland-1.23.1.tar.xz";
-            sha256 = "864fb2a8399e2d0ec39d56e9d9b753c093775beadc6022ce81f441929a81e5ed"; };
+  wayland = let v = if wl124 then "1.24.0" else "1.23.1"; in mkSrcPkg {
+    pname = "wayland"; version = v;
+    src = { url = "https://gitlab.freedesktop.org/wayland/wayland/-/releases/${v}/downloads/wayland-${v}.tar.xz";
+            sha256 = if wl124 then "82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536"
+                     else "864fb2a8399e2d0ec39d56e9d9b753c093775beadc6022ce81f441929a81e5ed"; };
     deps = [ expat libffi ];
     build = ''
       ${pp}
@@ -47,10 +49,11 @@ rec {
     '';
   };
 
-  wayland-protocols = mkSrcPkg {
-    pname = "wayland-protocols"; version = "1.38";
-    src = { url = "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.38/downloads/wayland-protocols-1.38.tar.xz";
-            sha256 = "ff17292c05159d2b20ce6cacfe42d7e31a28198fa1429a769b03af7c38581dbe"; };
+  wayland-protocols = let v = if wl124 then "1.49" else "1.38"; in mkSrcPkg {
+    pname = "wayland-protocols"; version = v;
+    src = { url = "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/${v}/downloads/wayland-protocols-${v}.tar.xz";
+            sha256 = if wl124 then "ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14"
+                     else "ff17292c05159d2b20ce6cacfe42d7e31a28198fa1429a769b03af7c38581dbe"; };
     deps = [ wayland ];
     build = ''
       ${pc}

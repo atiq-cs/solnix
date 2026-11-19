@@ -1,9 +1,8 @@
 # apps/gtk4.nix -- GTK 4 and libadwaita, the toolkit the GTK 4 apps in the maintainer's nix-config (celluloid, gthumb, epiphany)
-# build on, with what they need that solnix lacked: wayland-protocols 1.49 (GTK 4.22's floor is 1.44; graphics/ has 1.38), graphene
-# (GTK 4's geometry), sassc + libsass (libadwaita's stylesheet), and the appstream chain libadwaita links for its About dialog
-# (libfyaml, libxmlb, appstream 1.1). A new file, so no served drv moves: graphics' wayland 1.23.1 and wayland-protocols 1.38 stay
-# as they are (Mesa and all of COSMIC link them). Versions are the x86 queue's targets or nixpkgs 7f81d69's; sources pinned by
-# sha256, equal to nixpkgs' flat (or, for a GitHub tag archive, NAR) hash. x86 only, store-only, introspection off (the GI tier is
+# build on, with what they need that solnix lacked: graphene (GTK 4's geometry), sassc + libsass (libadwaita's stylesheet),
+# and the appstream chain libadwaita links for its About dialog (libfyaml, libxmlb, appstream 1.1). libwayland 1.24 and
+# wayland-protocols 1.49 (GTK 4.22's floors) come from graphics/. Versions are the x86 queue's targets or nixpkgs
+# 7f81d69's; sources pinned by sha256, equal to nixpkgs' flat (or, for a GitHub tag archive, NAR) hash. x86 only, store-only, introspection off (the GI tier is
 # held for the graphics wave that turns introspection on in glib/gtk3/pango, as NixOS has it).
 { base, world, graphics, cli, gtk, mkSrcPkg, hostTools, pkgconf, chk, anchor, tprog, autoreconfTools, autoreconf, mesonTools
 , mesonBuild, ... }:
@@ -25,26 +24,8 @@ let
   gtkBase = [ glib cairo pango gdk-pixbuf harfbuzz fribidi fontconfig freetype at-spi2-core libepoxy wayland libxkbcommon mesa dbus ];
   # The evdev button codes header solnix ships (apps/x11.nix's evdev): gdkseat-wayland.c includes <linux/input.h> for BTN_*.
   evdev = builtins.path { path = ../../../src/ports/touchpad/evdev; name = "solnix-evdev-headers"; };
-  # libwayland 1.24.0's new client and server functions (the diff of the exported names in wayland-{client,server}{,-core}.h,
-  # 1.23.1 -> 1.24.0, measured 2026-11-18/19 by dd2 and dd2b). GTK 4.22.4 calls none of them.
-  wl124 = [ "wl_display_dispatch_queue_timeout" "wl_display_dispatch_timeout" "wl_proxy_get_interface" "wl_resource_get_interface"
-            "wl_resource_post_error_vargs" "wl_shm_buffer_ref" "wl_shm_buffer_unref" ];
 in
 rec {
-  # wayland-protocols 1.49 (MIT): the protocol XML GTK 4.22 builds its Wayland backend from (>= 1.44). Build-time data only (XML +
-  # a .pc), so a second version next to graphics' 1.38 (which COSMIC links) is safe: nothing loads it at run time. The check finds
-  # an XML that 1.38 lacks.
-  wayland-protocols_1_49 = mkSrcPkg {
-    pname = "wayland-protocols"; version = "1.49";
-    src = fetch "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.49/downloads/wayland-protocols-1.49.tar.xz" "ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14";
-    deps = [ wayland ]; nativeTools = [ wayland ] ++ mesonTools;
-    build = ''
-      ${mesonBuild "-Dtests=false"}
-      ${chk ''pkg-config --modversion "$out/share/pkgconfig/wayland-protocols.pc"'' "^1\\.49$"}
-      ${chk ''ls "$out/share/wayland-protocols/staging/color-management/"'' "color-management-v1\\.xml"}
-    '';
-  };
-
   # graphene (MIT): the vector and matrix types GTK 4 renders with (gobject types on, SSE2 on, as nixpkgs). No introspection, no
   # tests. __EXTENSIONS__: graphene builds as strict c99, which on illumos hides posix_memalign() (and every other aligned
   # allocator), so meson found none and stopped (measured; gnu99 or -D__EXTENSIONS__ finds it). The check multiplies a matrix by a
@@ -167,20 +148,6 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
   # renderer on Mesa EGL instead; turning it on is a later step), GStreamer media, CUPS/CPDB print, cloudproviders, sysprof,
   # tracker, colord, accesskit, introspection, docs, tests. Demos and tools stay (gtk4-demo, gtk4-widget-factory, gtk4-update-icon-cache).
   #
-  # libwayland: GTK 4.22's meson.build asks for wayland >= 1.24.0, and graphics/ has 1.23.1. An anchored sed lowers the floor to
-  # 1.23.1. That is safe because GTK 4.22.4's sources call none of the seven functions 1.24.0 added (wl124 above: the diff of
-  # the exported names of wayland-{client,server}{,-core}.h, 1.23.1 vs 1.24.0, measured). The check before meson setup fails the
-  # build if any of them appears in gdk/, gsk/ or gtk/, so a later GTK bump that starts using one cannot pass silently.
-  # The protocol side differs too: 1.24.0's wayland.xml bumps wl_seat/wl_pointer/wl_keyboard/wl_touch to v10, adds wl_keyboard's
-  # "repeated" key state (since 10) and the wl_fixes interface. GTK 4.22.4 uses exactly two of those names
-  # (WL_KEYBOARD_KEY_STATE_REPEATED and its _SINCE_VERSION, gdkseat-wayland.c) and binds wl_seat at version 10. ./patches defines
-  # the two and binds wl_seat at 9, libwayland 1.23.1's wl_seat_interface version (binding above it is a client error). GTK binds
-  # MIN(its version, the compositor's), so a v9 seat is a path upstream supports; GTK repeats keys itself, as with any v9
-  # compositor. ./wl-compat-check.py lists every WL_* name the sources use that the installed libwayland headers lack: anything
-  # it prints fails the build, and it runs against a planted v10-only name first (the negative control).
-  # shortcut: gtk4 on libwayland 1.23.1 binds wl_seat v9 and defines KEY_STATE_REPEATED itself (patches/gtk-4.22.4-libwayland-1.23.patch
-  # plus the wayland_req sed); remove both when the graphics wave bumps wayland to 1.24.
-  #
   # illumos: gdkseat-wayland.c takes the evdev BTN_* codes from <linux/input.h> (the touchpad stack's BSD-2 copy, on the include
   # path as linux/input.h); no dma-buf or udmabuf headers, so GDK's dmabuf paths compile out (it uses EGL/shm, as GTK 3 here);
   # memfd_create is absent and gdkshm.c falls back to shm_open. The checks: no X11 backend, the evdev header found, a program
@@ -192,23 +159,10 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
     pname = "gtk4"; version = "4.22.4";
     src = gnome "gtk/4.22/gtk-4.22.4.tar.xz" "51bd9f60c7d23a665a556c7364c21fb2e4e282566b3e7e092455e8f910330893";
     deps = gtkBase ++ [ graphene libtiff ];
-    linkDeps = pcPriv ++ tiffPriv ++ [ wayland-protocols_1_49 ];
+    linkDeps = pcPriv ++ tiffPriv ++ [ graphics.wayland-protocols ];
     nativeTools = [ glib gettext libxml2 wayland cli.gnupatch ] ++ mesonTools;
     build = ''
       export CHARSET=UTF-8 PYTHONHASHSEED=0
-      bad=""; for s in ${builtins.concatStringsSep " " wl124}; do
-        if grep -rlw "$s" gdk gsk gtk >/dev/null 2>&1; then bad="$bad $s"; fi
-      done
-      [ -z "$bad" ] || { echo "FATAL: gtk4 calls libwayland 1.24 functions:$bad (main has 1.23.1: bump graphics' wayland first)" >&2; exit 1; }
-      [ "$(grep -c "^wayland_req        = '>= 1.24.0'$" meson.build)" = 1 ] || { echo "FATAL: anchor meson.build: wayland_req 1.24.0" >&2; exit 1; }
-      sed -i "s/^wayland_req        = '>= 1.24.0'$/wayland_req        = '>= 1.23.1'/" meson.build
-      [ "$(grep -c "^wayland_req        = '>= 1.23.1'$" meson.build)" = 1 ] || { echo "FATAL: wayland_req sed" >&2; exit 1; }
-      patch -p1 < ${./patches/gtk-4.22.4-libwayland-1.23.patch}
-      mkdir -p "$W/neg"; printf 'int f(void){ return WL_FIXES_DESTROY; }\n' > "$W/neg/n.c"
-      python3 ${./wl-compat-check.py} ${wayland}/include gdk gsk gtk "$W/neg" > "$W/wlneg"
-      grep -qx WL_FIXES_DESTROY "$W/wlneg" || { echo "FATAL: wl-compat-check missed a planted libwayland 1.24 name" >&2; exit 1; }
-      python3 ${./wl-compat-check.py} ${wayland}/include gdk gsk gtk > "$W/wlnew"
-      [ ! -s "$W/wlnew" ] || { echo "FATAL: gtk4 uses libwayland protocol names 1.23.1 lacks: $(tr '\n' ' ' < "$W/wlnew")" >&2; exit 1; }
       mkdir -p "$W/inc/linux"; cp ${evdev}/input.h ${evdev}/input-event-codes.h "$W/inc/linux/"
       ${mesonBuild "-Dx11-backend=false -Dwayland-backend=true -Dbroadway-backend=false -Dmedia-gstreamer=disabled -Dprint-cups=disabled -Dprint-cpdb=disabled -Dvulkan=disabled -Dcloudproviders=disabled -Dsysprof=disabled -Dtracker=disabled -Dcolord=disabled -Daccesskit=disabled -Dintrospection=disabled -Ddocumentation=false -Dscreenshots=false -Dman-pages=false -Dbuild-demos=true -Dbuild-testsuite=false -Dbuild-examples=false -Dbuild-tests=false \"-Dc_args=-I$W/inc -D__EXTENSIONS__\" '-Dc_link_args=-lsocket -lnsl'"}
       grep -q '^#define GDK_WINDOWING_WAYLAND' "$out/include/gtk-4.0/gdk/gdkconfig.h" || { echo "FATAL: no Wayland backend" >&2; exit 1; }
