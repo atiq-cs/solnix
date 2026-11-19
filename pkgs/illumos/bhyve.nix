@@ -8,7 +8,7 @@
 # Licence: bhyve is BSD-2-Clause (illumos usr/src/cmd/bhyve/THIRDPARTYLICENSE); the gate ships that file beside it.
 { gate, world, openssl, system ? "x86_64-solaris" }:
 derivation {
-  name = "illumos-bhyve";
+  name = "illumos-bhyve"; pname = "illumos-bhyve";
   inherit system gate world openssl;
   builder = "/usr/bin/bash";
   # world's builder rule: only what illumos ships in /usr/bin and /usr/sbin on an OI host and a solnix host (no /usr/gnu)

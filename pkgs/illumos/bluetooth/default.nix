@@ -30,7 +30,7 @@ let
          && builtins.match "\\.unison.*" b == null;   # the dev box's sync debris
   };
   tool = { name, dir, bin, extra ? "" }: derivation {
-    inherit name system src gate solnixDev;
+    inherit name system src gate solnixDev; pname = name;
     builder = "/usr/bin/bash";
     args = [ "-c" ''
       set -eu

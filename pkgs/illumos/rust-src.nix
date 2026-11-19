@@ -17,7 +17,7 @@
 , gcc, gate, libc, world, openssl, zlib, tools, python3
 }:
 (a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); zeroChecksum = ./zero-checksum.sh; })) {
-  name = "rust-${version}";
+  name = "rust-${version}"; pname = "rust";
   system = "x86_64-solaris";
   builder = "/usr/bin/bash";
   args = [ ./rust-src-build.sh ];

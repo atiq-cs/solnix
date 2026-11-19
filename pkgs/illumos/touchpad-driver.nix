@@ -37,7 +37,7 @@
 }:
 
 derivation {
-  name = "touchpad-driver";
+  name = "touchpad-driver"; pname = "touchpad-driver";
   inherit system gate kernelNd solnixDev ld tpSrc;
   utsSrc = "${kernelNd.src}/usr/src/uts";
   builder = "/usr/bin/bash";

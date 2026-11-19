@@ -48,7 +48,7 @@ let
   mpcSrc = fetch "https://mirrors.kernel.org/gnu/mpc/mpc-1.3.1.tar.gz"
     "ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8";
   drvAttrs = {
-  name = "gcc-${version}";
+  name = "gcc-${version}"; pname = "gcc";
   inherit system gate stage0 gccSrc gmpSrc mpfrSrc mpcSrc version;
   # the illumos series (0001-0039) + OmniOS 0040-0041, applied in order (0033 is gcc-src.nix's TS-errno patch).
   patches = ./patches/gcc-15;

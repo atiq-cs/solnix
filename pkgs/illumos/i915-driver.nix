@@ -75,7 +75,7 @@
 }:
 
 derivation {
-  name = "i915-driver";
+  name = "i915-driver"; pname = "i915-driver";
   inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
   # The module is a copy of object code: it must name no store path (gcc's
   # __FILE__ of a gate header would otherwise pull the whole proto in).

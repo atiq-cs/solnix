@@ -11,7 +11,7 @@ let
   # nativeTools, then gtkTools, then base.hostTools (coreutils, findutils, the world), and ../../path-gate.sh fails the build on any
   # non-store entry, before and after the recipe's own build. hostTools == [] (the buildTools=[] seed instance): unchanged.
   gtkTools = derivation {
-    name = "solnix-gtk-build-tools"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    name = "solnix-gtk-build-tools"; pname = "solnix-gtk-build-tools"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     inherit (base) binutils bash coreutils;
     # unprefixed GNU binutils (configure/libtool/meson/mach probe ar, nm, ranlib, strip, objcopy, readelf by these names; the
     # OI host's /usr/gnu/bin gave GNU ones) and sh -> store bash (NixOS stdenv's /bin/sh; chef's /usr/gnu/bin/sh was bash)

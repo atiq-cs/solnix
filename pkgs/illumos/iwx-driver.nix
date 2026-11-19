@@ -48,7 +48,7 @@
 }:
 
 derivation {
-  name = "iwx-driver";
+  name = "iwx-driver"; pname = "iwx-driver";
   inherit system gate kernelNd solnixDev ld wifiSrc;
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;

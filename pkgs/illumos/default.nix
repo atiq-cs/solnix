@@ -68,7 +68,7 @@ let
   buildEnv = args: buildEnv0 (args // (if buildTools == [ ] then { } else {
     storeTools = "${srcPkgs.coreutils}/bin:${srcPkgs.findutils}/bin"; pathGate = ./path-gate.sh; }));
 
-  mkIllumosComponent = args: import ./mk-illumos-component.nix ({ gate = gate'; } // args);
+  mkIllumosComponent = args: import ./mk-illumos-component.nix ({ gate = gate'; pname = args.name; } // args);
 
   # store libdirs of the libc slice, for cross-component RUNPATH baking. Both
   # ABIs: 64-bit libs in lib/amd64, 32-bit in lib. The loader is ABI-aware (a
@@ -592,7 +592,7 @@ let
   # but build scripts and docs also name `gnutar`, so expose both. (gmake/make,
   # xz/xzcat, grep, sed, gzip, gstrip are already the installed names.)
   seedTarAlias = derivation {
-    name = "seed-tar-alias"; system = "x86_64-solaris";
+    name = "seed-tar-alias"; pname = "seed-tar-alias"; system = "x86_64-solaris";
     gnutar = seedSrcPkgs.gnutar;
     builder = "/usr/bin/bash";
     PATH = "/usr/bin";
@@ -653,7 +653,7 @@ let
   # stock: the gate's /etc and /var as shipped (mutable state templates that
   # install-be lays into a fresh BE, like a pkg(5) install would).
   stock = derivation {
-    name = "illumos-stock-etc-var"; system = "x86_64-solaris"; gate = gate';
+    name = "illumos-stock-etc-var"; pname = "illumos-stock-etc-var"; system = "x86_64-solaris"; gate = gate';
     builder = "/usr/bin/bash";
     args = [ "-c" "set -eu; cd $gate; /usr/bin/mkdir -p $out; /usr/bin/tar cf - etc var | (cd $out && /usr/bin/tar xf -)" ];
   };
@@ -779,7 +779,7 @@ let
   # script's PATH leads with /usr/lib/inet, the canonical illumos home for this
   # tool, and also carries /usr/bin, which this covers via sw/bin.)
   wpa-pmk = derivation {
-    name = "wpa-pmk";
+    name = "wpa-pmk"; pname = "wpa-pmk";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
     PATH = "/usr/bin";
@@ -799,7 +799,7 @@ let
   # zero-checksum.sh via illumos-bin.sh). The seed instance (buildTools = [ ]) keeps /usr/bin.
   solnix-cputemp = let tp = if buildTools == [ ] then "/usr/bin"
     else builtins.concatStringsSep ":" (map (t: "${t}/bin") [ srcPkgs.coreutils srcPkgs.findutils world ]); in derivation {
-    name = "solnix-cputemp";
+    name = "solnix-cputemp"; pname = "solnix-cputemp";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
     PATH = tp;
@@ -915,7 +915,7 @@ let
   # (RmInitAdapter, GSP boot), root client/device/subdevice, GPU name and
   # temperature. Only the MIT ABI headers of the pinned RM tree (rmSrc).
   nvidia-probe = derivation {
-    name = "nvidia-probe-615.71.09";
+    name = "nvidia-probe-615.71.09"; pname = "nvidia-probe"; version = "615.71.09";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
     PATH = "/usr/bin";
@@ -1053,7 +1053,7 @@ let
   #   driver_aliases iwm "pciex8086,a370"  the AC 9560 PCI id (STATUS.md)
   #   minor_perm     iwm:* 0666 root sys  and  clone:iwm 0666 root sys
   mkIwmDriversDb = derivation {
-    name = "illumos-driver-db-iwm";
+    name = "illumos-driver-db-iwm"; pname = "illumos-driver-db-iwm";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
     PATH = "/usr/bin:/usr/sbin";
@@ -1093,7 +1093,7 @@ let
   # (hardware.wirelessIntel.onMedia). A separate derivation so the bound one
   # above stays byte-identical.
   mkIwmDriversDbUnbound = derivation {
-    name = "illumos-driver-db-iwm-unbound";
+    name = "illumos-driver-db-iwm-unbound"; pname = "illumos-driver-db-iwm-unbound";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
     PATH = "/usr/bin:/usr/sbin";
@@ -1485,7 +1485,7 @@ let
   # reference back to the gate -> the toplevel's build-only-closure check still
   # passes. No ELF here, so no RUNPATH/relocation pass is needed.
   worldMan = derivation {
-    name = "illumos-world-man"; system = "x86_64-solaris"; gate = gate';
+    name = "illumos-world-man"; pname = "illumos-world-man"; system = "x86_64-solaris"; gate = gate';
     builder = "/usr/bin/bash";
     args = [ "-c" ''
       set -eu
@@ -1579,7 +1579,7 @@ in
   # (without it Instance::new panics, which is why the default build drops wgpu). wgpu dlopens libvulkan.so.1 (the loader) and
   # libEGL.so.1 (Mesa) by name: both on its RUNPATH. ICED_BACKEND=wgpu,tiny-skia tries wgpu, then tiny-skia.
   cosmic-term-wgpu = let a = removeAttrs cosmic.cosmic-term.drvAttrs [ "buildKey" ] // {
-      name = "cosmic-term-wgpu-1.11.0"; features = "wayland,dbus-config,wgpu";
+      name = "cosmic-term-wgpu-1.11.0"; pname = "cosmic-term-wgpu"; features = "wayland,dbus-config,wgpu";
       libDirs = "${cosmic.cosmic-term.drvAttrs.libDirs} ${cli.vulkan-loader} ${graphics.mesa}";
       prep = "python3 ${./wgpu-illumos.py} $PWD/vendor";
       wrap = "ICED_BACKEND=wgpu,tiny-skia UMEM_OPTIONS=backend=mmap";

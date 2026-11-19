@@ -9,7 +9,7 @@ let
   fetchurl = import <nix/fetchurl.nix>;
   # data <name> <src> <script>: unpack $src into the build dir, run script, out = $out. extraPath: more store bin dirs on PATH.
   data = { name, src, script, extraPath ? "" }: derivation {
-    inherit name src tools world python3; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    inherit name src tools world python3; inherit (builtins.parseDrvName name) version; pname = (builtins.parseDrvName name).name; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     args = [ "-c" ''
       set -eu; export PATH="$tools/bin:$world/bin:$world/usr/bin${extraPath}"; /usr/bin/bash ${../path-gate.sh}; mkdir w; cd w
       case "$src" in *.zip) "$python3/bin/python3" -m zipfile -e "$src" . ;; *.tar.xz) xz -dc "$src" | tar xf - ;;

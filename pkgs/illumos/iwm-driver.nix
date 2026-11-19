@@ -71,7 +71,7 @@
 }:
 
 derivation {
-  name = "iwm-driver";
+  name = "iwm-driver"; pname = "iwm-driver";
   inherit system gate solnixDev ld wifiSrc;
   builder = "/usr/bin/bash";
   # git for `git apply` (source gen); the rest of the toolchain is prepended below.

@@ -48,7 +48,7 @@
 }:
 
 derivation {
-  name = "nvidia-drm-driver-615.71.09";
+  name = "nvidia-drm-driver-615.71.09"; pname = "nvidia-drm-driver"; version = "615.71.09";
   inherit system gate kernelNd ld kmodDev nvidiaModules rmSrc obsdDrm portSrc;
   allowedReferences = [ ];
   builder = "/usr/bin/bash";

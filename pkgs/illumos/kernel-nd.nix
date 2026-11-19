@@ -80,7 +80,7 @@
 }:
 
 derivation {
-  name = "illumos-kernel-nd";
+  name = "illumos-kernel-nd"; pname = "illumos-kernel-nd";
   system = "x86_64-solaris";
   builder = "/usr/bin/bash";
   PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";

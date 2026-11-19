@@ -7,7 +7,7 @@
 # Scripts only, store bash and jq on their #! and paths. Own file (desktop/), so no COSMIC drv moves.
 { bash, coreutils, gnused, gnugrep, jq }:
 derivation {
-  name = "solnix-help-1"; system = "x86_64-solaris"; builder = "${bash}/bin/bash";
+  name = "solnix-help-1"; pname = "solnix-help"; version = "1"; system = "x86_64-solaris"; builder = "${bash}/bin/bash";
   src = ./help;
   PATH = "${coreutils}/bin:${gnused}/bin:${gnugrep}/bin";
   args = [ "-c" ''

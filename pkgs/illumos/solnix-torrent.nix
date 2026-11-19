@@ -40,7 +40,7 @@ rec {
   # its flags from libtorrent's own .pc (they set the ABI: TORRENT_USE_OPENSSL, TORRENT_SSL_PEERS, ...; the .pc names
   # neither openssl's nor boost's headers, so both are added here).
   solnix-torrent = derivation {
-    name = "solnix-torrent-1"; inherit system;
+    name = "solnix-torrent-1"; pname = "solnix-torrent"; version = "1"; inherit system;
     src = ../../src/solnix-torrent/solnix-torrent.cpp;
     builder = "/usr/bin/bash";
     # store-only, as clang-wrapper (llvm/parts.nix): store coreutils/findutils + the world's bins, path-gated (drv-gate A1: it was
