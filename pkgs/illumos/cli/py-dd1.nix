@@ -5,11 +5,13 @@
 # version comes from SETUPTOOLS_SCM_PRETEND_VERSION, as nixpkgs' fetchFromGitHub sources do. New file: no served drv moves.
 # Not here: trash-cli, whose psutil is a C extension linking libkstat: ../python.nix's buildPythonPackage passes no deps to
 # mk-src-pkg, so the extension's RUNPATH lacks the world (libkstat resolved from /lib/64, the closure gate refuses it).
-{ buildPythonPackage, buildPythonApplication, setuptools, flit-core, packaging, wheel, chk }:
+{ buildPythonPackage, buildPythonApplication, setuptools, flit-core, packaging, wheel, chk, cacert }:
 let
   gh = repo: ref: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/${ref}"; inherit sha256; };
   pypi = n: v: sha256: { url = "https://files.pythonhosted.org/packages/source/${builtins.substring 0 1 n}/${n}/${n}-${v}.tar.gz"; inherit sha256; };
   scm = v: "export SETUPTOOLS_SCM_PRETEND_VERSION=${v}";
+  # a file of nixpkgs f4a03c0 (a package's own patch), by its sha256
+  npFile = p: sha256: import <nix/fetchurl.nix> { url = "https://raw.githubusercontent.com/NixOS/nixpkgs/f4a03c008967841f2a0b3cb7c436fc6fc31671f6/pkgs/${p}"; inherit sha256; };
   # in-build check: <cmd> run from the out, its output must match <re>
   run = cmd: re: chk ''cd "$W" && ${cmd}'' re;
   lib = a: buildPythonPackage a;
@@ -80,4 +82,50 @@ in rec {
   nixpkgs-review = buildPythonApplication { pname = "nixpkgs-review"; version = "4.0.0"; src = gh "Mic92/nixpkgs-review" "refs/tags/4.0.0" "4c1d0d2af1363af264ec4b8c6c16c499ee71fb3af8ed4c65206fa61ab893a1bd";
     build-system = [ setuptools ]; dependencies = [ argcomplete ];
     check = run ''"$out/bin/nixpkgs-review" --help'' "usage: nixpkgs-review"; };
+  # --- httpie and its libraries
+  pip = lib { pname = "pip"; version = "26.2.2"; src = gh "pypa/pip" "refs/tags/26.2.2" "b505949bb27827b32f54c9f1f5ca660a6fae3fde61cbe0a971975a3ed34a7ee1";
+    prep = "find . -type f -name '*.exe' -delete"; build-system = [ flit-core ]; pythonImportsCheck = [ "pip" ];   # nixpkgs' postPatch
+    check = chk ''PYTHONPATH="$out/lib/python3.13/site-packages" "$out/bin/pip" --version'' "^pip 26\\.2\\.2 "; };
+  # certifi: nixpkgs' system bundle (its cacert.pem is the store CA bundle) and its NIX_SSL_CERT_FILE patch
+  certifi = lib { pname = "certifi"; version = "2026.10.23"; src = gh "certifi/python-certifi" "refs/tags/2026.10.23" "2780dc8e8ee06a835e0f0285d9e234edc56dbabdfbc0ec2195b9ee93dc0f8ff8";
+    prep = ''patch -p1 < ${npFile "development/python-modules/certifi/env.patch" "d1463a9c01a6f799a1af7ada5e488b6136834945c5f5977cf922b48af11edfbe"}
+      rm certifi/cacert.pem; ln -s ${cacert}/etc/ssl/certs/ca-bundle.crt certifi/cacert.pem'';
+    build-system = [ setuptools ]; pythonImportsCheck = [ "certifi" ]; };
+  idna = lib { pname = "idna"; version = "3.20"; src = gh "kjd/idna" "refs/tags/v3.20" "3b64b9833de055ddf182017c01761a57a2d9756b3c234ce5cae5007255d7368f";
+    build-system = [ flit-core ]; pythonImportsCheck = [ "idna" ]; };
+  urllib3 = lib { pname = "urllib3"; version = "2.7.0"; src = gh "urllib3/urllib3" "refs/tags/2.7.0" "74317bc088603618b7bd9a57d7f3a043cef29123b672a5c280d373f5b3a8c317";
+    prep = scm "2.7.0"; build-system = [ hatchling hatch-vcs ]; pythonImportsCheck = [ "urllib3" ]; };
+  # charset-normalizer: pure Python (nixpkgs compiles it with mypyc, which needs mypy and a Rust ast-serialize; the pure build is
+  # upstream's default and gives the same API)
+  charset-normalizer = lib { pname = "charset-normalizer"; version = "3.5.1"; src = gh "jawah/charset_normalizer" "refs/tags/3.5.1" "2cd0eac49a78e250f728c9f9d33de206e8137571c3a4cc4dada5c677840d031d";
+    build-system = [ setuptools ]; pythonImportsCheck = [ "charset_normalizer" ]; };
+  pysocks = lib { pname = "pysocks"; version = "1.7.1"; src = pypi "PySocks" "1.7.1" "3f8804571ebe159c380ac6de37643bb4685970655d3bba243530d6558b799aa0";
+    build-system = [ setuptools ]; pythonImportsCheck = [ "socks" ]; };
+  requests = lib { pname = "requests"; version = "2.34.2"; src = gh "psf/requests" "refs/tags/v2.34.2" "d3c132d905099fa3468bb5cb273c2bdf5a7a92dce987c93b198820b3a7b57228";
+    build-system = [ setuptools ]; dependencies = [ certifi charset-normalizer idna urllib3 ]; pythonImportsCheck = [ "requests" ]; };
+  requests-toolbelt = lib { pname = "requests-toolbelt"; version = "1.0.0"; src = pypi "requests-toolbelt" "1.0.0" "7681a0a3d047012b5bdc0ee37d7f8f07ebe76ab08caeccfc3921ce23c88d5bc6";
+    build-system = [ setuptools ]; dependencies = [ requests ]; pythonImportsCheck = [ "requests_toolbelt" ]; };
+  defusedxml = lib { pname = "defusedxml"; version = "0.8.0rc2"; src = gh "tiran/defusedxml" "refs/tags/v0.8.0rc2" "ee13724320fd175fdbc1f6f89380d6fde4e981ab1108a17c0bee7000e9359dcb";
+    build-system = [ setuptools ]; pythonImportsCheck = [ "defusedxml" ]; };
+  # multidict: its pure-Python implementation (MULTIDICT_NO_EXTENSIONS, upstream's switch), as on PyPy; nixpkgs builds the C one
+  multidict = lib { pname = "multidict"; version = "6.7.1"; src = gh "aio-libs/multidict" "refs/tags/v6.7.1" "a4a9c8c0142652469cc7a00e45913b8127335896a7b634472717859968e3382c";
+    prep = "export MULTIDICT_NO_EXTENSIONS=1"; build-system = [ setuptools ]; pythonImportsCheck = [ "multidict" ]; };
+  pygments = lib { pname = "pygments"; version = "2.21.0"; src = pypi "pygments" "2.21.0" "610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c";
+    build-system = [ hatchling ]; pythonImportsCheck = [ "pygments" ]; };
+  mdurl = lib { pname = "mdurl"; version = "0.1.2"; src = gh "executablebooks/mdurl" "refs/tags/0.1.2" "99d4fabddab7ee4a05fa458deb1a6f0d009966e4631c50d1b875767a1cd3896d";
+    build-system = [ flit-core ]; pythonImportsCheck = [ "mdurl" ]; };
+  markdown-it-py = lib { pname = "markdown-it-py"; version = "4.2.0"; src = gh "executablebooks/markdown-it-py" "refs/tags/v4.2.0" "cf51d7a4b162bcf185e423a287031d24cca0bffe6c1980e7b578faf8de34df18";
+    build-system = [ flit-core ]; dependencies = [ mdurl ]; pythonImportsCheck = [ "markdown_it" ]; };
+  # rich: nixpkgs' Update-to-pygments-2.21.0 patch (its pyproject's pygments bound)
+  rich = lib { pname = "rich"; version = "15.0.0"; src = gh "Textualize/rich" "refs/tags/v15.0.0" "5e79a8738b4e4e552291253c69e32c695de38f24400b137b119d54385234526a";
+    prep = "patch -p1 < ${npFile "development/python-modules/rich/Update-to-pygments-2.21.0.patch" "5bee8416e4bb5b5cd9831a1dcfeab75c304c97d30fde1db58186c6b710aa18b4"}";
+    build-system = [ poetry-core ]; dependencies = [ markdown-it-py pygments ]; pythonImportsCheck = [ "rich" ]; };
+  # httpie (BSD-3-Clause): the human-friendly HTTP client (http, https, httpie), with nixpkgs' bash completion. Check: an offline
+  # request (--offline prints the request it would send) through the full stack.
+  httpie = buildPythonApplication { pname = "httpie"; version = "3.2.4"; src = gh "httpie/cli" "refs/tags/3.2.4" "b185cd8d81325f97c773582e50f1c5e047c2d8575b53d676469c9daf2a52f341";
+    build-system = [ setuptools ];
+    dependencies = [ charset-normalizer defusedxml multidict pygments requests requests-toolbelt setuptools rich pysocks pip ];
+    postInstall = ''mkdir -p "$out/share/bash-completion/completions"; cp extras/httpie-completion.bash "$out/share/bash-completion/completions/http"'';
+    pythonImportsCheck = [ "httpie" ];
+    check = run ''HOME="$W" "$out/bin/http" --offline --ignore-stdin POST example.org/x a=1'' "^POST /x HTTP/1\\.1"; };
 }

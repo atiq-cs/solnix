@@ -99,6 +99,7 @@ let
     // import ./rust-rl1.nix { inherit cargoPkg chk; }   # rl1: Rust leaves of the x86 queue (a new file, so no served drv moves)
     // import ./rust-rl2.nix { inherit cargoPkg chk; }   # rl2: more Rust leaves of the x86 queue (a new file, as rl1)
     // import ./rust-nc1.nix { inherit cargoPkg chk; inherit (h) openssl; }   # nc1: Rust tools the maintainer's nix-config uses (a new file)
+    // import ./rust-dd1.nix { inherit cargoPkg chk; }   # dd1: more Rust tools the maintainer's nix-config uses (a new file)
     // import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; });   # rshy1: rshyve + its libtpms (a new file)
   gotools = import ./go-tools.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; } // import ./go-c1.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }
     // import ./go-recipes2.nix { inherit (goChain) goPkg; inherit chk; }
@@ -112,12 +113,14 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b: on this line, so the `in` line other lanes edit stays main's
+  # dd1: more C tools (a new file, so no served drv moves); x86 only, as c11
+  cdd1b = if gtkMeson == null then { } else import ./c-dd1b.nix (h // { inherit (c5) cmake python3; inherit (c10) yyjson; });
   # dd1: neovim (a new file, so no served drv moves); x86 only, as c11
   cdd1n = if gtkMeson == null then { } else import ./c-dd1-nvim.nix (h // { inherit (c5) cmake gnupatch; inherit (c9) libuv; inherit (c10) utf8proc; });
   # dd1: Python applications + their libraries (a new file, so no served drv moves); x86 only, as cpy. Libraries under nixpkgs' drv names.
   cdd1p = if gtkMeson == null then { } else let p = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools
-      flit-core packaging wheel; inherit chk; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" ]; in
+      flit-core packaging wheel; inherit chk; inherit (base.nixChain) cacert; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" ]; in
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
