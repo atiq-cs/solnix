@@ -445,3 +445,41 @@
  
  	/* VRAM init */
  	drm->gem.vram_available = drm->client.device.info.ram_user;
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/rpc.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/rpc.c
+@@ -23,6 +23,11 @@
+ 
+ #include "nvrm/rpcfn.h"
+ 
++#ifndef __linux__
++/* port/nouveau_glue.c: a GSP that stops answering is no longer "managed" (N5). */
++extern unsigned int nouveau_gsp_rpc_timeouts;
++#endif
++
+ #define GSP_MSG_MIN_SIZE GSP_PAGE_SIZE
+ #define GSP_MSG_MAX_SIZE (GSP_MSG_MIN_SIZE * 16)
+ 
+@@ -161,8 +166,12 @@
+ 		usleep_range(1, 2);
+ 	} while (--(*ptime));
+ 
+-	if (WARN_ON(!*ptime))
++	if (WARN_ON(!*ptime)) {
++#ifndef __linux__
++		nouveau_gsp_rpc_timeouts++;
++#endif
+ 		return -ETIMEDOUT;
++	}
+ 
+ 	return used;
+ }
+@@ -387,6 +396,9 @@
+ 		} while(--time);
+ 
+ 		if (WARN_ON(!time)) {
++#ifndef __linux__
++			nouveau_gsp_rpc_timeouts++;
++#endif
+ 			kvfree(msg);
+ 			return -ETIMEDOUT;
+ 		}

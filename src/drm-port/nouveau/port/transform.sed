@@ -53,3 +53,7 @@ s/dev_get_drvdata(bd->dev\.parent)/nouveau_bl_connector(bd)/g
 # reachable (no WMI on illumos: wmi_evaluate_method fails first).
 s/\<kfree(output\.pointer);/ACPI_FREE(output.pointer);/
 s/\<kfree(buffer\.pointer);/ACPI_FREE(buffer.pointer);/
+# Linux's PAGE_MASK is ~(PAGE_SIZE - 1), the page-aligned part; OpenBSD's (obsd_vm.h) is PAGE_SIZE - 1, the
+# offset in the page.  Every nouveau use is Linux's (VM_BIND's alignment checks, nvkm's vmm, devinit fbmem),
+# so they take nouveau_prelude.h's LINUX_PAGE_MASK.
+s/\<PAGE_MASK\>/LINUX_PAGE_MASK/g

@@ -103,6 +103,9 @@ extern int kstrtol(const char *, unsigned int, long *);
 #define _IOC_NR(cmd)			((cmd) & 0xff)
 #define _IOC_SIZE(cmd)			IOCPARM_LEN(cmd)
 
+/* Linux's PAGE_MASK (transform.sed renames nouveau's uses): the page-aligned part of an address. */
+#define LINUX_PAGE_MASK			(~((unsigned long)PAGE_SIZE - 1))
+
 /* GSP-RM's maxUserVa: the top of the user address space. */
 #define TASK_SIZE			((u64)USERLIMIT)
 

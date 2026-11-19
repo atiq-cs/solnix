@@ -34,8 +34,45 @@ What N1c added:
 | AC power | power_supply_is_system_supplied: the ACPI AC adapters' _PSR (ACPI0003) |
 | orderly_poweroff, clk_get_rate | SIGPWR to init (inittab powerfail); the Tegra clock's rate |
 
-Still not done, each its own milestone: GEM mmap (devmap) of BOs (N3), runtime PM (N5), and the fbdev console client
-(deliberately not set up: the console stays on gfxp_fb).
+Still not done, each its own milestone: runtime PM (N5), and the fbdev console client (deliberately not set up:
+the console stays on gfxp_fb).  GEM mmap landed with N3 (below).
+
+## N3, the VM_BIND uAPI and NVK on an EC2 g5.2xlarge (nvk5, 2026-11-19)
+
+What the kernel side needed beyond N2:
+
+- GEM mmap: the cdev's devmap(9E) serves a BO at its map_handle (nouveau_glue_bo_map: the exact drm_vma lookup
+  drm_gem_mmap does, then a pin where the BO lives and a whole-BO ttm_bo_kmap) as a gfxp umem cookie, the way
+  i915_il_devmap serves dumb buffers.  VRAM through BAR1 maps write-combined, cached GART pages write-back.
+- The drm_sched fence pool: Linux makes it in the gpu-sched module's init, so nothing here called
+  drm_sched_fence_slab_init and the first VM_BIND panicked in pool_get.  The module's _init and _fini do it now.
+- PAGE_MASK: Linux's is ~(PAGE_SIZE - 1), OpenBSD's (obsd_vm.h) is PAGE_SIZE - 1.  nouveau's ten uses are
+  Linux's (VM_BIND's alignment checks among them, which rejected every aligned address with EINVAL);
+  transform.sed renames them to nouveau_prelude.h's LINUX_PAGE_MASK.
+- DRM_NOUVEAU_NVIF: Linux serves it outside the drm ioctl table (nouveau_drm_ioctl, the variable-length NVIF
+  argument), so OpenBSD's drmioctl refused it.  Mesa's winsys allocates its device object through it; the
+  cdev hands that command to nouveau_abi16_ioctl.
+- kstat nouveau:<inst>:gsp:managed (N5): 1 while GSP-RM runs (gsp->running) and no GSP RPC has timed out
+  (the port patch of r535/rpc.c counts timeouts), read live under the attach lock.
+
+drm_syncobj, timeline syncobjs and DRM_CAP_SYNCOBJ_TIMELINE needed nothing: the OpenBSD drm core has them and
+nouveau's driver_features asks for them.
+
+Module f5lnk83z (pr/nvk5), with mesa 26.3.1 built with -Dvulkan-drivers=nouveau -Dgallium-drivers=zink:
+
+```
+port/test/uapi_test: VERSION, CAP_SYNCOBJ_TIMELINE=1, GETPARAM, VM_INIT, CHANNEL_ALLOC gr, GEM_NEW + mmap +
+  CPU check (GART and VRAM), VM_BIND, EXEC of a SEM_RELEASE push, binary and timeline syncobj waits,
+  unsignalled point 2 times out (ETIME): PASS
+vulkaninfo --summary: deviceName NVIDIA A10G (NVK GA102), driverName NVK, Mesa 26.3.1, conformance 1.4.3.0
+port/test/vkadd (1M-element compute add, fence + timeline semaphore): PASS, 5 of 5
+port/test/eglzink, GALLIUM_DRIVER=zink: GL_RENDERER zink Vulkan 1.4(NVIDIA A10G (NVK GA102) (MESA_NVK)),
+  OpenGL ES 3.2, clear + readback correct: PASS
+kstat nouveau:0:gsp:managed: 0 before the first open, 1 after; gone after modunload
+```
+
+No nouveau fault, error or timeout line in /var/adm/messages across the session; modunload succeeded each time.
+vkcube needs a display WSI, which a headless g5 does not have.
 
 ## N2, first runs on an EC2 g5.xlarge (nvk3, 2026-11-19)
 

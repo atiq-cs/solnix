@@ -23,8 +23,14 @@
  *
  * NOT BOUND TO ANYTHING.  Nothing installs an alias for this driver unless a
  * system sets hardware.graphics.nvidia.driver = "nouveau"
- * (modules/config/graphics-gpu.nix).  GEM mmap (devmap) is N3's work: an
- * mmap of a drm minor fails with ENODEV until then.
+ * (modules/config/graphics-gpu.nix).
+ *
+ *   devmap: mmap of a drm clone at a BO's map_handle maps the whole BO
+ *     (nouveau_glue_bo_map pins and kmaps it), as i915_il_devmap does for
+ *     dumb buffers.
+ *   kstat nouveau:<inst>:gsp {managed}: 1 while GSP-RM runs on the GPU and
+ *     answers (nouveau_glue_gsp_managed), read live; the thermal guard's
+ *     "managed" test (N5).
  */
 #include <sys/types.h>
 #include <sys/modctl.h>
@@ -32,6 +38,8 @@
 #include <sys/stat.h>
 #include <sys/id_space.h>
 #include <sys/kstat.h>
+#include <sys/gfx_private.h>
+#include <sys/ddidevmap.h>
 #include <obsd_prelude.h>
 #include "i915_drmioc.h"
 
@@ -47,6 +55,22 @@ extern void nouveau_glue_pollhead_clean(dev_t);
 extern int nouveau_glue_open_count(struct drm_device *);
 extern void nouveau_glue_drm_free(struct drm_device *);
 extern void nouveau_glue_selftest(struct drm_device *);
+extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, size_t *,
+    int *, void **);
+extern void nouveau_glue_bo_unmap(void *);
+extern int nouveau_glue_gsp_managed(struct drm_device *);
+extern int nouveau_glue_nvif(dev_t, void *, uint32_t);
+
+/* DRM_COMMAND_BASE + DRM_NOUVEAU_NVIF (nouveau_drm.h): the ioctl number byte. */
+#define	NOUVEAU_IL_NVIF_NR	(0x40 + 0x07)
+/*
+ * drm_sched's fence pool (scheduler/sched_fence.c).  Linux creates it in
+ * the gpu-sched module's init; this module carries its own copy of the
+ * scheduler, so _init and _fini do it.  The VM_BIND and EXEC jobs take
+ * their fences from it.
+ */
+extern int drm_sched_fence_slab_init(void);
+extern void drm_sched_fence_slab_fini(void);
 
 #define	NOUVEAU_IL_MAXUNIT	4	/* obsd_glue.c OBSD_DRM_MAXUNIT */
 #define	PCI_VENDOR_NVIDIA	0x10de
@@ -66,6 +90,7 @@ struct nouveau_il {
 	int			il_drm_state;	/* 0 not tried, 1 up, -1 failed */
 	int			il_drmunit;	/* drm_cd unit */
 	kstat_t			*il_intr_ks;	/* nouveau:<inst>:intr */
+	kstat_t			*il_gsp_ks;	/* nouveau:<inst>:gsp */
 };
 
 /*
@@ -76,6 +101,14 @@ struct nouveau_il {
 struct nouveau_il_intr_kstat {
 	kstat_named_t	ik_calls;
 	kstat_named_t	ik_claimed;
+};
+
+/*
+ * kstat nouveau:<inst>:gsp, computed at each read (nouveau_il_gsp_update):
+ * managed is 1 only while the drm attach is up and GSP-RM runs and answers.
+ */
+struct nouveau_il_gsp_kstat {
+	kstat_named_t	gk_managed;
 };
 
 static void *nouveau_il_state;
@@ -104,6 +137,25 @@ nouveau_il_intr_note(unsigned int irq, int claimed)
 	atomic_inc_64(&ik->ik_calls.value.ui64);
 	if (claimed)
 		atomic_inc_64(&ik->ik_claimed.value.ui64);
+}
+
+/*
+ * ks_update for nouveau:<inst>:gsp.  il_lock orders the read against the
+ * drm attach and detach, so il_drm is either up or not looked at.
+ */
+static int
+nouveau_il_gsp_update(kstat_t *ks, int rw)
+{
+	struct nouveau_il *il = ks->ks_private;
+	struct nouveau_il_gsp_kstat *gk = ks->ks_data;
+
+	if (rw == KSTAT_WRITE)
+		return (EACCES);
+	mutex_enter(&il->il_lock);
+	gk->gk_managed.value.ui32 = il->il_drm_state > 0 ?
+	    (uint32_t)nouveau_glue_gsp_managed(il->il_drm) : 0;
+	mutex_exit(&il->il_lock);
+	return (0);
 }
 
 /* PCI bus/dev/fn of the node, from the first "reg" entry's phys.hi. */
@@ -198,6 +250,17 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		kstat_named_init(&ik->ik_calls, "calls", KSTAT_DATA_UINT64);
 		kstat_named_init(&ik->ik_claimed, "claimed", KSTAT_DATA_UINT64);
 		kstat_install(il->il_intr_ks);
+	}
+	il->il_gsp_ks = kstat_create("nouveau", inst, "gsp", "misc",
+	    KSTAT_TYPE_NAMED, sizeof (struct nouveau_il_gsp_kstat) /
+	    sizeof (kstat_named_t), 0);
+	if (il->il_gsp_ks != NULL) {
+		struct nouveau_il_gsp_kstat *gk = il->il_gsp_ks->ks_data;
+
+		kstat_named_init(&gk->gk_managed, "managed", KSTAT_DATA_UINT32);
+		il->il_gsp_ks->ks_private = il;
+		il->il_gsp_ks->ks_update = nouveau_il_gsp_update;
+		kstat_install(il->il_gsp_ks);
 	}
 	nouveau_il_dips[inst] = dip;
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
@@ -298,6 +361,11 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		mutex_exit(&il->il_lock);
 		return (DDI_FAILURE);
 	}
+	mutex_exit(&il->il_lock);
+	/* ks_update takes il_lock: delete it unlocked, before the drm goes */
+	if (il->il_gsp_ks != NULL)
+		kstat_delete(il->il_gsp_ks);
+	mutex_enter(&il->il_lock);
 	if (il->il_drm_state > 0) {
 		nouveau_obsd_detach(il->il_drm);
 		nouveau_glue_drm_free(il->il_drm);
@@ -469,6 +537,13 @@ nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	if (i915_ioc_xlate((uint32_t)cmd, &x) != 0)
 		return (ENOTTY);
 	*rval = 0;
+	/* NVIF copies its own variable-length argument, as on Linux. */
+	if ((cmd & 0xff) == NOUVEAU_IL_NVIF_NR) {
+		if (mode & FKIOCTL)
+			return (ENOTSUP);
+		return (nouveau_glue_nvif(nouveau_il_odev(il, dev),
+		    (void *)arg, x.size));
+	}
 	if (x.size != 0) {
 		buf = kmem_zalloc(x.size, KM_SLEEP);
 		if (x.in && ddi_copyin((void *)arg, buf, x.size, mode) != 0) {
@@ -486,6 +561,128 @@ nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	return (err);
 }
 
+/*
+ * devmap(9E): a drm clone maps a BO by the offset GEM_NEW or GEM_INFO
+ * returned (map_handle).  nouveau_glue_bo_map pins the BO and kmaps it
+ * whole; that kernel VA becomes a KMEM_NON_PAGEABLE umem cookie
+ * (gfxp_umem_cookie_init), so segdev resolves each user fault with
+ * hat_getpfnum on it, VRAM (BAR1) pages included.  The pin, the kmap and
+ * the cookie belong to the mapping and go with its last devmap_unmap, as
+ * i915_il_devmap's.
+ */
+struct nouveau_il_map {
+	ddi_umem_cookie_t	m_cookie;
+	void			*m_obj;		/* nouveau_glue_bo_map's handle */
+	volatile uint32_t	m_refs;		/* devmap handles sharing it */
+};
+
+static int
+nouveau_il_dm_map(devmap_cookie_t dhp, dev_t dev, uint_t flags, offset_t off,
+    size_t len, void **pvtp)
+{
+	(void) dhp; (void) dev; (void) flags; (void) off; (void) len;
+	(void) pvtp;		/* set by nouveau_il_devmap before this runs */
+	return (0);
+}
+
+static int
+nouveau_il_dm_dup(devmap_cookie_t dhp, void *pvtp, devmap_cookie_t ndhp,
+    void **npvtp)
+{
+	struct nouveau_il_map *mp = pvtp;
+
+	(void) dhp; (void) ndhp;
+	atomic_inc_32(&mp->m_refs);
+	*npvtp = mp;
+	return (0);
+}
+
+static void
+nouveau_il_dm_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
+    size_t len, devmap_cookie_t ndhp1, void **npvtp1, devmap_cookie_t ndhp2,
+    void **npvtp2)
+{
+	struct nouveau_il_map *mp = pvtp;
+
+	(void) dhp; (void) off; (void) len;
+	/* a partial unmap leaves one or two pieces that keep the mapping */
+	if (ndhp1 != NULL) {
+		atomic_inc_32(&mp->m_refs);
+		*npvtp1 = mp;
+	}
+	if (ndhp2 != NULL) {
+		atomic_inc_32(&mp->m_refs);
+		*npvtp2 = mp;
+	}
+	if (atomic_dec_32_nv(&mp->m_refs) != 0)
+		return;
+	gfxp_umem_cookie_destroy(mp->m_cookie);
+	nouveau_glue_bo_unmap(mp->m_obj);
+	kmem_free(mp, sizeof (*mp));
+}
+
+static struct devmap_callback_ctl nouveau_il_dm_ops = {
+	.devmap_rev = DEVMAP_OPS_REV,
+	.devmap_map = nouveau_il_dm_map,
+	.devmap_access = NULL,
+	.devmap_dup = nouveau_il_dm_dup,
+	.devmap_unmap = nouveau_il_dm_unmap,
+};
+
+static ddi_device_acc_attr_t nouveau_il_wc_attr = {
+	.devacc_attr_version = DDI_DEVICE_ATTR_V0,
+	.devacc_attr_endian_flags = DDI_NEVERSWAP_ACC,
+	.devacc_attr_dataorder = DDI_MERGING_OK_ACC,	/* write-combining */
+};
+
+static ddi_device_acc_attr_t nouveau_il_wb_attr = {
+	.devacc_attr_version = DDI_DEVICE_ATTR_V0,
+	.devacc_attr_endian_flags = DDI_NEVERSWAP_ACC,
+	.devacc_attr_dataorder = DDI_STORECACHING_OK_ACC,	/* write-back */
+};
+
+static int
+nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
+    size_t *maplen, uint_t model)
+{
+	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il_map *mp;
+	devmap_handle_t *h = (devmap_handle_t *)dhp;
+	void *kva, *obj;
+	size_t size;
+	int wb = 0, err;
+
+	(void) model;
+	if (il == NULL)
+		return (ENXIO);
+	err = nouveau_glue_bo_map(nouveau_il_odev(il, dev), (uint64_t)off, len,
+	    &kva, &size, &wb, &obj);
+	if (err != 0)
+		return (err);
+	if (len > size) {
+		nouveau_glue_bo_unmap(obj);
+		return (EINVAL);
+	}
+	mp = kmem_zalloc(sizeof (*mp), KM_SLEEP);
+	mp->m_obj = obj;
+	mp->m_refs = 1;
+	mp->m_cookie = gfxp_umem_cookie_init(kva, size);
+	/* the umem offset is from the BO's start, not the drm fake offset */
+	err = gfxp_devmap_umem_setup(dhp, il->il_dip, &nouveau_il_dm_ops,
+	    mp->m_cookie, 0, len, PROT_ALL, 0,
+	    wb ? &nouveau_il_wb_attr : &nouveau_il_wc_attr);
+	if (err != 0) {
+		gfxp_umem_cookie_destroy(mp->m_cookie);
+		nouveau_glue_bo_unmap(obj);
+		kmem_free(mp, sizeof (*mp));
+		return (err);
+	}
+	/* the callbacks own mp from here (i915_il_devmap says why) */
+	h->dh_pvtp = mp;
+	*maplen = len;
+	return (0);
+}
+
 static struct cb_ops nouveau_il_cb_ops = {
 	.cb_open = nouveau_il_open,
 	.cb_close = nouveau_il_close,
@@ -495,13 +692,13 @@ static struct cb_ops nouveau_il_cb_ops = {
 	.cb_read = nouveau_il_read,
 	.cb_write = nodev,
 	.cb_ioctl = nouveau_il_ioctl,
-	.cb_devmap = nodev,
+	.cb_devmap = nouveau_il_devmap,
 	.cb_mmap = nodev,
-	.cb_segmap = nodev,
+	.cb_segmap = ddi_devmap_segmap,
 	.cb_chpoll = nouveau_il_chpoll,
 	.cb_prop_op = ddi_prop_op,
 	.cb_str = NULL,
-	.cb_flag = D_NEW | D_MP | D_64BIT,
+	.cb_flag = D_NEW | D_MP | D_64BIT | D_DEVMAP,
 	.cb_rev = CB_REV,
 	.cb_aread = nodev,
 	.cb_awrite = nodev,
@@ -522,8 +719,11 @@ static struct dev_ops nouveau_il_dev_ops = {
 	.devo_quiesce = ddi_quiesce_not_supported,
 };
 
-/* _DSM, _ROM and the GPU's ACPI node (port/include/linux/acpi.h) are misc/acpica's. */
-char _depends_on[] = "misc/acpica";
+/*
+ * _DSM, _ROM and the GPU's ACPI node (port/include/linux/acpi.h) are
+ * misc/acpica's; gfxp_umem_* (devmap) are misc/gfx_private's, as for i915.
+ */
+char _depends_on[] = "misc/acpica misc/gfx_private";
 
 static struct modldrv nouveau_il_modldrv = {
 	&mod_driverops,
@@ -544,10 +744,12 @@ _init(void)
 	    sizeof (struct nouveau_il), 1)) != 0)
 		return (err);
 	obsd_compat_init();
+	(void) drm_sched_fence_slab_init();	/* pool_init cannot fail */
 	nouveau_il_clones = id_space_create("nouveau_clone", 1,
 	    I915_IL_CLONE_MAX + 1);
 	if ((err = mod_install(&nouveau_il_modlinkage)) != 0) {
 		id_space_destroy(nouveau_il_clones);
+		drm_sched_fence_slab_fini();
 		obsd_compat_fini();
 		ddi_soft_state_fini(&nouveau_il_state);
 	}
@@ -562,6 +764,7 @@ _fini(void)
 	if ((err = mod_remove(&nouveau_il_modlinkage)) != 0)
 		return (err);
 	id_space_destroy(nouveau_il_clones);
+	drm_sched_fence_slab_fini();
 	obsd_compat_fini();
 	ddi_soft_state_fini(&nouveau_il_state);
 	return (0);

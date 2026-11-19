@@ -12,7 +12,7 @@
 # GATE (fail closed).  The build FAILS unless:
 #   * every nouveau, drm-core and port object compiles (gate.mk's report);
 #   * unresolved = 0 against the gate proto kernel and against kernelNd
-#     (unix + genunix + misc/acpica, the module's _depends_on);
+#     (unix + genunix + misc/acpica + misc/gfx_private, the module's _depends_on);
 #   * the module exports no global but _init/_fini/_info/_depends_on;
 #   * no module global collides with a global of kernelNd's kernel or modules;
 #   * SIMD (src/drm-port/i915/simd-gate.sh, as i915-driver.nix): every object
@@ -119,8 +119,9 @@ derivation {
 
     # --- GATE: symbols ----------------------------------------------------------
     cd "$T"
-    ksyms() {   # exported globals of unix + genunix + misc/acpica under $1
-      for k in "$1/platform/i86pc/kernel/amd64/unix" "$1/kernel/amd64/genunix" "$1/kernel/misc/amd64/acpica"; do
+    ksyms() {   # exported globals of unix + genunix + misc/acpica + misc/gfx_private under $1
+      for k in "$1/platform/i86pc/kernel/amd64/unix" "$1/kernel/amd64/genunix" "$1/kernel/misc/amd64/acpica" \
+               "$1/platform/i86pc/kernel/misc/amd64/gfx_private"; do
         [ -f "$k" ] || { echo "FATAL: reference kernel $k missing" >&2; exit 1; }
         $NM -p "$k"
       done | awk '$2 ~ /^[TDBRC]$/ {print $3}' | sort -u

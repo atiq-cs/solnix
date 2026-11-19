@@ -15,6 +15,12 @@
 #include "nouveau_drv.h"
 #include "nouveau_chan.h"
 #include "nouveau_fence.h"
+#include "nouveau_bo.h"
+#include "nouveau_gem.h"
+#include "nouveau_abi16.h"
+#include <drm/drm_vma_manager.h>
+#include <drm/ttm/ttm_tt.h>
+#include <subdev/gsp.h>
 
 static struct drm_file *
 glue_file(dev_t odev)
@@ -142,4 +148,155 @@ nouveau_glue_selftest(struct drm_device *dev)
 
 	glue_selftest_chan(drm, drm->channel, "gr");
 	glue_selftest_chan(drm, drm->cechan, "ce");
+}
+
+/*
+ * GEM mmap for the cdev's devmap(9E).  Mesa's nouveau winsys and NVK map a
+ * whole BO at the offset NOUVEAU_GEM_NEW or GEM_INFO returned (map_handle,
+ * the BO's drm_vma node).  OpenBSD's drm serves that offset from a uvm
+ * pager fault (drm_gem_mmap, nouveau_ttm_fault); illumos has no such pager
+ * for a character device, so the BO is pinned where it lives (VRAM through
+ * BAR1, or GART system pages) and kmapped whole, and that kernel VA is what
+ * the cdev hands to segdev as a umem cookie, as i915_drmglue.c does for
+ * dumb buffers.  The pin and the kmap last until nouveau_glue_bo_unmap.
+ *
+ * Returns 0 and fills *kvap, *sizep, *wbp (map the user side cached) and
+ * *objp (the handle for unmap), or an errno: ENXIO for a file that is not
+ * open, EINVAL for an offset and length that are not one BO this file may
+ * see.
+ */
+struct glue_bomap {
+	struct nouveau_bo	*nvbo;
+	struct ttm_bo_kmap_obj	kmap;
+};
+
+int
+nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
+    size_t *sizep, int *wbp, void **objp)
+{
+	struct drm_file *fp = glue_file(odev);
+	struct drm_device *dev;
+	struct drm_vma_offset_node *node;
+	struct drm_gem_object *gem = NULL;
+	struct glue_bomap *m;
+	struct nouveau_bo *nvbo;
+	bool iomem;
+	uint32_t domain;
+	int ret;
+
+	if (fp == NULL)
+		return (ENXIO);
+	dev = fp->minor->dev;
+
+	/* The node of exactly this offset and size, referenced, as drm_gem_mmap. */
+	drm_vma_offset_lock_lookup(dev->vma_offset_manager);
+	node = drm_vma_offset_exact_lookup_locked(dev->vma_offset_manager,
+	    off >> PAGE_SHIFT, atop(round_page(len)));
+	if (node != NULL) {
+		gem = container_of(node, struct drm_gem_object, vma_node);
+		if (!kref_get_unless_zero(&gem->refcount))
+			gem = NULL;
+	}
+	drm_vma_offset_unlock_lookup(dev->vma_offset_manager);
+	if (gem == NULL)
+		return (EINVAL);
+	if (!drm_vma_node_is_allowed(node, fp)) {
+		drm_gem_object_put(gem);
+		return (EINVAL);
+	}
+	nvbo = nouveau_gem_object(gem);
+
+	/* Pin in the placement the BO has now, then map all of it. */
+	m = kzalloc(sizeof (*m), GFP_KERNEL);
+	m->nvbo = nvbo;
+	ret = ttm_bo_reserve(&nvbo->bo, false, false, NULL);
+	if (ret == 0) {
+		domain = nvbo->bo.resource->mem_type == TTM_PL_VRAM ?
+		    NOUVEAU_GEM_DOMAIN_VRAM : NOUVEAU_GEM_DOMAIN_GART;
+		ret = nouveau_bo_pin_locked(nvbo, domain, false);
+		if (ret == 0) {
+			ret = ttm_bo_kmap(&nvbo->bo, 0,
+			    PFN_UP(nvbo->bo.base.size), &m->kmap);
+			if (ret != 0)
+				nouveau_bo_unpin_locked(nvbo);
+		}
+		ttm_bo_unreserve(&nvbo->bo);
+	}
+	if (ret != 0) {
+		kfree(m);
+		drm_gem_object_put(gem);
+		return (-ret);
+	}
+
+	/* VRAM and uncached GART pages map write-combined; cached GART, WB. */
+	*kvap = ttm_kmap_obj_virtual(&m->kmap, &iomem);
+	*sizep = nvbo->bo.base.size;
+	*wbp = !iomem && nvbo->bo.ttm != NULL &&
+	    nvbo->bo.ttm->caching == ttm_cached;
+	*objp = m;
+	return (0);
+}
+
+/* Undo nouveau_glue_bo_map: the kmap, the pin and the GEM reference. */
+void
+nouveau_glue_bo_unmap(void *o)
+{
+	struct glue_bomap *m = o;
+	struct nouveau_bo *nvbo = m->nvbo;
+
+	ttm_bo_kunmap(&m->kmap);
+	if (ttm_bo_reserve(&nvbo->bo, false, false, NULL) == 0) {
+		nouveau_bo_unpin_locked(nvbo);
+		ttm_bo_unreserve(&nvbo->bo);
+	}
+	drm_gem_object_put(&nvbo->bo.base);
+	kfree(m);
+}
+
+/*
+ * GSP RPC timeouts since the module loaded, counted by the port patch of
+ * r535/rpc.c (nouveau-glue.patch) wherever nouveau gives up waiting on the
+ * GSP's message or command queue.
+ * shortcut: one count for every instance and never reset, so one hung GSP
+ * marks all GPUs unmanaged until modunload; make it per nvkm_gsp if a host
+ * ever carries two.
+ */
+unsigned int nouveau_gsp_rpc_timeouts;
+
+/*
+ * N5's "managed" bit, kstat nouveau:<inst>:gsp:managed: 1 while GSP-RM runs
+ * on the GPU and has not stopped answering.  Under GSP-RM the firmware owns
+ * thermal and clock management, so the thermal guard relaxes its limits
+ * only while this reads 1.  r535_gsp_init sets gsp->running once the GSP
+ * booted; r535_gsp_fini clears it before the GPU is let go; an RPC timeout
+ * clears the bit for good.  0 for a device with no drm attach or no GSP.
+ */
+int
+nouveau_glue_gsp_managed(struct drm_device *dev)
+{
+	struct nvkm_device *device;
+
+	if (dev == NULL || nouveau_gsp_rpc_timeouts != 0)
+		return (0);
+	device = nvxx_device(nouveau_drm(dev));
+	return (device != NULL && device->gsp != NULL &&
+	    device->gsp->running ? 1 : 0);
+}
+
+/*
+ * DRM_NOUVEAU_NVIF, which Linux serves outside the drm ioctl table
+ * (nouveau_drm_ioctl, the driver's unlocked_ioctl): the argument is
+ * variable-length, so nouveau_abi16_ioctl copies it in and out itself from
+ * the user address uarg, size bytes (the size field of the command).
+ * Mesa's nouveau winsys allocates its device object and reads the device
+ * info this way.  Returns 0 or an errno.
+ */
+int
+nouveau_glue_nvif(dev_t odev, void *uarg, uint32_t size)
+{
+	struct drm_file *fp = glue_file(odev);
+
+	if (fp == NULL)
+		return (ENXIO);
+	return (-nouveau_abi16_ioctl(fp, uarg, size));
 }
