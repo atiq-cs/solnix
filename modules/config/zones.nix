@@ -37,6 +37,16 @@ let
   zoneOpts = { name, ... }: {
     options = {
       autoStart = lib.mkOption { type = t.bool; default = true; description = "Boot the zone when the host boots (and on switch)."; };
+      brand = lib.mkOption { type = t.enum [ "solnix" "lx" ]; default = "solnix";
+        description = ''
+          "solnix": the GZ's userland (link farms) and zone-init. "lx": a Linux zone (the lx brand, 0015..0017): the
+          Linux root file system lxRootfs and its own init (no zone-init, so no `services`), the GZ's tools under
+          /native, the GZ's /nix/store read-only at /nix/store; bindMounts and caps as for solnix zones.
+        ''; };
+      lxRootfs = lib.mkOption { type = t.package; default = alpineRootfs; defaultText = "Alpine 3.22.8 minirootfs";
+        description = "brand = lx: the zone's root file system as an uncompressed tar (unpacked at install). Default: Alpine's minirootfs."; };
+      lxKernelVersion = lib.mkOption { type = t.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+"; default = "4.4.0";
+        description = "brand = lx: the Linux version the zone reports (uname -r; the lx brand's kernel-version attr)."; };
       address = lib.mkOption { type = t.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+"; example = "10.231.0.2/24";
         description = "The zone's IPv4 address with prefix (allowed-address: the zone cannot use another)."; };
       gateway = lib.mkOption { type = t.nullOr t.str; default = null;
@@ -70,6 +80,34 @@ let
   ipOf = a: lib.head (lib.splitString "/" a);
   vnicOf = n: "z${n}0";
   gzVnic = "zgw0";
+  # The lx zones' default root file system: Alpine's minirootfs, gunzipped in a FOD (illumos tar reads no gzip),
+  # so the install hook needs only the base system's tar. The output hash is the tar LX-4 booted (lx4, 2026-11-19).
+  alpineRootfs = derivation {
+    name = "alpine-minirootfs-3.22.8-x86_64.tar";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "${s.gzip}/bin:/usr/bin";
+    src = import <nix/fetchurl.nix> {
+      url = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz";
+      sha256 = "2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5";
+    };
+    outputHashMode = "flat";
+    outputHashAlgo = "sha256";
+    outputHash = "16507784be2fb32e3395d8c6b03437f13c33f0b9b649e14afc996dd38231b0ca";
+    args = [ "-c" "gzip -dc < $src > $out" ];
+  };
+  # The lx brand: the world's usr/lib/brand/lx (0017: lx_boot, lxinit, lx_support, ...) linked entry by entry, plus
+  # config.xml (its install hook) and platform.xml (joyent's, ./zone-brand-lx). Fails to build on a world without 0017.
+  lxHook = sh "exec /usr/bin/ksh93 ${./zone-lx-install.sh} \"$@\"\n" "solnix-zone-lx-install";
+  lxBrand = pkgs.runCommand "solnix-zone-brand-lx" { } ''
+    w=${s.world}/usr/lib/brand/lx
+    [ -x $w/lxinit ] && [ -x $w/lx_boot ] && [ -x $w/lx_support ] || { echo "FATAL: the world has no lx brand (0017)" >&2; exit 1; }
+    mkdir $out
+    for e in $(ls -A $w); do ln -s $w/$e $out/$e; done
+    sed -e 's|@install@|${lxHook}|' ${./zone-brand-lx/config.xml.in} > $out/config.xml
+    cp ${./zone-brand-lx/platform.xml} $out/platform.xml
+  '';
+  lxZones = lib.filterAttrs (_: z: z.brand == "lx") cfg;
   # a resolv.conf with no nameserver is a zone with no DNS: refuse it at eval
   natted = lib.filterAttrs (_: z: z.link == null) cfg;
   sh = text: name: pkgs.writeTextFile { inherit name; executable = true; text = "#!/sbin/sh\n" + text; };
@@ -84,24 +122,27 @@ let
     init = sh "exec /usr/bin/ksh93 ${./zone-init.sh} ${initEnv}\n" "solnix-zone-${n}-init";
     resolv = pkgs.writeText "solnix-zone-${n}-resolv.conf" (lib.concatMapStrings (x: "nameserver ${x}\n") z.nameservers);
     hosts = pkgs.writeText "solnix-zone-${n}-hosts" "127.0.0.1 localhost\n${ipOf z.address} ${n}\n";
-    # read by the brand's install hook (community/zone-install.sh, ZONE_MODE=shared)
-    installEnv = pkgs.writeText "solnix-zone-${n}-install.env" ''
+    # read by the brand's install hook (community/zone-install.sh, ZONE_MODE=shared; zone-lx-install.sh for lx)
+    installEnv = pkgs.writeText "solnix-zone-${n}-install.env" (if z.brand == "lx" then ''
+      LX_ROOTFS=${z.lxRootfs} LX_RESOLV=${resolv}
+    '' else ''
       ZONE_MODE=shared ZONE_TOP=/run/current-system ZONE_SW=${config.system.path} ZONE_INIT=${init}
       ZONE_RESOLV=${resolv} ZONE_HOSTS=${hosts}
-    '';
+    '');
     zonecfg = pkgs.writeText "solnix-zone-${n}.cfg" zonecfgText;
+    # lx: lxinit sets the address (allowed-address) and the default route (defrouter) itself, and the lx brand
+    # takes no limitpriv beyond its platform's default set
     zonecfgText = ''
       create -F -b
-      set brand=solnix
+      set brand=${z.brand}
       set zonepath=${zroot}/${n}
       set autoboot=false
       set ip-type=exclusive
-      set limitpriv=default
-      add net
+      ${lib.optionalString (z.brand == "solnix") "set limitpriv=default\n"}add net
       set physical=${vnic}
       set allowed-address=${z.address}
-      end
-      ${lib.concatMapStrings (d: ''
+      ${lib.optionalString (z.brand == "lx" && gw != null) "set defrouter=${gw}\n"}end
+      ${lib.optionalString (z.brand == "lx") "add attr\nset name=kernel-version\nset type=string\nset value=${z.lxKernelVersion}\nend\n"}${lib.concatMapStrings (d: ''
       add fs
       set dir=${d}
       set special=${d}
@@ -168,6 +209,8 @@ in
   # method names the old spec and would re-create the zone at boot; and uninstall needs the brand.
   options.solnix.enableZones = lib.mkOption { type = t.bool; default = true;
     description = "Ship the solnix zone brand and the site/solnix-zones reconciler (NixOS boot.enableContainers). With no solnix.zones declared it removes the zones it made earlier and does nothing else."; };
+  options.solnix.lxDrivers = lib.mkOption { type = t.bool; default = false; internal = true;
+    description = "Render the lx brand's five drivers into the driver DB (set when a zone has brand = lx)."; };
   options.solnix.zonesNetwork = {
     etherstub = lib.mkOption { type = t.str; default = "zstub0"; description = "The etherstub the zones' VNICs sit on (the zones' private switch)."; };
     hostAddress = lib.mkOption { type = t.str; default = "10.231.0.1/24";
@@ -182,11 +225,16 @@ in
         message = "solnix.zones.${n}: a zone name is [a-z][a-z0-9]*, at most 12 characters (its VNIC is z<name>0)."; }) cfg
       ++ [ { assertion = natted == { } || config.solnix.firewall.enable;
              message = "solnix.zones: NATed zones need solnix.firewall.enable (ipnat is ipfilter's)."; }
+           { assertion = lib.all (z: z.services == { }) (lib.attrValues lxZones);
+             message = "solnix.zones.<name>.services: an lx zone runs its own Linux init, not zone-init; start services there."; }
            { assertion = lib.all (z: z.nameservers != [ ]) (lib.attrValues cfg);
              message = "solnix.zones.<name>.nameservers is empty: the zone would have no DNS."; }
            { assertion = natted == { } || config.solnix.zonesNetwork.uplinks != [ ];
              message = "solnix.zones: no uplink to NAT the zones out of: set solnix.zonesNetwork.uplinks (networking.useDHCP names no interface; NixOS networking.nat.externalInterface)."; } ];
     system.zoneBrands.solnix = brand;  # builder-zone.nix sets the same path (system.build.solnixZoneBrand)
+    system.zoneBrands.lx = lib.mkIf (lxZones != { }) lxBrand;
+    # the lx modules' drivers (omnios's IPS driver actions), rendered into the driver DB (wireless-iwx.nix's chain)
+    solnix.lxDrivers = lxZones != { };
     # the links: an etherstub with the GZ's gateway VNIC, and a VNIC per zone (Crossbow module, made at boot)
     networking.etherstubs = lib.optional (natted != { }) stub;
     networking.vnics = lib.optionalAttrs (natted != { }) { ${gzVnic} = { link = stub; }; }
