@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * <linux/leds.h> -- solnix placeholder for a Linux header OpenBSD's include/linux lacks.
- * Empty on purpose: the gate reports what nouveau needs from it, and N1c adds
- * exactly that. MIT (src/drm-port).
+ * <linux/leds.h> for nouveau on illumos.  nouveau_led.h embeds a struct
+ * led_classdev in struct nouveau_led, so the type must be complete; nouveau_led.c
+ * (CONFIG_LEDS_CLASS, the GeForce logo LED) is not built, so no LED API is
+ * declared.  MIT (src/drm-port).
  */
 #ifndef _NVK1_LINUX_LEDS_H
 #define _NVK1_LINUX_LEDS_H
+struct led_classdev {
+	const char	*name;
+};
 #endif

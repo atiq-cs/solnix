@@ -48,3 +48,8 @@ s/\<pci->pdev->bus->max_bus_speed\>/nouveau_bus_max_speed(pci->pdev->bus)/g
 # The backlight's connector: Linux finds it through the sysfs parent; OpenBSD's backlight_device has no
 # struct device, so it comes from the encoder nouveau registered as the backlight's data.
 s/dev_get_drvdata(bd->dev\.parent)/nouveau_bl_connector(bd)/g
+# ACPICA buffers (ACPI_ALLOCATE_BUFFER) are AcpiOsAllocate'd on illumos, not kmalloc'd as on Linux:
+# free them with ACPI_FREE (the r535 _DOD buffer and the VBIOS _ROM chunk).  mxm's WMI path is not
+# reachable (no WMI on illumos: wmi_evaluate_method fails first).
+s/\<kfree(output\.pointer);/ACPI_FREE(output.pointer);/
+s/\<kfree(buffer\.pointer);/ACPI_FREE(buffer.pointer);/

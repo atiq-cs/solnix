@@ -1,5 +1,79 @@
 # N1 STATUS: nouveau compiles against the solnix drm core
 
+## N1c, gate runs 1-3 (nvk3, 2026-11-19): links cleanly
+
+Measured on nvk3-b1 (compass m5.4xlarge, the same toolchain and proto), `gmake -f gate.mk J=16 strict`:
+
+```
+negative control FAILS as required: 1 extra unresolved symbol, broken include rejected
+nouveau gate: objects 758/758 compile (fail 0); drm core fail 0; port fail 0; undefined 216, unresolved vs kernel 0
+```
+
+The 216 undefined symbols resolve against unix and genunix, plus four in misc/acpica (AcpiGetDevices, AcpiGetHandle,
+AcpiGetNextObject, acpica_get_handle), which is port/nouveau_illumos.c's `_depends_on`.  Run 3 also applies the three
+drm-core patches i915-driver.nix applies after obsd-norcu and obsd-errno (idrlock, refcount, declock), so the drm core
+nouveau links is the one i915 runs on.
+
+The module (pkgs.solnix.nouveau-driver) builds from this tree with gate.mk's own tree and objs steps and passes
+i915-driver.nix's checks: unresolved 0 against the gate proto and a kernel-nd, no exported global but the module
+interface, no collision with the kernel's 41307 globals, the SIMD gate (10 instructions, all in drm_cache.o's
+bracketed copies), and both negative controls.  It is reproducible (`nix-build --check`).
+
+What N1c added:
+
+| piece | how |
+| --- | --- |
+| the five OS-glue files | port/nouveau-glue.patch, applied in gate.mk's tree step, in OpenBSD's `#ifdef __linux__` / `#else` style: nouveau_drm.c keeps the Linux pci_driver, fops and dev_pm_ops under `__linux__` and adds nouveau_obsd_attach/detach (amdgpu_attach's shape: drm_attach_pci, then nvkm_device_pci_new and nouveau_drm_device_init); nouveau_gem.c's fault handler is a uvm pgo_fault (amdgpu_gem_fault's shape); nouveau_bo.c revokes user mappings as OpenBSD's ttm_bo_unmap_virtual; nouveau_vga.c's switcheroo client ops are Linux-only, as OpenBSD's i915_switcheroo.c; nouveau_ttm.c sets the TTM bus and DMA tags, as radeon_ttm_init. nouveau_uvmm.c needed no edit: __mt_destroy is a port/ function |
+| the illumos attach | port/nouveau_illumos.c, i915_illumos.c's shape: DDI attach checks for an NVIDIA display controller and makes card0/renderD128; the nouveau attach (GSP boot) runs on the first open; cdev ioctls through i915's Linux-to-OpenBSD ioctl decoder; detach runs the Linux remove path. Bound to nothing |
+| to_pci_dev | the drm softc drm_attach_pci made is nouveau's struct device; its drm_device holds the pci_dev |
+| interrupts | request_irq/free_irq on obsd-compat's pci_intr_* (MSI only: OpenBSD's pci_enable_msi reports success, so nvkm re-arms MSI) |
+| coherent DMA | dma_alloc_coherent on ddi_dma_mem_alloc (OpenBSD's goes through bus_dma, which obsd-compat does not implement): GSP-RM's queues and radix3 table, the falcon images |
+| VM_BIND region map | port/nv_maple.c, the maple tree calls on a sorted list; port/test/test_maple.c tests it (two mutations fail it) |
+| software i2c | i2c_bit_add_bus over nvkm's own bit-banger (CONFIG_NOUVEAU_I2C_INTERNAL); i2c clients made with no driver, as Linux with none loaded |
+| AC power | power_supply_is_system_supplied: the ACPI AC adapters' _PSR (ACPI0003) |
+| orderly_poweroff, clk_get_rate | SIGPWR to init (inittab powerfail); the Tegra clock's rate |
+
+Still not done, each its own milestone: GEM mmap (devmap) of BOs (N3), runtime PM (N5), and the fbdev console client
+(deliberately not set up: the console stays on gfxp_fb).
+
+## N2, first runs on an EC2 g5.xlarge (nvk3, 2026-11-19)
+
+g5.2xlarge had no capacity in us-west-2a/b/c; a g5.xlarge has the same A10G (GA102, pciex10de,2237, class 0302).  The
+solnix x86 image boots on it and sshd answers in about two minutes.  The module and linux-firmware's r570 set were
+copied in, `add_drv nouveau` (no alias) loads and unloads it bound to nothing, and `update_drv -a -i
+'"pciex10de,2237"'` binds nouveau0, which leaves the GPU alone until the first open of renderD128.
+
+Each first open found one illumos-side bug, fixed in port/ before the next:
+
+| open | result | cause and fix |
+| --- | --- | --- |
+| 1 | `fb ctor failed: -12` | alloc_page(GFP_DMA32) got a kmem page above 4 GB, which obsd-compat refused.  port/obsd-compat-dma32.patch: contig_alloc with the ceiling, applied to nouveau's private copy of the compat objects |
+| 2 | GSP-RM boots (below), then `no MSI vector` | the A10G offers MSI-X and the fixed line, not MSI.  pci_enable_msi() reports the truth (port/include/linux/pci.h), so nvkm uses the fixed line |
+| 3 | `gsp: one-time init failed, -12` | vmalloc_to_page() of OpenBSD's malloc-backed vmalloc is NULL.  vmalloc/vfree on registered pages (port/nv_linux.c) |
+| 4 | panic in AcpiOsFree from r535_gsp_acpi_jt | ACPI_FREE(NULL): Linux's kfree ignores NULL, illumos's AcpiOsFree does not.  ACPI_FREE skips NULL; ACPICA buffers are freed with ACPI_FREE (transform.sed) |
+| 5 | GSP-RM boots, DRM registers | see below |
+
+Open 5, from /var/adm/messages:
+
+```
+drm: NVIDIA GA102 (b72000a1)
+drm: gsp: RM version: 570.144
+drm: bios: version 94.02.75.00.01
+drm: drm: VRAM: 23028 MiB
+drm: drm: GART: 536870912 MiB
+drm:pid688:nouveau_accel_gr_init *ERROR* drm: failed to create kernel channel, -12
+drm:pid688:nouveau_accel_ce_init *ERROR* drm: failed to create ce channel, -12
+drm: drm: MM: using CPU for buffer copies
+```
+
+DRM_IOCTL_VERSION on renderD128 and card0 returns `nouveau 1.4.0`, repeatably.  `modunload` then succeeds, and a
+second open after the reload boots the GSP again with the same lines.  The VBIOS came from PRAMIN or the GSP (the
+A10G exposes no ROM BAR to the guest).  Two problems remain for the next N2 session: the kernel channels fail with
+ENOMEM (gr and ce, so no acceleration yet; the likely path is the push buffer's TTM allocation, whose OpenBSD pool uses
+bus_dma, which obsd-compat does not implement), and the fixed line logs `psm: set_irq: _SRS failed` (EC2's ACPI
+routing for INTx; no interrupt has been seen to arrive yet).  The detach path logs `drm_dev_unplug: stub` and an
+`!xa_empty(&drm_minors_xa)` warning from OpenBSD's drm_drv.c.
+
 ## N1b, gate run 5 (nvk2, 2026-11-19)
 
 Measured on nvk2-b1 (compass m5.4xlarge, same toolchain and proto as the first run), `gmake -f gate.mk J=16`:

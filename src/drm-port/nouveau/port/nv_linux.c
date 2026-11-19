@@ -14,6 +14,9 @@
 #include <linux/vmalloc.h>
 #include <linux/acpi.h>
 #include <linux/uuid.h>
+#include <linux/err.h>
+#include <linux/i2c.h>
+#include <linux/clk.h>
 
 /*
  * kstrndup: copy at most max bytes of s into a new NUL-terminated string.
@@ -269,4 +272,169 @@ acpi_check_dsm(acpi_handle h, const guid_t *guid, u64 rev, u64 funcs)
 	if ((mask & 1) == 0)
 		return (false);
 	return (funcs == 0 || (mask & funcs) == funcs);
+}
+
+/*
+ * Linux's i2c-algo-bit entry point (renamed by port/transform.sed).  nouveau
+ * fills the bit-bang data with callbacks over its GPIO pads and their data
+ * pointer is the nvkm_i2c_bus; nouveau's own bit-banger (nvkm/subdev/i2c/bit.c,
+ * built with CONFIG_NOUVEAU_I2C_INTERNAL) drives the same pads, so the adapter
+ * gets an algorithm that brackets it with the pre/post callbacks (the bus lock
+ * and the pad mode), as Linux's i2c-algo-bit brackets its own.
+ */
+struct nvkm_i2c_bus;
+extern int nvkm_i2c_bit_xfer(struct nvkm_i2c_bus *, struct i2c_msg *, int);
+
+static int
+nv_bit_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
+{
+	struct nouveau_i2c_algo_bit_data *bit = adap->algo_data;
+	int ret;
+
+	if (bit->pre_xfer != NULL && (ret = bit->pre_xfer(adap)) < 0)
+		return (ret);
+	ret = nvkm_i2c_bit_xfer(bit->data, msgs, num);
+	if (bit->post_xfer != NULL)
+		bit->post_xfer(adap);
+	return (ret);
+}
+
+static u32
+nv_bit_func(struct i2c_adapter *adap)
+{
+	(void)adap;
+	return (I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL);
+}
+
+static const struct i2c_algorithm nv_bit_algo = {
+	.master_xfer = nv_bit_xfer,
+	.functionality = nv_bit_func,
+};
+
+int
+nouveau_i2c_bit_add_bus(struct i2c_adapter *adap)
+{
+	adap->algo = &nv_bit_algo;
+	adap->retries = 3;
+	return (i2c_add_adapter(adap));
+}
+
+/*
+ * i2c client devices (port/include/linux/i2c.h).  As on Linux, a client is
+ * made even when no driver claims it; illumos has no Linux i2c client
+ * drivers, so dev.driver stays NULL, and nouveau's callers (the pre-GSP
+ * external thermal sensors, the NV04 TV encoders) see "no driver" and skip it.
+ */
+struct i2c_client *
+i2c_new_client_device(struct i2c_adapter *adap, const struct i2c_board_info *info)
+{
+	struct i2c_client *c = kzalloc(sizeof (*c), GFP_KERNEL);
+
+	if (c == NULL)
+		return (ERR_PTR(-ENOMEM));
+	c->adapter = adap;
+	c->addr = info->addr;
+	c->flags = info->flags;
+	strlcpy(c->name, info->type, sizeof (c->name));
+	return (c);
+}
+
+void
+i2c_unregister_device(struct i2c_client *c)
+{
+	if (!IS_ERR_OR_NULL(c))
+		kfree(c);
+}
+
+bool
+i2c_client_has_driver(struct i2c_client *c)
+{
+	return (!IS_ERR_OR_NULL(c) && c->dev.driver != NULL);
+}
+
+/* The Tegra clock rate (gk20a clk, device/tegra.c); Linux returns 0 for no clock. */
+unsigned long
+clk_get_rate(struct clk *clk)
+{
+	return (clk != NULL ? clk->freq : 0);
+}
+
+/*
+ * vmalloc/vzalloc/vfree (port/include/linux/vmalloc.h): page-backed kernel
+ * memory whose pages vmalloc_to_page() finds, as on Linux.  The pages come from
+ * obsd-compat's uvm_pglistalloc (registered with PHYS_TO_VM_PAGE, not
+ * physically contiguous) and are mapped with OpenBSD's vmap; the registry
+ * vunmap() already keeps holds the mapping's size, and a second one here holds
+ * the page list for vfree().  vfree(NULL) is a no-op, as Linux's.
+ */
+struct nv_vmalloc {
+	struct nv_vmalloc	*next;
+	const void		*va;
+	struct pglist		pages;
+	struct vm_page		**pv;
+	unsigned int		npages;
+};
+static struct nv_vmalloc *nv_vmallocs;
+static kmutex_t nv_vmallocs_lock;
+
+void *
+nouveau_vmalloc(unsigned long size, int zero)
+{
+	struct nv_vmalloc *v;
+	struct vm_page *pg;
+	unsigned int i = 0;
+
+	if (size == 0 || (v = kzalloc(sizeof (*v), GFP_KERNEL)) == NULL)
+		return (NULL);
+	v->npages = (unsigned int)(round_page(size) >> PAGE_SHIFT);
+	TAILQ_INIT(&v->pages);
+	v->pv = kcalloc(v->npages, sizeof (*v->pv), GFP_KERNEL);
+	if (v->pv == NULL)
+		goto fail;
+	if (uvm_pglistalloc(ptoa(v->npages), 0, (paddr_t)-1, PAGE_SIZE, 0,
+	    &v->pages, v->npages, UVM_PLA_WAITOK | (zero ? UVM_PLA_ZERO : 0)) != 0)
+		goto fail;
+	TAILQ_FOREACH(pg, &v->pages, pageq)
+		v->pv[i++] = pg;
+	v->va = nouveau_vmap(v->pv, v->npages, 0, PAGE_KERNEL);
+	if (v->va == NULL) {
+		uvm_pglistfree(&v->pages);
+		goto fail;
+	}
+	mutex_enter(&nv_vmallocs_lock);
+	v->next = nv_vmallocs;
+	nv_vmallocs = v;
+	mutex_exit(&nv_vmallocs_lock);
+	return ((void *)v->va);
+
+fail:
+	kfree(v->pv);
+	kfree(v);
+	return (NULL);
+}
+
+void
+nouveau_vfree(const void *va)
+{
+	struct nv_vmalloc **vp, *v = NULL;
+
+	if (va == NULL)
+		return;
+	mutex_enter(&nv_vmallocs_lock);
+	for (vp = &nv_vmallocs; *vp != NULL; vp = &(*vp)->next) {
+		if ((*vp)->va == va) {
+			v = *vp;
+			*vp = v->next;
+			break;
+		}
+	}
+	mutex_exit(&nv_vmallocs_lock);
+	if (v == NULL) {
+		cmn_err(CE_WARN, "nouveau: vfree of unknown address %p", va);
+		return;
+	}
+	nouveau_vunmap(v->va);
+	uvm_pglistfree(&v->pages);
+	kfree(v->pv);
+	kfree(v);
 }

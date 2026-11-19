@@ -719,6 +719,22 @@ let
     };
   };
 
+  # pkgs.solnix.nouveau-driver -- Linux nouveau (GSP-RM) on the drm core i915
+  # runs on (./nouveau-driver.nix, src/drm-port/nouveau): kernel/drv/amd64/nouveau,
+  # the same pinned OpenBSD tree as i915-driver.  Not laid unless
+  # hardware.graphics.nvidia.driver = "nouveau".
+  nouveau-driver = import ./nouveau-driver.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd ld;
+    inherit (i915-driver) obsdDrm;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake cliBase.gnupatch ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # pkgs.solnix.touchpad-driver -- the X1E Gen 5 touchpad modules, dwiic (LPSS
   # DesignWare I2C) and ihid (HID over I2C, linked under consms with usbms), a
   # pure derivation (./touchpad-driver.nix) on the iwx-driver pattern. Headers
@@ -1003,6 +1019,10 @@ let
   # (linux-firmware LICENSE.i915); gated on the explicit opt-in.
   i915Firmware = acceptFirmwareLicense:
     import ./i915-firmware.nix { inherit acceptFirmwareLicense; };
+  # nouveauFirmware true -- linux-firmware's GA102/GA103 images for nouveau (./nouveau-firmware.nix), unfree:
+  # a function, as i915Firmware, so no package attr evaluates to the blobs.
+  nouveauFirmware = acceptFirmwareLicense:
+    import ./nouveau-firmware.nix { inherit acceptFirmwareLicense; };
 
   # mkIwmDriversDb -- the /etc driver database with the iwm lines merged in, so
   # install-be lays an iwm-aware DB into the BE with NO install-be change (it
@@ -1513,6 +1533,8 @@ in
   inherit nvidia-oss-modules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
+  # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
+  inherit nouveau-driver nouveauFirmware;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;

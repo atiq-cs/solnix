@@ -19,6 +19,9 @@
 #       the RTX 3080 Ti (10de:2420) and bring it up after the dump device, under
 #       a thermal guard (site/solnix-nvidia, in ./wireless-iwx.nix). Boot-once
 #       BEs only, for now: docs/x1e-gpu-runtime-bind.md section D.
+#   hardware.graphics.nvidia.driver  which driver a BE binds to the dGPU: one
+#       per BE, never both (their GSP firmware and GPU state differ). "none"
+#       (the default) keeps today's choice, nvidia.attachAtBoot.
 #
 # The driver DB and kernel tree are rendered together with the wifi drivers'
 # in modules/config/wireless-iwx.nix (one place renders the final
@@ -110,6 +113,21 @@ in
         reboot lands in a BE without it, where tzmon powers the GPU off.
         nvidia_modeset and nvidia_i2c are laid but not attached. Needs
         nvidia.acceptFirmwareLicense.
+      '';
+    };
+    nvidia.driver = lib.mkOption {
+      type = lib.types.enum [ "none" "nouveau" ];
+      default = "none";
+      description = ''
+        The open-source driver choice for the dGPU, one per BE. "none" (the
+        default) changes nothing: the GPU is bound only by
+        nvidia.attachAtBoot (NVIDIA's open modules) or not at all. "nouveau"
+        selects Linux nouveau on the drm core i915 runs on
+        (pkgs.solnix.nouveau-driver, src/drm-port/nouveau); it excludes
+        nvidia.attachAtBoot. Laying and binding nouveau in a BE is not wired
+        yet: it waits on the thermal-guard design for nouveau (nvk1's PLAN,
+        N5), so an evaluation that sets it fails. Until then the module is
+        loaded by hand on an EC2 g5 test host.
       '';
     };
     nvidia.rtd3 = lib.mkOption {
@@ -208,6 +226,20 @@ in
     message = ''
       hardware.graphics.nvidia.drm drives the display through nvidia_modeset:
       it needs hardware.graphics.nvidia.modeset (its default follows drm).
+    '';
+  } {
+    assertion = !(cfg.nvidia.driver == "nouveau" && cfg.nvidia.attachAtBoot);
+    message = ''
+      hardware.graphics.nvidia.driver = "nouveau" and
+      hardware.graphics.nvidia.attachAtBoot bind two drivers to one GPU: a BE
+      binds exactly one.
+    '';
+  } {
+    assertion = cfg.nvidia.driver != "nouveau";
+    message = ''
+      hardware.graphics.nvidia.driver = "nouveau" is not wired into a BE yet:
+      binding it waits on the nouveau thermal-guard design (nvk1 PLAN, N5).
+      Load pkgs.solnix.nouveau-driver by hand on a test host instead.
     '';
   } {
     assertion = !(cfg.nvidia.attachAtBoot && cfg.onMedia);

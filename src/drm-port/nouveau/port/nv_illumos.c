@@ -2,8 +2,9 @@
 /*
  * nv_illumos.c -- the illumos side of the Linux interfaces nouveau calls
  * that the OpenBSD drm layer does not cover: MMIO mapping (ioremap and its
- * write-combining variant), the PCI expansion ROM, PCI config helpers, and
- * the ACPI node of a device.
+ * write-combining variant), the PCI expansion ROM, PCI config helpers, the
+ * ACPI node of a device, to_pci_dev, interrupts, coherent DMA memory, the AC
+ * adapter state and the over-temperature poweroff.
  *
  * Compiled with nouveau's flags (gate.mk), so struct pci_dev and struct
  * device are the OpenBSD layer's (obsd-compat/obsd_kern.h).
@@ -13,6 +14,11 @@
 #include <linux/pci.h>
 #include <linux/io.h>
 #include <linux/acpi.h>
+#include <linux/interrupt.h>
+#include <linux/dma-mapping.h>
+#include <linux/power_supply.h>
+#include <linux/reboot.h>
+#include <drm/drm_device.h>
 
 /* uts/i86pc/os/mp_implfuncs.c: kernel VA for a physical range, via hat_devload. */
 extern caddr_t psm_map_phys_new(paddr_t, size_t, int);
@@ -252,4 +258,283 @@ nouveau_video_is_primary_device(struct device *dev)
 {
 	(void)dev;
 	return (false);
+}
+
+/*
+ * to_pci_dev() (nouveau_prelude.h).  Every struct device nouveau holds is the
+ * drm softc drm_attach_pci() made (nouveau_obsd_attach in the port patch sets
+ * pdev->_dev to it), and the drm core keeps the PCI identity in its drm_device.
+ */
+struct pci_dev *
+nouveau_to_pci_dev(struct device *dev)
+{
+	struct drm_softc *sc = (struct drm_softc *)dev;
+
+	if (sc == NULL || sc->sc_drm == NULL)
+		return (NULL);
+	return (sc->sc_drm->pdev);
+}
+
+/*
+ * pci_enable_msi (port/include/linux/pci.h): 0 when the GPU's node offers MSI,
+ * which is when nouveau_request_irq() below takes an MSI vector; -ENOTSUP
+ * otherwise, and nvkm then uses the fixed line with no MSI re-arm.  nouveau
+ * never asks for MSI-X.  Both decisions read the same DDI interrupt types.
+ */
+static int
+nv_has_msi(dev_info_t *dip)
+{
+	int types;
+
+	return (dip != NULL &&
+	    ddi_intr_get_supported_types(dip, &types) == DDI_SUCCESS &&
+	    (types & DDI_INTR_TYPE_MSI) != 0);
+}
+
+int
+nouveau_pci_enable_msi(struct pci_dev *pdev)
+{
+	struct device *dev = pdev->_dev;
+
+	return (nv_has_msi(dev != NULL ? dev->dv_private : NULL) ? 0 : -ENOTSUP);
+}
+
+/*
+ * request_irq/free_irq (port/include/linux/interrupt.h) on obsd-compat's
+ * pci_intr_*, the way OpenBSD drivers attach their handler: MSI when the node
+ * offers it (nouveau_pci_enable_msi said yes), else the fixed line.  irq is
+ * the cookie nouveau_obsd_attach put in pdev->irq: the instance number plus
+ * one.
+ */
+extern dev_info_t *nouveau_il_irq_dip(unsigned int);
+
+struct nv_irq {
+	irq_handler_t	handler;
+	void		*arg;
+	unsigned int	irq;
+	void		*cookie;	/* pci_intr_establish's */
+};
+static struct nv_irq nv_irqs[4];
+
+static int
+nv_irq_trampoline(void *a)
+{
+	struct nv_irq *ni = a;
+
+	return (ni->handler((int)ni->irq, ni->arg) == IRQ_HANDLED);
+}
+
+int
+nouveau_request_irq(unsigned int irq, irq_handler_t handler, unsigned long flags,
+    const char *name, void *arg)
+{
+	struct obsd_pci_chipset pc = { 0 };
+	struct pci_attach_args pa = { 0 };
+	pci_intr_handle_t ih;
+	struct nv_irq *ni;
+	dev_info_t *dip = nouveau_il_irq_dip(irq);
+
+	(void)flags;
+	if (dip == NULL || irq > ARRAY_SIZE(nv_irqs))
+		return (-EINVAL);
+	ni = &nv_irqs[irq - 1];
+	if (ni->cookie != NULL)
+		return (-EBUSY);
+	pc.pc_dip = dip;
+	pa.pa_pc = &pc;
+	pa.pa_flags = PCI_FLAGS_MSI_ENABLED;
+	if (nv_has_msi(dip) ? pci_intr_map_msi(&pa, &ih) != 0 :
+	    pci_intr_map(&pa, &ih) != 0) {
+		cmn_err(CE_WARN, "nouveau%u: no %s interrupt", irq - 1,
+		    nv_has_msi(dip) ? "MSI" : "fixed");
+		return (-ENODEV);
+	}
+	ni->handler = handler;
+	ni->arg = arg;
+	ni->irq = irq;
+	ni->cookie = pci_intr_establish(&pc, ih, IPL_TTY, nv_irq_trampoline, ni,
+	    name);
+	if (ni->cookie == NULL) {
+		(void) ddi_intr_free(ih.ih);
+		return (-EIO);
+	}
+	return (0);
+}
+
+void
+nouveau_free_irq(unsigned int irq, void *arg)
+{
+	struct nv_irq *ni;
+
+	if (irq == 0 || irq > ARRAY_SIZE(nv_irqs))
+		return;
+	ni = &nv_irqs[irq - 1];
+	if (ni->cookie == NULL || ni->arg != arg)
+		return;
+	pci_intr_disestablish(NULL, ni->cookie);
+	ni->cookie = NULL;
+}
+
+/*
+ * dma_alloc_coherent (port/include/linux/dma-mapping.h): one physically
+ * contiguous, zeroed, DMA-consistent buffer bound for the GPU, through the DDI
+ * DMA calls on the GPU's dip.  OpenBSD's version goes through bus_dma, which
+ * obsd-compat does not implement (obsd_glue.c), and GSP-RM's message queues,
+ * its radix3 page table and the falcon firmware images all come from here.
+ * A list records each buffer's handles for dma_free_coherent.
+ */
+struct nv_dmabuf {
+	struct nv_dmabuf	*next;
+	void			*kva;
+	size_t			size;
+	ddi_dma_handle_t	dmah;
+	ddi_acc_handle_t	acch;
+};
+static struct nv_dmabuf *nv_dmabufs;
+static kmutex_t nv_dmabufs_lock;
+
+static ddi_dma_attr_t nv_dma_attr = {
+	.dma_attr_version = DMA_ATTR_V0,
+	.dma_attr_addr_lo = 0,
+	.dma_attr_addr_hi = 0xffffffffffULL,	/* 40 bits: every nouveau MMU */
+	.dma_attr_count_max = 0xffffffffffULL,
+	.dma_attr_align = PAGE_SIZE,
+	.dma_attr_burstsizes = 0x7ff,
+	.dma_attr_minxfer = 1,
+	.dma_attr_maxxfer = 0xffffffffffULL,
+	.dma_attr_seg = 0xffffffffffULL,
+	.dma_attr_sgllen = 1,
+	.dma_attr_granular = 1,
+	.dma_attr_flags = 0,
+};
+
+static ddi_device_acc_attr_t nv_dma_acc = {
+	.devacc_attr_version = DDI_DEVICE_ATTR_V0,
+	.devacc_attr_endian_flags = DDI_NEVERSWAP_ACC,
+	.devacc_attr_dataorder = DDI_STRICTORDER_ACC,
+};
+
+void *
+nouveau_dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *dma,
+    int gfp)
+{
+	int (*wait)(caddr_t) = (gfp & M_NOWAIT) ? DDI_DMA_DONTWAIT : DDI_DMA_SLEEP;
+	struct nv_dmabuf *b;
+	ddi_dma_cookie_t cookie;
+	caddr_t kva;
+	size_t real;
+	uint_t ncookies;
+
+	if (dev == NULL || dev->dv_private == NULL || size == 0)
+		return (NULL);
+	b = kmem_zalloc(sizeof (*b), (gfp & M_NOWAIT) ? KM_NOSLEEP : KM_SLEEP);
+	if (b == NULL)
+		return (NULL);
+	if (ddi_dma_alloc_handle((dev_info_t *)dev->dv_private, &nv_dma_attr,
+	    wait, NULL, &b->dmah) != DDI_SUCCESS)
+		goto fail;
+	if (ddi_dma_mem_alloc(b->dmah, size, &nv_dma_acc, DDI_DMA_CONSISTENT,
+	    wait, NULL, &kva, &real, &b->acch) != DDI_SUCCESS)
+		goto fail_handle;
+	if (ddi_dma_addr_bind_handle(b->dmah, NULL, kva, size,
+	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, wait, NULL, &cookie,
+	    &ncookies) != DDI_DMA_MAPPED)
+		goto fail_mem;
+	bzero(kva, size);
+	b->kva = kva;
+	b->size = size;
+	*dma = cookie.dmac_laddress;
+	mutex_enter(&nv_dmabufs_lock);
+	b->next = nv_dmabufs;
+	nv_dmabufs = b;
+	mutex_exit(&nv_dmabufs_lock);
+	return (kva);
+
+fail_mem:
+	ddi_dma_mem_free(&b->acch);
+fail_handle:
+	ddi_dma_free_handle(&b->dmah);
+fail:
+	kmem_free(b, sizeof (*b));
+	return (NULL);
+}
+
+void
+nouveau_dma_free_coherent(struct device *dev, size_t size, void *kva,
+    dma_addr_t dma)
+{
+	struct nv_dmabuf **bp, *b = NULL;
+
+	(void)dev; (void)dma;
+	mutex_enter(&nv_dmabufs_lock);
+	for (bp = &nv_dmabufs; *bp != NULL; bp = &(*bp)->next) {
+		if ((*bp)->kva == kva) {
+			b = *bp;
+			*bp = b->next;
+			break;
+		}
+	}
+	mutex_exit(&nv_dmabufs_lock);
+	if (b == NULL || b->size != size) {
+		cmn_err(CE_WARN, "nouveau: dma_free_coherent of an unknown buffer "
+		    "%p (%lu bytes)", kva, (ulong_t)size);
+		return;
+	}
+	(void) ddi_dma_unbind_handle(b->dmah);
+	ddi_dma_mem_free(&b->acch);
+	ddi_dma_free_handle(&b->dmah);
+	kmem_free(b, sizeof (*b));
+}
+
+/*
+ * power_supply_is_system_supplied (port/include/linux/power_supply.h): 1 when
+ * an ACPI AC adapter (_HID ACPI0003) reports online through _PSR, the state
+ * illumos's acpi_drv reads; also 1 when the machine has no AC adapter (a
+ * desktop or server runs on mains).  nvkm/subdev/clk picks the AC or battery
+ * clock profile from it (pre-GSP chips).
+ */
+typedef acpi_status (*nv_acpi_walk_t)(acpi_handle, uint32_t, void *, void **);
+extern acpi_status AcpiGetDevices(char *, nv_acpi_walk_t, void *, void **);
+
+struct nv_ac {
+	int	found, online;
+};
+
+static acpi_status
+nv_ac_walk(acpi_handle h, uint32_t level, void *ctx, void **ret)
+{
+	struct nv_ac *ac = ctx;
+	unsigned long long psr;
+
+	(void)level; (void)ret;
+	ac->found = 1;
+	if (ACPI_SUCCESS(acpi_evaluate_integer(h, "_PSR", NULL, &psr)) && psr != 0)
+		ac->online = 1;
+	return (AE_OK);
+}
+
+int
+power_supply_is_system_supplied(void)
+{
+	struct nv_ac ac = { 0, 0 };
+
+	if (ACPI_FAILURE(AcpiGetDevices("ACPI0003", nv_ac_walk, &ac, NULL)))
+		return (1);
+	return (!ac.found || ac.online);
+}
+
+/*
+ * orderly_poweroff (port/include/linux/reboot.h): Linux runs the userland
+ * poweroff command; illumos's equivalent is SIGPWR to init, whose inittab
+ * powerfail entry runs shutdown -i5.  Only the pre-GSP therm subdev calls it,
+ * on a GPU over its shutdown temperature.
+ */
+void
+orderly_poweroff(bool force)
+{
+	(void)force;
+	cmn_err(CE_WARN, "nouveau: GPU over its shutdown temperature: powering "
+	    "off");
+	if (proc_init != NULL)
+		psignal(proc_init, SIGPWR);
 }

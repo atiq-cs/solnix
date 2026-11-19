@@ -1,0 +1,447 @@
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -141,7 +141,11 @@
+ static u64
+ nouveau_platform_name(struct platform_device *platformdev)
+ {
++#ifdef __linux__
+ 	return platformdev->id;
++#else
++	return 0;	/* no platform (Tegra) devices on OpenBSD or illumos */
++#endif
+ }
+ 
+ static u64
+@@ -714,8 +718,10 @@
+ static void
+ nouveau_drm_device_del(struct nouveau_drm *drm)
+ {
++#ifdef __linux__
+ 	if (drm->dev)
+ 		drm_dev_put(drm->dev);
++#endif
+ 
+ 	nvif_mmu_dtor(&drm->mmu);
+ 	nvif_device_dtor(&drm->device);
+@@ -746,11 +752,16 @@
+ 
+ 	drm->nvkm = device;
+ 
++#ifdef __linux__
+ 	drm->dev = drm_dev_alloc(drm_driver, parent);
+ 	if (IS_ERR(drm->dev)) {
+ 		ret = PTR_ERR(drm->dev);
+ 		goto done;
+ 	}
++#else
++	/* parent is the drm softc nouveau_obsd_attach() got from drm_attach_pci() */
++	drm->dev = ((struct drm_softc *)parent)->sc_drm;
++#endif
+ 
+ 	drm->dev->dev_private = drm;
+ 	dev_set_drvdata(parent, drm);
+@@ -837,6 +848,7 @@
+  * Section "12 PCI Express* Controller (x16) Registers"
+  */
+ 
++#ifdef __linux__
+ static void quirk_broken_nv_runpm(struct pci_dev *pdev)
+ {
+ 	struct nouveau_drm *drm = pci_get_drvdata(pdev);
+@@ -914,6 +926,7 @@
+ 	nvkm_device_del(&device);
+ 	return ret;
+ }
++#endif /* __linux__ */
+ 
+ void
+ nouveau_drm_device_remove(struct nouveau_drm *drm)
+@@ -927,6 +940,7 @@
+ 	nvkm_device_del(&device);
+ }
+ 
++#ifdef __linux__
+ static void
+ nouveau_drm_remove(struct pci_dev *pdev)
+ {
+@@ -938,6 +952,7 @@
+ 	nouveau_drm_device_remove(drm);
+ 	pci_disable_device(pdev);
+ }
++#endif /* __linux__ */
+ 
+ static int
+ nouveau_do_suspend(struct nouveau_drm *drm, bool runtime)
+@@ -1080,6 +1095,7 @@
+ 	return ret;
+ }
+ 
++#ifdef __linux__
+ static int
+ nouveau_pmops_freeze(struct device *dev)
+ {
+@@ -1103,6 +1119,7 @@
+ 
+ 	return nouveau_do_resume(drm, false);
+ }
++#endif /* __linux__ */
+ 
+ bool
+ nouveau_pmops_runtime(void)
+@@ -1112,6 +1129,7 @@
+ 	return nouveau_runtime_pm == 1;
+ }
+ 
++#ifdef __linux__
+ static int
+ nouveau_pmops_runtime_suspend(struct device *dev)
+ {
+@@ -1183,6 +1201,7 @@
+ 	/* we don't want the main rpm_idle to call suspend - we want to autosuspend */
+ 	return 1;
+ }
++#endif /* __linux__ */
+ 
+ static int
+ nouveau_drm_open(struct drm_device *dev, struct drm_file *fpriv)
+@@ -1283,6 +1302,7 @@
+ 	DRM_IOCTL_DEF_DRV(NOUVEAU_EXEC, nouveau_exec_ioctl_exec, DRM_RENDER_ALLOW),
+ };
+ 
++#ifdef __linux__
+ long
+ nouveau_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+@@ -1325,6 +1345,7 @@
+ 	.llseek = noop_llseek,
+ 	.fop_flags = FOP_UNSIGNED_OFFSET,
+ };
++#endif /* __linux__ */
+ 
+ static struct drm_driver
+ driver_stub = {
+@@ -1342,7 +1363,11 @@
+ 
+ 	.ioctls = nouveau_ioctls,
+ 	.num_ioctls = ARRAY_SIZE(nouveau_ioctls),
++#ifdef __linux__
+ 	.fops = &nouveau_driver_fops,
++#else
++	.mmap = drm_gem_mmap,
++#endif
+ 
+ 	.gem_prime_import_sg_table = nouveau_gem_prime_import_sg_table,
+ 
+@@ -1358,6 +1383,7 @@
+ 	.patchlevel = DRIVER_PATCHLEVEL,
+ };
+ 
++#ifdef __linux__
+ static struct pci_device_id
+ nouveau_drm_pci_table[] = {
+ 	{
+@@ -1372,6 +1398,7 @@
+ 	},
+ 	{}
+ };
++#endif
+ 
+ static void nouveau_display_options(void)
+ {
+@@ -1389,6 +1416,7 @@
+ 	DRM_DEBUG_DRIVER("... hdmimhz      : %d\n", nouveau_hdmimhz);
+ }
+ 
++#ifdef __linux__
+ static const struct dev_pm_ops nouveau_pm_ops = {
+ 	.suspend = nouveau_pmops_suspend,
+ 	.resume = nouveau_pmops_resume,
+@@ -1409,6 +1437,7 @@
+ 	.remove = nouveau_drm_remove,
+ 	.driver.pm = &nouveau_pm_ops,
+ };
++#endif /* __linux__ */
+ 
+ struct drm_device *
+ nouveau_platform_device_create(const struct nvkm_device_tegra_func *func,
+@@ -1442,6 +1471,7 @@
+ 	return ERR_PTR(err);
+ }
+ 
++#ifdef __linux__
+ static int __init
+ nouveau_drm_init(void)
+ {
+@@ -1512,3 +1542,93 @@
+ MODULE_AUTHOR(DRIVER_AUTHOR);
+ MODULE_DESCRIPTION(DRIVER_DESC);
+ MODULE_LICENSE("GPL and additional rights");
++#else /* !__linux__ */
++/*
++ * The OpenBSD-style attach and detach, the shape of amdgpu_attach() and
++ * amdgpu_detach(): the bus front end (on illumos, nouveau_illumos.c) builds the
++ * pci_attach_args and calls these in place of the Linux pci_driver probe and
++ * remove.  nouveau_obsd_attach() runs nouveau_drm_init()'s once-only steps and
++ * then nouveau_drm_probe(), with the drm_device made by drm_attach_pci(), which
++ * is how every OpenBSD drm driver gets one.
++ */
++static int nouveau_obsd_refcnt;
++
++int
++nouveau_obsd_attach(struct pci_attach_args *pa, struct device *parent,
++    struct drm_device **pdev_drm)
++{
++	struct nvkm_device *device;
++	struct drm_device *ddev;
++	struct nouveau_drm *drm;
++	struct pci_dev *pdev;
++	int ret;
++
++	*pdev_drm = NULL;
++	if (nouveau_modeset == -1 && drm_firmware_drivers_only())
++		nouveau_modeset = 0;
++	if (!nouveau_modeset)
++		return -ENODEV;
++	if (nouveau_obsd_refcnt++ == 0) {
++		driver_pci = driver_stub;
++		nouveau_display_options();
++		nouveau_register_dsm_handler();
++		nouveau_backlight_ctor();
++	}
++	if (nouveau_atomic)
++		driver_pci.driver_features |= DRIVER_ATOMIC;
++
++	/* Not the primary display: on the hybrid laptops in scope i915 drives the panel. */
++	ddev = drm_attach_pci(&driver_pci, pa, 0, 0, parent, NULL);
++	if (ddev == NULL || ddev->dev_private == NULL)
++		return -ENXIO;
++	*pdev_drm = ddev;
++
++	/*
++	 * Linux hands nvkm and the drm_device one struct device, &pdev->dev.
++	 * Here that is the drm softc: dma_tag_lookup() knows it, and
++	 * nouveau_to_pci_dev() maps it to ddev->pdev.  Its dv_private is the
++	 * dip, as for every device the compat layer sees.  The interrupt cookie
++	 * is the bus front end's unit plus one (port/nv_illumos.c request_irq).
++	 */
++	pdev = ddev->pdev;
++	pdev->_dev = ddev->dev;
++	ddev->dev->dv_private = parent->dv_private;
++	pdev->irq = parent->dv_unit + 1;
++
++	ret = nvkm_device_pci_new(pdev, nouveau_config, nouveau_debug, &device);
++	if (ret)
++		return ret;
++	drm = nouveau_drm_device_new(&driver_pci, ddev->dev, device);
++	if (IS_ERR(drm)) {
++		ret = PTR_ERR(drm);
++		goto fail_nvkm;
++	}
++	ret = nouveau_drm_device_init(drm);
++	if (ret)
++		goto fail_drm;
++
++	/*
++	 * No drm_client_setup(): the console stays on the firmware framebuffer
++	 * (gfxp_fb), as with i915 and nvidia-drm, and the compositor drives the
++	 * outputs.  An fbdev client here would light up an external monitor.
++	 */
++	return 0;
++
++fail_drm:
++	nouveau_drm_device_del(drm);
++fail_nvkm:
++	nvkm_device_del(&device);
++	return ret;
++}
++
++/* Undo a nouveau_obsd_attach() that returned 0. */
++void
++nouveau_obsd_detach(struct drm_device *ddev)
++{
++	nouveau_drm_device_remove(nouveau_drm(ddev));
++	if (--nouveau_obsd_refcnt == 0) {
++		nouveau_backlight_dtor();
++		nouveau_unregister_dsm_handler();
++	}
++}
++#endif /* !__linux__ */
+--- a/drivers/gpu/drm/nouveau/nouveau_gem.c
++++ b/drivers/gpu/drm/nouveau/nouveau_gem.c
+@@ -39,6 +39,7 @@
+ #include <nvif/class.h>
+ #include <nvif/push206e.h>
+ 
++#ifdef __linux__
+ static vm_fault_t nouveau_ttm_fault(struct vm_fault *vmf)
+ {
+ 	struct vm_area_struct *vma = vmf->vma;
+@@ -72,6 +73,69 @@
+ 	.close = ttm_bo_vm_close,
+ 	.access = ttm_bo_vm_access
+ };
++#else /* !__linux__ */
++/* The uvm pager fault, the shape of OpenBSD's ttm_bo_vm_fault() and amdgpu_gem_fault(). */
++static int
++nouveau_ttm_fault(struct uvm_faultinfo *ufi, vaddr_t vaddr, vm_page_t *pps,
++    int npages, int centeridx, vm_fault_t fault_type,
++    vm_prot_t access_type, int flags)
++{
++	struct uvm_object *uobj = ufi->entry->object.uvm_obj;
++	struct ttm_buffer_object *bo = (struct ttm_buffer_object *)uobj;
++	vm_fault_t ret;
++
++	ret = ttm_bo_vm_reserve(bo);
++	if (ret)
++		goto out;
++
++	ret = nouveau_ttm_fault_reserve_notify(bo);
++	if (ret)
++		goto error_unlock;
++
++	nouveau_bo_del_io_reserve_lru(bo);
++	ret = ttm_bo_vm_fault_reserved(ufi, vaddr, TTM_BO_VM_NUM_PREFAULT, 1);
++	nouveau_bo_add_io_reserve_lru(bo);
++
++error_unlock:
++	dma_resv_unlock(bo->base.resv);
++out:
++	switch (ret) {
++	case VM_FAULT_NOPAGE:
++		ret = 0;
++		break;
++	case VM_FAULT_RETRY:
++		ret = ERESTART;
++		break;
++	default:
++		ret = EACCES;
++		break;
++	}
++	uvmfault_unlockall(ufi, NULL, uobj);
++	return ret;
++}
++
++static void
++nouveau_ttm_vm_reference(struct uvm_object *uobj)
++{
++	struct ttm_buffer_object *bo = (struct ttm_buffer_object *)uobj;
++
++	drm_gem_object_get(&bo->base);
++}
++
++static void
++nouveau_ttm_vm_detach(struct uvm_object *uobj)
++{
++	struct ttm_buffer_object *bo = (struct ttm_buffer_object *)uobj;
++
++	drm_gem_object_put(&bo->base);
++}
++
++static const struct uvm_pagerops nouveau_ttm_vm_ops = {
++	.pgo_fault = nouveau_ttm_fault,
++	.pgo_reference = nouveau_ttm_vm_reference,
++	.pgo_detach = nouveau_ttm_vm_detach
++};
++#endif /* !__linux__ */
+ 
+ void
+ nouveau_gem_object_del(struct drm_gem_object *gem)
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.c
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.c
+@@ -1230,6 +1230,41 @@
+ 	return ret;
+ }
+ 
++#ifndef __linux__
++/*
++ * drm_vma_node_unmap() for a TTM BO: revoke the user mappings of its pages,
++ * the first half of OpenBSD's ttm_bo_unmap_virtual().  Not that function
++ * itself: its ttm_mem_io_free() would take io_reserve_mutex again, and
++ * nouveau_ttm_io_mem_reserve() holds it here.
++ */
++static void
++nouveau_bo_unmap_user(struct ttm_buffer_object *bo)
++{
++	struct vm_page *pg;
++	paddr_t paddr;
++	unsigned int i;
++
++	if (!drm_mm_node_allocated(&bo->base.vma_node.vm_node))
++		return;
++	if (bo->resource && bo->resource->bus.is_iomem) {
++		paddr = bus_space_mmap(bo->bdev->memt, bo->resource->bus.offset,
++		    0, 0, 0);
++		for (i = 0; i < PFN_UP(bo->base.size); i++) {
++			pg = PHYS_TO_VM_PAGE(paddr);
++			if (pg)
++				pmap_page_protect(pg, PROT_NONE);
++			paddr += PAGE_SIZE;
++		}
++	} else if (bo->ttm) {
++		for (i = 0; i < bo->ttm->num_pages; i++) {
++			pg = bo->ttm->pages[i];
++			if (pg)
++				pmap_page_protect(pg, PROT_NONE);
++		}
++	}
++}
++#endif
++
+ static void
+ nouveau_ttm_io_mem_free_locked(struct nouveau_drm *drm,
+ 			       struct ttm_resource *reg)
+@@ -1348,8 +1383,12 @@
+ 						io_reserve_lru);
+ 		if (nvbo) {
+ 			list_del_init(&nvbo->io_reserve_lru);
++#ifdef __linux__
+ 			drm_vma_node_unmap(&nvbo->bo.base.vma_node,
+ 					   bdev->dev_mapping);
++#else
++			nouveau_bo_unmap_user(&nvbo->bo);
++#endif
+ 			nouveau_ttm_io_mem_free_locked(drm, nvbo->bo.resource);
+ 			nvbo->bo.resource->bus.offset = 0;
+ 			nvbo->bo.resource->bus.addr = NULL;
+--- a/drivers/gpu/drm/nouveau/nouveau_vga.c
++++ b/drivers/gpu/drm/nouveau/nouveau_vga.c
+@@ -30,6 +30,7 @@
+ 		return VGA_RSRC_NORMAL_IO | VGA_RSRC_NORMAL_MEM;
+ }
+ 
++#ifdef __linux__
+ static void
+ nouveau_switcheroo_set_state(struct pci_dev *pdev,
+ 			     enum vga_switcheroo_state state)
+@@ -82,6 +83,7 @@
+ 	.reprobe = nouveau_switcheroo_reprobe,
+ 	.can_switch = nouveau_switcheroo_can_switch,
+ };
++#endif /* __linux__: OpenBSD's vga_switcheroo is a stub, as its i915_switcheroo.c */
+ 
+ void
+ nouveau_vga_init(struct nouveau_drm *drm)
+@@ -101,7 +103,9 @@
+ 	if (pci_is_thunderbolt_attached(pdev))
+ 		return;
+ 
++#ifdef __linux__
+ 	vga_switcheroo_register_client(pdev, &nouveau_switcheroo_ops, runtime);
++#endif
+ 
+ 	if (runtime && nouveau_is_v1_dsm() && !nouveau_is_optimus())
+ 		vga_switcheroo_init_domain_pm_ops(drm->dev->dev, &drm->vga_pm_domain);
+--- a/drivers/gpu/drm/nouveau/nouveau_ttm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_ttm.c
+@@ -308,6 +308,11 @@
+ 		NV_ERROR(drm, "error initialising bo driver, %d\n", ret);
+ 		return ret;
+ 	}
++#ifdef __OpenBSD__
++	/* TTM maps VRAM through the BARs and allocates DMA memory with these, as radeon_ttm_init(). */
++	drm->ttm.bdev.memt = drm->dev->bst;
++	drm->ttm.bdev.dmat = drm->dev->dmat;
++#endif
+ 
+ 	/* VRAM init */
+ 	drm->gem.vram_available = drm->client.device.info.ram_user;

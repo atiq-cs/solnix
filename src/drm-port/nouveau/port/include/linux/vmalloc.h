@@ -17,4 +17,15 @@ extern void *nouveau_vmap(struct vm_page **, unsigned int, unsigned long, pgprot
 extern void nouveau_vunmap(const void *);
 #define vmap(p, n, f, prot)	nouveau_vmap((p), (n), (f), (prot))
 #define vunmap(a)		nouveau_vunmap(a)
+/*
+ * vmalloc/vzalloc/vfree on pages vmalloc_to_page() can name (port/nv_linux.c).
+ * nvkm_firmware_ctor describes the GSP-RM image (61 MB) as a scatterlist of
+ * vmalloc_to_page() pages; OpenBSD's vmalloc is malloc(9), whose pages
+ * obsd-compat's PHYS_TO_VM_PAGE does not know, so every lookup returned NULL.
+ */
+extern void *nouveau_vmalloc(unsigned long, int);
+extern void nouveau_vfree(const void *);
+#define vmalloc(sz)		nouveau_vmalloc((sz), 0)
+#define vzalloc(sz)		nouveau_vmalloc((sz), 1)
+#define vfree(p)		nouveau_vfree(p)
 #endif

@@ -1,2 +1,4 @@
 nv_illumos.c
 nv_linux.c
+nv_maple.c
+nouveau_glue.c

@@ -111,7 +111,13 @@ extern void AcpiOsFree(void *);
 #define acpi_get_name		AcpiGetName
 #define acpi_get_next_object	AcpiGetNextObject
 #define acpi_format_exception	AcpiFormatException
-#define ACPI_FREE(p)		AcpiOsFree(p)
+/*
+ * Linux's ACPI_FREE is kfree, which ignores NULL; illumos's AcpiOsFree reads
+ * the size word before the pointer, so a NULL panics.  nouveau frees a NULL
+ * _DSM result when the firmware has no such method (r535_gsp_acpi_jt on an
+ * EC2 g5: a #pf at 0xfffffffffffffff8).
+ */
+#define ACPI_FREE(p)		do { void *__p = (p); if (__p != NULL) AcpiOsFree(__p); } while (0)
 
 /* Linux's helpers over ACPICA, in port/nv_linux.c. */
 extern acpi_status acpi_evaluate_integer(acpi_handle, const char *,

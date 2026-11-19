@@ -2,8 +2,8 @@
 /*
  * <linux/maple_tree.h> for nouveau on illumos: the part of the maple tree API
  * nouveau_uvmm.c uses for its VM_BIND region map (one tree per VM, ranges of
- * GPU virtual address, lock held by the caller).  Declarations only: the
- * bodies (N3, on an rb-tree of ranges) are in the gate's unresolved list.
+ * GPU virtual address, lock held by the caller).  The bodies are in
+ * port/nv_maple.c.
  */
 #ifndef _NVK1_LINUX_MAPLE_TREE_H
 #define _NVK1_LINUX_MAPLE_TREE_H
@@ -33,6 +33,7 @@ extern void *mas_walk(struct ma_state *);
 extern void *mas_find(struct ma_state *, unsigned long);
 extern void *mas_erase(struct ma_state *);
 extern int mas_store_gfp(struct ma_state *, void *, gfp_t);
+extern void __mt_destroy(struct maple_tree *);
 #define mas_for_each(mas, entry, max)	\
 	while (((entry) = mas_find((mas), (max))) != NULL)
 #endif

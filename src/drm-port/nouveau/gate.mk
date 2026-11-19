@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 # gate.mk -- solnix N1 compile gate for the vendored Linux nouveau (src/drm-port/nouveau/linux).
 #
-#   gmake -f gate.mk OBSD=<OpenBSD drm tree at 37a498de> GATE=<gate proto> [J=16]
+#   gmake -f gate.mk OBSD=<OpenBSD drm tree at 37a498de> GATE=<gate proto> [J=16] [XF=<extra cc flags>]
 #
 # Steps, each a target:
 #   tree     copy linux/ and the OpenBSD drm tree to $(W); apply i915's two OpenBSD patches (the module the
-#            drm core ships in) and port/transform.sed to nouveau.  linux/ itself is never edited.
+#            drm core ships in), port/nouveau-glue.patch (the OS glue OpenBSD rewrites in every Linux
+#            driver it ports) and port/transform.sed to nouveau.  linux/ itself is never edited.
 #   objs     compile every object of nouveau's Kbuild lists (X86 + ACPI + backlight; see port/objs.txt) and
 #            the drm core (files.drm drm + ttm + drm_sched, + drm_drv.c and drm_gpuvm.c) with the i915 flags.
 #            Writes $(W)/report/{ok,fail}.txt and one log per object.  Never fails: the counts are the result.
@@ -26,6 +27,7 @@ OBSD   ?= $(error set OBSD to the OpenBSD sys/dev/pci/drm tree at 37a498de)
 GATE   ?= $(error set GATE to the illumos gate proto (its usr/include and kernel/))
 W      ?= $(CURDIR)/gate-work
 J      ?= 16
+XF     ?=
 CC     ?= gcc
 NM     ?= gnm
 LD     ?= /usr/bin/ld
@@ -43,11 +45,13 @@ R      := $(W)/report
 # The i915 kernel flags (pkgs/illumos/i915-driver.nix), plus nouveau's own Kbuild include dirs and its
 # Kconfig debug levels (CONFIG_NOUVEAU_DEBUG 5 = info, the Linux default).
 KF  = -m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -ffreestanding -nostdinc -std=gnu11 -O2
-KF += -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $(COMPAT)/obsd_prelude.h -I$(COMPAT)
+KF += -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $(COMPAT)/obsd_prelude.h -I$(COMPAT) $(XF)
 NF  = $(KF) -include $(HERE)/port/nouveau_prelude.h -I$(NV)/include -I$(NV)/include/nvkm -I$(NV)/nvkm
 NF += -I$(NV)/nvkm/subdev/gsp -I$(NV) -I$(W)/nouveau/include -I$(HERE)/port/include
 NF += -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC)
 NF += -DCONFIG_NOUVEAU_DEBUG=5 -DCONFIG_NOUVEAU_DEBUG_DEFAULT=3 -DCONFIG_DRM_NOUVEAU_BACKLIGHT=1
+# nvkm's own i2c bit-banger (nvkm/subdev/i2c/bit.c): port/nv_linux.c's i2c_bit_add_bus runs on it.
+NF += -DCONFIG_NOUVEAU_I2C_INTERNAL=1
 # PS_EXITING: OpenBSD sys/proc.h's flag, which scheduler/sched_entity.c (not in i915's build) reads.
 DF  = $(KF) -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC) -DPS_EXITING=0x00000008
 
@@ -56,16 +60,22 @@ DF  = $(KF) -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC) -DPS_EXITING=0
 KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genunix \
              $(GATE)/platform/i86pc/kernel/misc/amd64/gfx_private $(GATE)/kernel/misc/amd64/acpica
 
-.PHONY: gate strict tree objs link negctl
+.PHONY: gate strict tree objs link negctl cc1
 .DEFAULT_GOAL := gate
 
-$(W)/.tree: $(HERE)/port/transform.sed
+$(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch
 	mkdir -p $(W)
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
+	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
 	find $(W)/nouveau.new -name '*.[ch]' -exec $(SED) -i -f $(HERE)/port/transform.sed {} +
 	cp -R $(OBSD) $(W)/obsd.new && chmod -R u+w $(W)/obsd.new
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-norcu.patch
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-errno.patch
+	# The drm-core fixes i915-driver.nix applies after those two (lixi vmdumps 4 and 5: idr/xarray lock,
+	# Linux refcount semantics, atomic_dec_and_lock).  obsd-rculookup.patch only edits i915 files.
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-idrlock.patch
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-refcount.patch
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-declock.patch
 	# obsd-compat/obsd_vm.c defines kmap_atomic_prot/kunmap_atomic; rename OpenBSD's, as i915-driver.nix does.
 	$(SED) -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$$/obsd_orig_kunmap_atomic(void *addr)/' $(W)/obsd.new/drm_linux.c
 	test $$(grep -c '^obsd_orig_k' $(W)/obsd.new/drm_linux.c) -eq 2
@@ -99,6 +109,10 @@ $(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nou
 	$(call compile_list,$(HERE)/port/objs.txt,$(NV),$(NF),nv-)
 	$(call compile_list,$(W)/drm-files.txt,$(OB),$(DF),drm-)
 	$(call compile_list,$(HERE)/port/port-objs.txt,$(HERE)/port,$(NF),nvport-)
+	# The DDI attach file is a plain illumos driver file, built as i915_illumos.c is: the compat prelude only.
+	cd $(HERE)/port && { $(CC) $(KF) -I$(PORT)/i915 -I$(INC) -Wall -Werror -c nouveau_illumos.c \
+	  -o $(W)/obj/nvport-nouveau_illumos.o > $(W)/obj/nvport-nouveau_illumos.o.log 2>&1; \
+	  echo "$$? nouveau_illumos.c" > $(W)/obj/nvport-nouveau_illumos.o.rc; }
 	cat $(W)/obj/nv-*.rc | awk '$$1==0 {print $$2}' | sort > $(R)/ok.txt
 	cat $(W)/obj/nv-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/fail.txt
 	cat $(W)/obj/drm-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/drm-fail.txt
@@ -106,12 +120,24 @@ $(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nou
 	touch $@
 objs: $(W)/.objs
 
-$(COMPAT)/obsd_kern.o:
-	cd $(COMPAT) && gmake obj GATE_INC=$(INC) CC=$(CC)
+# One nouveau object with the gate's flags (nouveau-driver.nix's SIMD negative control):
+#   gmake -f gate.mk ... CCONLY=<file under nouveau/> CCOUT=<object> cc1
+cc1: $(W)/.tree
+	cd $(NV) && $(CC) $(NF) -c $(CCONLY) -o $(CCOUT)
 
-$(W)/.link: $(W)/.objs $(COMPAT)/obsd_kern.o
+# nouveau links a private copy of the compat objects with port/obsd-compat-dma32.patch (GFP_DMA32 pages
+# below 4 GB), so obsd-compat/ itself, which i915 and nvidia-drm build from, is unchanged.  W is fresh
+# per run (see the header), so compat/ is new here.
+$(W)/compat/obsd_kern.o: $(HERE)/port/obsd-compat-dma32.patch
+	mkdir -p $(W)/compat && cp $(COMPAT)/*.c $(COMPAT)/*.h $(COMPAT)/Makefile $(W)/compat/
+	for d in dev lib machine sys uvm ddb; do cp -R $(COMPAT)/$$d $(W)/compat/; done
+	chmod -R u+w $(W)/compat
+	cd $(W)/compat && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-compat-dma32.patch
+	cd $(W)/compat && gmake obj GATE_INC=$(INC) CC=$(CC)
+
+$(W)/.link: $(W)/.objs $(W)/compat/obsd_kern.o
 	ls $(W)/obj/*.o > $(W)/link-objs.txt
-	$(LD) -r -o $(W)/nouveau.o $$(cat $(W)/link-objs.txt) $(COMPAT)/obsd_*.o > $(R)/ld.log 2>&1
+	$(LD) -r -o $(W)/nouveau.o $$(cat $(W)/link-objs.txt) $(W)/compat/obsd_*.o > $(R)/ld.log 2>&1
 	for k in $(KSYMS_FROM); do $(NM) -g --defined-only $$k | awk '{print $$3}'; done | sort -u > $(W)/kernel.txt
 	$(NM) -u $(W)/nouveau.o | awk '{print $$2}' | sort -u > $(R)/undef.txt
 	comm -23 $(R)/undef.txt $(W)/kernel.txt > $(R)/unresolved.txt
