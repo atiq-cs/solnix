@@ -35,6 +35,24 @@ managed() {	# is DHCP on link $1 ours to run?
 # an address that is not disabled (RCM leaves "usbecm1/dhcp disabled" after a forced detach)
 hasaddr() { ipadm show-addr -p -o addrobj,state "$1/" 2>/dev/null | grep -v ':disabled$' | grep -q .; }
 
+gone() {	# $1 link: a USB NIC whose device has left: its hub port reports no device (cfgadm receptacle "empty").
+	# The link and its IP interface outlive the device while IP holds it open: hubd can't free a dip that is in use, so
+	# the old usbecm0 stays with the lease's address and the replugged dongle's new usbecm1 can't take that address
+	# (lixi 2026-11-19: dhcpagent "cannot set IP address on usbecm1: Cannot assign requested address"). Linux frees the
+	# netdev on unplug and NetworkManager drops it. Only USB links (/dev/<link> -> .../device@<port>:<link>) qualify.
+	typeset t d hub port
+	t=$(ls -l "${NETD_DEV:-/dev}/$1" 2>/dev/null) || return 1
+	d=${t##*../devices}; d=${d%:*}
+	case "${d##*/}" in device@*) ;; *) return 1 ;; esac
+	hub=${d%/*}; port=${d##*@}
+	cfgadm -l -s cols=ap_id:r_state:physid 2>/dev/null | grep -q " empty  *${NETD_DEVICES:-/devices}$hub:$((16#$port))\$"
+}
+
+unplumb_gone() {	# $1 link whose device left: unplumb it once (temporary: its persistent ipadm config stays for the next plug)
+	case "${ifst[$1]}" in ""|disabled) return ;; esac
+	ipadm disable-if -t "$1" 2>/dev/null && log "$1: device unplugged: unplumbed, so the link can go and its address is free"
+}
+
 plumb() {	# $1 managed wired link: IP-plumbed whatever its state, so that its driver reports carrier. usbecm marks a link
 	# up only when IP opens it (usbecm_m_start: ECM can't ask the device), so an unplumbed dongle with a cable in stayed
 	# "down" and never got DHCP (measured 2026-11-14: 31 min, until a manual create-if). dhcpcd brings up every link it manages.
@@ -178,6 +196,7 @@ wireless() { [ -n "${wjoin[$1]}" ] || [ "${media[$1]}" = WiFi ]; }
 apply() {
 	scan_links
 	for l in "${!state[@]}"; do
+		[ "${state[$l]}" != up ] && ! wireless "$l" && gone "$l" && { unplumb_gone "$l"; seen[$l]=${state[$l]}; continue; }
 		! wireless "$l" && managed "$l" && plumb "$l"
 		[ "${state[$l]}" = up ] && managed "$l" && ! held "$l" && ensure_dhcp "$l"
 		[ -n "${seen[$l]}" ] && [ "${seen[$l]}" != "${state[$l]}" ] && log "$l: link ${state[$l]}"
