@@ -337,8 +337,8 @@ EVAL_BRANCHES = ("main", "26.11", "wave6")  # our review of (B) §2.1: the publi
 def eval_obj(a):
     """--eval ATTR SYSTEM COMMIT BRANCH [--flake-nar-hash] -> the /begin eval object, validated as infra's §4 does, or die."""
     attr, system, commit, branch = a.eval
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", attr) or "." in attr:
-        die(f"--eval attr {attr!r}: one level, [A-Za-z0-9][A-Za-z0-9._+-]{{0,127}}, no dots")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", attr):	# one attr name, evaluated quoted (python3.13-*: dots allowed)
+        die(f"--eval attr {attr!r}: one attr name, [A-Za-z0-9][A-Za-z0-9._+-]{{0,127}}")
     if not re.fullmatch(r"[a-z0-9_]+-[a-z]+", system):
         die(f"--eval system {system!r}")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
