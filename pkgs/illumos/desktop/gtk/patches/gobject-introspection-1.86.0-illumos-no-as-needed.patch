@@ -1,0 +1,20 @@
+--- a/giscanner/ccompiler.py	2025-09-13 07:08:06.000000000 -0400
++++ b/giscanner/ccompiler.py	2026-11-19 15:31:22.951279401 -0500
+@@ -243,7 +243,7 @@
+ 
+             # Ensure libraries are always linked as we are going to use ldd to work
+             # out their names later
+-            if sys.platform != 'darwin':
++            if sys.platform not in ('darwin', 'sunos5'):
+                 args.append('-Wl,--no-as-needed')
+ 
+         for library_path in libpaths:
+@@ -292,7 +292,7 @@
+ 
+         # Ensure libraries are always linked as we are going to use ldd to work
+         # out their names later
+-        if os.name != 'nt' and sys.platform != 'darwin':
++        if os.name != 'nt' and sys.platform not in ('darwin', 'sunos5'):
+             args.append('-Wl,--no-as-needed')
+ 
+         for library in libraries:

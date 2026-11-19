@@ -4,7 +4,7 @@
 # desktop-file-utils (meson's gnome.post_install runs update-desktop-database). Plus two nix-config leaves on the same base: enchant
 # (spell checking, hunspell provider) and alacritty-theme (data). Versions are the x86 queue's targets or nixpkgs 7f81d69's; every
 # source is pinned by sha256, equal to nixpkgs' flat (or, for shared-mime-info's gitlab archive, NAR) hash. x86 only, store-only.
-{ base, world, graphics, cli, gtk, mkSrcPkg, hostTools, pkgconf, chk, anchor, tprog, mesonTools, mesonBuild, ... }:
+{ base, world, graphics, cli, gtk, mkSrcPkg, hostTools, pkgconf, chk, anchor, tprog, mesonTools, mesonBuild, giNative, giSh, ... }:
 let
   inherit (base) zlib libxml2 gettext openssl;
   inherit (base.nixChain) libarchive boost curl xz zstd bzip2 brotli;
@@ -119,10 +119,10 @@ gchar *t = g_content_type_guess(NULL, (const guchar *)d, n, NULL); printf("ok %s
     # measured). libpoppler NEEDs only libcurl, and outside the build libcurl's own RUNPATH finds openssl, so which lookup failed
     # inside the build is not pinned down.
     deps = [ world freetype fontconfig cairo glib libjpeg-turbo libpng openjpeg libtiff lcms2 curl openssl zlib ];
-    linkDeps = [ boost ] ++ pcPriv ++ tiffPriv;
-    nativeTools = [ cmake pkgconf glib gtk.gtkTools cli.python3 ] ++ hostTools;
-    build = ''
-      ${cmakeBuild "-DENABLE_UNSTABLE_API_ABI_HEADERS=on -DENABLE_GLIB=on -DENABLE_CPP=on -DENABLE_LIBCURL=on -DENABLE_LCMS=on -DENABLE_LIBTIFF=on -DENABLE_NSS3=off -DENABLE_GPGME=off -DENABLE_QT5=off -DENABLE_QT6=off -DENABLE_UTILS=off -DENABLE_GOBJECT_INTROSPECTION=off -DENABLE_GTK_DOC=off -DBUILD_GTK_TESTS=off -DBUILD_QT5_TESTS=off -DBUILD_QT6_TESTS=off -DBUILD_CPP_TESTS=off -DBUILD_MANUAL_TESTS=off -DRUN_GPERF_IF_PRESENT=off -DENABLE_BOOST=on -DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types"}
+    linkDeps = [ boost ] ++ pcPriv ++ tiffPriv ++ giNative;
+    nativeTools = [ cmake pkgconf glib gtk.gtkTools cli.python3 ] ++ hostTools ++ giNative;
+    build = ''${giSh}
+      ${cmakeBuild "-DENABLE_UNSTABLE_API_ABI_HEADERS=on -DENABLE_GLIB=on -DENABLE_CPP=on -DENABLE_LIBCURL=on -DENABLE_LCMS=on -DENABLE_LIBTIFF=on -DENABLE_NSS3=off -DENABLE_GPGME=off -DENABLE_QT5=off -DENABLE_QT6=off -DENABLE_UTILS=off -DENABLE_GOBJECT_INTROSPECTION=on -DENABLE_GTK_DOC=off -DBUILD_GTK_TESTS=off -DBUILD_QT5_TESTS=off -DBUILD_QT6_TESTS=off -DBUILD_CPP_TESTS=off -DBUILD_MANUAL_TESTS=off -DRUN_GPERF_IF_PRESENT=off -DENABLE_BOOST=on -DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types"}
       grep -q "^Iconv_IS_BUILT_IN:INTERNAL=1$" _b/CMakeCache.txt || { echo "FATAL: poppler: iconv is not libc's" >&2; grep Iconv _b/CMakeCache.txt >&2; exit 1; }
       grep -q "^Boost_DIR:PATH=${boost}/" _b/CMakeCache.txt || { echo "FATAL: poppler: not the store boost" >&2; exit 1; }
       ${mkpdf}
@@ -148,11 +148,11 @@ printf("ok %s %d %.0fx%.0f %06x %06x\n", poppler_get_version(), poppler_document
   libhandy = mkSrcPkg {
     pname = "libhandy"; version = "1.8.3";
     src = gnome "libhandy/1.8/libhandy-1.8.3.tar.xz" "05b497229073ff557f10b326e074c5066f8743a302d4820ab97bcb5cd2dab087";
-    deps = gtkDeps; linkDeps = pcPriv; nativeTools = [ glib gettext ] ++ mesonTools;
-    build = ''
+    deps = gtkDeps; linkDeps = pcPriv ++ giNative; nativeTools = [ glib gettext ] ++ mesonTools ++ giNative;
+    build = ''${giSh}
       export CHARSET=UTF-8
       "$BASH" ${../version-script-mapfile.sh} wrap
-      ${mesonBuild "-Dintrospection=disabled -Dvapi=false -Dgtk_doc=false -Dtests=false -Dexamples=false -Dglade_catalog=disabled"}
+      ${mesonBuild "-Dintrospection=enabled -Dvapi=false -Dgtk_doc=false -Dtests=false -Dexamples=false -Dglade_catalog=disabled"}
       ${tprog ''#include <handy.h>
 #include <stdio.h>
 int main(void){ printf("ok %d.%d.%d %.3f\n", HDY_MAJOR_VERSION, HDY_MINOR_VERSION, HDY_MICRO_VERSION, hdy_ease_out_cubic(0.5)); return 0; }''
