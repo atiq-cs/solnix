@@ -94,7 +94,7 @@
 }:
 
 derivation {
-  inherit name system gate;
+  inherit name system gate; pname = name;
   # NixOS convention: headers + link-time files in `dev`, out of the runtime closure.
   outputs = [ "out" "dev" ] ++ (if iconvKeep == null then [ ] else [ "iconv" ]);
   builder = "/usr/bin/bash";

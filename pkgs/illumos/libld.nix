@@ -6,7 +6,7 @@
 { src, gate, gcc, binutils, ldStock, libc, tools, world, patch, system ? "x86_64-solaris" }:
 let
   drvAttrs = {
-    name = "libld-0011"; inherit system src gate gcc binutils ldStock libc tools patch;
+    name = "libld-0011"; pname = "libld"; version = "0011"; inherit system src gate gcc binutils ldStock libc tools patch;
     gccLib = gcc.lib;   # sgsmsg (a build tool) links libgcc_s
     worldPath = "${world}/usr/bin:${world}/usr/sbin:${world}/bin";
     pathGate = ./path-gate.sh; illumosBin = ./illumos-bin.sh;

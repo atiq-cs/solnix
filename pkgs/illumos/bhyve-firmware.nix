@@ -13,7 +13,7 @@ let
     url = "https://github.com/illumos/uefi-edk2/releases/download/${v}/uefi-edk2-${v}.tar.xz";
     sha256 = "05a5bccb1a6e579bfe9f4c58ec54871d376438b3bc815669a24cedfd17aa8e48"; };
 in derivation {
-  name = "bhyve-firmware-${v}";
+  name = "bhyve-firmware-${v}"; pname = "bhyve-firmware"; version = v;
   inherit system src world;
   builder = "/usr/bin/bash";
   pathGate = ./path-gate.sh;

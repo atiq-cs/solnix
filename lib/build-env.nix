@@ -54,7 +54,7 @@ let
     if pathsToLink == null then "" else builtins.concatStringsSep " " pathsToLink;
 in
 let d = {
-  inherit name;
+  inherit name; pname = (builtins.parseDrvName name).name; inherit (builtins.parseDrvName name) version;
     inherit system; # passed in; see the argument comment above.
   builder = "/usr/bin/bash";
   PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin";

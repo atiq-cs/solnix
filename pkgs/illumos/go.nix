@@ -8,7 +8,7 @@ let
   rp = "${world}/lib/amd64:${world}/usr/lib/amd64";
   stage = { version, sha256, url ? "https://go.dev/dl/go${version}.src.tar.gz", boot ? null, final ? false }:
     (a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); })) {
-    name = "go-${version}"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    name = "go-${version}"; pname = "go"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = import <nix/fetchurl.nix> { inherit url sha256; };
     inherit version gcc rp world gate tools python3; gccLibDir = "${gccLib}/lib";
     boot = if boot == null then "" else boot;

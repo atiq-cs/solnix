@@ -34,7 +34,7 @@ in
 rec {
   # solnix's libudev: /dev/input/event* + the driver's udev-properties devinfo prop (no udevd, sysfs, netlink).
   libudev-solnix = derivation {
-    name = "libudev-solnix-1.0"; inherit system gate solnixDev libc world;
+    name = "libudev-solnix-1.0"; pname = "libudev-solnix"; version = "1.0"; inherit system gate solnixDev libc world;
     src = builtins.path { path = ../../../src/ports/libudev-solnix; name = "libudev-solnix-src"; };
     builder = "/usr/bin/bash";
     args = [ "-c" ''

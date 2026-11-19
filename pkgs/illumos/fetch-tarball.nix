@@ -44,7 +44,8 @@ let
     channelName = "tree";
   };
 in
-derivation {
+# pname on x86 only: aarch64 callers (home-manager's source) keep their drv until the aarch64 rebuild.
+derivation ((if system == "x86_64-solaris" then { pname = name; } else { }) // {
   inherit name system tree;
   builder = "/usr/bin/bash";
   PATH = if tools == null then "/usr/bin" else tools;
@@ -71,4 +72,4 @@ derivation {
       grep -v 'cannot change owner and group of' "$TMPDIR/cp.err" >&2 || :
     done
   '' ];
-}
+})

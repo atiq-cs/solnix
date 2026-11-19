@@ -7,7 +7,7 @@
 let
   # data <name> <src> <script>: unpack $src into the build dir, run script, out = $out.
   data = name: s: script: derivation {
-    inherit name tools world python3; system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = s;
+    inherit name tools world python3; inherit (builtins.parseDrvName name) version; pname = (builtins.parseDrvName name).name; system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = s;
     args = [ "-c" ''
       set -eu; export PATH="$tools/bin:$world/bin:$world/usr/bin"; mkdir w; cd w
       case "$src" in *.zip) "$python3/bin/python3" -m zipfile -e "$src" . ;; *) tar xf "$src" ;; esac

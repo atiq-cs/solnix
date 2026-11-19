@@ -24,7 +24,12 @@
 , plain ? (d: d)   # aarch64 store-only set: the plain derivations' builder text -> store tools (../aarch64/tools.nix)
 , pinNixCurl ? false   # main 6dd8c10's x86 pin (nix on curl 8.10.1) until nix is store-only: wave6's is, so base-src.nix does not set it
 }:
-let # xz's configure, on solaris*, gives xzgrep/xzdiff/xzless/xzmore "#!/usr/xpg4/bin/sh" and a PATH=/usr/xpg4/bin prefix: host
+let
+  # pname/version for nixpkgs-style readers, on x86 only: aarch64 reuses these drvs and stays unmoved until its rebuild
+  # (a null attr name drops the attr).
+  pnameKey = if system == "x86_64-solaris" then "pname" else null;
+  versionKey = if system == "x86_64-solaris" then "version" else null;
+  # xz's configure, on solaris*, gives xzgrep/xzdiff/xzless/xzmore "#!/usr/xpg4/bin/sh" and a PATH=/usr/xpg4/bin prefix: host
     # paths in the out (wave6 out-host-refs, P0 run i). /bin/sh is POSIX ksh93 on illumos; NixOS adds no PATH prefix.
     xzScripts = " gl_cv_posix_shell=/bin/sh --enable-path-for-scripts=no";   # the seed too (wave6t: its outs pass the content gate)
     withTools = extra: if hostTools == [ ] then { } else { nativeTools = builtins.filter (x: x != null) extra ++ hostTools; }; in
@@ -57,7 +62,7 @@ rec {
   # ~150 MB of headers nix needs only to compile. boost is built with
   # selfRunpath = false, so the copied library names no path inside boost.
   boostContext = derivation (plain {
-    name = "boost-context-1.86.0"; inherit system boost;
+    name = "boost-context-1.86.0"; ${pnameKey} = "boost-context"; ${versionKey} = "1.86.0"; inherit system boost;
     builder = "/usr/bin/bash";
     # store-only (wave6, gate2 A1): coreutils (mkdir cp) + grep, from the store tools nix-src's recipes use
     PATH = builtins.concatStringsSep ":" (map (d: "${d}/bin") hostTools);
@@ -71,7 +76,7 @@ rec {
 
   # Mozilla CA bundle (curl.se's extract), for nix's ssl-cert-file.
   cacert = derivation (plain {
-    name = "cacert-2024-09-24"; inherit system;
+    name = "cacert-2024-09-24"; ${pnameKey} = "cacert"; ${versionKey} = "2024-09-24"; inherit system;
     pem = import <nix/fetchurl.nix> { url = "https://curl.se/ca/cacert-2024-09-24.pem";
             sha256 = "189d3cf6d103185fba06d76c1af915263c6d42225481a1759e853b33ac857540"; };
     builder = "/usr/bin/bash";

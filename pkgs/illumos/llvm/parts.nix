@@ -91,7 +91,7 @@ let parts = rec {
   # libstdc++/libgcc/crtbegin (--gcc-toolchain), the store Solaris ld (-fuse-ld=lld picks ld.lld from lld), and a
   # RUNPATH to gcc.lib so C++ programs find libstdc++ (nothing on the default search path has it).
   clang-wrapper = derivation {
-    name = "clang-wrapper-${version}"; system = "x86_64-solaris";
+    name = "clang-wrapper-${version}"; pname = "clang-wrapper"; inherit version; system = "x86_64-solaris";
     inherit clang lld gate gcc; gccLib = gcc.lib; ldBin = "${ld}/usr/bin/ld"; llvmBin = "${llvm}/bin";
     builder = "/usr/bin/bash";
     # store-only (wave6 glue drvs): store coreutils/findutils + the world's bins (mkdir chmod ln mktemp printf), gated.

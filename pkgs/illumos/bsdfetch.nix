@@ -13,6 +13,10 @@
 , plain ? (d: d)    # aarch64 store-only set (aarch64/tools.nix): builder text -> store tools; identity = the old drv
 }:
 let
+  # pname/version for nixpkgs-style readers, on x86 only: aarch64 reuses these drvs and stays unmoved until its rebuild
+  # (a null attr name drops the attr).
+  pnameKey = if system == "x86_64-solaris" then "pname" else null;
+  versionKey = if system == "x86_64-solaris" then "version" else null;
   # store tools only when given (NixOS stdenv); without them (aarch64) the text is byte-for-byte the old one, so its drv is unchanged.
   # with a store perl the http self-tests are mandatory (a host with no perl silently skipped them).
   # the env PATH attr too (gate A1 reads it; wave6v: it stayed the host PATH), the world's ldd in the link check, and path-gate.
@@ -23,7 +27,7 @@ let
       "\n[ -x ${perl}/bin/perl ] || { echo \"FATAL: no perl for the http self-test\" >&2; exit 1; }\nif command -v perl >/dev/null 2>&1; then\n" "$(ldd " ] t;
 in
 derivation (plain {
-  name = "bsdfetch-14-e48eb1c5";
+  name = "bsdfetch-14-e48eb1c5"; ${pnameKey} = "bsdfetch"; ${versionKey} = "14-e48eb1c5";
   inherit system gate gccWrapper openssl fetchSrc;
   libcDir = "${libcSlice}/lib${if aarch64 then "" else "/amd64"}";
   builder = "/usr/bin/bash";

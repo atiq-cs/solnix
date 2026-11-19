@@ -56,7 +56,7 @@ in rec {
         srcTree = if src ? dir then localTree pname src.dir else unpack srcTar;
         withKey = a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); }); in
     withKey {
-      name = "${pname}-${version}"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+      name = "${pname}-${version}"; inherit pname version; system = "x86_64-solaris"; builder = "/usr/bin/bash";
       src = srcTree; inherit tools python3; vendor = vendorOf { pname = "${pname}-${version}"; src = srcTar; narHash = vendorHash; rustOnPath = true;
                                                                 tree = if src ? dir then srcTree else null; };
       inherit rust gate world; gcc = gcc; gccLibDir = "${gccLib}/lib";
