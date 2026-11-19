@@ -38,6 +38,16 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
   want "a switch reconciles: refresh = start, for zones and crossbow" '^\[true,true\]$' \
     'let r = n: c.smf.services.${n}.refresh.exec == c.smf.services.${n}.start.exec; in [ (r "solnix-zones") (r "solnix-crossbow") ]' "{ $Z; }"
   want "assertions pass when declared" '^true$' 'c.system.assertionsChecked' "{ $Z; }"
+  L='solnix.zones.lnx = { brand = "lx"; address = "10.231.0.3/24"; }'
+  want "lx zonecfg: brand lx, no limitpriv, defrouter, kernel-version, ro store, install env" \
+    '^"create -F -b\\nset brand=lx\\n[^"]*set ip-type=exclusive\\nadd net\\nset physical=zlnx0\\nset allowed-address=10.231.0.3/24\\nset defrouter=10.231.0.1\\nend\\nadd attr\\nset name=kernel-version\\nset type=string\\nset value=4.4.0\\nend\\nadd fs\\nset dir=/nix/store\\n.*-solnix-zone-lnx-install.env\\n' \
+    'c.system.build.zonecfgs.lnx' "{ $L; }"
+  want "lx: the lx brand and its drivers with an lx zone" '^\[true,true,true\]$' \
+    '[ (c.system.zoneBrands ? lx) c.solnix.lxDrivers (c.system.zoneBrands ? solnix) ]' "{ $L; }"
+  want "lx: neither with solnix zones only" '^\[false,false\]$' '[ (c.system.zoneBrands ? lx) c.solnix.lxDrivers ]' "{ $Z; }"
+  want "lx: install env names the Alpine FOD" '^"/nix/store/lmcvpvai0319mfdkx0c9x44qkg058xm3-alpine-minirootfs-3.22.8-x86_64.tar"$' \
+    'c.solnix.zones.lnx.lxRootfs.outPath' "{ $L; }"
+  want "NEG lx zone with services" 'an lx zone runs its own Linux init' 'c.system.assertionsChecked' "{ $L; solnix.zones.lnx.services.x = \"true\"; }"
 fi
 K=$(command -v ksh93) || { echo "no ksh93: skipping the script checks"; exit $bad; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
