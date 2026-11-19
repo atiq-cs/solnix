@@ -1,0 +1,29 @@
+diff -ru a/gdk/wayland/gdkdisplay-wayland.c b/gdk/wayland/gdkdisplay-wayland.c
+--- a/gdk/wayland/gdkdisplay-wayland.c	2026-11-19 02:20:06.498931381 -0500
++++ b/gdk/wayland/gdkdisplay-wayland.c	2026-11-19 02:20:06.521716546 -0500
+@@ -105,7 +105,7 @@
+ #define LINUX_DMABUF_VERSION            5
+ #define DATA_DEVICE_MANAGER_VERSION     3
+ #define SUBCOMPOSITOR_VERSION           1
+-#define SEAT_VERSION                    10
++#define SEAT_VERSION                    9   /* solnix: libwayland 1.23.1's wl_seat_interface is v9 */
+ #define POINTER_GESTURES_VERSION        3
+ #define PRIMARY_SELECTION_VERSION       1
+ #define OUTPUT_MIN_VERSION              2
+diff -ru a/gdk/wayland/gdkseat-wayland.c b/gdk/wayland/gdkseat-wayland.c
+--- a/gdk/wayland/gdkseat-wayland.c	2026-11-19 02:20:06.501931326 -0500
++++ b/gdk/wayland/gdkseat-wayland.c	2026-11-19 02:20:06.520758136 -0500
+@@ -55,6 +55,13 @@
+ 
+ #define WL_POINTER_HAS_FRAME 5
+ 
++/* solnix: libwayland 1.23.1's wayland.xml has wl_keyboard v9, without the v10 "repeated" key state (1.24.0). GTK only ever
++ * receives it from a v10 keyboard, which it cannot bind here (SEAT_VERSION 9). */
++#ifndef WL_KEYBOARD_KEY_STATE_REPEATED_SINCE_VERSION
++#define WL_KEYBOARD_KEY_STATE_REPEATED 2
++#define WL_KEYBOARD_KEY_STATE_REPEATED_SINCE_VERSION 10
++#endif
++
+ /**
+  * GdkWaylandDevice:
+  *

@@ -40,4 +40,4 @@ TPROG
   '';
   h = { inherit base world graphics cli gtk mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild; };
 in
-import ./x11.nix h // import ./gtk3.nix h
+import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h
