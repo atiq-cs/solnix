@@ -2476,7 +2476,7 @@ diff -ruN pipewire-1.6.9/spa/plugins/support/system.c b/spa/plugins/support/syst
  	int res = close(fd);
  	spa_log_debug(impl->log, "%p: close fd:%d", impl, fd);
  	return res < 0 ? -errno : res;
-@@ -86,6 +99,207 @@
+@@ -86,6 +99,215 @@
  }
  
  /* poll */
@@ -2653,10 +2653,18 @@ diff -ruN pipewire-1.6.9/spa/plugins/support/system.c b/spa/plugins/support/syst
 +		/* removed since it fired, or re-added with other data: drop the stale event */
 +		if (t == NULL || (e = port_ent(t, (int)pe[i].portev_object)) == NULL || e->data != pe[i].portev_user)
 +			continue;
++		/* A port event is a snapshot. The previous wait re-armed this fd while it was still ready (its handler had not
++		 * consumed it yet), which queued a second event for the same readiness; the handler then consumed it. Deliver
++		 * only what is ready NOW, as a level-triggered epoll_wait does: a handler that does a blocking read() on a
++		 * spurious event hangs (pipewire-rs's channel holds its mutex across that read, wedging every sender). */
++		struct pollfd now = { .fd = e->fd, .events = spa_to_poll(e->events) };
++		bool ready = poll(&now, 1, 0) > 0 && !(now.revents & POLLNVAL);
 +		/* level-triggered: arm it again (a still-ready fd fires on the next wait) */
 +		(void)port_associate(pfd, PORT_SOURCE_FD, e->fd, spa_to_poll(e->events), e->data);
 +		port_kick_if_ready(t, e->fd, e->events);
-+		ev[k].events = poll_to_spa(pe[i].portev_events);
++		if (!ready)
++			continue;
++		ev[k].events = poll_to_spa(now.revents);
 +		ev[k].data = e->data;
 +		k++;
 +	}
@@ -2684,7 +2692,7 @@ diff -ruN pipewire-1.6.9/spa/plugins/support/system.c b/spa/plugins/support/syst
  static int impl_pollfd_create(void *object, int flags)
  {
  	struct impl *impl = object;
-@@ -144,6 +358,7 @@
+@@ -144,6 +366,7 @@
          }
  	return nfds;
  }
