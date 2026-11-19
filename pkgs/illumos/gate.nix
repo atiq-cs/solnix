@@ -72,6 +72,13 @@
 , protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-20261118/proto-root_i386-gate-4a5822399e.tar.gz"   # 4a5822399e, the E1 method (-xstrip DOF, no .nightly-log); URL proposed to infra, not yet served (the URL is not in any out path)
 , protoTarHash ? "cfed99a575a2a4543db6e8c7e52f1d10e014582b74013caa229539daed38f6c2"
 , protoHash ? "0ingfrnzxapyv2k9ql5zlm6jfsdcf9ww9998mz6wxikbadhsdrqk"
+  # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above is
+  # the bare pin's. 0015..0017 are the lx brand (scripts/patches): 0017 is userland (lx_brand.so.1, lxinit, libc's
+  # private hooks, the zone tools), and it needs 0015's kernel headers (sys/zone.h, sys/brand.h) under it, and 0016's
+  # Makefile rows beside it. kernel-nd.nix carries the same 0015 + 0016.
+, patches ? [ ../../scripts/patches/0015-lx-kernel-support.patch
+              ../../scripts/patches/0016-lx-brand-modules.patch
+              ../../scripts/patches/0017-lx-userland.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -157,6 +164,7 @@ derivation ({
 
   inherit src rev onbld gcc javac perlVersion perlVariant buildRoot;
   keepLog = if keepLog then "1" else "";
+  patches = builtins.concatStringsSep " " (map (p: "${p}") patches);
 
   args = [ "-c" ''
     set -eu
@@ -215,6 +223,12 @@ derivation ({
     cp -a "$src/." "$GATE/"
     chmod -R u+w "$GATE"
     cd "$GATE"
+    for p in $patches; do echo "=== patch $p"; patch -p1 --fuzz=0 < "$p"; done
+    # the lx userland (0017): lx_brand.so.1's source and libc's zone_get_nroot(). Bare 4a5822399e fails both.
+    case " $patches " in *-lx-userland.patch*)
+      [ -f usr/src/lib/brand/lx/lx_brand/common/lx_brand.c ] && grep -q '^zone_get_nroot()' usr/src/lib/libc/port/sys/zone.c \
+        || { echo "FATAL: lx userland (0017) not applied" >&2; exit 1; } ;;
+    esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="
     cp usr/src/tools/env/illumos.sh solnix.sh
@@ -316,6 +330,11 @@ derivation ({
     check_elf platform/i86pc/kernel/amd64/unix "the kernel"
     check_elf kernel/amd64/genunix            "the generic kernel module"
     check_elf lib/amd64/libc.so.1             "libc"
+    case " $patches " in *-lx-userland.patch*)
+      check_elf usr/lib/amd64/lx_brand.so.1   "the lx brand library (0017)"
+      check_elf usr/lib/brand/lx/amd64/lx_vdso.so.1 "the lx vDSO (0017)"
+      [ -x "$PROTO/usr/lib/brand/lx/lxinit" ] || { echo "FATAL: proto missing usr/lib/brand/lx/lxinit (0017)" >&2; fail=1; } ;;
+    esac
     [ -d "$PROTO/usr/include" ] || { echo "FATAL: proto has no usr/include (headers)" >&2; fail=1; }
     [ "$fail" = 0 ] || { echo "FATAL: proto assertions FAILED -- refusing to install a broken proto" >&2; exit 1; }
 

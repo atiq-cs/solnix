@@ -102,7 +102,18 @@ let
     aliases = lib.unique ([ "pci10de,371" "pci8086,2668" "pciclass,0403" "pciexclass,0403" ] ++ hdaIds); } ] else tpDb;
   # nvidia bound at boot: its majors go in LAST, so the drivers already installed keep theirs (dwiic and ihid
   # would move by three if nvidia came before the touchpad layer).
-  finalDb = if nvBound then s.mkNvidiaBootDb (s.mkDriversDbWith finalDb0 (nvDrivers ++ nvDrmDrivers)) else finalDb0;
+  finalDb1 = if nvBound then s.mkNvidiaBootDb (s.mkDriversDbWith finalDb0 (nvDrivers ++ nvDrmDrivers)) else finalDb0;
+  # the lx brand's drivers (solnix.lxDrivers, set by zones.nix for an lx zone) after everything else, so no
+  # existing driver moves: omnios's IPS driver actions (driver-inotify.p5m, system-zones*.p5m). Without them
+  # their modules fail modload with "no major number" (measured, lx2 on m5.large). No aliases: pseudo drivers.
+  wantLx = config.solnix.lxDrivers;
+  finalDb = if wantLx then s.mkDriversDbWith finalDb1 [
+      { name = "inotify"; perm = "0666 root sys"; aliases = [ ]; }
+      { name = "zfd"; perm = null; aliases = [ ]; }
+      { name = "lx_ptm"; perm = null; aliases = [ ]; minorPerms = [ "lx_ptmajor 0666 root sys" ]; }
+      { name = "lx_systrace"; perm = "0644 root sys"; aliases = [ ]; }
+      { name = "lxautofs"; perm = null; aliases = [ ]; minorPerms = [ "lxautofs 0600 root sys" ]; }
+    ] else finalDb1;
   finalKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
 
   # Networks highest priority first; each line "SSID<TAB>pskFile".
@@ -419,7 +430,7 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })
