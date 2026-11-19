@@ -524,7 +524,7 @@ let
   mesaNvk = import ./mesa-nvk {
     inherit (srcPkgs) mkSrcPkg pkgconf zlib hostTools; inherit (graphics) expat libffi wayland libdrm;
     tools = import ./graphics/tools.nix { inherit (srcPkgs) mkSrcPkg bash; inherit (cli) python3 gnupatch; };
-    wayland-protocols = apps.wayland-protocols_1_49; inherit (cli) python3 gnupatch bison flex gnum4 cmake spirv-tools
+    wayland-protocols = graphics.wayland-protocols; inherit (cli) python3 gnupatch bison flex gnum4 cmake spirv-tools
     spirv-headers vulkan-headers vulkan-loader; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
     rust = rust199; inherit (cargo) cargoPkg; gate = gate'; meson = gtk.meson_1_10; inherit world; };
   llvmPackages = llvmPackages_23;
