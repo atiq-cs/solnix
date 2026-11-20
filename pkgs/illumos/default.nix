@@ -375,6 +375,13 @@ let
   # the running kernel's.
   kernelNdSrcPatched = import ./kernel-src-patched.nix {
     inherit kernelNd kmodPath; inherit (srcPkgs) zlib; gate = gate'; gcc = gcc15Wrapper; };
+  # The same kernel plus scripts/patches/0018-audiohd-sof-dmic.patch (audiohd's DSP
+  # microphone path, off unless audiohd.conf sets sof-enable=1). Opt-in until it has
+  # recorded on lixi, so kernelNd's drv, and every BE, stays as it is.
+  kernelNdSof = import ./kernel-nd.nix {
+    gate = gate';
+    extraPatches = [ ../../scripts/patches/0018-audiohd-sof-dmic.patch ];
+  };
 
   slices = import ./slices.nix {
     kernelTree = kernelNd;
@@ -1527,7 +1534,7 @@ let
   starter = import ./starter.nix { system = "x86_64-solaris"; };
 in
 {
-  inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched worldMan;
+  inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched kernelNdSof worldMan;
   inherit gcc15 gcc15Wrapper;
   inherit ldRelocOrder;
   inherit rustSeedStage rust198 rust1990 rust199;

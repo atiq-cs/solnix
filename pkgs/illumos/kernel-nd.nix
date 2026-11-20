@@ -72,6 +72,7 @@
               ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
               ../../scripts/patches/0015-lx-kernel-support.patch
               ../../scripts/patches/0016-lx-brand-modules.patch ]
+, extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
 , perlVersion ? "5.42"
@@ -79,6 +80,13 @@
 , buildRoot ? "/var/tmp"
 }:
 
+let
+  # kernelNdSof's extra check that 0018 applied; empty (no drv change) without it.
+  sofCheck = if extraPatches == [ ] then "" else "\n" + ''
+    grep -q '^	(void) audiohd_sof_attach(statep);' usr/src/uts/common/io/audio/drv/audiohd/audiohd.c \
+      && grep -q '^AUDIOHD_OBJS +=	audiohd.o audiohd_sof.o sof_tplg.o sof_ipc3.o' usr/src/uts/common/Makefile.files \
+      || { echo "FATAL: audiohd DSP path (0018) not applied" >&2; exit 1; }'';
+in
 derivation {
   name = "illumos-kernel-nd"; pname = "illumos-kernel-nd";
   system = "x86_64-solaris";
@@ -89,7 +97,7 @@ derivation {
     sha256 = tarHash; narHash = srcHash;
   };
   inherit gate rev onbld gcc perlVersion perlVariant buildRoot;
-  patches = builtins.concatStringsSep " " (map (p: "${p}") patches);
+  patches = builtins.concatStringsSep " " (map (p: "${p}") (patches ++ extraPatches));
 
   args = [ "-c" ''
     set -eu
@@ -187,7 +195,7 @@ derivation {
       || { echo "FATAL: lx int80 syscall entry (0015) not applied" >&2; exit 1; }
     grep -q '^BRAND_KMODS	+= sn1_brand s10_brand lx_brand' usr/src/uts/intel/Makefile.intel \
       && [ -f usr/src/uts/common/brand/lx/os/lx_brand.c ] \
-      || { echo "FATAL: lx brand modules (0016) not applied" >&2; exit 1; }
+      || { echo "FATAL: lx brand modules (0016) not applied" >&2; exit 1; }${sofCheck}
 
     # env file: the gate.nix edits, plus no smatch (its binary lives in the
     # workspace tools proto, which +t does not build).
