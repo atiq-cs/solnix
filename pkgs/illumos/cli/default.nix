@@ -1,7 +1,7 @@
 # cli/ -- the maintainer's headless CLI set (werk/meh home.packages) as solnix
 # derivations: C/autotools on mk-src-pkg (./c-*.nix), Rust on cargoPkg (../cargo.nix,
 # ./rust.nix), Go on a from-source go1.4 -> current chain (./go.nix, ./go-tools.nix).
-{ base, world, graphics, cargoPkg ? null, goChain ? null, shared ? { }, gtkMeson ? null }:   # shared: one readline from the caller (aarch64 final)
+{ base, world, graphics, cargoPkg ? null, goChain ? null, shared ? { }, gtkMeson ? null, tinymesa ? null }:   # shared: one readline from the caller (aarch64 final)
 # cargoPkg/goChain null (aarch64: no Rust or Go illumos/aarch64 target upstream) drops those tiers.
 let
   # base = srcPkgs (base-src.nix): mkSrcPkg, zlib, openssl, ncurses, coreutils, ... and nixChain.
@@ -124,7 +124,7 @@ let
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
     // ctg1;
   # tg1: tinygrad (a new file, so no served drv moves); x86 only, as cpy
-  ctg1 = import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk; };
+  ctg1 = if tinymesa == null then { } else import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk tinymesa; };
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
