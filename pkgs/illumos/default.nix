@@ -379,6 +379,11 @@ let
   # The NON-DEBUG kernel, built from illumos-gate source (./kernel-nd.nix). The
   # gate proto's own kernel is DEBUG (nightly -F) and panics in DEBUG-only checks.
   kernelNd = import ./kernel-nd.nix { gate = gate'; };
+  # kernelNd's source with kernelNd's patches applied (./kernel-src-patched.nix): the headers every out-of-tree
+  # module compiles against.  kernelNd.src alone is the bare tarball, whose structs (vnode_t, proc_t, ...) are not
+  # the running kernel's.
+  kernelNdSrcPatched = import ./kernel-src-patched.nix {
+    inherit kernelNd kmodPath; inherit (srcPkgs) zlib; gate = gate'; gcc = gcc15Wrapper; };
 
   slices = import ./slices.nix {
     kernelTree = kernelNd;
@@ -753,11 +758,11 @@ let
   # DesignWare I2C) and ihid (HID over I2C, linked under consms with usbms), a
   # pure derivation (./touchpad-driver.nix) on the iwx-driver pattern. Headers
   # the proto lacks (sys/i2c, sys/acpica.h, usbai_private.h) come from
-  # kernelNd.src. hardware.touchpad.i2cHid lays and binds them.
+  # kernelNdSrcPatched. hardware.touchpad.i2cHid lays and binds them.
   touchpad-driver = import ./touchpad-driver.nix {
     inherit kmodPath; pathGate = kmodGate;
     gate = gate';
-    inherit kernelNd ld;
+    inherit kernelNd kernelNdSrcPatched ld;
     solnixDev = buildEnv {
       name = "solnix-dev";
       paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
@@ -768,7 +773,7 @@ let
   # dgputemp: the X1E's dGPU temperature (EC GPUT) as a kstat, for the nvidia thermal guard.
   dgputemp = import ./dgputemp.nix {
     gate = gate';
-    inherit kernelNd ld;
+    inherit kernelNd kernelNdSrcPatched ld;
     solnixDev = buildEnv {
       name = "solnix-dev";
       paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
@@ -864,11 +869,11 @@ let
   # pkgs.solnix.nvidia-oss-modules -- the NVIDIA open GPU kernel modules
   # (nvidia, nvidia_modeset, nvidia_i2c; MIT), built from the pinned upstream
   # tree with its RM source and checked unresolved=0 against kernelNd
-  # (./nvidia-oss.nix). Headers come from kernelNd's own illumos-gate source.
+  # (./nvidia-oss.nix). Headers come from kernelNdSrcPatched, kernelNd's own patched source.
   # No config installs or binds these: first attach is supervised by hand
   # (nvidia before nvidia_modeset; see X1E-NVIDIA-STATUS.md).
   nvidiaOssArgs = {
-    illumosSrc = kernelNd.src;
+    illumosSrc = kernelNdSrcPatched;
     kernel = kernelNd;
     gate = gate';
     solnixDev = null;
@@ -1426,7 +1431,7 @@ let
   # licence-accepted nvidiaGspFirmware. No driver.conf is laid: nvidia.conf
   # and nvidia_i2c.conf declare pseudo children (nvidia_i2c with
   # ddi-forceattach=1) that boot would configure, loading nvidia unasked.
-  # The nvidia modules embed __FILE__ paths into kernelNd's illumos source
+  # The nvidia modules embed __FILE__ paths into kernelNd's patched illumos source
   # (908 MB); they are rewritten like stripSliceRefs so that tree stays out of
   # the closure.
   mkGpuKernel = base: { nvidia ? false, gspFirmware ? null, i915Firmware ? null }: derivation {
@@ -1439,9 +1444,9 @@ let
     nv = if nvidia then nvidia-oss-modules else "";
     gsp = if gspFirmware == null then "" else gspFirmware;
     ifw = if i915Firmware == null then "" else i915Firmware;
-    strip = [ base slices.kernel kernelNd.src ];
+    strip = [ base slices.kernel kernelNdSrcPatched ];
     inherit stripPerl;
-    disallowedReferences = [ base slices.kernel kernelNd.src kernelNd i915-driver stripPerl ]
+    disallowedReferences = [ base slices.kernel kernelNdSrcPatched kernelNd i915-driver stripPerl ]
       ++ (if nvidia then [ nvidia-oss-modules ] else [ ]);
     args = [ "-c" ''
       set -eu
@@ -1528,7 +1533,7 @@ let
   starter = import ./starter.nix { system = "x86_64-solaris"; };
 in
 {
-  inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd worldMan;
+  inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched worldMan;
   inherit gcc15 gcc15Wrapper;
   inherit libld0011;   # the seed instance's is ld's build input; flake.nix rows it as packages.<system>.libld (its drv name libld-0011)
   inherit rustSeedStage rust198 rust1990 rust199;
