@@ -70,8 +70,8 @@
   # sha256, protoHash the NAR hash of the unpacked tree (fetch-tarball.nix, the
   # nixpkgs fetchzip shape).
 , protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-wave11-20261120/proto-root_i386-gate-4a5822399e-wave11.tar.gz"   # 4a5822399e + the 15 patches below, the E1 method; URL proposed to infra, not yet served (the URL is not in any out path)
-, protoTarHash ? "d47028069291330d1d5beb822ed45424c81e7702f68b708c1e5e0d07364b0692"
-, protoHash ? "0g4018j6702mc9lnkg4zy3gcf3fxvy2nxngg0lc6hmmhrnd07sbx"
+, protoTarHash ? "e270ec34a604bd84ff5f180801e7d2f6477e7c6543f56d44d242f2258daf68e1"
+, protoHash ? "0lrmv5mqp9i7lm9gvda9vkgnd9sw33pmkkiw90dxp4qkh3scg0sd"
   # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
   # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), and 0017. 0017 is
   # userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
