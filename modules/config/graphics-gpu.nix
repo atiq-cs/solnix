@@ -210,8 +210,8 @@ in
       default = 80;
       description = ''
         The dGPU temperature (C) at which site/solnix-nvidia-guard reboots
-        while the GPU is powered with no RM managing it (and maxTempC - 10 on
-        the first reading of such a stretch). While RM manages it (with rtd3:
+        while the GPU is powered with no RM managing it and its reading is not
+        falling; a warm reading alone does not reboot. While RM manages it (with rtd3:
         kstat nvidia:0:rtd3:rm_up, nvidia-oss patches/0005) RM throttles, as on
         Linux, and the guard reboots only at its last-resort 90 C. The sensor
         is the EC's GPUT (kstat dgputemp:0:ec:gput_C), the one that read
