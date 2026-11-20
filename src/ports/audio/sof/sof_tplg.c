@@ -400,8 +400,9 @@ scan_pcm(const uint8_t *buf, uint32_t len, const char *pcm,
 			if (sof_tplg_streq(n, pcm) && rd32(c + P_CAPTURE)) {
 				caps = c + P_CAPS1;
 				tp->pcm_id = rd32(c + 92);
-				tp->formats = rd32(caps + CAPS_FORMATS) |
-				    (uint64_t)rd32(caps + CAPS_FORMATS + 4) << 32;
+				tp->formats = rd32(caps + CAPS_FORMATS);
+				tp->formats |= (uint64_t)rd32(caps +
+				    CAPS_FORMATS + 4) << 32;
 				tp->rate_min = rd32(caps + CAPS_RATE_MIN);
 				tp->rate_max = rd32(caps + CAPS_RATE_MAX);
 				tp->ch_min = rd32(caps + CAPS_CH_MIN);

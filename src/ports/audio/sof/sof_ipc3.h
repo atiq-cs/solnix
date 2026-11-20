@@ -91,6 +91,22 @@ int sof_ipc3_fw_ready(const uint8_t *buf, uint32_t len,
     sof_ipc3_ready_t *r);
 
 /* A reply's error field (0 = success), or SOF_IPC3_EINVAL if malformed. */
+/*
+ * Find the mailboxes in the extended data that follows FW_READY in the
+ * DSP's outbox (buf starts just after struct sof_ipc_fw_ready): the
+ * SOF_IPC_EXT_WINDOW record's UPBOX (DSP to host) and DOWNBOX (host to
+ * DSP).  id is the platform's SRAM window number; the caller maps it.
+ * Returns 0 when both were found, SOF_IPC3_EINVAL otherwise.
+ */
+typedef struct sof_ipc3_box {
+	uint32_t	id;
+	uint32_t	off;
+	uint32_t	size;
+} sof_ipc3_box_t;
+
+int sof_ipc3_ext_windows(const uint8_t *buf, uint32_t len,
+    sof_ipc3_box_t *up, sof_ipc3_box_t *down);
+
 int sof_ipc3_reply_error(const uint8_t *buf, uint32_t len, int32_t *err);
 
 /* The linear Q16 gain Linux puts in the volume table for step v. */

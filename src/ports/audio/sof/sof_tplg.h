@@ -48,7 +48,7 @@
 #define	SOF_TPLG_CTL_BYTES	2
 
 /* Error returns (negative); 0 = success. */
-#define	SOF_TPLG_EFORMAT	(-1)	/* bad magic, ABI, or a length overrun */
+#define	SOF_TPLG_EFORMAT	(-1)	/* bad magic, ABI or length */
 #define	SOF_TPLG_ENOPCM		(-2)	/* no capture PCM of that name */
 #define	SOF_TPLG_ENOPIPE	(-3)	/* PCM found, its pipeline incomplete */
 #define	SOF_TPLG_E2BIG		(-4)	/* more widgets/routes than we hold */
@@ -69,7 +69,7 @@ typedef struct sof_tplg_kctl {
 	int32_t		tlv_step;	/* dB x 100 per step */
 	uint32_t	tlv_mute;	/* step 0 is mute */
 	uint8_t		has_tlv;
-	sof_tplg_priv_t	data;		/* bytes control: SOF ABI header + blob */
+	sof_tplg_priv_t	data;		/* bytes: ABI header + blob */
 } sof_tplg_kctl_t;
 
 typedef struct sof_tplg_widget {

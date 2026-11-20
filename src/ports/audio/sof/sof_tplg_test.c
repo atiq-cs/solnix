@@ -257,7 +257,8 @@ check_stream(void)
 	    pp->params.direction == SOF_IPC_STREAM_CAPTURE &&
 	    pp->params.frame_fmt == SOF_IPC_FRAME_S32_LE &&
 	    pp->params.sample_container_bytes == 4 &&
-	    pp->params.stream_tag == 1 && pp->params.buffer.pages == 2,
+	    pp->params.stream_tag == 1 && pp->params.buffer.pages == 2 &&
+	    pp->params.no_stream_position == 1,
 	    "PCM_PARAMS");
 	p.sample_bits = 24;
 	CHECK(sof_ipc3_pcm_params(&p, m, sizeof (m)) < 0, "24-bit refused");
@@ -287,6 +288,50 @@ check_stream(void)
 	CHECK(sof_ipc3_reply_error((void *)&rp, sizeof (rp), &err) == 0 &&
 	    err == -22, "reply error");
 	CHECK(sof_ipc3_reply_error((void *)&rp, 4, &err) < 0, "short reply");
+}
+
+/* The mailbox windows after FW_READY, and damaged records. */
+static void
+check_windows(void)
+{
+	struct {
+		struct sof_ipc_ext_data_hdr cc;
+		uint32_t ccpad[2];
+		struct sof_ipc_window w;
+	} __attribute__((packed, aligned(4))) x;
+	uint32_t wsz = sizeof (x.w) - (SOF_IPC_MAX_ELEMS - 3) *
+	    sizeof (struct sof_ipc_window_elem);
+	sof_ipc3_box_t up, dn;
+
+	memset(&x, 0, sizeof (x));
+	x.cc.hdr.cmd = SOF_IPC_FW_READY;
+	x.cc.hdr.size = sizeof (x.cc) + sizeof (x.ccpad);
+	x.cc.type = SOF_IPC_EXT_CC_INFO;
+	x.w.ext_hdr.hdr.cmd = SOF_IPC_FW_READY;
+	x.w.ext_hdr.hdr.size = wsz;
+	x.w.ext_hdr.type = SOF_IPC_EXT_WINDOW;
+	x.w.num_windows = 3;
+	x.w.window[0].type = SOF_IPC_REGION_REGS;
+	x.w.window[1].type = SOF_IPC_REGION_UPBOX;
+	x.w.window[1].id = 0;
+	x.w.window[1].offset = 0x1000;
+	x.w.window[1].size = 0x1000;
+	x.w.window[2].type = SOF_IPC_REGION_DOWNBOX;
+	x.w.window[2].id = 1;
+	x.w.window[2].size = 0x1000;
+	CHECK(sof_ipc3_ext_windows((void *)&x, sizeof (x), &up, &dn) == 0 &&
+	    up.id == 0 && up.off == 0x1000 && dn.id == 1 &&
+	    dn.size == 0x1000, "ext windows");
+	x.w.num_windows = 2;
+	CHECK(sof_ipc3_ext_windows((void *)&x, sizeof (x), &up, &dn) < 0,
+	    "no DOWNBOX refused");
+	x.w.num_windows = SOF_IPC_MAX_ELEMS + 1;
+	CHECK(sof_ipc3_ext_windows((void *)&x, sizeof (x), &up, &dn) < 0,
+	    "too many windows refused");
+	x.w.num_windows = 3;
+	x.w.ext_hdr.hdr.size = 0x10000;
+	CHECK(sof_ipc3_ext_windows((void *)&x, sizeof (x), &up, &dn) < 0,
+	    "record past the buffer refused");
 }
 
 /* Repeated tokens (one tuple set per PDM controller) and a short array. */
@@ -365,6 +410,7 @@ main(int argc, char **argv)
 		check_ipc3(&tp);
 	}
 	check_stream();
+	check_windows();
 	check_tuples();
 	check_damage(d, (uint32_t)n);
 	printf("%s: %d failure(s)\n", fails ? "FAIL" : "PASS", fails);

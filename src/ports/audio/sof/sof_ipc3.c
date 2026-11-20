@@ -320,7 +320,8 @@ effect_new(sof_ipc3_seq_t *seq, const sof_tplg_pipe_t *tp,
 		return (SOF_IPC3_EINVAL);
 	for (i = 0; i < w->nkctl; i++)
 		if (w->kctl[i].type == SOF_TPLG_CTL_BYTES)
-			dsz += w->kctl[i].data.len - sizeof (struct sof_abi_hdr);
+			dsz += w->kctl[i].data.len -
+			    sizeof (struct sof_abi_hdr);
 	ext = sof_tplg_uuid(&w->priv, TKN_COMP_UUID, &uuid) == 0 ?
 	    SOF_UUID_SIZE : 0;
 	if (sizeof (*p) + dsz + ext > SOF_IPC3_MSG_MAX)
@@ -533,6 +534,8 @@ sof_ipc3_pcm_params(const sof_ipc3_pcm_t *p, uint8_t *buf, uint32_t len)
 	m->params.sample_valid_bytes = (uint16_t)(p->sample_bits / 8);
 	m->params.sample_container_bytes = (uint16_t)(p->sample_bits / 8);
 	m->params.host_period_bytes = p->period_bytes;
+	/* The host reads the position from DPIB; no position IPCs. */
+	m->params.no_stream_position = 1;
 	return ((int)sizeof (*m));
 }
 
@@ -589,6 +592,49 @@ sof_ipc3_fw_ready(const uint8_t *buf, uint32_t len, sof_ipc3_ready_t *r)
 	r->hostbox_off = m.hostbox_offset;
 	r->hostbox_size = m.hostbox_size;
 	if (SOF_ABI_VERSION_MAJOR(r->abi) != SOF_ABI_MAJOR)
+		return (SOF_IPC3_EINVAL);
+	return (0);
+}
+
+int
+sof_ipc3_ext_windows(const uint8_t *buf, uint32_t len, sof_ipc3_box_t *up,
+    sof_ipc3_box_t *down)
+{
+	struct sof_ipc_ext_data_hdr h;
+	struct sof_ipc_window_elem e;
+	uint32_t off, n, i, eoff;
+
+	zero(up, sizeof (*up));
+	zero(down, sizeof (*down));
+	for (off = 0; len - off >= sizeof (h); off += h.hdr.size) {
+		copy(&h, buf + off, sizeof (h));
+		if (h.hdr.cmd != SOF_IPC_FW_READY)
+			break;
+		if (h.hdr.size < sizeof (h) || h.hdr.size > len - off)
+			return (SOF_IPC3_EINVAL);
+		if (h.type != SOF_IPC_EXT_WINDOW)
+			continue;
+		if (h.hdr.size < sizeof (h) + sizeof (n))
+			return (SOF_IPC3_EINVAL);
+		copy(&n, buf + off + sizeof (h), sizeof (n));
+		if (n > SOF_IPC_MAX_ELEMS ||
+		    h.hdr.size < sizeof (h) + sizeof (n) + n * sizeof (e))
+			return (SOF_IPC3_EINVAL);
+		for (i = 0; i < n; i++) {
+			eoff = off + sizeof (h) + sizeof (n) + i * sizeof (e);
+			copy(&e, buf + eoff, sizeof (e));
+			if (e.type == SOF_IPC_REGION_UPBOX) {
+				up->id = e.id;
+				up->off = e.offset;
+				up->size = e.size;
+			} else if (e.type == SOF_IPC_REGION_DOWNBOX) {
+				down->id = e.id;
+				down->off = e.offset;
+				down->size = e.size;
+			}
+		}
+	}
+	if (up->size == 0 || down->size == 0)
 		return (SOF_IPC3_EINVAL);
 	return (0);
 }
