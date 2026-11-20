@@ -508,10 +508,11 @@ let
   desktop = import ./desktop { inherit (cargo) cargoPkg; inherit graphics; inherit (cli) fd file;
     inherit (srcPkgs) mkSrcPkg bash coreutils gnugrep gnused hostname jq hostTools; inherit hostfixTools world; inherit (cliBase) python3; };
   # The GTK 3 / Wayland stack for Firefox (./desktop/gtk): its own dir, so neither COSMIC nor desktop/ outs move.
-  gtk = import ./desktop/gtk { base = srcPkgs; inherit graphics cli; inherit (cosmicData) noto-sans; inherit (cargo) cargoPkg; rust = rust199; inherit world; };
+  gtk = import ./desktop/gtk { base = srcPkgs; inherit graphics cli; inherit (cosmicData) noto-sans; inherit (cargo) cargoPkg; rust = rust199; inherit world;
+    inherit (audio) libpulseaudio; };
   # PipeWire + the illumos OSS SPA backend (./audio): its own dir, so no graphics/ or desktop/gtk/ out moves.
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
-    inherit (cli) python3 gnupatch lua5_4; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
+    inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
     pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; };
   # LLVM from source, split as nixpkgs' llvmPackages_NN: llvm, clang, lld, lldb, clang-wrapper (./llvm), 23.1.4 and 21.1.8.
   llvmSets = import ./llvm { inherit (srcPkgs) mkSrcPkg hostTools; inherit (cli) cmake python3 gnupatch; inherit (gtk) ninja;
@@ -1553,7 +1554,7 @@ in
   llvm_21 = llvmPackages_21.llvm; lld_21 = llvmPackages_21.lld; clang_21 = llvmPackages_21.clang-wrapper;
   inherit (gtk) pcre2 glib libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy
     at-spi2-core gtk3 grim gperf nasm ninja meson_1_10 nodejs cbindgen llvm-clang firefox-esr;
-  inherit (audio) pipewire wireplumber;
+  inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;

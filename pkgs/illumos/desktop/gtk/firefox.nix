@@ -1,12 +1,15 @@
 # desktop/gtk/firefox.nix -- Firefox ESR 153.6.0 for COSMIC/Wayland: cairo-gtk3-wayland-only (no X11 libs at all), OI's
 # firefox patch set as of its 153.0.4 commit (oi-userland 7d7fad4aa7; 40 of its 41 patches applied, measured 41/41 on
-# 153.6.0esr by cosmic7), gcc (OI 17-clang-not-work), sunaudio (cubeb's Solaris backend; ESR's SunOS default).
+# 153.6.0esr by cosmic7), gcc (OI 17-clang-not-work). Audio as NixOS: cubeb's pulse backend (dlopens the store libpulse.so.0 via
+# libxul's RUNPATH, so pipewire-pulse carries Firefox's sound and the session volume applies), then sunaudio (ESR's SunOS default,
+# /dev/audio directly) when no Pulse server answers.
 # NixOS-shaped (build-mozilla-mach): MOZILLA_OFFICIAL, no updater, no crashreporter, no tests,
 # no Google/Mozilla API keys, no EME (configure offers --enable-eme only on Linux/Windows/macOS: no Widevine possible). Telemetry: the
 # empty env MOZ_TELEMETRY_REPORTING= turns it off at build time (MOZILLA_OFFICIAL defaults it ON: measured =1 in config.status
 # until then); Normandy and health report are browser/moz.configure implies (not settable), so policies.json disables them. The wrapper is
 # NixOS's MOZ_ENABLE_WAYLAND=1 (Wayland-only builds ignore it; kept so the env matches NixOS's).
-{ mkSrcPkg, tools, gtk, cli, rust, cbindgen, nodejs, llvm-clang, zlib, nixChain, graphics, world, noto-sans, libffi ? graphics.libffi }:
+{ mkSrcPkg, tools, gtk, cli, rust, cbindgen, nodejs, llvm-clang, zlib, nixChain, graphics, world, noto-sans, libpulseaudio,
+  libffi ? graphics.libffi }:
 let
   inherit (gtk) glib gtk3 cairo pango harfbuzz fribidi fontconfig freetype gdk-pixbuf libepoxy at-spi2-core libpng libjpeg-turbo pcre2;
   inherit (graphics) pixman wayland wayland-protocols libxkbcommon mesa dbus libdrm expat;
@@ -23,7 +26,7 @@ mkSrcPkg {
   # /lib/64 copy, whose host libc.so.1 then loaded beside the slice's, and every cargo build script SEGVed in libgcc's
   # __register_frame_info (measured: 2 libc.so.1 in the core; nodejs.nix has the same fix for libkstat)
   deps = [ gtk3 glib cairo pango harfbuzz fribidi fontconfig freetype gdk-pixbuf libepoxy at-spi2-core pixman wayland
-           libxkbcommon mesa dbus libdrm zlib libffi libpng libjpeg-turbo world ];
+           libxkbcommon mesa dbus libdrm zlib libffi libpng libjpeg-turbo libpulseaudio world ];
   linkDeps = [ wayland-protocols pcre2 expat nixChain.bzip2 nixChain.brotli ];
   build = ''
     ${tools.path}
@@ -63,7 +66,7 @@ mkSrcPkg {
     # at the head of the wrapper's own -R, not in LDFLAGS (which lands after it).
     # -z nodefaultlib: a bare dlopen("libpulse.so.0") (xpcom nsSystemInfo, for a version string) otherwise fell through to
     # ld.so.1's default /usr/lib, loaded the host's libpulse and its host libc.so.1 beside the store's, and Firefox SEGVed
-    # (measured: 2 libc.so.1 in the core). NixOS has no /usr/lib, so there the dlopen just fails; NODEFLIB makes it fail here.
+    # (measured: 2 libc.so.1 in the core). NODEFLIB keeps every bare dlopen on the RUNPATH, where libpulse.so.0 is the store's.
     # The store-only wrappers carry their -R in L=, set only for a call with a non-flag argument (mk-src-pkg 0734958); its L is
     # unquoted on the exec line, so the two flags reach gcc as two arguments.
     for w in "$(command -v $CC)" "$(command -v $CXX)"; do sed -i "s@ L=-Wl,-R,\([^;]*\);@ L=\"-Wl,-z,nodefaultlib -Wl,-R,$out/lib/firefox:\1\";@" "$w"; done
@@ -85,7 +88,7 @@ mkSrcPkg {
     ac_add_options --with-distribution-id=io.solnix
     ac_add_options --enable-release --enable-optimize --disable-debug --disable-debug-symbols
     ac_add_options --disable-tests --disable-updater --disable-crashreporter --disable-webrtc
-    ac_add_options --disable-jemalloc --enable-audio-backends=sunaudio --without-wasm-sandboxed-libraries
+    ac_add_options --disable-jemalloc --enable-audio-backends=pulseaudio,sunaudio --without-wasm-sandboxed-libraries
     ac_add_options --enable-system-pixman --with-system-zlib --with-system-ffi --with-system-png --with-system-jpeg
     # bundled NSS 3.125 / NSPR 4.39 (as OI's recipe): 153 needs nss >= 3.125 and solnix's base nss is OI's 3.98 (measured);
     # NixOS links nss_latest. A system nss_latest would let the base move independently: later.
