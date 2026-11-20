@@ -1,7 +1,7 @@
 lx brand, part 3 of 3: the lx userland and the native tools it needs.
 
 Source: omniosorg/illumos-omnios master 6c1de855b3 (2026-11-12), CDDL, each file whole as omnios merges onto
-4a5822399e (the 0015/0016 method).  172 files, 95 of them new.  Pieces:
+4a5822399e (the 0015/0016 method).  175 files, 95 of them new.  Pieces:
 
 - lib/brand/lx (86 new files): lx_brand.so.1 (32 and 64 bit), lxinit, lx_support, lx_boot and the per-distro boot
   hooks, lx_vdso.so.1, lx_librtld_db.so.1, ld.config.  lib/brand/shared and the lib/brand Makefile rows.
@@ -17,6 +17,10 @@ Source: omniosorg/illumos-omnios master 6c1de855b3 (2026-11-12), CDDL, each file
   ZONE_ATTR_PHYS_MCAP case), plus truss codes.c/systable.c for AF_LX_NETLINK.
 - devfsadm's lx link module, sock2path.d rows for AF_LX_NETLINK, Targetdirs lx dirs, the USDT make rules
   (Makefile.usdt and the lib Makefile hunks), head/regexp.h.
+- usr/src/lib/Makefile's brand dependency row (libipadm libcustr libproc librpcsvc): without it a parallel
+  dmake links lxinit and lx_brand.so.1 before those libraries exist.
+- The pin's consumers of fields 0015 changes: mdb's ipc.c (shm_impl.h packs sptprot into shm_opts) and
+  lockd.c (nfssys.h's lm_svc_args.debug became n_v4_only).
 
 ABI, measured with interface_check/interface_cmp against the 4a5822399e proto: no public symbol removed and no public
 struct changed.  libc gains 7 SUNWprivate_1.1 symbols.  libzonecfg removes its 4 private zonecfg_*_mcap functions
@@ -1038,6 +1042,101 @@ index 83f17312f7..543f942e93 100644
  	    avl_find(&dlmgmt_id_avl, linkp, &id_where) != NULL) {
  		err = EEXIST;
  		goto done;
+diff --git a/usr/src/cmd/fs.d/nfs/lockd/lockd.c b/usr/src/cmd/fs.d/nfs/lockd/lockd.c
+index 08ee104968..221994ae26 100644
+--- a/usr/src/cmd/fs.d/nfs/lockd/lockd.c
++++ b/usr/src/cmd/fs.d/nfs/lockd/lockd.c
+@@ -23,6 +23,7 @@
+  * Copyright (c) 1989, 2010, Oracle and/or its affiliates. All rights reserved.
+  * Copyright (c) 2012 by Delphix. All rights reserved.
+  * Copyright 2014 Nexenta Systems, Inc.  All rights reserved.
++ * Copyright 2017 Joyent, Inc.
+  */
+ 
+ /*	Copyright (c) 1984, 1986, 1987, 1988, 1989 AT&T		*/
+@@ -88,7 +89,7 @@
+ struct lm_svc_args lmargs = {
+ 	.version = LM_SVC_CUR_VERS,
+ 	/* fd, n_fmly, n_proto, n_rdev (below) */
+-	.debug = 0,
++	.n_v4_only = 0,
+ 	.timout = 5 * 60,
+ 	.grace = 90,
+ 	.retransmittimeout = 5
+@@ -137,6 +138,8 @@ int	(*Mysvc)(int, struct netbuf, struct netconfig *) = nlmsvc;
+ 				/* used by cots_listen_event() */
+ int	max_conns_allowed = -1;	/* used by cots_listen_event() */
+ 
++int	debug = 0;
++
+ int
+ main(int ac, char *av[])
+ {
+@@ -238,7 +241,7 @@ main(int ac, char *av[])
+ 			break;
+ 
+ 		case 'd': /* debug */
+-			lmargs.debug = atoi(optarg);
++			debug = atoi(optarg);
+ 			break;
+ 
+ 		case 'g': /* grace_period */
+@@ -288,12 +291,12 @@ main(int ac, char *av[])
+ 	if (optind != ac)
+ 		usage();
+ 
+-	if (lmargs.debug) {
++	if (debug != 0) {
+ 		printf("%s: debug= %d, conn_idle_timout= %d,"
+ 		    " grace_period= %d, listen_backlog= %d,"
+ 		    " max_connections= %d, max_servers= %d,"
+ 		    " retrans_timeout= %d\n",
+-		    MyName, lmargs.debug, lmargs.timout,
++		    MyName, debug, lmargs.timout,
+ 		    lmargs.grace, listen_backlog,
+ 		    max_conns_allowed, max_servers,
+ 		    lmargs.retransmittimeout);
+@@ -309,7 +312,7 @@ main(int ac, char *av[])
+ 	}
+ 
+ 	/* Daemonize, if not debug. */
+-	if (lmargs.debug == 0)
++	if (debug == 0)
+ 		pipe_fd = daemonize_init();
+ 
+ 	openlog(MyName, LOG_PID | LOG_NDELAY, LOG_DAEMON);
+@@ -405,7 +408,7 @@ main(int ac, char *av[])
+ 	/*
+ 	 * lockd is up and running as far as we are concerned.
+ 	 */
+-	if (lmargs.debug == 0)
++	if (debug == 0)
+ 		daemonize_fini(pipe_fd);
+ 
+ 	/*
+diff --git a/usr/src/cmd/mdb/common/modules/ipc/ipc.c b/usr/src/cmd/mdb/common/modules/ipc/ipc.c
+index bc87716015..04db8f7fcf 100644
+--- a/usr/src/cmd/mdb/common/modules/ipc/ipc.c
++++ b/usr/src/cmd/mdb/common/modules/ipc/ipc.c
+@@ -21,6 +21,7 @@
+ /*
+  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+  * Use is subject to license terms.
++ * Copyright 2016 Joyent, Inc.
+  */
+ 
+ #include <mdb/mdb_modapi.h>
+@@ -228,7 +229,9 @@ shm_print(kshmid_t *shmid, uintptr_t addr)
+ 	printtime_nice("ctime: ", shmid->shm_ctime);
+ 	mdb_printf("sptinfo: %-?p    sptseg: %-?p\n",
+ 	    shmid->shm_sptinfo, shmid->shm_sptseg);
+-	mdb_printf("sptprot: <%lb>\n", shmid->shm_sptprot, prot_flag_bits);
++	mdb_printf("opts: rmpend: %d prot: <%b>\n",
++	    ((shmid->shm_opts & SHM_RM_PENDING) != 0),
++	    (shmid->shm_opts & SHM_PROT_MASK), prot_flag_bits);
+ }
+ 
+ 
 diff --git a/usr/src/cmd/rcap/common/utils.c b/usr/src/cmd/rcap/common/utils.c
 index 799fdcef23..dd511c7c50 100644
 --- a/usr/src/cmd/rcap/common/utils.c
@@ -8020,6 +8119,19 @@ index 34528a27f5..f9ea8d4f82 100644
  
  #ifdef	__cplusplus
  }
+diff --git a/usr/src/lib/Makefile b/usr/src/lib/Makefile
+index f044f16495..eea5b3fcfd 100644
+--- a/usr/src/lib/Makefile
++++ b/usr/src/lib/Makefile
+@@ -578,7 +578,7 @@ dbusdeps:	libsecdb libtsol libinetutil libscf libuutil libgen libsmbios \
+ ../cmd/sendmail/libmilter:	libsocket libnsl
+ abi:		libctf libmapmalloc libproc
+ auditd_plugins: libbsm libsecdb libgss libmtmalloc
+-brand:		libzonecfg libmapmalloc
++brand:		libzonecfg libmapmalloc libipadm libcustr libproc librpcsvc
+ cfgadm_plugins:	libdevice libdevinfo libhotplug librcm hbaapi libkstat libscf
+ fm:		libexacct libipmi libzfs scsi libdevinfo libdevid libcfgadm \
+ 		libcontract libsysevent ../cmd/sgs/libelf libdladm libsff \
 diff --git a/usr/src/lib/Makefile.lib b/usr/src/lib/Makefile.lib
 index 24f1919264..2a72b6623c 100644
 --- a/usr/src/lib/Makefile.lib
