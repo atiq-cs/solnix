@@ -201,24 +201,15 @@ let
     selfLibDirs = [ "usr/lib/amd64" ]; # libldstab isn't reachable via $ORIGIN
     depRunpaths = libcLibDirs;         # libelf + libc from the libc slice
   };
-  # The link-editor every from-source build uses: the gate's, with libld.so.4 from ./libld.nix (scripts/patches/0011: output
-  # relocations sorted on the output symbol index, not on the heap address of ld's symbol descriptors, so a link is the same on
-  # every host). The seed instance (buildTools = [ ]) keeps the gate's ld for its gcc 14 and seed rows, which build only on an
-  # OI host and are served; it builds ldNew, and its gcc15 is the first compiler on it (NixOS: stage N's tools are stage N-1's
-  # outputs). The system instance takes that same ld from its gcc15 (gcc15-src.nix passes `ld` through), so there is one.
-  libld0011 = import ./libld.nix {
-    src = kernelNd.src; gate = gate'; gcc = gcc14; inherit (srcPkgs) binutils; ldStock = ldGate; inherit libc world;
-    patch = ../../scripts/patches/0011-libld-reloc-sort-symndx.patch;
-    tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seedBuildTools srcPkgs.coreutils srcPkgs.findutils cliBase.gnupatch cliBase.perl ]);
+  # The link-editor every from-source build uses is the gate's.  Every proto from wave11 on carries scripts/patches/0011
+  # (libld sorts the output relocations on the output symbol index, not on the heap address of ld's symbol descriptors,
+  # so a link is the same on every host), so the proto's own libld.so.4 is the fixed one.  ldRelocOrder checks that once.
+  ldRelocOrder = derivation {
+    name = "ld-reloc-order"; pname = "ld-reloc-order"; system = "x86_64-solaris";
+    builder = "/usr/bin/bash"; args = [ ./ld-reloc-order.sh ];
+    gate = gate'; ld = ldGate; inherit (srcPkgs) binutils;
   };
-  ldNew = mkIllumosComponent {
-    name = "ld";
-    files = [ "usr/bin/ld" "usr/bin/amd64/ld" "lib/amd64/liblddbg.so.4" "lib/amd64/libumem.so.1" "usr/lib/amd64/libldstab.so.1" ];
-    extraFiles = [ { src = "${libld0011}/lib/amd64/libld.so.4"; dst = "lib/amd64/libld.so.4"; } ];
-    selfLibDirs = [ "usr/lib/amd64" ];
-    depRunpaths = libcLibDirs;
-  };
-  ld = if buildTools == [ ] then ldGate else stdGcc15.ld;
+  ld = ldGate;
 
   # sys — the kernel. i86pc platform unix + amd64 genunix + the amd64 kernel
   # module tree. Kernel objects are NOT userland ELF (no SONAME/NEEDED/RUNPATH),
@@ -412,7 +403,7 @@ let
   gcc = if stdenvGcc == "14" then gcc14 else stdGcc15;
   # GCC 15.3.0 + the illumos patch series (./gcc15-src.nix, gcc1 fd815b3 as is), built in the gcc 14 instance.
   gcc15 = if stdenvGcc != "14" then stdGcc15 else import ./gcc15-src.nix { gate = gate'; libcSlice = libc; inherit world; inherit (srcPkgs) libcExtra binutils bash;
-    ld = ldNew;   # the first compiler on the 0011 ld (the seed's gcc 14 and seed rows keep the gate's)
+    inherit ld;
     stage0 = srcPkgs.gccWrapper;   # the gcc 14 stdenv compiler builds the next one (NixOS stage chain)
     # store-only PATH; perl: libssp/libatomic make_sunver.pl. cliBase, not cli: no go/cargo in gcc15's closure.
     tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seedBuildTools srcPkgs.coreutils srcPkgs.findutils cliBase.gnupatch cliBase.perl ]); };
@@ -1535,7 +1526,7 @@ in
 {
   inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched worldMan;
   inherit gcc15 gcc15Wrapper;
-  inherit libld0011;   # the seed instance's is ld's build input; flake.nix rows it as packages.<system>.libld (its drv name libld-0011)
+  inherit ldRelocOrder;
   inherit rustSeedStage rust198 rust1990 rust199;
   # seedBuildTools -- the default build-tool set a bare solnix system passes as
   # buildTools so from-source builds resolve gmake/tar/grep/sed/gstrip/gzip/xz
