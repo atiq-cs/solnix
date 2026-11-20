@@ -1,0 +1,38 @@
+# kernel-src-patched.nix -- the illumos-gate source kernelNd is built from, WITH kernelNd's patches applied: the
+# header tree every out-of-tree kernel module compiles against.
+#
+# kernel-nd.nix applies scripts/patches inside its own build, so kernelNd.src is the bare tarball.  A module built
+# against that tree sees the unpatched structs: 0015 (the lx brand) grows vnode_t, proc_t, klwp_t, user_t, zone_t
+# and brand_t, so nvidia's nv_get_file_private() read v_type/v_rdev 8 bytes early and NV_ESC_REGISTER_FD refused
+# every fd (EINVAL, nvf2, measured with dtrace on a g5).  This is the same tarball plus kernelNd.patches (the drv's
+# own attribute, so the list is kernel-nd.nix's and cannot drift), applied the way kernel-nd.nix applies them.
+# kernelNd itself still builds from src + patches, so its drv does not move.
+#
+# The build ends with kernel-layout-check.sh against kernelNd's genunix CTF: the patched tree must match the
+# kernel (PASS), and the bare tarball must not (the negative control: if it passes too, the check is blind).
+{ kernelNd, gate, gcc, zlib, kmodPath ? null, system ? "x86_64-solaris" }:
+
+derivation {
+  name = "illumos-src-patched";
+  inherit system gate gcc zlib;
+  inherit (kernelNd) src patches;
+  kernel = kernelNd;
+  check = ./kernel-layout-check.sh;
+  builder = "/usr/bin/bash";
+  PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
+  args = [ "-c" ''
+    set -eu
+    export PATH="$gcc/bin:$PATH"
+    cp -a "$src/." "$out/"; chmod -R u+w "$out"; cd "$out"
+    for p in $patches; do echo "=== patch $p"; patch -p1 --fuzz=0 -s < "$p"; done
+    cd /
+    export GATE_INC="$gate/usr/include"
+    # libctf dlopen()s zlib for the kernel's compressed CTF, from /usr/lib unless this names one (ctfdump is 32-bit).
+    export LIBCTF_DECOMPRESSOR="$zlib/lib/libz.so.1"
+    G="$kernel/kernel/amd64/genunix"
+    /usr/bin/bash "$check" "$G" "$out/usr/src/uts"
+    rc=0; /usr/bin/bash "$check" "$G" "$src/usr/src/uts" || rc=$?
+    [ "$rc" = 1 ] || { echo "FATAL: the unpatched tree gave layout-check rc $rc, not 1 (a mismatch)" >&2; exit 1; }
+    echo "negative control: the unpatched tree mismatches, as it must"
+  '' ];
+}

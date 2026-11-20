@@ -8,7 +8,7 @@
 #
 # HEADERS. The gate proto ships no sys/i2c/*.h, sys/acpica.h or
 # usba/usbai_private.h, so the build also searches the kernel's own source
-# (kernelNd.src, the tree kernelNd was built from), AFTER the proto.
+# (kernelNdSrcPatched, the patched tree kernelNd was built from), AFTER the proto.
 #
 # GATE (fail closed). For each module:
 #   * unresolved = 0 against the gate proto AND kernelNd (unix + genunix +
@@ -21,7 +21,8 @@
 # OUTPUT: $out/kernel/drv/amd64/{dwiic,ihid}, $out/.touchpad-gate
 
 { gate                       # the gate proto (usr/include + reference kernel)
-, kernelNd                   # the shipped non-DEBUG kernel; .src = its gate source
+, kernelNd                   # the shipped non-DEBUG kernel
+, kernelNdSrcPatched         # its gate source with its patches applied (./kernel-src-patched.nix)
 , solnixDev                  # gcc + gas + gmake on PATH
 , ld                         # the gate link-editor slice
 , kmodPath ? null             # wave6: store bin dirs replacing /usr/bin:/usr/sbin:/usr/gnu/bin (default.nix kmodTools); null = old
@@ -39,7 +40,7 @@
 derivation {
   name = "touchpad-driver"; pname = "touchpad-driver";
   inherit system gate kernelNd solnixDev ld tpSrc;
-  utsSrc = "${kernelNd.src}/usr/src/uts";
+  utsSrc = "${kernelNdSrcPatched}/usr/src/uts";
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
   pathGate = if pathGate == null then "" else pathGate;

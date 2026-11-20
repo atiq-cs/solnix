@@ -3,7 +3,7 @@
 # kernelNd (unix + genunix + misc/acpica), exports exactly _init/_fini/_info, no SIMD/x87, and a
 # negative control (one bogus extern must come out as exactly one unresolved symbol).
 # OUTPUT: $out/kernel/misc/amd64/dgputemp
-{ gate, kernelNd, solnixDev, ld, system ? "x86_64-solaris"
+{ gate, kernelNd, kernelNdSrcPatched, solnixDev, ld, system ? "x86_64-solaris"
 , src ? builtins.path { path = ../../src/ports/dgputemp; name = "solnix-dgputemp-src";
     filter = path: type: baseNameOf path != "dgputemp" && builtins.match ".*\\.o" (baseNameOf path) == null; }
 }:
@@ -11,7 +11,7 @@
 derivation {
   name = "dgputemp"; pname = "dgputemp";
   inherit system gate kernelNd solnixDev ld src;
-  utsSrc = "${kernelNd.src}/usr/src/uts";
+  utsSrc = "${kernelNdSrcPatched}/usr/src/uts";
   builder = "/usr/bin/bash";
   PATH = "/usr/bin:/usr/sbin:/usr/gnu/bin";
   args = [ "-c" ''
