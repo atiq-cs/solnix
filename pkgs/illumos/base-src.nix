@@ -648,7 +648,11 @@ let
     pname = "gnutar"; version = "1.35";
     url = "https://mirrors.kernel.org/gnu/tar/tar-1.35.tar.xz";
     sha256 = "4d62ff37342ec7aed748535323930c7cf94acf71c3591882b26a7ea50f3edc16";
-    flags = "--disable-gcc-warnings";
+    # The seed tar runs on the OI build host, where libc's iconv_open() loads the HOST's /usr/lib/iconv modules, which bring
+    # the host's libc into a process already running the store libc: tar SIGSEGVed at exit after a pax extract (gcc-15.3.0).
+    # Without iconv, tar copies pax names as bytes, which a seed tool can live with. A solnix system's /usr/lib/iconv is the
+    # world's own modules, so the final instance keeps iconv.
+    flags = "--disable-gcc-warnings" + (if buildTools == [ ] && !aarch64 then " am_cv_func_iconv=no" else "");
     nativeTools = hostTools;   # store-only PATH + config.site: chef and a solnix host probed different locales/iconv/tools (wave4)
   };
   findutils = gnuTool {
