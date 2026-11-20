@@ -40,8 +40,9 @@ let
     src = gh "KhronosGroup/SPIRV-LLVM-Translator" "refs/tags/v23.1.3" "9ed57de3f31c575c836bef8f05ce5dfa98a8d80e64d948a02aac83c2e124f842";
     deps = [ llvm ]; nativeTools = [ cmake ninja python3 ] ++ hostTools;
     build = ''
-      mkdir "$TMPDIR/sph" && tar -C "$TMPDIR/sph" -xzf ${spirvHeadersSlt}
-      SPH=$(ls -d "$TMPDIR"/sph/SPIRV-Headers-*)
+      # the headers go under $W (the fixed build dir, mapped to /build), not $TMPDIR: their path lands in the DWARF
+      mkdir "$W/sph" && tar -C "$W/sph" -xzf ${spirvHeadersSlt}
+      SPH=$(ls -d "$W"/sph/SPIRV-Headers-*)
       cmake -S . -B _b -G Ninja -DCMAKE_INSTALL_PREFIX="$out" -DCMAKE_INSTALL_LIBDIR=lib/amd64 -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DLLVM_DIR=${llvm}/lib/cmake/llvm -DBUILD_SHARED_LIBS=YES \
         -DLLVM_SPIRV_BUILD_EXTERNAL=YES -DLLVM_INCLUDE_TESTS=OFF -DLLVM_EXTERNAL_SPIRV_HEADERS_SOURCE_DIR="$SPH" \
