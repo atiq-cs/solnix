@@ -194,7 +194,7 @@ diff -ru a/usr/src/uts/common/sys/poll_impl.h b/usr/src/uts/common/sys/poll_impl
  
  /* pollstate_enter results */
  #define	PSE_SUCCESS		0
-@@ -256,6 +257,14 @@
+@@ -256,6 +257,15 @@
  	int		pc_mapstart;	/* where search start, devpoll only */
  	pcachelink_t	*pc_parents;	/* linked list of epoll parents */
  	pcachelink_t	*pc_children;	/* linked list of epoll children */
@@ -202,14 +202,15 @@ diff -ru a/usr/src/uts/common/sys/poll_impl.h b/usr/src/uts/common/sys/poll_impl
 +	 * solnix: pc_wake_lock is a leaf lock that every pc_cv waker holds
 +	 * (pcache_wake()) and that DP_POLL sleeps on, so a wakeup from a child
 +	 * pollcache, which cannot take this pollcache's pc_lock, is not lost.
-+	 * pc_wakepend records such a wakeup; DP_POLL clears it before each scan.
++	 * pc_wakepend records such a wakeup; DP_POLL clears it before each
++	 * scan.
 +	 */
 +	kmutex_t	pc_wake_lock;	/* protects pc_wakepend; leaf */
 +	int		pc_wakepend;	/* pcache_wake() since last scan */
  };
  
  /* pc_flag */
-@@ -345,6 +354,7 @@
+@@ -345,6 +355,7 @@
  extern void pcache_update_xref(pollcache_t *, int, ssize_t, int);
  extern void pcache_clean_entry(pollstate_t *, int);
  extern void pcache_wake_parents(pollcache_t *);
