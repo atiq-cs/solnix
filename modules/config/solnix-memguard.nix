@@ -13,7 +13,7 @@ in
   options.services.solnix-memguard = {
     enable = lib.mkEnableOption "solnix-memguard, which pauses nix builds (SIGSTOP) while free memory is low";
     floorMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096;
-      description = "Pause the builds while free memory (vmstat free) is under this many MiB."; };
+      description = "Pause the builds while free memory (vmstat free plus the ZFS ARC above c_min) is under this many MiB."; };
     leakMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096;
       description = "Also pause them while cosmic-comp's RSS is over this many MiB (the i915 flip_done leak)."; };
     interval = lib.mkOption { type = lib.types.ints.between 1 300; default = 15; description = "Seconds between checks."; };
