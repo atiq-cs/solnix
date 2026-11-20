@@ -4,8 +4,9 @@
 # docs/chromium-illumos.md.
 { mkSrcPkg, ninja, python3, cmake, gnupatch, clang-wrapper }:
 let
-  # The Chromium release the queue asks for (infra, 2026-11-20) and the ungoogled-chromium tag built on it.
-  chromiumVersion = "157.0.8103.38";
+  # The Chromium release, and the ungoogled-chromium tag built on it.  157.0.8103.78, not the queue's .38: FreeBSD's port
+  # shipped .78 (freebsd-ports b4fabcfcf, 2026-11-13), and its tested patch set is the base of our illumos arm.
+  chromiumVersion = "157.0.8103.78";
   ungoogledTag = "${chromiumVersion}-1";
 in rec {
   # S0: libc++ and libc++abi from the llvm-project release the served clang-wrapper is (23.1.4), ./libcxx.nix.
@@ -52,11 +53,11 @@ in rec {
   # published .hashes file and a fetch of the ungoogled tag tarball (measured 2026-11-20).
   chromium-src = import <nix/fetchurl.nix> {
     url = "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${chromiumVersion}-lite.tar.xz";
-    sha256 = "6f7f34ef0f249374ee959c701a139e5d19860c1c02bc2e04f010e437cc744863";
+    sha256 = "9fdce9d3c866f97f14f7a4250915e8e5b729dc952fcfb3a35507b126233f0660";
   };
   ungoogled-chromium-src = import <nix/fetchurl.nix> {
     name = "ungoogled-chromium-${ungoogledTag}.tar.gz";
     url = "https://codeload.github.com/ungoogled-software/ungoogled-chromium/tar.gz/refs/tags/${ungoogledTag}";
-    sha256 = "41d8f7b470b702bede9aa59bb0e68742c215d66d45d9c7c84789c87918854a6e";
+    sha256 = "4028ace0113428dd9ffb0d27f27a54af1b3c1cec9431862ea130ec7f5a74cf9f";
   };
 }
