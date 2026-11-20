@@ -69,14 +69,26 @@
   # no build at all. protoUrl is the banked proto tarball, protoTarHash its flat
   # sha256, protoHash the NAR hash of the unpacked tree (fetch-tarball.nix, the
   # nixpkgs fetchzip shape).
-, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-20261118/proto-root_i386-gate-4a5822399e.tar.gz"   # 4a5822399e, the E1 method (-xstrip DOF, no .nightly-log); URL proposed to infra, not yet served (the URL is not in any out path)
-, protoTarHash ? "cfed99a575a2a4543db6e8c7e52f1d10e014582b74013caa229539daed38f6c2"
-, protoHash ? "0ingfrnzxapyv2k9ql5zlm6jfsdcf9ww9998mz6wxikbadhsdrqk"
-  # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above is
-  # the bare pin's. 0015..0017 are the lx brand (scripts/patches): 0017 is userland (lx_brand.so.1, lxinit, libc's
-  # private hooks, the zone tools), and it needs 0015's kernel headers (sys/zone.h, sys/brand.h) under it, and 0016's
-  # Makefile rows beside it. kernel-nd.nix carries the same 0015 + 0016.
-, patches ? [ ../../scripts/patches/0015-lx-kernel-support.patch
+, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-wave11-20261120/proto-root_i386-gate-4a5822399e-wave11.tar.gz"   # 4a5822399e + the 15 patches below, the E1 method; URL proposed to infra, not yet served (the URL is not in any out path)
+, protoTarHash ? "d47028069291330d1d5beb822ed45424c81e7702f68b708c1e5e0d07364b0692"
+, protoHash ? "0g4018j6702mc9lnkg4zy3gcf3fxvy2nxngg0lc6hmmhrnd07sbx"
+  # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
+  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), and 0017. 0017 is
+  # userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
+  # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it.
+, patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
+              ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
+              ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
+              ../../scripts/patches/0005-tzmon-thinkpad-dgpu-off.patch
+              ../../scripts/patches/0006-xhci-ss-warm-reset.patch
+              ../../scripts/patches/0007-usbecm-link-state-on-disconnect.patch
+              ../../scripts/patches/0008-xhci-readdress-after-port-reset.patch
+              ../../scripts/patches/0009-zfs-seek-hole-flush-mmap.patch
+              ../../scripts/patches/0010-opteron-pcbe-probe-perfevtsel.patch
+              ../../scripts/patches/0011-libld-reloc-sort-symndx.patch
+              ../../scripts/patches/0012-poll-nested-wake.patch
+              ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
+              ../../scripts/patches/0015-lx-kernel-support.patch
               ../../scripts/patches/0016-lx-brand-modules.patch
               ../../scripts/patches/0017-lx-userland.patch ]
 , onbld ? "/opt/onbld"
