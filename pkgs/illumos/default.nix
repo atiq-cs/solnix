@@ -1550,7 +1550,7 @@ in
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
   inherit nouveau-driver nouveauFirmware;
   # NVK + zink for nouveau (./mesa-nvk, N3): its own Mesa 26.3.1, so the shipped mesa 24.0.9 does not move.
-  inherit (mesaNvk) mesa-nvk spirv-llvm-translator bindgen-cli;
+  inherit (mesaNvk) mesa-nvk tinymesa spirv-llvm-translator bindgen-cli;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;

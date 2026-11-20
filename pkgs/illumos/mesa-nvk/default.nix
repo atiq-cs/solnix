@@ -118,18 +118,16 @@ let
     [ "zerocopy-derive-0.8.13.tar.gz" "https://static.crates.io/crates/zerocopy-derive/0.8.13/download" "7988d73a4303ca289df03316bc490e934accf371af6bc745393cf3c2c5c4f25d" ]
   ];
   crateLinks = builtins.concatStringsSep "\n" (map (c: "ln -s ${fetch (builtins.elemAt c 1) (builtins.elemAt c 2)} \"$TMPDIR/pkgcache/${builtins.elemAt c 0}\"") crates);
-in
-{
-  inherit spirv-llvm-translator bindgen-cli;
-  mesa-nvk = mkSrcPkg {
-    pname = "mesa-nvk"; version = "26.3.1";
+  # mesa-nvk and tinymesa build one tree: the same source, inputs and meson configuration.
+  mesaArgs = {
     src = { url = "https://archive.mesa3d.org/mesa-26.3.1.tar.xz";
             sha256 = "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"; };
     # world: rustc links the Rust parts (NAK, nil) against libumem, which is the userland's (as every cargoPkg's RUNPATH)
     deps = [ zlib expat wayland libdrm vulkan-loader world ];
     linkDeps = [ wayland-protocols libffi spirv-tools spirv-headers vulkan-headers llvm clang spirv-llvm-translator ];
     nativeTools = [ pkgconf python3 bison flex gnum4 gnupatch cmake ninja rust bindgen-cli cbindgen llvm wayland ] ++ hostTools;
-    build = ''
+  };
+  mesaConfigure = ''
       patch -p1 < ${./mesa-26.3.1-illumos.patch}
       mkdir "$TMPDIR/pkgcache"
       ${crateLinks}
@@ -155,6 +153,14 @@ in
         "'-Dcpp_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__'"
         "'-Dc_link_args=-lsocket -lnsl' '-Dcpp_link_args=-lsocket -lnsl' -Drust_args=-Clink-arg=-lsocket"
       ]}
+  '';
+in
+{
+  inherit spirv-llvm-translator bindgen-cli;
+  mesa-nvk = mkSrcPkg ({
+    pname = "mesa-nvk"; version = "26.3.1";
+  } // mesaArgs // {
+    build = mesaConfigure + ''
       ninja -C _b -j''${NIX_BUILD_CORES:-16}
       ninja -C _b install
       # The products N3 needs, checked so a build without them fails.
@@ -173,5 +179,47 @@ in
         ! elfdump -d "$l" | grep NEEDED | grep -q -E 'libLLVM|libclang|LLVMSPIRV' || { echo "FATAL: $l needs LLVM at run time" >&2; exit 1; }
       done
     '';
-  };
+  });
+
+  # tinymesa (tinygrad/tinymesa, MIT): NIR + NAK as one shared library, the shader compiler tinygrad's NV backend loads
+  # (DEV=NV:NAK).  It is tinymesa's NAK half on mesa-nvk's own tree and configuration: tinymesa's NAK const-offsets
+  # patch (tinymesa-nak-const-offsets.patch, its patches/0002 at tinymesa d39ea6f), the gnu_symbol_visibility drop its
+  # apply_patches.py makes, and a src/tinymesa/meson.build with only the NAK library (no freedreno ir3, no llvmpipe:
+  # tinygrad binds those for other devices, which mesa-nvk does not build).  Only that one target is built.
+  tinymesa = mkSrcPkg ({
+    pname = "tinymesa"; version = "26.3.1";
+  } // mesaArgs // {
+    build = ''
+      patch -p1 --fuzz=0 < ${./tinymesa-nak-const-offsets.patch}
+      for d in compiler compiler/nir nouveau/compiler util; do
+        sed -i '/gnu_symbol_visibility/d' src/$d/meson.build
+      done
+      mkdir src/tinymesa
+      cat > src/tinymesa/meson.build <<'EOF'
+      # The entry points tinygrad's autogen/mesa.py binds for NAK, kept by -u through link_whole.
+      syms = ['nak_compiler_create', 'nak_compiler_destroy', 'nak_nir_options', 'nak_preprocess_nir',
+        'nak_compile_shader', 'nak_shader_bin_destroy', 'blob_reader_init', 'nir_deserialize', 'nir_serialize',
+        'glsl_type_singleton_init_or_ref', 'glsl_type_singleton_decref', 'nir_builder_init_simple_shader',
+        'blob_init', 'ralloc_free']
+      args = []
+      foreach s : syms
+        args += '-Wl,-u,' + s
+      endforeach
+      shared_library('tinymesa', link_whole : [ _libnir ], link_args : args, dependencies : [ idep_nak ],
+        install : true, install_tag : 'tinymesa')
+      EOF
+      echo "subdir('tinymesa')" >> src/meson.build
+    '' + mesaConfigure + ''
+      ninja -C _b -j''${NIX_BUILD_CORES:-16} src/tinymesa/libtinymesa.so
+      # meson's install drops the build-tree RUNPATH entries; the tag installs this one library only
+      meson install -C _b --no-rebuild --tags tinymesa
+      # tinygrad looks the entry points up by name, and must not pull LLVM in with the library.
+      for s in nak_compile_shader nir_deserialize glsl_type_singleton_init_or_ref; do
+        elfdump -s -N .dynsym "$out/lib/amd64/libtinymesa.so" | grep -E "GLOB +D +[0-9]+ +\.text +$s\$" > /dev/null \
+          || { echo "FATAL: libtinymesa.so does not export $s" >&2; exit 1; }
+      done
+      ! elfdump -d "$out/lib/amd64/libtinymesa.so" | grep NEEDED | grep -q -E 'libLLVM|libclang' \
+        || { echo "FATAL: libtinymesa.so needs LLVM" >&2; exit 1; }
+    '';
+  });
 }
