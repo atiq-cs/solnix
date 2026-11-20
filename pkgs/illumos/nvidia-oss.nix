@@ -34,8 +34,8 @@
 # gate master): gate-mit = 34/34 objects CLEAN; gate-uvm = 130 objects, 1 file
 # (uvm_illumos_stack.c) needs the thread_splitstack KPI reconciled against our
 # headers (see PROVENANCE.md "Header delta"). Negative control FAILS as required.
-# nvidia-oss-cuda-modules (below) closes that gap with src/drm-port/nvidia-oss-uvm-
-# patches/0001 (the prototype; the weak symbol resolves to 0 on illumos-gate).
+# nvidia-oss-cuda-modules (below) builds on kernelNd's patched source, whose
+# <sys/proc.h> declares thread_splitstack() (kernel patch 0015).
 #
 # THE REAL MODULES: `nvidia-oss-modules` (MIT: nvidia, nvidia_modeset,
 # nvidia_i2c) builds nv-kernel.o and nv-modeset-kernel.o from the RM source
@@ -313,7 +313,7 @@ let
           done
           for d in $deps; do $NM -p $d; done | awk '$2 ~ /^[TDBRCW]$/ {print $3}' | sort -u > $W/ks
           $NM -p $m | awk '$2=="U" {print $3}' | sort -u > $W/u
-          comm -23 $W/u $W/ks | grep -v '^__dtrace_probe_' ${lib'.optionalString uvm "| { grep -vxF -f $W/weak.ok || true; } "}> $2 || true
+          comm -23 $W/u $W/ks | grep -v '^__dtrace_probe_' > $2 || true
           echo "$(wc -l < $W/u | tr -d ' ') $(grep -c . $2 || true)"
         }
 
@@ -331,7 +331,7 @@ let
 
         mkdir -p $out/kernel/drv/amd64 $out/share/nvidia-oss
         : > $out/share/nvidia-oss/GATE-RESULT.txt
-        ${lib'.optionalString uvm uvmWeakStep}for mod in nvidia nvidia_modeset nvidia_i2c${lib'.optionalString uvm " nvidia_uvm"}; do
+        ${lib'.optionalString uvm uvmSplitStep}for mod in nvidia nvidia_modeset nvidia_i2c${lib'.optionalString uvm " nvidia_uvm"}; do
           f=$O/$mod.kmod
           unres $f $W/$mod.unres > $W/cnt; set -- $(cat $W/cnt)
           # a kernel module has kernel references; few means nm printed nothing
@@ -377,33 +377,30 @@ let
       (builtins.filter (p: builtins.match ".*\\.patch" p != null)
         (builtins.attrNames (builtins.readDir uvmPatchDir))));
 
-  # Applied after patches/, then the source assertion: illumos-gate has no
-  # thread_splitstack(), and the module only compiles with the prototype that
-  # 0001 adds (its fallback is the caller's stack, kernel-illumos/TODO.md).
+  # Applied after patches/, then the source assertion: uvm_illumos_stack.c
+  # calls thread_splitstack(), which kernel patch 0015 (lx) adds to
+  # <sys/proc.h> and genunix.  Stock illumos-gate has neither, and the module
+  # does not compile there.
   uvmPatchStep = ''
 
-        : > $W/weak.ok   # unres() filters it; filled after the link (uvmWeakStep)
         for p in $uvmPatches; do
           echo "=== uvm patch $p" >&2
           patch -p1 --fuzz=0 --no-backup-if-mismatch < $p
         done
-        S=kernel-illumos/nvidia-uvm/uvm_illumos_stack.c
-        [ "$(grep -c '^extern void thread_splitstack(void (\*)(void \*), void \*, size_t);$' $S)" = 1 ] \
-          && [ "$(grep -c '^#pragma weak thread_splitstack$' $S)" = 1 ] \
-          || { echo "FATAL: $S lacks the thread_splitstack prototype + weak pragma" >&2; exit 1; }
-        if grep -q thread_splitstack $illumosSrc/usr/src/uts/common/sys/proc.h; then
-          echo "FATAL: this illumos declares thread_splitstack(): drop uvm patch 0001" >&2; exit 1
-        fi'';
+        grep -q '^extern[[:space:]]*void[[:space:]]*thread_splitstack(void (\*)(void \*), void \*, size_t);$' \
+            $illumosSrc/usr/src/uts/common/sys/proc.h \
+          || { echo "FATAL: $illumosSrc <sys/proc.h> does not declare thread_splitstack() (kernel patch 0015)" >&2; exit 1; }'';
 
-  # nvidia_uvm takes thread_splitstack() as a weak reference: krtld resolves an
-  # undefined STB_WEAK symbol to 0 (krtld/kobj.c), so it is not "unresolved".
-  # Exactly that symbol, exactly weak, or fail.
-  uvmWeakStep = ''
-        elfdump -s $O/nvidia_uvm.kmod | awk '$5=="WEAK" && $8=="UNDEF" {print $9}' | sort -u > $W/weak.ok
-        [ "$(cat $W/weak.ok)" = thread_splitstack ] \
-          || { echo "FATAL: nvidia_uvm weak undefined set is not {thread_splitstack}: $(cat $W/weak.ok)" >&2; exit 1; }
-        echo "nvidia_uvm: weak undefined thread_splitstack (illumos-gate lacks it; the caller's stack is used)" \
-          | tee $out/share/nvidia-oss/WEAK.txt >&2
+  # The vendored file keeps its "#pragma weak thread_splitstack", so krtld
+  # would resolve a missing function to 0 and UVM would quietly run on the
+  # caller's stack.  The gate below counts that reference like any other, so
+  # the module fails unless the kernel defines thread_splitstack(); this
+  # makes it explicit.
+  uvmSplitStep = ''
+        unres $O/nvidia_uvm.kmod $W/uvm.unres > /dev/null
+        grep -qx thread_splitstack $W/u && grep -qx thread_splitstack $W/ks \
+          || { echo "FATAL: nvidia_uvm's thread_splitstack() is not defined by $kernel" >&2; exit 1; }
+        echo "nvidia_uvm: thread_splitstack resolves against the kernel" >&2
         '';
 
   nvidia-oss-modules = mkModules false;
