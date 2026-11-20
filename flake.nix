@@ -188,6 +188,13 @@
           modules = [ ./configurations/cloud-ec2.nix ];
         };
 
+        # LX-4 test system (cloud-ec2 + an lx zone and a native zone). Test-only: no image builds it.
+        lx4-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/lx4-test.nix ];
+        };
+
         # The PostgreSQL build-farm animal + dev host role (base + pgfarm).
         # This is what an installer selects for that machine.
         pgfarm = solnixSystem {
