@@ -2,7 +2,7 @@
 # meson, grim, then Firefox's build tools (devtools.nix: nodejs, cbindgen; llvm.nix: libclang for bindgen) and Firefox
 # Release and ESR (firefox.nix). Its own dir under desktop/ (NOT graphics/: graphics/cosmic.nix takes fixups = ./., so a file added
 # there moves every COSMIC derivation). Reuses graphics' wayland/mesa/pixman/libffi/expat/dbus and cli's python3/cmake.
-{ base, graphics, cli, noto-sans, cargoPkg, rust, world }:
+{ base, graphics, cli, noto-sans, cargoPkg, rust, world, libpulseaudio }:
 let
   inherit (base) zlib libxml2 gettext nixChain;
   # Every recipe here is store-only (mk-src-pkg nativeTools, NixOS stdenv's PATH): built on chef with the OI host PATH, they
@@ -35,7 +35,7 @@ let
   dev = import ./devtools.nix { inherit mkSrcPkg tools cargoPkg zlib nixChain world; inherit (base) openssl; inherit (cli) python3; };
   llvm-clang = import ./llvm.nix { inherit mkSrcPkg tools world; inherit (cli) cmake python3 gnupatch; };
   # nixpkgs' editions, one attr each: firefox = Release (solnix's default Firefox), firefox-esr = ESR
-  ff = edition: import ./firefox.nix { inherit mkSrcPkg tools cli rust llvm-clang zlib nixChain graphics world noto-sans edition;
+  ff = edition: import ./firefox.nix { inherit mkSrcPkg tools cli rust llvm-clang zlib nixChain graphics world noto-sans libpulseaudio edition;
     inherit (dev) cbindgen nodejs; gtk = b // g; };
   firefox-esr = ff "esr"; firefox = ff "release";
 in removeAttrs b [ "ftPriv" ] // g // dev // { inherit llvm-clang firefox firefox-esr gtkTools; inherit (tools) gperf nasm ninja; meson_1_10 = tools.meson; }
