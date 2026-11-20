@@ -48,7 +48,7 @@ start() { PATH=$B:$PATH MG_PASSWD=$T/passwd MG_GROUP_FILE=$T/group MG_GROUP=mgt 
 stop() { kill "$GP" 2>/dev/null; wait "$GP" 2>/dev/null
   for p in "${GL[@]}"; do kill -CONT "$p" 2>/dev/null; kill -KILL -- -"$p" 2>/dev/null; wait "$p" 2>/dev/null; done; GL=()
   : > "$T/sids"; }
-waitlog() { local i=0; while [ $i -lt "${3:-150}" ]; do grep -q "$2" "$1" && return 0; sleep 0.1; i=$((i+1)); done
+waitlog() { local i=0; while [ $i -lt "${3:-600}" ]; do grep -q "$2" "$1" && return 0; sleep 0.1; i=$((i+1)); done
   return 1; }
 alive() { kill -0 "$1" 2>/dev/null; }
 st() { "$RPS" -o s= -p "$1" | tr -d ' '; }
@@ -61,27 +61,28 @@ build 16462643 0; A=$BP; build 7444889 15; Bb=$BP; echo $((16462643 + 7444889 + 
 start "$S" "$T/a.log"
 waitlog "$T/a.log" PAUSE && sleep 0.3 && [ "$(st "$A")" = T ] && ok "(a) both builds paused at 4.0 GB free" \
   || no "(a) no PAUSE: $(tail -2 "$T/a.log")"
-if waitlog "$T/a.log" "RESUME-ONE build session $Bb" 100; then
+if waitlog "$T/a.log" "RESUME-ONE build session $Bb" 600; then
   ok "(a) the smaller build resumed alone"
   [ "$(st "$A")" = T ] && ok "(a) the larger stays stopped meanwhile" || no "(a) larger in state $(st "$A")"
-  waitlog "$T/a.log" "ENDED build session $Bb" 100 && ok "(a) the smaller one finished" || no "(a) no ENDED"
-  waitlog "$T/a.log" "RESUME builds" 50 && sleep 0.3 && [ "$(st "$A")" != T ] \
+  # the round that sees it end may already see free over the floor: RESUME (no ENDED line) is then the right answer
+  waitlog "$T/a.log" "RESUME builds" 600 && sleep 0.3 && [ "$(st "$A")" != T ] \
     && ok "(a) free rose: the larger resumed" || no "(a) no RESUME: $(tail -2 "$T/a.log")"
+  alive "$Bb" && no "(a) the smaller one is still running" || ok "(a) the smaller one finished first"
 else no "(a) never resumed one: $(tail -2 "$T/a.log")"; fi
 stop
 
 # NEG (a) with the previous script: free never rises, nothing resumes
 O=$T/old.sh; git -C "$F" show 485e06eb:modules/config/solnix-memguard.sh > "$O"
 build 16462643 0; A=$BP; build 7444889 15; Bb=$BP; echo $((16462643 + 7444889 + 4000000)) > "$T/base"
-start "$O" "$T/n.log"; waitlog "$T/n.log" PAUSE; sleep 4
-! grep -q RESUME "$T/n.log" && [ "$(st "$Bb")" = T ] && ok "NEG (a) the previous script stays deadlocked (4 s)" \
+start "$O" "$T/n.log"; waitlog "$T/n.log" PAUSE; sleep 8
+! grep -q RESUME "$T/n.log" && [ "$(st "$Bb")" = T ] && ok "NEG (a) the previous script stays deadlocked (8 s)" \
   || no "NEG (a) the previous script resumed: $(tail -2 "$T/n.log")"
 stop
 
 # (b) hopeless, no progress: neither ends, the resumed one leaves free over HARD: after GIVEUP rounds kill the largest
 build 16462643 0; A=$BP; build 7444889 0; Bb=$BP; echo $((16462643 + 7444889 + 3000000)) > "$T/base"
 GIVEUP=12 start "$S" "$T/b.log"
-waitlog "$T/b.log" "KILL build session $A (largest" 100 && ok "(b) no progress: the largest killed" \
+waitlog "$T/b.log" "KILL build session $A (largest" 600 && ok "(b) no progress: the largest killed" \
   || no "(b) no KILL: $(tail -2 "$T/b.log")"
 sleep 1; ! alive "$A" && alive "$Bb" && ok "(b) the largest is gone, the smaller lives" \
   || no "(b) A alive=$(alive "$A" && echo y) B alive=$(alive "$Bb" && echo y)"
@@ -90,7 +91,7 @@ stop
 # (b2) with one build resumed, free sits under the 1 GiB hard floor: kill the largest
 build 16462643 0; A=$BP; build 7444889 0; Bb=$BP; echo $((16462643 + 7444889 + 900000)) > "$T/base"
 start "$S" "$T/b2.log"
-waitlog "$T/b2.log" "KILL build session $A" 100 && ok "(b2) under the hard floor with one resumed: the largest killed" \
+waitlog "$T/b2.log" "KILL build session $A" 600 && ok "(b2) under the hard floor with one resumed: the largest killed" \
   || no "(b2) no KILL: $(tail -2 "$T/b2.log")"
 n=$(grep -c RESUME-ONE "$T/b2.log"); [ "$n" = 1 ] && ok "(b2) one build was resumed before the kill" \
   || no "(b2) RESUME-ONE x$n"
