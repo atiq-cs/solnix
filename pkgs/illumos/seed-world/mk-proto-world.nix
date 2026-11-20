@@ -71,7 +71,7 @@
     "usr/lib/hal/hald-probe-acpi" "usr/lib/hal/hald-probe-network-printer"
     "usr/lib/hal/hald-probe-printer" "usr/lib/hal/hald-probe-storage"
     "usr/lib/hal/hald-probe-volume" "usr/lib/hal/hald-probe-xkb"
-    "usr/lib/hal/hald-runner" "usr/lib/inet/wpad"
+    "usr/lib/hal/hald" "usr/lib/hal/hald-runner" "usr/lib/inet/wpad"
     "usr/lib/krb5/plugins/preauth/pkinit.so.1"
     "usr/lib/libhal-storage.so.1.0.0" "usr/lib/libhal.so.1.0.0"
     "usr/lib/libpolkit.so.0.0.0" "usr/lib/pool/poold"
