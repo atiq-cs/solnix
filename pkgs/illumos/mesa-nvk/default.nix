@@ -59,13 +59,22 @@ let
   };
 
   # bindgen-cli (BSD-3-Clause): mesa's rust.bindgen() for NAK/nil/NVK, on libclang 23 (nixpkgs rust-bindgen).
+  # As nixpkgs' rust-bindgen-unwrapped: no "runtime" feature, so libclang is linked rather than dlopen()ed
+  # from clang-sys's built-in search list, whose illumos entries are /opt/ooce/{llvm,clang}-*/lib (publish-gate
+  # B13).  The vfix points that list at the store clang too, so the build script cannot find a host libclang.
   bindgen-cli = cargoPkg {
     pname = "bindgen-cli"; version = "0.72.1";
     src = { url = "https://codeload.github.com/rust-lang/rust-bindgen/tar.gz/refs/tags/v0.72.1";
             sha256 = "4ffb17061b2d71f19c5062d2e17e64107248f484f9775c0b7d30a16a8238dfd1"; };
     vendorHash = "sha256-Y6V+GUrJbceFNG7LJJVyDVX/sVVAHAmVdpG3hapB5P8=";   # nvk5-b1 rust199 cargo vendor --locked
     pkg = "bindgen-cli"; bins = "bindgen"; libs = [ clang llvm ];
-    env = "export LIBCLANG_PATH=${clang}/lib";
+    noDefault = true; features = "logging";
+    # libclang sits in clang's lib/, which cargo-build.sh's RUNPATH (each lib's lib/amd64) does not cover.
+    env = ''export LIBCLANG_PATH=${clang}/lib RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-R,${clang}/lib"'';
+    prep = ''
+      vfix clang-sys build/common.rs "'\"/opt/ooce/llvm-*/lib\",'" "'\"${clang}/lib\",'"
+      vfix clang-sys build/common.rs "'\"/opt/ooce/clang-*/lib\",'" "'''"
+    '';
     check = ''"$out/bin/bindgen" --version | grep -qx 'bindgen 0.72.1' || { echo "FATAL: bindgen --version" >&2; exit 1; }'';
   };
 
