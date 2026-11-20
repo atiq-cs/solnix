@@ -59,14 +59,14 @@ run on-grace-over     reboot x SAMPLES=8 GRACE=5
 printf '%s\n' -1 55 > "$T/seq.gput_C"; printf '%s\n' 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run no-off-no-grace   reboot x SAMPLES=2
 rm -f "$T"/seq.*
-# cold start: the FIRST reading at COLDT (MAXT - 10 = 70 here) or above reboots; later readings only at MAXT
-run warm-start       reboot 72
-run warm-start-edge  reboot 70
-run cool-start       ok     69
-run dryrun-warm      would  75 DRYRUN=1
-printf '%s\n' 60 75 75 > "$T/seq.gput_C"; run warm-later   ok     x SAMPLES=3
+# no RM: a warm reading does not reboot; MAXT (80) does once the reading is not falling
+run warm-start       ok     75
+run dryrun-warm      ok     75 DRYRUN=1
+printf '%s\n' 75 78 81 > "$T/seq.gput_C"; run unmanaged-rising      reboot x SAMPLES=3
+printf '%s\n' 75 78 81 > "$T/seq.gput_C"; run unmanaged-rising-dry  would  x SAMPLES=3 DRYRUN=1
+printf '%s\n' 86 83 80 79 > "$T/seq.gput_C"; run unmanaged-falling   ok     x SAMPLES=4
 printf '%s\n' -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 0 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
-run warm-first-after-off reboot x SAMPLES=3
+run warm-first-after-off ok     x SAMPLES=3
 rm -f "$T"/seq.*
 # EXPECT_OFF=1 (rtd3: tzmon keeps its boot-time power-off). The NORMAL start: off, no reading, psta 0, pr3_sta 0.
 off 0 0; run cold-start-off        ok     -1 EXPECT_OFF=1
@@ -83,9 +83,13 @@ rm -f "$T/psta" "$T/pr3_sta"
 # off at start, then the cold attach powers it on: grace, then a reading below COLDT
 printf '%s\n' -1 -1 -1 48 48 > "$T/seq.gput_C"; printf '%s\n' 0 0 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run cold-attach-on        ok     x SAMPLES=5 EXPECT_OFF=1
-# ... and once it has been powered with no RM for RMWAIT (3) samples, a first reading at COLDT or above reboots
-printf '%s\n' -1 -1 72 72 72 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
-run cold-attach-warm      reboot x SAMPLES=5 EXPECT_OFF=1
+# 2026-11-20 15:07Z on lixi (BE 61f): off, the cold attach powers it on, RM up and released, then one reading of
+# 75 C with no RM as RTD3 cuts the power. The old guard rebooted here (first unmanaged reading >= MAXT - 10).
+printf '%s\n' -1 -1 -1 -1 -1 -1 -1 75 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 0 1 1 1 0 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run replay-20261120       ok     x SAMPLES=10 EXPECT_OFF=1
+# ... and if RTD3 does not cut it and it heats past MAXT, the guard reboots
+printf '%s\n' -1 -1 75 78 81 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run cold-attach-heats     reboot x SAMPLES=5 EXPECT_OFF=1
 # 2026-11-17 13:53Z on lixi (a kernel without rm_up): off at start, the probe powers it on and RM starts, one
 # reading of 70 C 2 s later, off again. The old guard rebooted here; RM init is not an unmanaged GPU.
 printf '%s\n' -1 -1 -1 -1 -1 70 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 0 1 0 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
@@ -111,6 +115,8 @@ printf '%s\n' -1 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 > "
 printf '%s\n' 0 1 0 0 0 0 > "$T/seq.rm_up"
 run rm-lost-hot           reboot x SAMPLES=6 EXPECT_OFF=1
 printf '%s\n' 0 1 0 0 1 1 > "$T/seq.rm_up"; run rm-back-in-time ok x SAMPLES=6 EXPECT_OFF=1
+# RM drops at 87 C and the GPU heats: MAXT trips on the first unmanaged reading that is not falling
+printf '%s\n' -1 87 88 > "$T/seq.gput_C"; printf '%s\n' 0 1 0 > "$T/seq.rm_up"; run rm-lost-rising reboot x SAMPLES=3 EXPECT_OFF=1 RMWAIT=1
 rm -f "$T"/seq.*
 # the bring-up (nvidia-up.sh) must refuse to start RM unless the guard renews OKFILE
 U=$(dirname "$G")/nvidia-up.sh

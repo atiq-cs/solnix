@@ -159,9 +159,10 @@ executor RM's hooks were stubbed without.
 - The guard's limits depend on who manages a powered GPU, from `kstat -p nvidia:0:rtd3:rm_up` (patches/0005):
   RM manages it (1): RM throttles to its target, as on Linux, and the guard reboots only at 90 C GPUT (the EC cuts
   at about 95 C, and 90 leaves one 3 s sample at the worst measured rise, 1.6 C/s) or after 10 unreadable samples. No RM (0 or absent) for 3 samples in a row
-  (RM init takes 3-4 s): `maxTempC` (80), and 70 C on the first reading of that stretch. 90 C applies throughout.
-  On 2026-11-17 the old rule (70 C on the boot's first reading, whoever managed it) rebooted lixi 2 s after RM came
-  up on a GPU tzmon had cut; scripts/test-nvidia-guard.sh replays it.
+  (RM init takes 3-4 s): `maxTempC` (80) once the reading is not falling. 90 C applies throughout. A warm first
+  reading does not reboot: the cold attach brings RM up and RTD3 cuts the power after it. On 2026-11-20 the old rule
+  (70 C on the first unmanaged reading) rebooted lixi twice, at 75 and 70 C, as RTD3 was cutting the power;
+  scripts/test-nvidia-guard.sh replays it and the 2026-11-17 case.
 - Not done: the fine mode (GC6/GCOFF with the framebuffer kept, `=2`), which needs RM's runtime suspend/resume
   callbacks and the NVIDIA GC6 `_DSM`. Also not done: putting the audio function back online.
 

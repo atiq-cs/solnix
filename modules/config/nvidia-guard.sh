@@ -21,12 +21,13 @@
 # (53 -> 94 C in ten). Anything else that cannot be read still counts as too hot.
 # Two sets of limits, by who manages a powered GPU (kstat nvidia:0:rtd3:rm_up, nvidia-oss patches/0005):
 # - NO RM (rm_up not 1: before the attach, during RM init, after an RM failure, or a kernel without rm_up):
-#   reboot at MAXT, and on the first reading of an unmanaged stretch at COLDT (default MAXT - 10) or above: a GPU
-#   this warm with no RM reaches MAXT before RM can manage it. Measured 2026-11-03 on lixi: 54 -> 80 C in 88 s,
-#   powered with no RM; 1.0-1.6 C/s after an RM shutdown (nvidia-oss patches/0004). With EXPECT_OFF these apply
-#   only after RMWAIT (default 3) unmanaged samples in a row, so RM init (3-4 s, GSP boot) is not judged as
-#   unmanaged. That is 6-9 s with no RM before the first judged reading, +10-14 C at the worst rate, and RMMAXT
-#   applies throughout. On 2026-11-17 the reading came 2 s after the power-on, while RM was still starting.
+#   reboot at MAXT, but only when the reading is not falling (the previous reading since the GPU was last off,
+#   managed or not, was at or under it). A powered GPU with no RM heats, 1.0-1.6 C/s after an RM shutdown (nvidia-oss
+#   patches/0004), so a reading at MAXT is followed by a higher one, about 85 C at worst, still 8-10 C under the
+#   EC cut. A warm GPU with no RM is not by itself a reason to reboot: the cold attach brings RM up seconds later,
+#   and RTD3 cuts the power as soon as RM shuts down (patches/0004), so the guard only logs the first reading of
+#   each unmanaged stretch and lets that sequence cool it. With EXPECT_OFF, MAXT applies only after RMWAIT
+#   (default 3) unmanaged samples in a row, so RM init (3-4 s, GSP boot) is not judged as unmanaged.
 # - RM manages it (rm_up 1): RM throttles the GPU to its target, as on Linux, so no 80 C rule. Only the
 #   last-resort RMMAXT (default 90). The EC cut the power after GPUT readings up to 94 C (2026-10-21,
 #   scripts/patches/0005) and once let it read 95 C (2026-11-03): it cuts at about 95 C. A GPU that RM stops
@@ -35,17 +36,17 @@
 #   holds lixi at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
 #   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
 #   samples, then counts as too hot.
-# The first-reading rule used to apply to the boot's first reading whoever managed the GPU: on 2026-11-17 it
-# rebooted lixi at 70 C (RM itself read 72 C) 2 s after the probe had brought RM up on a GPU tzmon had cut.
+# A warm first reading used to reboot (MAXT - 10): on 2026-11-20 that rebooted lixi twice, at 75 and 70 C GPUT
+# read as the probe released RM and RTD3 cut the power. scripts/test-nvidia-guard.sh replays it.
 # The guard has not written OKFILE yet on a bad start, so site/solnix-nvidia never starts RM then.
 # EXPECT_OFF=1 (hardware.graphics.nvidia.rtd3): tzmon keeps its boot-time power-off, ~2 s after the kernel banner,
 # so the FIRST sample must see the GPU off (no reading, psta 0 and pr3_sta 0). A GPU that is powered then, readable
 # or not, means tzmon did not cut it: the guard reboots into the fallback. Later samples may see it on (the cold
 # attach, nvidia-oss patches/0003), with the off -> on grace and the limits above. Without EXPECT_OFF, RMWAIT is 1
-# and rm_up does not exist (no rtd3), which is the old behaviour: the first reading of the boot at COLDT reboots.
+# and rm_up does not exist (no rtd3).
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin
-: "${SENSOR:=gput_C}" "${INTERVAL:=3}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=10}" "${COLDT:=$((MAXT - 10))}" "${EXPECT_OFF:=0}" "${RMMAXT:=90}"
+: "${SENSOR:=gput_C}" "${INTERVAL:=3}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=10}" "${EXPECT_OFF:=0}" "${RMMAXT:=90}"
 [ "$EXPECT_OFF" = 1 ] && : "${RMWAIT:=3}"; : "${RMWAIT:=1}"; [ "$RMMAXT" -ge "$MAXT" ] || RMMAXT=$MAXT
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) solnix-nvidia-guard: $*" | tee -a "$LOG"; }
 bail() {
@@ -58,8 +59,8 @@ bail() {
 read_k() { kstat -p "dgputemp:0:ec:$1" 2>/dev/null | awk '{print $2}'; }
 read_rm() { kstat -p nvidia:0:rtd3:rm_up 2>/dev/null | awk '{print $2}'; }
 [ -n "$(kstat -p dgputemp:0:ec:reads 2>/dev/null)" ] || modload -p misc/dgputemp >/dev/null 2>&1
-log "start: sensor dgputemp:0:ec:$SENSOR, limit ${MAXT} C, cold start below ${COLDT} C with no RM (after ${RMWAIT} samples), ${RMMAXT} C while RM manages it, every ${INTERVAL} s$( [ "$EXPECT_OFF" = 1 ] && echo ', expects the dGPU off at start (tzmon)')$( [ "$DRYRUN" = 1 ] && echo ', DRY RUN')"
-n=0 off=0 grace=0 cold=1 u=0 rm=0
+log "start: sensor dgputemp:0:ec:$SENSOR, limit ${MAXT} C and not falling with no RM (after ${RMWAIT} samples), ${RMMAXT} C while RM manages it, every ${INTERVAL} s$( [ "$EXPECT_OFF" = 1 ] && echo ', expects the dGPU off at start (tzmon)')$( [ "$DRYRUN" = 1 ] && echo ', DRY RUN')"
+n=0 off=0 grace=0 first=1 prev='' u=0 rm=0
 while :; do
   t=$(read_k "$SENSOR"); n=$((n + 1))
   if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then
@@ -70,7 +71,7 @@ while :; do
   m=$(read_rm)
   if [ "$m" = 1 ]; then
     [ "$rm" = 1 ] || log "sample $n: RM manages the dGPU (rtd3 rm_up 1): only the ${RMMAXT} C limit applies"
-    rm=1 u=0 cold=1
+    rm=1 u=0 first=1
   else
     [ "$rm" = 1 ] && log "sample $n: RM no longer manages the dGPU (rtd3 rm_up '$m')"
     rm=0
@@ -80,7 +81,7 @@ while :; do
       p=$(read_k psta); s=$(read_k pr3_sta)
       if [ "$p" = 0 ] && [ "$s" = 0 ]; then
         [ "$off" = 1 ] || log "sample $n: dGPU powered off (psta 0, pr3_sta 0); no reading needed"
-        off=1 grace=$GRACE u=0 cold=1
+        off=1 grace=$GRACE u=0 first=1 prev=''
       elif [ "$grace" -gt 0 ]; then
         [ "$off" = 1 ] && log "sample $n: dGPU powered on (psta '$p', pr3_sta '$s'), waiting for a reading"
         off=0 grace=$((grace - 1))
@@ -94,14 +95,14 @@ while :; do
   esac
   [ "$t" -ge "$RMMAXT" ] && bail "dGPU at ${t} C >= ${RMMAXT} C, the last-resort limit (dgputemp:0:ec:$SENSOR, rm_up '$m')"
   if [ "$rm" = 1 ]; then
-    grace=$GRACE
+    grace=$GRACE prev=$t
   else
     u=$((u + 1)) grace=0
-    if [ "$u" -ge "$RMWAIT" ]; then
-      [ "$t" -ge "$MAXT" ] && bail "dGPU at ${t} C >= ${MAXT} C with no RM managing it (dgputemp:0:ec:$SENSOR, rm_up '$m')"
-      [ "$cold" = 1 ] && [ "$t" -ge "$COLDT" ] && bail "warm start: the first reading with no RM managing the dGPU is ${t} C >= ${COLDT} C (maxTempC - 10); unmanaged, it reaches the limit before RM manages it, so the fallback BE (tzmon powers it off) boots instead. Boot this BE from a cold dGPU."
-      cold=0
+    [ "$first" = 1 ] && log "sample $n: first reading with no RM managing the dGPU: ${t} C (rm_up '$m')"
+    if [ "$u" -ge "$RMWAIT" ] && [ "$t" -ge "$MAXT" ] && [ -n "$prev" ] && [ "$t" -ge "$prev" ]; then
+      bail "dGPU at ${t} C >= ${MAXT} C and not falling (previous ${prev} C) with no RM managing it (dgputemp:0:ec:$SENSOR, rm_up '$m')"
     fi
+    first=0 prev=$t
   fi
   [ "$off" = 1 ] && log "sample $n: dGPU powered on: ${t} C"
   off=0
