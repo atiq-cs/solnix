@@ -1189,6 +1189,9 @@ let
   # same unfree opt-in; loaded by btintelfw (docs/design-bluetooth.md).
   ibtFirmware = acceptFirmwareLicense:
     import ./ibt-firmware.nix { inherit acceptFirmwareLicense; };
+  # sof-firmware -- the ADL-P audio DSP firmware + DMIC topology (./sof-firmware.nix),
+  # BSD-3 + patent grant, so no licence opt-in; audiohd loads it only with sof-enable=1.
+  sof-firmware = import ./sof-firmware.nix { };
 
   # The AX210/AX211 ids iwx claims (src/ports/wifi/iwx/compat/dev/pci/
   # pcidevs.h WL_22500_9..17), in the illumos pciex spelling. 51f0 is the X1E.
@@ -1543,7 +1546,7 @@ in
   # the unfree opt-in so the blob stays out of any non-opted closure.
   inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp;
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
-  inherit ibtFirmware;
+  inherit ibtFirmware sof-firmware;
   inherit (bluetooth) btintelfw hcitest;
   # iwx wifi (AX2xx): module only; mkIwxDriversDb/mkIwxKernel below.
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
