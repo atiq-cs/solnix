@@ -1,0 +1,8 @@
+# gitleaks configuration for solnix (read by the pre-push hook and by CI).
+# Keep every default rule; exempt only generated files whose content is not ours to edit.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated ctypes bindings for Mesa (tinygrad): struct field annotations such as `key: struct_ir3_shader_key` match generic-api-key"
+paths = ['''^pkgs/illumos/cli/tinygrad-mesa-[0-9.]+\.py$''']
