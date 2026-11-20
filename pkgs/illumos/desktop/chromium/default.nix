@@ -1,0 +1,55 @@
+# desktop/chromium/ -- the start of the ungoogled-chromium port (chr1): gn, and the pinned sources.
+# Its own directory, so no existing out moves: nothing outside this file reads it (desktop/gtk and graphics/ are
+# hashed whole by some recipes; wave11 lesson). The plan, the stages and the decision points are in
+# docs/chromium-illumos.md.
+{ mkSrcPkg, ninja, python3 }:
+let
+  # The Chromium release the queue asks for (infra, 2026-11-20) and the ungoogled-chromium tag built on it.
+  chromiumVersion = "157.0.8103.38";
+  ungoogledTag = "${chromiumVersion}-1";
+in rec {
+  # gn at the revision chromium 157.0.8103.38's DEPS pins (gn_version). gn.googlesource.com's +archive tarballs are
+  # not byte-stable (two fetches, two sha256s, the same tree: measured), so the source is the codeload tarball of
+  # the same commit from a GitHub mirror (byte-stable over two fetches; its tree is identical to gitiles').
+  # gn's build/gen.py knows Solaris already (the Linux ninja template, --strip-all, no --gc-sections), so this
+  # is nixpkgs' gn recipe: gen.py --no-last-commit-position, then the header nixpkgs writes from `git describe`.
+  gn = mkSrcPkg {
+    pname = "gn"; version = "0-unstable-2026-10-08";
+    src = { url = "https://codeload.github.com/timniederhausen/gn/tar.gz/0035961837fbcfe875d855744b3eda4fd2eefb43";
+            sha256 = "4f18d34fc82c90052a9c9bc419f16c73e36415422c236b3a240e52cc3b77c8c5"; };
+    nativeTools = [ ninja python3 ];
+    build = ''
+      export PYTHONDONTWRITEBYTECODE=1
+      # gn links libstdc++ statically by default; the from-source gcc's libstdc++.so is what every solnix C++ program
+      # links, and mk-src-pkg's closure gate proves it resolves from the store.
+      # --allow-warnings: gn's -Werror is tuned for clang; gcc 14 fails on -Wcomment in header_checker.h (measured). nixpkgs
+      # builds gn with -Wno-error for the same reason.
+      CXX="$CXX" AR=ar python3 build/gen.py --no-last-commit-position --no-static-libstdc++ --allow-warnings
+      # nixpkgs' header: the commit count from `git describe --match initial-commit` (2595, measured) and the short rev.
+      printf '%s\n' '#ifndef OUT_LAST_COMMIT_POSITION_H_' '#define OUT_LAST_COMMIT_POSITION_H_' \
+        '#define LAST_COMMIT_POSITION_NUM 2595' '#define LAST_COMMIT_POSITION "2595 (0035961837fb)"' \
+        '#endif  // OUT_LAST_COMMIT_POSITION_H_' > out/last_commit_position.h
+      # gn's Linux template makes thin archives (ar rcsT); illumos ld can't read them ("unknown file type", measured).
+      grep -q 'ar rcsT' out/build.ninja || { echo "FATAL: thin-archive anchor" >&2; exit 1; }
+      sed -i 's/ar rcsT/ar rcs/' out/build.ninja
+      ninja -C out -j''${NIX_BUILD_CORES:-8} gn gn_unittests
+      out/gn_unittests > "$TMPDIR/ut.log" 2>&1 || { tail -40 "$TMPDIR/ut.log" >&2; echo "FATAL: gn_unittests" >&2; exit 1; }
+      tail -1 "$TMPDIR/ut.log" >&2
+      mkdir -p "$out/bin"; cp out/gn "$out/bin/gn"
+      "$out/bin/gn" --version | grep -qx '2595 (0035961837fb)' || { echo "FATAL: gn --version" >&2; exit 1; }
+    '';
+  };
+
+  # The sources, pinned, as fixed-output derivations: nothing builds them yet. The -lite tarball is what ungoogled's
+  # downloads.ini and FreeBSD's port fetch (no test data: 2.08 GB instead of 4.51 GB). sha256s from Google's
+  # published .hashes file and a fetch of the ungoogled tag tarball (measured 2026-11-20).
+  chromium-src = import <nix/fetchurl.nix> {
+    url = "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${chromiumVersion}-lite.tar.xz";
+    sha256 = "6f7f34ef0f249374ee959c701a139e5d19860c1c02bc2e04f010e437cc744863";
+  };
+  ungoogled-chromium-src = import <nix/fetchurl.nix> {
+    name = "ungoogled-chromium-${ungoogledTag}.tar.gz";
+    url = "https://codeload.github.com/ungoogled-software/ungoogled-chromium/tar.gz/refs/tags/${ungoogledTag}";
+    sha256 = "41d8f7b470b702bede9aa59bb0e68742c215d66d45d9c7c84789c87918854a6e";
+  };
+}
