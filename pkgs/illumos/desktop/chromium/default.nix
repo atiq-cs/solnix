@@ -2,12 +2,19 @@
 # Its own directory, so no existing out moves: nothing outside this file reads it (desktop/gtk and graphics/ are
 # hashed whole by some recipes; wave11 lesson). The plan, the stages and the decision points are in
 # docs/chromium-illumos.md.
-{ mkSrcPkg, ninja, python3 }:
+{ mkSrcPkg, ninja, python3, cmake, gnupatch, clang-wrapper }:
 let
   # The Chromium release the queue asks for (infra, 2026-11-20) and the ungoogled-chromium tag built on it.
   chromiumVersion = "157.0.8103.38";
   ungoogledTag = "${chromiumVersion}-1";
 in rec {
+  # S0: libc++ and libc++abi from the llvm-project release the served clang-wrapper is (23.1.4), ./libcxx.nix.
+  libcxx = import ./libcxx.nix {
+    inherit mkSrcPkg cmake ninja python3 gnupatch clang-wrapper; version = "23.1.4";
+    src = { url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/llvm-project-23.1.4.src.tar.xz";
+            sha256 = "819ecf7351f1a66f76b2d701d8942faaf5faeb324cb90c9d5b090de142434bb2"; };
+  };
+
   # gn at the revision chromium 157.0.8103.38's DEPS pins (gn_version). gn.googlesource.com's +archive tarballs are
   # not byte-stable (two fetches, two sha256s, the same tree: measured), so the source is the codeload tarball of
   # the same commit from a GitHub mirror (byte-stable over two fetches; its tree is identical to gitiles').

@@ -1,0 +1,110 @@
+diff --git a/libcxx/include/__config b/libcxx/include/__config
+index 2761496..04d8e01 100644
+--- a/libcxx/include/__config
++++ b/libcxx/include/__config
+@@ -215,6 +215,7 @@ typedef __char32_t char32_t;
+         defined(__OpenBSD__) ||                                                                                        \
+         defined(__NuttX__) ||                                                                                          \
+         defined(__linux__) ||                                                                                          \
++        defined(__sun__) ||                                                                                            \
+         defined(__GNU__) ||                                                                                            \
+         defined(__APPLE__) ||                                                                                          \
+         defined(__MVS__) ||                                                                                            \
+@@ -298,7 +299,7 @@ typedef __char32_t char32_t;
+ #  endif
+ 
+ #  if defined(__BIONIC__) || defined(__NuttX__) || defined(__Fuchsia__) || defined(__wasi__) ||                        \
+-      _LIBCPP_HAS_MUSL_LIBC || defined(__OpenBSD__) || _LIBCPP_LIBC_LLVM_LIBC
++      _LIBCPP_HAS_MUSL_LIBC || defined(__OpenBSD__) || _LIBCPP_LIBC_LLVM_LIBC || defined(__sun__)
+ #    define _LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE
+ #  endif
+ 
+diff --git a/libcxx/include/__locale_dir/locale_base_api.h b/libcxx/include/__locale_dir/locale_base_api.h
+index f973d95..caae9e6 100644
+--- a/libcxx/include/__locale_dir/locale_base_api.h
++++ b/libcxx/include/__locale_dir/locale_base_api.h
+@@ -122,7 +122,7 @@
+ #    include <__locale_dir/support/fuchsia.h>
+ #  elif _LIBCPP_LIBC_LLVM_LIBC
+ #    include <__locale_dir/support/llvm_libc.h>
+-#  elif defined(__linux__)
++#  elif defined(__linux__) || defined(__sun__)
+ #    include <__locale_dir/support/linux.h>
+ #  elif _LIBCPP_LIBC_NEWLIB
+ #    include <__locale_dir/support/newlib.h>
+diff --git a/libcxx/include/__locale_dir/support/linux.h b/libcxx/include/__locale_dir/support/linux.h
+index 6a91a00..b8a01d8 100644
+--- a/libcxx/include/__locale_dir/support/linux.h
++++ b/libcxx/include/__locale_dir/support/linux.h
+@@ -176,7 +176,12 @@ inline _LIBCPP_HIDE_FROM_ABI int __wctob(wint_t __c, __locale_t __loc) {
+ inline _LIBCPP_HIDE_FROM_ABI size_t
+ __wcsnrtombs(char* __dest, const wchar_t** __src, size_t __nwc, size_t __len, mbstate_t* __ps, __locale_t __loc) {
+   __locale_guard __current(__loc);
++#    if defined(__sun__)
++  // illumos declares wcsnrtombs in std (iso/wchar_iso.h) and <wchar.h> has no using-declaration for it.
++  return std::wcsnrtombs(__dest, __src, __nwc, __len, __ps); // non-standard
++#    else
+   return ::wcsnrtombs(__dest, __src, __nwc, __len, __ps); // non-standard
++#    endif
+ }
+ 
+ inline _LIBCPP_HIDE_FROM_ABI size_t __wcrtomb(char* __s, wchar_t __wc, mbstate_t* __ps, __locale_t __loc) {
+diff --git a/libcxx/include/math.h b/libcxx/include/math.h
+index 1db6153..00b44d3 100644
+--- a/libcxx/include/math.h
++++ b/libcxx/include/math.h
+@@ -300,6 +300,11 @@ long double    truncl(long double x);
+ #      pragma GCC system_header
+ #    endif
+ 
++#    if defined(__sun__)
++// illumos headers declare std::abs for float, double and long double unless this is defined; libc++'s
++// overloads in <__math/abs.h> replace them (otherwise std::abs(double) is ambiguous).
++#      define _CXX_ABS_FLOAT_DEFINED
++#    endif
+ #    if __has_include_next(<math.h>)
+ #      include_next <math.h>
+ #    endif
+diff --git a/libcxx/include/stdlib.h b/libcxx/include/stdlib.h
+index 8dfdfa4..4a05a7c 100644
+--- a/libcxx/include/stdlib.h
++++ b/libcxx/include/stdlib.h
+@@ -85,6 +85,11 @@ void *aligned_alloc(size_t alignment, size_t size);                       // C11
+ // The inclusion of the system's <stdlib.h> is intentionally done once outside of any include
+ // guards because some code expects to be able to include the underlying system header multiple
+ // times to get different definitions based on the macros that are set before inclusion.
++#  if defined(__sun__)
++// illumos headers declare std::abs for float, double and long double unless this is defined; libc++'s
++// overloads in <__math/abs.h> replace them (otherwise std::abs(double) is ambiguous).
++#    define _CXX_ABS_FLOAT_DEFINED
++#  endif
+ #  if __has_include_next(<stdlib.h>)
+ #    include_next <stdlib.h>
+ #  endif
+@@ -121,8 +126,9 @@ using std::__math::abs;
+ #        undef lldiv
+ #      endif
+ 
+-// MSVCRT already has the correct prototype in <stdlib.h> if __cplusplus is defined
+-#      if !defined(_LIBCPP_MSVCRT)
++// MSVCRT already has the correct prototype in <stdlib.h> if __cplusplus is defined, and so does illumos
++// (iso/stdlib_iso.h declares it in std and <stdlib.h> brings it into the global namespace).
++#      if !defined(_LIBCPP_MSVCRT) && !defined(__sun__)
+ inline _LIBCPP_HIDE_FROM_ABI ldiv_t div(long __x, long __y) _NOEXCEPT { return ::ldiv(__x, __y); }
+ #        if !(defined(__FreeBSD__) && !defined(__LONG_LONG_SUPPORTED))
+ inline _LIBCPP_HIDE_FROM_ABI lldiv_t div(long long __x, long long __y) _NOEXCEPT { return ::lldiv(__x, __y); }
+diff --git a/libcxx/src/filesystem/operations.cpp b/libcxx/src/filesystem/operations.cpp
+index cd55b79..788671e 100644
+--- a/libcxx/src/filesystem/operations.cpp
++++ b/libcxx/src/filesystem/operations.cpp
+@@ -45,7 +45,9 @@
+ #  define _LIBCPP_FILESYSTEM_USE_COPY_FILE_RANGE
+ #endif
+ 
+-#if __has_include(<sys/sendfile.h>)
++// illumos has <sys/sendfile.h>, but its sendfile() lives in libsendfile and dereferences a null offset (Linux's
++// means "the file position"), so it copies with fstreams.
++#if __has_include(<sys/sendfile.h>) && !defined(__sun__)
+ #  include <sys/sendfile.h>
+ #  define _LIBCPP_FILESYSTEM_USE_SENDFILE
+ #elif defined(__APPLE__) || __has_include(<copyfile.h>)

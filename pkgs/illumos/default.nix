@@ -511,7 +511,8 @@ let
   # graphics/, cli/ or desktop/gtk/ out moves.
   apps = import ./apps { base = srcPkgs; inherit world graphics cli gtk; };
   # The ungoogled-chromium port, stage 1 (./desktop/chromium): gn and the pinned sources. Its own dir, so nothing else moves.
-  chromium = import ./desktop/chromium { inherit (gtk) ninja; inherit (cli) python3;
+  chromium = import ./desktop/chromium { inherit (gtk) ninja; inherit (cli) python3 cmake gnupatch;
+    clang-wrapper = llvmPackages_23.clang-wrapper;
     mkSrcPkg = a: srcPkgs.mkSrcPkg (a // { nativeTools = a.nativeTools ++ [ gtk.gtkTools ] ++ srcPkgs.hostTools; }); };
   # PipeWire + the illumos OSS SPA backend (./audio): its own dir, so no graphics/ or desktop/gtk/ out moves.
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
@@ -1608,7 +1609,7 @@ in
   inherit (gtk) pcre2 glib libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy
     at-spi2-core gtk3 grim gperf nasm ninja meson_1_10 nodejs cbindgen llvm-clang firefox firefox-esr;
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
-  inherit (chromium) gn chromium-src ungoogled-chromium-src;
+  inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;
