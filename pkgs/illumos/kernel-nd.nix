@@ -50,6 +50,9 @@
 # 6c1de855b3, CDDL): 0015 is the generic support (the 24 brand_ops hooks and their genunix call sites, the int80
 # syscall entry, drv/inotify, drv/zfd, socketmod/datafilt), 0016 the lx modules, which load only when an
 # lx-branded zone boots. Port notes: floki /scratch/solnix/lx2/PORT.md.
+# 0021-mmap-hint-stock-choose-addr.patch reverts the one non-lx change 0015 brought along in grow.c (omnios b1f45cd047,
+# "3786 mmap doesn't respect address hints"), so a hinted mmap no longer lands at the brk end and breaks node's heap;
+# choose_addr() is illumos-gate's (and SmartOS's) again (scripts/test-mmap-hint-brk.sh).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -71,7 +74,8 @@
               ../../scripts/patches/0012-poll-nested-wake.patch
               ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
               ../../scripts/patches/0015-lx-kernel-support.patch
-              ../../scripts/patches/0016-lx-brand-modules.patch ]
+              ../../scripts/patches/0016-lx-brand-modules.patch
+              ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"

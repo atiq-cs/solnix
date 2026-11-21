@@ -1,0 +1,55 @@
+solnix: mmap: restore illumos-gate's choose_addr() hint handling (revert omnios 3786).
+
+PROBLEM: 0015 carries illumos-omnios's grow.c whole, and with it a change that is not part of the lx work:
+illumos-omnios b1f45cd047 (2013, "3786 mmap doesn't respect address hints").  It widens the as_gap() search for a
+non-MAP_FIXED hint from the hint up to the stack, so a hint below the heap now lands in the first free gap above it,
+which is usually right at the brk end.  The next brk() then fails with ENOMEM.  V8 reserves its 512 MB code range
+with a hint near the executable, so node aborts with std::bad_alloc before it runs any JavaScript.
+
+illumos-gate never took 3786, and SmartOS (illumos-joyent master 520f2a76f8) keeps the stock code.  OmniOS keeps the
+change and patches node instead: omnios-extra build/nodejs/patches-{22,24,26}/mmaphint.patch reverts V8's "allocate
+code close to the binary" hint and confines its x64 random hint, quoting this same brk ENOMEM.  Every other program
+that passes a low hint (other JS engines, JVMs, custom allocators) would need the same treatment.
+
+FIX: choose_addr() is illumos-gate 4a5822399e's again, for every process: a hint is used only if the exact range is
+free, otherwise map_addr() places the mapping by the stock rules, which keep it away from the heap.  The lx brand does
+not depend on the widening: its lx_mem.c is the same in illumos-joyent, where the stock code runs under lx.
+map_userlimit() and the other 0015 grow.c changes stay.
+
+Applies after 0015 with patch -p1 --fuzz=0.  Kernel only (no header changes).  Test: scripts/test-mmap-hint-brk.sh.
+diff --git a/usr/src/uts/common/os/grow.c b/usr/src/uts/common/os/grow.c
+index 02571fe..d11536b 100644
+--- a/usr/src/uts/common/os/grow.c
++++ b/usr/src/uts/common/os/grow.c
+@@ -547,30 +547,10 @@ int
+ choose_addr(struct as *as, caddr_t *addrp, size_t len, offset_t off,
+     int vacalign, uint_t flags)
+ {
+-#if defined(__amd64)
+-	proc_t *p = curproc;
+-#endif
+ 	caddr_t basep = (caddr_t)(uintptr_t)((uintptr_t)*addrp & PAGEMASK);
+-	size_t lenp;
++	size_t lenp = len;
+ 
+ 	ASSERT(AS_ISCLAIMGAP(as));	/* searches should be serialized */
+-
+-	/*
+-	 * If we have been provided a hint, we should still expand the lenp
+-	 * to be the rest of the address space.  This will allow us to
+-	 * treat the hint as a strong desire to be "nearby" the provided
+-	 * address.  If we can't satisfy the hint, as_gap() will walk forward.
+-	 */
+-	if (flags & _MAP_LOW32)
+-		lenp = (caddr_t)USERLIMIT32 - basep;
+-#if defined(__amd64)
+-	else if (p->p_model == DATAMODEL_NATIVE)
+-		lenp = p->p_usrstack - basep -
+-		    ((p->p_stk_ctl + PAGEOFFSET) & PAGEMASK);
+-#endif
+-	else
+-		lenp = as->a_userlimit - basep;
+-
+ 	if (flags & MAP_FIXED) {
+ 		(void) as_unmap(as, *addrp, len);
+ 		return (0);
