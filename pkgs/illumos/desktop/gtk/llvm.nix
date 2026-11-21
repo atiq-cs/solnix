@@ -11,7 +11,7 @@ mkSrcPkg {
   deps = [ world ];
   build = ''
     export PYTHONDONTWRITEBYTECODE=1   # cmake/ninja run the store python3 (tools.nix says why)
-    # Git off: cmake's find_program also searches /usr/bin apart from PATH (nixpkgs patches that out of its cmake), and chef's log
+    # Git off: cmake's find_program also searches /usr/bin apart from PATH (nixpkgs patches that out of its cmake), and the OI build host's log
     # had "Found Git: /usr/bin/git" (OI's; a solnix host has none). It only stamps a VCS revision, which a release tarball has not.
     # The llvm lane's fixes (llvm/parts.nix, llvm/default.nix clangFix): llvm-config names no build dir (B8), and clang's Solaris
     # driver names gld, not the OI path /usr/gnu/bin/ld (B13): GNU ld is found as clang finds every tool (-B dirs, its dir, PATH).

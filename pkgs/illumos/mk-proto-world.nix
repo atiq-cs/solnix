@@ -121,7 +121,7 @@ derivation {
     find "$out" ! -type l -exec chmod u+w {} +
     for x in $excludeArg; do [ -e "$x" ] && find "$x" -depth -delete; done
     # one file per name, as the NAR has it: under auto-optimise-store the gate's identical files share an inode, tar keeps that
-    # as a hardlink, and the per-name relocation below gave usr/bin/ps and usr/ucb/ps ONE RUNPATH (woof, measured; served: two).
+    # as a hardlink, and the per-name relocation below gave usr/bin/ps and usr/ucb/ps ONE RUNPATH (the x86 EC2 builder, measured; served: two).
     find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done
     # dev output: the C headers (usr/include) and the lint/link-only bits.
     mkdir -p "$dev/usr"

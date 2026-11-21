@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # version-script-mapfile.sh -- GNU ld version scripts on the illumos link-editor (recipes5, 2026-11-09).
 # illumos ld rejects --version-script; it takes mapfiles (-M). Version 2 mapfiles have the same nodes (SYMBOL_VERSION NAME
-# { global: ...; local: *; } PARENT;) but, measured on woof: no glob except a bare `local: *`, a listed global the link does not
+# { global: ...; local: *; } PARENT;) but, measured on the x86 EC2 builder: no glob except a bare `local: *`, a listed global the link does not
 # define becomes an UNDEF export (GNU ld drops it; consumers then fail to link), comments are syntax errors, and gas .symver
 # aliases stay literal names (foo@@V2). So the shim links once without the script, reads the global names that link defines
 # (nm -P), expands every pattern against them, and links again with a mapfile that lists only those names.

@@ -209,7 +209,7 @@ edit cosmic-config src/lib.rs "'                                        if key.s
 # 15. calloop-wayland-source 0.4.1 (every COSMIC client's WaylandSource): after a fatal protocol error, flush and
 #     read_events return WaylandError::Protocol, which 0.4.1 drops (it forwards only Io errors), and wayland-client's
 #     dispatch_pending turns the dispatch error into Ok(0). So process_events returns Ok forever on a dead socket that
-#     stays readable: the client spins instead of exiting (BE 55 on lixi: cosmic-panel looped on "Protocol error 1 on
+#     stays readable: the client spins instead of exiting (BE 55 on the test laptop: cosmic-panel looped on "Protocol error 1 on
 #     object cosmic_corner_radius_toplevel_v1@77", 8 MB/s of log, and cosmic-session never restarted it). Linux too:
 #     the upstream fix, Smithay/calloop-wayland-source c52f3fe2 "Stop ignoring non-IO errors" + cab67860 "Permit EINTR"
 #     (merged 2026-10-18, not yet released; remove this item when a release > 0.4.1 is vendored).

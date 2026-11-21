@@ -2,7 +2,7 @@ lx brand, part 1 of 2: the generic kernel support the lx brand calls into.
 
 Source: omniosorg/illumos-omnios master 6c1de855b3 (2026-11-12), CDDL.  Merged onto illumos-gate 4a5822399e with
 git merge-tree (usr/src/uts: 0 conflicts).  This patch carries, whole, the 216 non-lx usr/src/uts files that the lx
-modules need by identifier closure (lx2 PORT.md, floki /scratch/solnix/lx2/), minus the hunks that add OmniOS's
+modules need by identifier closure (lx2 PORT.md), minus the hunks that add OmniOS's
 Hyper-V drivers (out of scope).  It adds the 24 brand_ops hooks (sys/brand.h) and their genunix call sites, the
 int80/lx syscall entry, sn1/s10 NULL fills, and the generic modules lx links against (drv/inotify, drv/zfd,
 socketmod/datafilt, fs/proc/prargv.c).  Native and sn1/s10 processes see NULL hooks.

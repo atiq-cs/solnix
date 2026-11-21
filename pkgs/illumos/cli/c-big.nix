@@ -17,8 +17,8 @@ rec {
       # wrapper is cc64 (-> Sun cc flags -xarch=generic64, measured). A gcc-named link to it.
       mkdir -p "$W/gccbin"; ln -sf "$(command -v $CC)" "$W/gccbin/gcc"; export PATH="$W/gccbin:$PATH"
       sed -i 's@ldflags="$ldflags -L/usr/gnu/lib"@:@; s@-L/usr/gnu/lib@@g' hints/solaris_2.sh
-      # nixpkgs no-sys-dirs: Configure must not search the build host's /usr/gnu/lib, /usr/lib, /usr/ccs/lib, /bin (recipes1 W3: chef and
-      # dixi baked different Config_heavy.pl). The hint's `set \`echo $glibpth ...\`` would, with glibpth empty, take Configure's own args.
+      # nixpkgs no-sys-dirs: Configure must not search the build host's /usr/gnu/lib, /usr/lib, /usr/ccs/lib, /bin (recipes1 W3: the OI build host and
+      # the x86 builder baked different Config_heavy.pl). The hint's `set \`echo $glibpth ...\`` would, with glibpth empty, take Configure's own args.
       chmod u+w Configure hints/solaris_2.sh; patch -p1 < ${../patches/perl-no-sys-dirs.patch}
       sed -i 's|^set `echo $glibpth |set X `echo $glibpth |; s|^\(set X `echo $glibpth .*`\)$|\1; shift|' hints/solaris_2.sh
       grep -q '^set X `echo $glibpth .*`; shift$' hints/solaris_2.sh || { echo "FATAL: solaris_2.sh glibpth line not patched" >&2; exit 1; }
@@ -35,7 +35,7 @@ rec {
       ${scrub}
       ${chk ''"$out/bin/perl" -v'' "v5\\.42\\.2"}
       ${chk ''"$out/bin/perl" -V:myhostname'' "^myhostname=.localhost.;$"}
-      # (main's host-dir check; the seed instance is host-built by definition -- exempt, its host names recorded by wave6's dixi seed
+      # (main's host-dir check; the seed instance is host-built by definition -- exempt, its host names recorded by wave6's x86 seed builder
       # check -- and records the OI PATH's perl5=/usr/bin/perl, P0 run k)
       # every instance (the seed too, wave6t): no OI tool path in the recorded configuration. Configure records the tools where it found
       # them on PATH (seed perl jb0z0bkp: lns='/usr/gnu/bin/ln -s', rm_try='/usr/gnu/bin/rm -f ...'): the bare names, as on a NixOS PATH.
@@ -46,7 +46,7 @@ rec {
         coreutils' ln, as nixpkgs perl does (nixpkgs 5.42.0: lns='/nix/store/...-coreutils-9.11/bin/ln -s'; wave6u: W2 t7 perl
         bk8v93iv failed the bare-name check). A Nix comment: the seed drv's text must not change. */ if hostTools == [ ] then "^lns=.ln -s.;$" else "^lns=./nix/store/[a-z0-9]{32}-coreutils-[0-9.]+/bin/ln -s.;$")}
       ${if hostTools == [ ] then "" else ''
-      # no build-host search dir in the recorded configuration (chef recorded /usr/gnu/lib, /usr/ccs/lib and perl5=/bin/perl; dixi did not)
+      # no build-host search dir in the recorded configuration (the OI build host recorded /usr/gnu/lib, /usr/ccs/lib and perl5=/bin/perl; the x86 builder did not)
       for v in libpth glibpth loclibpth locincpth xlibpth ldflags lddlflags perl5 libspath; do
         "$out/bin/perl" -V:$v | grep -qE "/usr/gnu|/usr/ccs|/usr/local|/opt/|[ ']/usr/lib[ ']|[ ']/lib[ ']|/bin/perl" \
           && { echo "FATAL: perl Config $v names a host dir: $("$out/bin/perl" -V:$v)" >&2; exit 1; }

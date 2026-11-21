@@ -98,7 +98,7 @@ edit(tm, """            mode: ioctl::VT_AUTO,
         let res = unsafe { ioctl::vt_setmode(self.fd, &mode) };""")
 # logindevperm(5) at session start, as login(1) (login.c:578) and OI lightdm (11-login-device-permissions.patch) do: NixOS gives
 # the seat user its audio/video/input nodes through logind ACLs; illumos does it with di_devperm_login(3DEVINFO), which only a
-# login program calls, so under greetd /dev/sound/* stayed root 0600 (lixi, measured). The worker is root here. Two steps:
+# login program calls, so under greetd /dev/sound/* stayed root 0600 (the test laptop, measured). The worker is root here. Two steps:
 # VT_SET_CONSUSER on the session VT (vcons.c, sys_devices) points /dev/vt/console_user at it (it was /dev/console), so the
 # logindevperm lines for /dev/vt/console_user match this VT (devinfo_devperm.c logindevperm() compares resolvepath()s), then
 # di_devperm_login(<vt>, uid, gid). User sessions only (lightdm skips the greeter). At session end, di_devperm_logout, which

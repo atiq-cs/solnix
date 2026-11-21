@@ -158,7 +158,7 @@ let
     # nothing before the builder's `export PATH` may resolve a host tool (gate2 A1: env PATH only /nix/store). Exempt: as before.
     PATH = if storeOnly then (if btPath == "" then ntPath else "${btPath}:${ntPath}") else a.PATH;
     # TZ=UTC, next to SOURCE_DATE_EPOCH: with TZ unset illumos libc takes the zone from the build host's /etc/default/init, so
-    # localtime() dates differed by host (hdf5's "Configured on", fonttosfnt's fonts: the X1E5 America/New_York vs woof UTC, recipes7/
+    # localtime() dates differed by host (hdf5's "Configured on", fonttosfnt's fonts: the X1E5 America/New_York vs the x86 EC2 builder UTC, recipes7/
     # recipes10). NixOS gets UTC from its sandbox (no /etc/localtime). Store-only x86; the seed instance and aarch64 do not move.
   } // (if storeOnly then { TZ = "UTC"; } else { }) // {
     args = map (x: (if storeOnly then cmakeX else (y: y)) (builtins.replaceStrings
@@ -179,7 +179,7 @@ let
   # cmake builds (the recipe text runs cmake; NixOS: the cmake setup hook comes with cmake in nativeBuildInputs, so only those drvs move).
   # The env CMAKE_PREFIX_PATH is a PATH-style list: cmake splits it on ':' on Unix, so the ';'-joined one named NO dir (a64s on the aarch64 build host:
   # libgit2 found the host /usr/lib/libz.so; x86 w6, chef2 W2 t9: "Could NOT find ZLIB", bundled copy). ':' and solnix-cmake.cmake
-  # (lib/amd64 for ABI 64, host prefixes ignored). Measured on chef: t/cmakeprobe.sh, store zlib found per ABI, host never.
+  # (lib/amd64 for ABI 64, host prefixes ignored). Measured on the OI build host: t/cmakeprobe.sh, store zlib found per ABI, host never.
   cmakeX = x: if builtins.match ".*cmake.*" build == null || builtins.match ".*CPP_=.*" x == null then x else   # the script arg only
     let r = builtins.replaceStrings [ ''CPP_="$CPP_;$d"'' ''CMAKE_TOOLCHAIN_FILE=${./solnix-toolchain.cmake}'' ]
                                    [ ''CPP_="$CPP_:$d"'' ''CMAKE_TOOLCHAIN_FILE=${./solnix-cmake.cmake}'' ] x;
@@ -285,7 +285,7 @@ let
     : > "$W/fail"   # every check below appends; the closure gate fails the build if it is non-empty
     cp "$srcTar" "$W/src.tar"
     # illumos has no sha256sum; /usr/bin/digest -a sha256 is always present and
-    # emits lowercase hex, matching the plain-hex src.sha256 (verified on dixi).
+    # emits lowercase hex, matching the plain-hex src.sha256 (verified on the x86 builder).
     got=$("$IB/digest" -a sha256 "$W/src.tar")
     [ "$got" = "$srcSha256" ] || { echo "FATAL: sha256 want $srcSha256 got $got" >&2; exit 1; }
     # RUNPATH: store dirs only, per ELF class.
