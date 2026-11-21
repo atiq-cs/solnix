@@ -152,7 +152,13 @@ open_container() { # open_container <kind> <file> <dest>
     # A device node in an archive (test fixtures: util-tests' cpio/files hold a block node) cannot be created without
     # privilege and carries no content; the archive's regular files still extract, so that one refusal is not an error.
     tar)  tar -C "$d" -xf "$f" 2>"$d.err" || only_mknod "$d.err" ;;
-    cpio) have cpio && { (cd "$d" && cpio -idm --quiet --no-absolute-filenames < "$f" 2>"$d.err") || only_mknod "$d.err"; } ;;
+    # GNU cpio, else bsdtar (both refuse absolute names). illumos /usr/bin/cpio takes neither GNU option and would write an
+    # absolute name where it says, so without either tool the archive is scanned as opaque bytes: cpio stores file data
+    # unencoded, so the byte rules and S4 see every member (rc 3 tells scan_file).
+    cpio) if cpio --version 2>/dev/null | $GREP -q 'GNU cpio'; then
+            (cd "$d" && cpio -idm --quiet --no-absolute-filenames 2>"$d.err") < "$f" || only_mknod "$d.err"
+          elif have bsdtar; then bsdtar -C "$d" -xf "$f" 2>"$d.err" || only_mknod "$d.err"
+          else return 3; fi ;;
     nar)  have nix-store && nix-store --restore "$d/nar" < "$f" 2>/dev/null ;;
     iso)  { if have xorriso; then xorriso -osirrox on -indev "$f" -extract / "$d" >/dev/null 2>&1
             elif have bsdtar; then bsdtar -C "$d" -xf "$f" 2>/dev/null; else false; fi; } || return 1
@@ -163,12 +169,16 @@ open_container() { # open_container <kind> <file> <dest>
 
 # scan one file: a container is opened and what is inside scanned; anything else is byte-scanned
 scan_file() { # scan_file <file> <label> <depth>
-  local f=$1 lbl=$2 dep=$3 k sub
+  local f=$1 lbl=$2 dep=$3 k sub rc
   k=$(kind_of "$f")
   [ -n "$k" ] || { scan_bytes "$f" "$lbl"; s4_scan "$f" "$lbl"; return; }
   [ "$dep" -lt "$MAXDEPTH" ] || { fatal "$lbl: $k container nested deeper than $MAXDEPTH (GATE_MAXDEPTH)"; return; }
   sub=$(mktemp -d "$TMPD/c.XXXXXX") || { fatal "mktemp failed"; return; }
-  if open_container "$k" "$f" "$sub"; then
+  open_container "$k" "$f" "$sub"; rc=$?
+  if [ $rc = 3 ]; then
+    echo "WARN $lbl: no GNU cpio or bsdtar here: cpio archive scanned as bytes (no per-member file rules)"
+    scan_bytes "$f" "$lbl"; s4_scan "$f" "$lbl"
+  elif [ $rc = 0 ]; then
     case "$k" in
       gz|xz|zst|bz2) scan_file "$sub/data" "$lbl!$k" $((dep + 1)) ;;
       *) scan_tree "$sub" "$lbl!$k:" $((dep + 1)); [ "$k" = iso ] && { scan_bytes "$f" "$lbl(whole iso)"; s4_scan "$f" "$lbl(whole iso)"; } ;;

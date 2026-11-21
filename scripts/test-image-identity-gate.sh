@@ -114,6 +114,20 @@ mkroot s4p; mkdir -p s4p/etc/x; printf '%s\n' "$L1" > s4p/etc/x/other; mktar s4-
 printf 'a\nbuilt on lixi\nb\n' > s4-raw-allowed.img
 printf 'a\nbuilt on lixi \nb\n' > s4-raw-other.img
 printf 'x\tnot-a-digest\treason\n' > s4-bad.allow
+# cpio: opened by GNU cpio or bsdtar, else scanned as opaque bytes (illumos /usr/bin/cpio): a key inside REJECTs either way
+python3 - "$KEY" <<'PY'
+import sys
+def newc(members):
+    out = b""
+    for i, (name, data) in enumerate(members + [("TRAILER!!!", b"")]):
+        n = name.encode() + b"\0"
+        out += b"070701" + b"".join(b"%08X" % v for v in (i + 1, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(n), 0)) + n
+        out += b"\0" * (-(110 + len(n)) % 4) + data + b"\0" * (-len(data) % 4)
+    return out
+open("clean.cpio", "wb").write(newc([("etc/motd", b"hello\n")]))
+open("key.cpio", "wb").write(newc([("etc/motd", b"hello\n"), ("etc/ssh/ssh_host_ed25519_key", sys.argv[1].encode() + b"\n")]))
+PY
+mkroot cpt; cp key.cpio cpt/fixture.cpio; mktar key-cpio.tar cpt
 # S4 inside a gzipped boot_archive in an ISO: only a scan at every container level sees it
 if have xorriso; then mkdir -p s4iso/platform/i86pc/amd64; gzip -c s4.tar > s4iso/platform/i86pc/amd64/boot_archive; mkiso s4-bootarchive.iso s4iso; fi
 
@@ -166,6 +180,9 @@ EXP_ENV=GATE_S4_ALLOWLIST=s4-bad.allow
 expect 2 'want <path> TAB <sha256> TAB <reason>' "a malformed allowlist row is an error, never CLEAN" s4.tar
 EXP_ENV=
 expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: no GATE_S4_ALLOWLIST, the same tar REJECTs" s4.tar
+expect 0 '^CLEAN clean.cpio$' "clean cpio archive: CLEAN" clean.cpio
+expect 1 'REJECT key.cpio.*private key' "private key in a cpio archive" key.cpio
+expect 1 'REJECT key-cpio.tar!tar:/fixture.cpio.*private key' "private key in a cpio inside a tar" key-cpio.tar
 # the zdb history half, on REAL pools (zpool create on illumos; the fixture maker for these is the build host's job):
 #   POOLDIR/lixi.raw      created and exported under nodename lixi -> REJECT (labels, history, S4 in the label bytes)
 #   POOLDIR/lixihist.raw  created under lixi, exported under solnix: export rewrites the labels, the history keeps the
