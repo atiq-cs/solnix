@@ -74,7 +74,7 @@ rec {
 
   # The lines every meson recipe here runs; flags are the -D options. Store tools first on PATH: meson, samurai,
   # python3 (glib-mkenums & co. are `#!/usr/bin/env python3`), pkg-config, patch, msgfmt (po/).
-  # PYTHONDONTWRITEBYTECODE: a root build on chef's writable store wrote __pycache__ into the store python3 and glib it
+  # PYTHONDONTWRITEBYTECODE: a root build on the OI build host's writable store wrote __pycache__ into the store python3 and glib it
   # imported, after registration ("hash ... has changed", nix-store --verify-path, measured 2026-11-01; wave3 saw the same).
   path = "export PYTHONDONTWRITEBYTECODE=1 PATH=${meson}/bin:${samurai}/bin:${python3}/bin:${pkgconf}/bin:${gnupatch}/bin:${gettext}/bin:$PATH";
   mesonBuild = flags: ''

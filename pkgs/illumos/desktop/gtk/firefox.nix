@@ -117,7 +117,7 @@ mkSrcPkg {
     EOF
     export MOZCONFIG="$PWD/mozconfig"
     # configure requires an unzip (toolkit/moz.configure check_prog UNZIP); only packaging runs it (make_unzip.py), which this
-    # build never does (0 unzip runs in chef's log). chef found OI's /usr/bin/unzip; a solnix host has none. NixOS puts unzip in
+    # build never does (0 unzip runs in the OI build host's log). the OI build host found OI's /usr/bin/unzip; a solnix host has none. NixOS puts unzip in
     # nativeBuildInputs; no from-source unzip here yet, so a stub that fails loudly if anything does run it.
     printf '#!/usr/bin/bash\necho "FATAL: unzip called: $*" >&2; exit 1\n' > "$W/unzip"; chmod +x "$W/unzip"; export UNZIP="$W/unzip"
     export MOZ_TELEMETRY_REPORTING=   # exported: a configure re-run inside `mach build` sees it too
@@ -132,7 +132,7 @@ mkSrcPkg {
     mkdir -p "$out/lib/firefox/distribution"
     printf '{"policies":{"DisableTelemetry":true,"DisableFirefoxStudies":true,"DisableAppUpdate":true}}\n' > "$out/lib/firefox/distribution/policies.json"
     # The desktop entry and icons, as NixOS's wrapFirefox: COSMIC's dock and app library find an app only through a .desktop
-    # file on XDG_DATA_DIRS (the dock's "firefox" favourite matched none: a placeholder icon, and a click did nothing; lixi,
+    # file on XDG_DATA_DIRS (the dock's "firefox" favourite matched none: a placeholder icon, and a click did nothing; the test laptop,
     # BE solnix-51). wrapFirefox's makeDesktopItem for firefox-esr (nixpkgs all-packages: wmClass and icon "firefox-esr"), whose
     # launcher is firefox-esr; here the program is bin/firefox and the app id firefox (MOZ_APP_REMOTINGNAME), the id the dock pins.
     # Unbranded (no --enable-official-branding: docs/desktop-firefox.md says why), so no Mozilla name or logo: Name is the

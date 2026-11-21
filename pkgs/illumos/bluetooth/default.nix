@@ -34,7 +34,7 @@ let
     builder = "/usr/bin/bash";
     args = [ "-c" ''
       set -eu
-      # store tools only: with /usr/bin on PATH, cp/mkdir/find/awk came from the build host (OI's on chef, rows1 audit)
+      # store tools only: with /usr/bin on PATH, cp/mkdir/find/awk came from the build host (OI's on the OI build host, rows1 audit)
       export PATH="$solnixDev/bin:${builtins.concatStringsSep ":" (map (t: "${t}/bin") tools)}"
       /usr/bin/bash ${../path-gate.sh}
       [ -f "$gate/usr/include/sys/usb/clients/ugen/usb_ugen.h" ] || { echo "FATAL: gate proto has no usb_ugen.h" >&2; exit 1; }

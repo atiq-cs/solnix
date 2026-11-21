@@ -1,9 +1,9 @@
 #!/usr/bin/ksh93
 # solnix-wsweep <older-than-secs> [<buildKey>] -- remove the fixed build dirs (W=/var/tmp/{srcpkg,cargo,go,rust,gccsrc}-<buildKey>) that a killed build left
 # behind. A W is the same path on every host (it is in the NAR), so the next build of that drv must be able to create it; one left by
-# another build user blocks it ("rm: cannot remove ... Permission denied", wave4 chef uv). A W is removed only when it is older than the
+# another build user blocks it ("rm: cannot remove ... Permission denied", wave4, uv on the OI build host). A W is removed only when it is older than the
 # limit AND its owner (a nixbld user) runs NO process at all: a build user runs one build at a time, and a live build's cwd need not be
-# under W (mk-src-pkg writes W before it cds there; meson/cmake build elsewhere), so a cwd test deleted a live --check's W on woof
+# under W (mk-src-pkg writes W before it cds there; meson/cmake build elsewhere), so a cwd test deleted a live --check's W on the x86 EC2 builder
 # (2026-11-08: a service restart's `wsweep 0` while an operator build ran through the same daemon). An owner that is busy keeps its W
 # until a later tick. Runs as root from solnix-builder at start and before each tick. Prints each removal. Exit 0.
 # With <buildKey> (solnix-builder, right before pre-submit-check's --check of that drv, fleet8): only that drv's W, whatever its age, by

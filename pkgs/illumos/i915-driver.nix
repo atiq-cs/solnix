@@ -105,21 +105,21 @@ derivation {
     cp -r "$obsdDrm" "$W/obsd"; chmod -R u+w "$W/obsd"
     P=$W/port; O=$W/obsd; C=$P/obsd-compat
     # kmap_atomic_prot / kunmap_atomic come from obsd-compat/obsd_vm.c (direct map;
-    # OpenBSD's one shared VA raced across CPUs here, lixi vmdump.2). Rename the
+    # OpenBSD's one shared VA raced across CPUs here, the test laptop's vmdump.2). Rename the
     # OpenBSD definitions away; fail if the anchors moved.
     sed -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$/obsd_orig_kunmap_atomic(void *addr)/' "$O/drm_linux.c"
     [ "$(grep -c '^obsd_orig_k' "$O/drm_linux.c")" -eq 2 ] \
       || { echo "FATAL: drm_linux.c kmap_atomic anchors not found" >&2; exit 1; }
     # The compat has no RCU (kfree_rcu frees at once): take frontbuffer
     # references under fb_tracking.lock, and make kref_get_unless_zero one CAS
-    # (lixi vmdump.3). Fails if the patch does not apply exactly.
+    # (the test laptop's vmdump.3). Fails if the patch does not apply exactly.
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-norcu.patch" ) >&2
     # Linux errnos at their illumos (= Linux-meaning) values, not OpenBSD's aliases: userland (Mesa, libdrm) is built
-    # against illumos <errno.h>. ETIME -> ETIMEDOUT made iris_bo_busy() never see a busy BO (rcs0 CS errors, lixi).
+    # against illumos <errno.h>. ETIME -> ETIMEDOUT made iris_bo_busy() never see a busy BO (rcs0 CS errors, the test laptop).
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-errno.patch" ) >&2
     # KERNEL_LOCK is a no-op here and drm ioctls run in parallel: a leaf lock over the idr/xarray splay trees (a lookup
     # rotates them) and the shared idr preload entry, and the RCU-only object/context/vma lookups take their writers' lock
-    # (the compat has no RCU). Lixi vmdump.4: a GEM object over-released and freed ~10.5M times (drmobj bufctl panic).
+    # (the compat has no RCU). the test laptop's vmdump.4: a GEM object over-released and freed ~10.5M times (drmobj bufctl panic).
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-idrlock.patch" ) >&2
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-rculookup.patch" ) >&2
     [ "$(grep -c 'mtx_enter(&obsd_idr_mtx)' "$O/drm_linux.c")" -ge 20 ] || { echo "FATAL: obsd-idrlock.patch not applied" >&2; exit 1; }
@@ -128,7 +128,7 @@ derivation {
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-refcount.patch" ) >&2
     # atomic_dec_and_lock with Linux semantics: OpenBSD's tests the count and then decrements, safe only under KERNEL_LOCK.
     # A get in between made i915_active retire twice, so a context's state object was put twice and freed while the
-    # context still used it (lixi vmdump.5: uvm_obj_wire on the freed uao).
+    # context still used it (the test laptop's vmdump.5: uvm_obj_wire on the freed uao).
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-declock.patch" ) >&2
     grep -q 'if (atomic_add_unless(v, -1, 1))' "$O/include/linux/spinlock.h" || { echo "FATAL: obsd-declock.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }

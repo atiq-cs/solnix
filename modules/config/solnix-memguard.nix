@@ -1,5 +1,5 @@
 # services.solnix-memguard -- pause the nix builds while the machine runs short of memory (./solnix-memguard.sh).
-# For a machine someone works on that also builds (lixi: the queue builder at profile "opportunistic", agents' builds):
+# For a machine someone works on that also builds (the test laptop: the queue builder at profile "opportunistic", agents' builds):
 # when free memory drops under floorMiB, or cosmic-comp's RSS passes leakMiB (the i915 flip_done leak), every build
 # process is SIGSTOPped until both recover. A build process is one of the build users' (nix.settings.build-users-group,
 # NixOS's nixbld), selected by uid and gid, never by name. NixOS has no such guard: systemd-oomd (and earlyoom) KILL a

@@ -126,7 +126,7 @@ let
         /usr/sbin/ipadm show-addr -p -o type ${ifname}/ 2>/dev/null | grep -q '^dhcp$' || \
           /usr/sbin/ipadm create-addr -T dhcp -w 60 ${ifname}/dhcp 2>/dev/null
         # A lease is an IPv4 address on the dhcp addrobj, not its state: on a reboot the persistent
-        # addrobj is "ok" with ADDR "?" (0.0.0.0, ipadm.c print_sa_cb) until dhcpagent binds (dixi, 2026-11-12).
+        # addrobj is "ok" with ADDR "?" (0.0.0.0, ipadm.c print_sa_cb) until dhcpagent binds (an x86 host, 2026-11-12).
         __w=0
         until /usr/sbin/ipadm show-addr -p -o type,state,addr ${ifname}/ 2>/dev/null | grep -q '^dhcp:ok:[0-9][0-9]*\.'; do
           /usr/sbin/ipadm show-addr -p -o type ${ifname}/ 2>/dev/null | grep -q '^dhcp$' || break

@@ -34,13 +34,13 @@ TPROG
     samu -C _b install
   '';
   # X.Org's XORG_MANPAGE_SECTIONS picks SysV (file formats in 4, misc in 5) or traditional man sections by whether the BUILD HOST has
-  # /usr/share/man/man7/attributes.7: the X1E5 does (the world's man pages), woof does not, so libX11/mkfontscale/bdftopcf differed across
+  # /usr/share/man/man7/attributes.7: the X1E5 does (the world's man pages), the x86 EC2 builder does not, so libX11/mkfontscale/bdftopcf differed across
   # hosts in their man pages only (--check SAME on each). illumos uses traditional sections: pin that answer. xcb-proto/xtrans/libxcb/
   # libxext/libfontenc/font-util run the same probe but install no page whose section it changes (NarHash equal on both hosts).
   manSections = "ac_cv_file__usr_share_man_man7_attributes_7=yes";
   # cmake find_package: mk-src-pkg's cmakeX gives every store-only cmake build ../solnix-cmake.cmake (':'-joined CMAKE_PREFIX_PATH,
   # lib/amd64, the host prefixes and "/" ignored). Before it reached main, aws-c-cal found OpenSSL on the X1 Extreme Gen 5 through the build host's
-  # /bin/pkg-config and failed on woof (/scratch/solnix/recipes8/AWS-C-CAL-DIAGNOSIS.md); four recipes passed the same answer
+  # /bin/pkg-config and failed on the x86 EC2 builder (/scratch/solnix/recipes8/AWS-C-CAL-DIAGNOSIS.md); four recipes passed the same answer
   # as flags (storePrefix), removed in wave8. Each asserts in its CMakeCache where cmake found its packages.
   # nasm names each object's STT_FILE symbol after its input path as given (no prefix map), and cmake hands it absolute sources, so
   # a library's .SUNW_ldynsym named the build dir (gate B8): desktop/gtk/base.nix libjpeg-turbo's wrapper, which passes nasm the
@@ -1662,7 +1662,7 @@ YACC
     build = ''
       patch -p1 < ${fetch "https://gitlab.archlinux.org/archlinux/packaging/packages/hdf5/-/raw/721d33408db902ff738db18f1e977611d49b4ba8/hdf5-make-reproducible.patch" "37eb26bd2fab59299401c5702b8f0ad23a57e6368a257c426f7ef5ed0ef5c9ca"}
       # "Configured on" is SOURCE_DATE_EPOCH (1980-01-01T00:00Z) in the build host's local zone: the X1 Extreme Gen 5 (US Eastern) wrote 1979-12-31 and
-      # woof (UTC) 1980-01-01, in libhdf5.so and libhdf5.settings (cross-host compare, --check SAME on each). In UTC, as NixOS's sandbox is.
+      # the x86 EC2 builder (UTC) 1980-01-01, in libhdf5.so and libhdf5.settings (cross-host compare, --check SAME on each). In UTC, as NixOS's sandbox is.
       grep -qx 'string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")' CMakeLists.txt || { echo "FATAL: hdf5 CONFIG_DATE anchor" >&2; exit 1; }
       sed -i 's/^string (TIMESTAMP CONFIG_DATE "%Y-%m-%d")$/string (TIMESTAMP CONFIG_DATE "%Y-%m-%d" UTC)/' CMakeLists.txt
       # h5cc, h5c++, h5hlcc, h5hlc++, libhdf5.settings and libhdf5.so's build-settings text record CMAKE_C/CXX_COMPILER, the build dir's
@@ -2083,7 +2083,7 @@ TPROG
   # libz (Zlib): Sortix's libz, a cleaned-up zlib 1.2.8 fork with the zlib ABI (libz.so.1, the ZLIB_1.2.x version nodes), as nixpkgs.
   # Its hand-written configure; the link uses -Wl,-soname (illumos ld takes it) and --version-script libz.map. libz.map leaves zlib's
   # core API (inflate, deflate, crc32, ...) unlisted, which GNU ld keeps global in the base version; illumos ld refuses a global with
-  # no version once any is versioned ("symbol has no version assigned", measured on woof). So: link once without the script, the
+  # no version once any is versioned ("symbol has no version assigned", measured on the x86 EC2 builder). So: link once without the script, the
   # shim's convert for the ZLIB_* nodes, and a base node (named for the soname, as illumos' own libs) with every defined global the
   # script does not list, then `local: *` (libz.map's locals and _*). The shared shim stays as it is (it would move every vsMap drv).
   libz = mkSrcPkg {
@@ -3046,7 +3046,7 @@ printf("ok %s %.8s %s\n", libplist_version(), b, s); plist_mem_free(s); plist_me
 
   # fonttosfnt (MIT): X.Org's bitmap font to OpenType (bitmap-only sfnt) wrapper, on freetype and libfontenc. The release tarball.
   # Its UTC mktime is timegm on glibc only; elsewhere it sets TZ="" and calls mktime, which on illumos reads the BUILD HOST's zone
-  # (/etc/default/init): a font's head timestamps moved by the host's UTC offset (cherry: woof vs the X1E5, 18000 s). timegm(3C) on __sun.
+  # (/etc/default/init): a font's head timestamps moved by the host's UTC offset (cherry: the x86 EC2 builder vs the X1E5, 18000 s). timegm(3C) on __sun.
   fonttosfnt = mkSrcPkg {
     pname = "fonttosfnt"; version = "1.2.5";
     src = { url = "https://www.x.org/releases/individual/app/fonttosfnt-1.2.5.tar.xz";
@@ -3159,7 +3159,7 @@ int main(void){ printf("ok %08x\n", crc32_gzip_refl(0, (const unsigned char *)"1
       # linker lacks it ("safe to skip (we use DLLEXPORT annotations)": the libraries are built -fvisibility=hidden). SunOS too.
       [ "$(grep -c '^if(UNIX AND NOT APPLE)$' CMakeLists.txt)" = 3 ] || { echo "FATAL: libhwy version-script anchor" >&2; exit 1; }
       sed -i 's/^if(UNIX AND NOT APPLE)$/if(UNIX AND NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "SunOS")/' CMakeLists.txt
-      # cmakeB builds at the core count: vqsort's units are ~1 GB each (woof, 16 GB, swapped 19 GB at -j16)
+      # cmakeB builds at the core count: vqsort's units are ~1 GB each (the x86 EC2 builder, 16 GB, swapped 19 GB at -j16)
       ${cmakeB "-DBUILD_SHARED_LIBS=ON -DHWY_ENABLE_TESTS=ON -DHWY_ENABLE_EXAMPLES=OFF -DBUILD_TESTING=OFF"}
       [ -e "$out/lib/amd64/libhwy_test.so" ] || { echo "FATAL: libhwy: no libhwy_test" >&2; exit 1; }
       cat > "$W/t.cc" <<'TPROG'

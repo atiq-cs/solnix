@@ -1,5 +1,5 @@
 illumos: FIONREAD lives in <sys/filio.h>; <sys/ioctl.h> pulls it in only under -DBSD_COMP (Linux and the BSDs get
-it from <sys/ioctl.h>). Without it wayland-proxy.cpp:418 fails "'FIONREAD' was not declared" (measured, chef).
+it from <sys/ioctl.h>). Without it wayland-proxy.cpp:418 fails "'FIONREAD' was not declared" (measured, the OI build host).
 --- a/third_party/wayland-proxy/wayland-proxy.cpp
 +++ b/third_party/wayland-proxy/wayland-proxy.cpp
 @@ -12,6 +12,9 @@

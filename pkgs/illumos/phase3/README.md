@@ -489,10 +489,10 @@ fixes already in place (patch 0002).
   in the toolchain (seed regrow / bintools `gnm`); there is no GNU-format nm
   in the store today.
 
-## Sixth tranche (openssl/perl-downstream + the `meh` toolset: curl/git/vim/openssh/htop, DURABLE at cache.solnix.io, append-only)
+## Sixth tranche (openssl/perl-downstream + the maintainer's toolset: curl/git/vim/openssh/htop, DURABLE at cache.solnix.io, append-only)
 
 Cracking H3/openssl/perl in tranche 5 opened the TLS/crypto/networking +
-autoreconf swath. Tranche 6 builds the maintainer's `meh` daily toolset on top
+autoreconf swath. Tranche 6 builds the maintainer's daily toolset on top
 of it: **curl, git, vim, openssh, htop** (the five priorities) plus the
 high-fan-in libs they ride on. Persisted PER-PACKAGE
 (`artifacts/tranche6-paths.txt` + a `real-derivations.tsv` row per output).
@@ -514,12 +514,12 @@ cache.solnix.io, not just staged.
 
 | pname            | new store hash                     | deriver | hermetic | runs | durable(cache.solnix.io) |
 |------------------|------------------------------------|---------|----------|------|--------------------------|
-| git-2.55.0       | 4qzcgzlvi4y9hmq8qkqrs4myqsaw4dl3   | y       | y        | y    | y (meh)                  |
-| curl-8.21.0      | 6wawnnnkanlqc0bi578dgkq0zlapbv85   | y       | y        | y    | y (meh)                  |
-| curl-8.21.0-bin  | y7h4ih0vks8n06wandq2kv2384rgkaj6   | y       | y        | y    | y (meh)                  |
-| openssh-10.4p1   | mphsjkywwmw7r1isjl3mxnxc9sidryvb   | y       | y        | y    | y (meh)                  |
-| vim-9.2.0782     | z3c946kdxp0rdy05p2yan24vh4s679if   | y       | y        | y    | y (meh)                  |
-| htop-3.5.2       | 7rbad8qw9xskgl7g5qc776sjh1q45k49   | y       | y        | y    | y (meh)                  |
+| git-2.55.0       | 4qzcgzlvi4y9hmq8qkqrs4myqsaw4dl3   | y       | y        | y    | y (daily)                |
+| curl-8.21.0      | 6wawnnnkanlqc0bi578dgkq0zlapbv85   | y       | y        | y    | y (daily)                |
+| curl-8.21.0-bin  | y7h4ih0vks8n06wandq2kv2384rgkaj6   | y       | y        | y    | y (daily)                |
+| openssh-10.4p1   | mphsjkywwmw7r1isjl3mxnxc9sidryvb   | y       | y        | y    | y (daily)                |
+| vim-9.2.0782     | z3c946kdxp0rdy05p2yan24vh4s679if   | y       | y        | y    | y (daily)                |
+| htop-3.5.2       | 7rbad8qw9xskgl7g5qc776sjh1q45k49   | y       | y        | y    | y (daily)                |
 | sqlite-3.53.3    | zsc2isaclyi7bi8czpfsw2iafzgpg74r   | y       | y        | y    | y                        |
 | sqlite-3.53.3-bin| ljdr2bsab8ffq9z57gmm6ldn90fadm8r   | y       | y        | y    | y                        |
 | libxml2-2.15.3   | wyjr0gh66qq9yncf8i8gd2xrp9mdzscf   | y       | y        | y    | y                        |
@@ -535,7 +535,7 @@ cache.solnix.io, not just staged.
 | automake-1.18.1  | 2q538skpybpl1cdlgkrmbiasmbmnpd4d   | y       | y        | y    | y                        |
 
 **14 packages / 39 outputs. built + verified + durable(cache.solnix.io) = 38,
-1 draining (openssh-dev), failed = 0.** All 5 meh-toolset priorities
+1 draining (openssh-dev), failed = 0.** All 5 toolset priorities
 (**git 2.55.0, curl 8.21.0, openssh 10.4p1, vim 9.2, htop 3.5.2**) are
 confirmed durable at cache.solnix.io and installable via `nix profile install`
 on a running solnix instance. `runs` verified on illumos: `git --version`
@@ -598,7 +598,7 @@ The cracked shared blockers this tranche unblock large swaths at once:
   base `/lib/64`, the platform ABI, same class as libc). **cmake is NOT fixed**
   -- its libuv wants the same libs but cmake sits behind zstd/libarchive/brotli
   (see the deferred list); wiring extraSyslibs into cmake is the next step.
-- **Per-package meh-toolset unblocks:** H20 git `rustSupport=false` (avoids
+- **Per-package toolset unblocks:** H20 git `rustSupport=false` (avoids
   cargo-bootstrap -> unported LLVM bintools); H21 openssh `withFIDO=false`
   (avoids libfido2 -> udev -> LLVM); H22 htop via `callPackage` with explicit
   `systemdSupport=false; systemdLibs=null; sensorsSupport=false; lm_sensors=null`
@@ -637,7 +637,7 @@ The cracked shared blockers this tranche unblock large swaths at once:
   in this nixpkgs vintage. `gnutls.doCheck=false` did not drop it (net-tools is
   a build input via the `lib.optionals doCheck` reading gnutls' INTERNAL
   `doCheck`, not the overridden one). Needs a gnutls arg-level or net-tools
-  splice fix. gnupg was the one meh priority NOT landed.
+  splice fix. gnupg was the one toolset priority NOT landed.
 
 ## The composition (`tranche-entry.nix`)
 

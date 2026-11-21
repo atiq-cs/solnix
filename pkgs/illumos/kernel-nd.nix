@@ -49,7 +49,7 @@
 # 0015-lx-kernel-support.patch and 0016-lx-brand-modules.patch (the lx brand from illumos-omnios master
 # 6c1de855b3, CDDL): 0015 is the generic support (the 24 brand_ops hooks and their genunix call sites, the int80
 # syscall entry, drv/inotify, drv/zfd, socketmod/datafilt), 0016 the lx modules, which load only when an
-# lx-branded zone boots. Port notes: floki /scratch/solnix/lx2/PORT.md.
+# lx-branded zone boots. Port notes: lx2's PORT.md, kept outside the tree.
 # 0021-mmap-hint-stock-choose-addr.patch reverts the one non-lx change 0015 brought along in grow.c (omnios b1f45cd047,
 # "3786 mmap doesn't respect address hints"), so a hinted mmap no longer lands at the brk end and breaks node's heap;
 # choose_addr() is illumos-gate's (and SmartOS's) again (scripts/test-mmap-hint-brk.sh).

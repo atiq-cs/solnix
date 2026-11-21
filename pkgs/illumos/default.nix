@@ -399,7 +399,7 @@ let
     inherit kernelNd kmodPath; inherit (srcPkgs) zlib; gate = gate'; gcc = gcc15Wrapper; };
   # The same kernel plus scripts/patches/0018-audiohd-sof-dmic.patch (audiohd's DSP
   # microphone path, off unless audiohd.conf sets sof-enable=1). Opt-in until it has
-  # recorded on lixi, so kernelNd's drv, and every BE, stays as it is.
+  # recorded on the test laptop, so kernelNd's drv, and every BE, stays as it is.
   kernelNdSof = import ./kernel-nd.nix {
     gate = gate';
     extraPatches = [ ../../scripts/patches/0018-audiohd-sof-dmic.patch ];
@@ -462,7 +462,7 @@ let
   # upstream's 1.98.0 stage0 for x86_64-unknown-illumos (static.rust-lang.org dist 2026-08-20), as nixpkgs' rustc-bootstrap: fixed-output
   # inputs, judged by their hash. rust1990 builds from it. The source-built rust198 (stage0 = the OI 1.97.1 seed) DIFFERS under --check
   # 4/4 (wave5 2, wave6w 2), so it is no longer a rung of the chain (kept as an attr: the served rows name it); 1.99.0 from this binary
-  # stage0 is --check SAME (wave6w, chef 2026-11-05).
+  # stage0 is --check SAME (wave6w, the OI build host 2026-11-05).
   rustBin198 = let f = c: sha256: import <nix/fetchurl.nix> { url = "https://static.rust-lang.org/dist/${c}-1.98.0-x86_64-unknown-illumos.tar.xz"; inherit sha256; }; in {
     rustc = f "rustc" "ea27c7d6a1b5fdef87e5839628fb598b5391397394f909481807a9864b2a1251";
     std = f "rust-std" "78c631b51555e5e7e6300058c31da1940707c6e55f482a4e21ce2dfa41181b3a";
@@ -486,7 +486,7 @@ let
   # libdrm's modetest (./libdrm-tests.nix), outside ./graphics so COSMIC's builds keep their source.
   libdrm-tests = import ./libdrm-tests.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai;
     gnupatch = if buildTools == [ ] then null else cliBase.gnupatch; };
-  # The maintainer's headless CLI set (werk/meh home.packages), from source (./cli).
+  # The maintainer's headless CLI set (the maintainer's home.packages), from source (./cli).
   # Generic Rust packages on rust199 (./cargo.nix: vendorOf FOD + cargoPkg).
   cargo = import ./cargo.nix {
     rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;

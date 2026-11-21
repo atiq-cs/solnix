@@ -4,7 +4,7 @@
 #
 # Source: git.kernel.org firmware/linux-firmware tag 20261019 (commit
 # a2dcb924f0897368b0b4f305cbf9808cdda90ce0), one fixed-output fetch per file,
-# each pinned by its sha256 (measured on werk 2026-11-19).  WHENCE lists every
+# each pinned by its sha256 (measured on a workstation 2026-11-19).  WHENCE lists every
 # file under "Licence: Redistributable. See LICENCE.nvidia for details"
 # (SPDX LicenseRef-LICENCE.nvidia); the licence text ships next to the blobs.
 #
