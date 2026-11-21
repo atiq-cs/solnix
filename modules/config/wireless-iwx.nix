@@ -112,7 +112,7 @@ let
   # existing driver moves: omnios's IPS driver actions (driver-inotify.p5m, system-zones*.p5m). Without them
   # their modules fail modload with "no major number" (measured, lx2 on m5.large). No aliases: pseudo drivers.
   wantLx = config.solnix.lxDrivers;
-  finalDb = if wantLx then s.mkDriversDbWith finalDb1 [
+  finalDb2 = if wantLx then s.mkDriversDbWith finalDb1 [
       { name = "inotify"; perm = "0666 root sys"; aliases = [ ]; }
       { name = "zfd"; perm = null; aliases = [ ]; }
       { name = "lx_ptm"; perm = null; aliases = [ ]; minorPerms = [ "lx_ptmajor 0666 root sys" ]; }
@@ -120,10 +120,14 @@ let
       { name = "lxautofs"; perm = null; aliases = [ ]; minorPerms = [ "lxautofs 0600 root sys" ]; }
     ] else finalDb1;
   uvmKern = if nvUvm then s.mkNvidiaUvmKernel gfx.nvidia.allowGplv2Kernel gpuKern else gpuKern;
+  # ThinkPad hotkeys (options in ./thinkpad-hotkeys.nix) after everything else, so no existing major moves.
+  wantTphkey = config.hardware.thinkpad.hotkeys.enable;
+  finalDb = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
   tpKern = if wantTouchpad then s.mkTouchpadKernel uvmKern else uvmKern;
+  hkKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
   # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
   wantSof = config.hardware.audio.sofDmic.enable;
-  finalKern = if wantSof then s.mkSofKernel tpKern else tpKern;
+  finalKern = if wantSof then s.mkSofKernel hkKern else hkKern;
 
   # Networks highest priority first; each line "SSID<TAB>pskFile".
   sortNets = nets: lib.sort (a: b: a.priority > b.priority)
@@ -439,7 +443,7 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantSof) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })
