@@ -1,7 +1,7 @@
 # desktop-cosmic-config.nix: the config half of services.desktopManager.cosmic (desktop-cosmic.nix).
 { config, lib, pkgs, cfg, s, mesa, greeterUid }:
 let
-  inherit (lib) mkIf concatMapStringsSep;
+  inherit (lib) mkIf;
   # COSMIC_DRM_ALLOW_DEVICES (cfg.drmAllowDevices), for the greeter's compositor and the session's alike.
   allowEnv = lib.optionalString (cfg.drmAllowDevices != [ ]) " COSMIC_DRM_ALLOW_DEVICES=${lib.concatStringsSep "," cfg.drmAllowDevices}";
   # hardware.graphics.nvidia.extendDesktop: the session may open nvidia-drm's card1 too; the greeter keeps allowEnv.
@@ -19,14 +19,6 @@ let
     [default_session]
     user = "cosmic-greeter"
     command = "/usr/bin/env PATH=/run/current-system/sw/bin:/usr/bin:/usr/sbin XCURSOR_THEME=Pop${allowEnv} COSMIC_COMP=${s.cosmic-comp}/bin/cosmic-comp ${greeter}/bin/cosmic-greeter-start"
-  '';
-  # fontconfig: fontdb (cosmic-text) reads /etc/fonts/fonts.conf itself (no libfontconfig).
-  fontsConf = ''
-    <?xml version="1.0"?>
-    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-    <fontconfig>
-    ${concatMapStringsSep "\n" (f: "  <dir>${f}/share/fonts</dir>") cfg.fonts}
-    </fontconfig>
   '';
   start = cmd: "/usr/bin/bash -c ${lib.escapeShellArg cmd}";
   # NixOS xdg.icons.fallbackCursorThemes (the cosmic module: [ "Cosmic" ]): the "default" theme cosmic-comp loads
@@ -49,7 +41,7 @@ in
 
   solnix.roles = [ "cosmic-desktop" ];
   # xwayland: NixOS's cosmic module adds it to the core packages when xwayland.enable; cosmic-comp runs `Xwayland` from PATH
-  environment.systemPackages = [ s.wayland s.libdrm mesa s.greetd ] ++ cfg.packages ++ cfg.fonts ++ [ fallbackCursorTheme ]
+  environment.systemPackages = [ s.wayland s.libdrm mesa s.greetd ] ++ cfg.packages ++ [ fallbackCursorTheme ]
     ++ lib.optional cfg.xwayland.enable s.xwayland
     # NixOS's cosmic module (adwaita-icon-theme, xdg-user-dirs; xdg.sounds: sound-theme-freedesktop) and graphical-desktop
     # (xdg-utils). Not in cfg.packages, as NixOS keeps them out of its COSMIC list.
@@ -61,6 +53,13 @@ in
   solnix.defaults.mdns = lib.mkDefault true;
   # NixOS graphical-desktop.nix: services.pipewire with pulse (alsa has no illumos arm: audio(4I) is the OSS backend)
   services.pipewire = { enable = lib.mkDefault true; pulse.enable = lib.mkDefault true; };
+  # NixOS cosmic.nix: fira, noto-fonts, open-sans; graphical-desktop.nix: fonts.enableDefaultPackages. Plus the CJK
+  # Noto pair (noto-fonts has no CJK), which this list carried before fonts.nix. fontdb (cosmic-text) reads
+  # /etc/fonts/fonts.conf and its includes itself, so COSMIC and fontconfig programs see the same fonts.
+  fonts.packages = with s; [ fira noto-fonts open-sans noto-fonts-cjk-sans noto-fonts-cjk-serif ];
+  fonts.enableDefaultPackages = lib.mkDefault true;
+  # NixOS graphical-desktop.nix: services.speechd (Firefox's Web Speech API, screen readers).
+  services.speechd.enable = lib.mkDefault true;
   solnix.perl5Mediator.enable = lib.mkDefault true;
 
   # What the session finds through /run/current-system/sw/share, as NixOS links it: cosmic.nix (backgrounds,
@@ -103,7 +102,6 @@ in
     # store path, so the man plugin needs no launcher rebuild. bin is the plugin's absolute store path.
     "pop-launcher/plugins/man/plugin.ron" = lib.mkIf config.documentation.man.enable
       (builtins.replaceStrings [ "@out@" ] [ "${s.solnix-help}" ] (builtins.readFile ../../pkgs/illumos/desktop/help/plugin.ron));
-    "fonts/fonts.conf" = fontsConf;
     "greetd/config.toml" = greetdToml;
   };
   # PAM: greetd and cosmic-greeter have no pam.conf(5) lines of their own, so illumos libpam

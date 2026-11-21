@@ -143,6 +143,23 @@ in rec {
     '';
   };
 
+  # GNU Unifont (nixpkgs unifont, one of NixOS's fonts.enableDefaultPackages): the release's OpenType and PCF files, as
+  # nixpkgs installs them. Not built: nixpkgs' unifont.otb (fonttosfnt from the PCF) and the BDF, which only an X core-font
+  # server reads; fontconfig takes the OTF and the PCF. Its own derivation, as the two files are not an archive for ./data.
+  unifont = derivation {
+    name = "unifont-17.0.04"; pname = "unifont"; version = "17.0.04"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
+    inherit tools;
+    otf = fetchurl { url = "https://ftp.gnu.org/gnu/unifont/unifont-17.0.04/unifont-17.0.04.otf";
+      sha256 = "d1f664a9753b9c6b7ff357128749e32b5d3eee90c7c03618363fabd43a39b5b7"; };
+    pcf = fetchurl { url = "https://ftp.gnu.org/gnu/unifont/unifont-17.0.04/unifont-17.0.04.pcf.gz";
+      sha256 = "db584d40c82519d7cfaf1f1558fde5313fbf1ae81aeeea0a6e6ef632a5e3c496"; };
+    args = [ "-c" ''
+      set -eu; export PATH="$tools/bin"; /usr/bin/bash ${../path-gate.sh}
+      install -m0444 -D "$pcf" "$out/share/fonts/unifont.pcf.gz"
+      install -m0444 -D "$otf" "$out/share/fonts/opentype/unifont.otf"
+    '' ];
+  };
+
   # Terminus (nixpkgs terminus_font): its Makefile builds the PSF console fonts, PCF and OTB from the BDFs (python3, bdftopcf),
   # then fonts.scale/fonts.dir. As nixpkgs: its SOURCE_DATE_EPOCH patch for the OTB timestamps, gzip -n, no fc-cache. mkfontdir is
   # a #!/bin/sh wrapper around `mkfontscale -b -s -l`, so the Makefile calls that directly, and configure runs under the store bash

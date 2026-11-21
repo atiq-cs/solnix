@@ -2,7 +2,7 @@
 # option name (nixos/modules/services/desktop-managers/cosmic.nix). DEFAULT OFF.
 #
 # Like NixOS: the COSMIC packages go in the system closure (environment.systemPackages),
-# with the fonts COSMIC defaults to (Fira, Noto, Open Sans) and its icon themes, and the
+# with the fonts COSMIC defaults to (Fira, Noto, Open Sans; ./fonts.nix) and its icon themes, and the
 # greeter is cosmic-greeter under greetd (services.displayManager.cosmic-greeter). How
 # this departs from NixOS, and why (illumos has no systemd or logind):
 #   * SMF services instead of systemd units: greetd, cosmic-greeter-daemon, the
@@ -38,13 +38,6 @@ in
         dbus cosmic-icons pop-icon-theme hicolor-icon-theme
       ];
       description = "The COSMIC packages installed (NixOS: the core list plus the optional apps).";
-    };
-    fonts = mkOption {
-      type = types.listOf types.package;
-      default = with s; [ fira noto-sans noto-sans-mono open-sans dejavu-fonts freefont-ttf gyre-fonts liberation-fonts
-        noto-fonts-cjk-sans noto-fonts-cjk-serif noto-fonts-color-emoji ];
-      # not yet: unifont (nixpkgs builds it from source) and all of noto-fonts (noto-sans + noto-sans-mono stand in)
-      description = "Fonts on the fontconfig path (NixOS: fonts.packages = [ fira noto-fonts open-sans ] + fonts.enableDefaultPackages).";
     };
     xwayland.enable = mkOption {
       type = types.bool;

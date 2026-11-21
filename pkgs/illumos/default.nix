@@ -546,6 +546,10 @@ let
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
     inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
     pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; };
+  # speech-dispatcher + Pico (./audio/speech.nix): a new file, so no audio/ out moves.
+  speech = import ./audio/speech.nix { inherit (srcPkgs) mkSrcPkg pkgconf hostTools gettext; inherit world;
+    inherit (cli) python3 gnupatch dotconf popt autoconf automake libtool gnum4 perl; inherit (gtk) glib;
+    inherit (audio) libsndfile libpulseaudio; pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; };
   # LLVM from source, split as nixpkgs' llvmPackages_NN: llvm, clang, lld, lldb, clang-wrapper (./llvm), 23.1.4 and 21.1.8.
   llvmSets = import ./llvm { inherit (srcPkgs) mkSrcPkg hostTools; inherit (cli) cmake python3 gnupatch; inherit (gtk) ninja;
     inherit world gcc ld libc; gate = gate'; };
@@ -1764,7 +1768,7 @@ in
   # nixpkgs fira: a symlinkJoin of fira-mono and fira-sans at fira-sans' version
   fira = buildEnv { name = "fira-4.301"; paths = [ cosmicData.fira-mono cosmicData.fira-sans ]; };
   inherit (fontsData) nerd-fonts-fira-code nerd-fonts-sauce-code-pro nerd-fonts-ubuntu-mono nerd-fonts-symbols-only fira-go source-serif
-    work-sans ubuntu-classic font-awesome iosevka-bin noto-fonts terminus_font;
+    work-sans ubuntu-classic font-awesome iosevka-bin noto-fonts terminus_font unifont;
   inherit (desktop) pop-launcher cosmic-wallpapers sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts
     noto-fonts-color-emoji xdg-utils xdg-user-dirs solnix-help solnix-nm solnix-power solnix-accounts solnix-timedate;
   inherit llvmPackages llvmPackages_23 llvmPackages_21;
@@ -1777,8 +1781,16 @@ in
   # nixpkgs' versioned top-level names for 21.1.8 (llvm_21 = llvmPackages_21.llvm, clang_21 = its wrapped clang); no lldb_21
   llvm_21 = llvmPackages_21.llvm; lld_21 = llvmPackages_21.lld; clang_21 = llvmPackages_21.clang-wrapper;
   inherit (gtk) pcre2 glib libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy
-    at-spi2-core gtk3 grim gperf nasm ninja meson_1_10 nodejs cbindgen llvm-clang firefox firefox-esr gobject-introspection;
+    at-spi2-core gtk3 grim gperf nasm ninja meson_1_10 nodejs cbindgen llvm-clang gobject-introspection;
+  # nixpkgs' firefox-unwrapped / firefox = wrapFirefox firefox-unwrapped: the built browsers keep their drvs, and the attrs
+  # people install are the wrapper (./desktop/gtk/firefox-wrapper.nix), which adds speech-dispatcher at run time.
+  firefox-unwrapped = gtk.firefox; firefox-esr-unwrapped = gtk.firefox-esr;
+  firefox = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox; inherit (speech) speechd;
+    inherit (srcPkgs) coreutils findutils gnused bash; };
+  firefox-esr = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-esr; inherit (speech) speechd;
+    inherit (srcPkgs) coreutils findutils gnused bash; };
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
+  inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
