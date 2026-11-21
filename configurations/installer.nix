@@ -261,6 +261,12 @@ in
     set hid:hid_errlevel = 0
   '';
 
+  # No channel copy on the media (as cloud-ec2): the source it copies still names private hosts in comments of
+  # builder inputs, which the next world wave rewords (HOLD-next-wave.md, scrub1). The identity gate's S4-CHAN check
+  # rejects any image whose channel copy names one, so restore it (drop these two lines) only after that wave.
+  nix.channel.enable = false;
+  nix.nixPath = [ ];   # the default names the same source copy (solnix=, nixpkgs=)
+
   # No automatic GC on the media. The ramdisk runs with ~44 MB free, below the
   # 128 MB min-free first-boot-defaults.nix sets, so the first nix command at boot
   # (solnix-channel-init's nix-env) started a GC on the live store (measured
