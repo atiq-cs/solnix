@@ -26,6 +26,12 @@
 
   # Grow the root pool onto whatever EBS size the launcher picked (NixOS amazon-image.nix sets the same).
   services.zfs.expandOnBoot = "all";
+  # No channel copy in the first public cloud image: the repo source it carries still names LAN hosts in ~42 comments,
+  # and in a raw pool image they sit in lz4-compressed blocks, where the identity gate's byte scan reads fragments that
+  # an exact-line allowlist can't match. NixOS's amazon image ships a channel; restore it (drop these two lines) once the
+  # next world wave scrubs those comments (HOLD-next-wave.md, img7).
+  nix.channel.enable = false;
+  nix.nixPath = [ ];   # the default names the same source copy (solnix=, nixpkgs=)
 
   # MTU self-raise + reboot: OFF for cloud images (reboot-loop hazard above).
   solnix.mtu.enable = false;
