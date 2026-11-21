@@ -79,6 +79,18 @@ if [ ! -e var/svc ] || [ ! -e etc/passwd ]; then
   done
   find "$_stage" -depth -delete
 fi
+# The gate's SVR4 compatibility links (etc/cron -> ../usr/sbin/cron, etc/lib/ld.so.1 -> ../../lib/ld.so.1, ...): they
+# point into the live tree, so the stock store path does not carry them (they would dangle there); its compat-links.tsv
+# lists them. Laid on every generation, a link per missing path: the BE's own file or link wins, as above.
+# community/zone-install.sh lays a zone's the same way.
+lay_compat_links() {   # $1 = the stock store path (read through R)
+  [ -f "$R$1/compat-links.tsv" ] || die "$1 has no compat-links.tsv"
+  grep -v '^#' "$R$1/compat-links.tsv" | while IFS='	' read -r _p _t; do
+    [ -e "$_p" ] || [ -h "$_p" ] && continue
+    mkdir -p "$(dirname "$_p")" && ln -s "$_t" "$_p" || { echo "install-be: FATAL: link /$_p" >&2; exit 1; }
+  done || die "laying the compatibility links"
+}
+lay_compat_links "$STOCK"
 # the proto ships every dir 0555 (gotcha #7); /var/tmp must be world-writable+sticky
 chmod 1777 var/tmp
 # NOT chmod -R: illumos chmod -R follows symbolic links, so on a BE that already
@@ -631,14 +643,18 @@ fi
 #     setuid copies nor the system profile, so `ssh <host> uptime` ran the store's
 #     non-setuid uptime: "failed to enable privilege bracketing" (measured on the
 #     X1). Same order as /etc/profile.d/solnix-env.sh: wrappers first, then sw.
-if [ -f etc/default/login ]; then
+#     The stock file carries no PATH= or SUPATH= line (the store path may not name
+#     /usr/gnu/bin), so a missing line is appended; an existing one (an older BE) is replaced.
+lay_login_path() {
+  [ -f etc/default/login ] || return 0
   _p=/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/usr/sbin:/sbin:/usr/gnu/bin
   _sp=/run/wrappers/bin:/run/current-system/sw/bin:/usr/sbin:/sbin:/usr/bin:/usr/gnu/bin
-  sed -e "s,^#*PATH=.*,PATH=$_p," -e "s,^#*SUPATH=.*,SUPATH=$_sp," etc/default/login > etc/default/login.new \
+  { grep -v -e '^#*PATH=' -e '^#*SUPATH=' etc/default/login; echo "PATH=$_p"; echo "SUPATH=$_sp"; } > etc/default/login.new \
     && mv etc/default/login.new etc/default/login || die "setting PATH in /etc/default/login"
   grep -q "^PATH=$_p\$" etc/default/login && grep -q "^SUPATH=$_sp\$" etc/default/login \
-    || die "/etc/default/login has no PATH=/SUPATH= line to set"
-fi
+    || die "/etc/default/login has no PATH=/SUPATH= line"
+}
+lay_login_path
 
 # 7b. /etc/system.d: the kernel reads only /etc/system.d/.self-assembly (modsysfile.c),
 #     which `bootadm update-archive` assembles from the directory. A live root skips

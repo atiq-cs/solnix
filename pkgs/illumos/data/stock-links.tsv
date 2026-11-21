@@ -1,0 +1,71 @@
+# stock-links.tsv -- the gate's SVR4 compatibility links under /etc and /var (etc/cron -> ../usr/sbin/cron, ...), one
+# per line: <path under the BE root> <TAB> <relative target>. They point into the live tree (/usr, /sbin, /lib), so
+# they resolve only in a laid BE, never inside a store path: the stock derivation drops them and install-be.sh and
+# zone-install.sh create them (as NixOS creates /etc at activation). Generated from the gate's etc/ and var/: every
+# relative link whose target does not exist inside that tree (illumos-stock-etc-var's build fails if this list and
+# the gate disagree).
+etc/autopush	../sbin/autopush
+etc/cfgadm	../usr/sbin/cfgadm
+etc/chroot	../usr/sbin/chroot
+etc/clri	../usr/sbin/clri
+etc/cron	../usr/sbin/cron
+etc/dcopy	../usr/sbin/dcopy
+etc/ff	../usr/sbin/ff
+etc/fmthard	../usr/sbin/fmthard
+etc/format	../usr/sbin/format
+etc/fs/zfs/mount	../../../sbin/zfs
+etc/fs/zfs/umount	../../../sbin/zfs
+etc/fsck	../usr/sbin/fsck
+etc/fsdb	../usr/sbin/fsdb
+etc/fstyp	../usr/sbin/fstyp
+etc/fuser	../usr/sbin/fuser
+etc/getty	../usr/lib/saf/ttymon
+etc/grpck	../usr/sbin/grpck
+etc/halt	../usr/sbin/halt
+etc/init	../sbin/init
+etc/install	../usr/sbin/install
+etc/killall	../usr/sbin/killall
+etc/labelit	../usr/sbin/labelit
+etc/lib/ld.so.1	../../lib/ld.so.1
+etc/lib/libdl.so.1	../../lib/libdl.so.1
+etc/lib/nss_files.so.1	../../lib/nss_files.so.1
+etc/link	../usr/sbin/link
+etc/mail/cf/sh/check-hostname	../../../../usr/sbin/check-hostname
+etc/mail/cf/sh/check-permissions	../../../../usr/sbin/check-permissions
+etc/mkfs	../usr/sbin/mkfs
+etc/mknod	../usr/sbin/mknod
+etc/mount	../sbin/mount
+etc/mountall	../sbin/mountall
+etc/mvdir	../usr/sbin/mvdir
+etc/ncheck	../usr/sbin/ncheck
+etc/prtconf	../usr/sbin/prtconf
+etc/prtvtoc	../usr/sbin/prtvtoc
+etc/pwck	../usr/sbin/pwck
+etc/rc0	../sbin/rc0
+etc/rc1	../sbin/rc1
+etc/rc2	../sbin/rc2
+etc/rc3	../sbin/rc3
+etc/rc5	../sbin/rc5
+etc/rc6	../sbin/rc6
+etc/rcS	../sbin/rcS
+etc/reboot	../usr/sbin/halt
+etc/rmt	../usr/sbin/rmt
+etc/setmnt	../usr/sbin/setmnt
+etc/shutdown	../usr/sbin/shutdown
+etc/sulogin	../sbin/sulogin
+etc/swap	../usr/sbin/swap
+etc/swapadd	../sbin/swapadd
+etc/sysdef	../usr/sbin/sysdef
+etc/tar	../usr/sbin/tar
+etc/telinit	../sbin/init
+etc/termcap	../usr/share/lib/termcap
+etc/uadmin	../sbin/uadmin
+etc/umount	../sbin/umount
+etc/umountall	../sbin/umountall
+etc/unlink	../usr/sbin/unlink
+etc/uucp/remote.unknown	../../usr/lib/uucp/remote.unknown
+etc/volcopy	../usr/sbin/volcopy
+etc/wall	../usr/sbin/wall
+etc/whodo	../usr/sbin/whodo
+var/spool/lp/bin	../../../usr/lib/lp/bin
+var/spool/lp/model	../../../usr/lib/lp/model

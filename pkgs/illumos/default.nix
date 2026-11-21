@@ -679,11 +679,77 @@ let
   };
 
   # stock: the gate's /etc and /var as shipped (mutable state templates that
-  # install-be lays into a fresh BE, like a pkg(5) install would).
+  # install-be lays into a fresh BE, like a pkg(5) install would), made fit for the
+  # store (scripts/publish-gate.sh) in three ways:
+  #   * the SVR4 compatibility links (etc/cron -> ../usr/sbin/cron, ...) point into the
+  #     live tree, so they only resolve in a laid BE: they are dropped here, and
+  #     install-be.sh and zone-install.sh create them from $out/compat-links.tsv (a copy
+  #     of ./data/stock-links.tsv).  The build fails if the gate's set and that list differ.
+  #   * a #! naming /sbin/sh or /bin/ksh becomes /usr/bin/env sh|ksh.  These files are
+  #     copied into the BE as mutable /etc and kept across generations, so a store path
+  #     there would outlive its world; env finds the live ksh93 through PATH.
+  #   * etc/default/login loses its PATH and SUPATH lines (install-be writes them) and
+  #     the commented examples naming /usr/gnu/bin, as etc/skel/.profile does.
+  #   * the etc/fs/<fstype>/mount helpers are ELF with RUNPATH /usr/gcc/10/lib: they are
+  #     relocated onto the world's flat lib dirs (the RUNPATH mk-proto-world gives every
+  #     world object), and the build fails if ldd binds any of them outside the store.
   stock = derivation {
     name = "illumos-stock-etc-var"; pname = "illumos-stock-etc-var"; system = "x86_64-solaris"; gate = gate';
+    inherit world;
+    links = ./data/stock-links.tsv;
     builder = "/usr/bin/bash";
-    args = [ "-c" "set -eu; cd $gate; /usr/bin/mkdir -p $out; /usr/bin/tar cf - etc var | (cd $out && /usr/bin/tar xf -)" ];
+    args = [ "-c" ''
+      set -eu
+      cd "$gate"; /usr/bin/mkdir -p "$out"; /usr/bin/tar cf - etc var | (cd "$out" && /usr/bin/tar xf -)
+      cd "$out"
+      # The links: every relative link whose target is not inside the tree must be listed, and vice versa.
+      /usr/bin/find etc var -type l | /usr/bin/sort | while read -r l; do
+        t=$(/usr/bin/ls -l "$l" | /usr/bin/sed 's/.* -> //')
+        ( cd "$(/usr/bin/dirname "$l")" && [ -e "$t" ] ) || printf '%s\t%s\n' "$l" "$t"
+      done > "$TMPDIR/found.tsv"
+      /usr/bin/grep -v '^#' "$links" | LC_ALL=C /usr/bin/sort > "$TMPDIR/want.tsv"
+      LC_ALL=C /usr/bin/sort -o "$TMPDIR/found.tsv" "$TMPDIR/found.tsv"
+      /usr/bin/cmp -s "$TMPDIR/found.tsv" "$TMPDIR/want.tsv" || {
+        echo "FATAL: the gate's dangling /etc /var links differ from data/stock-links.tsv:" >&2
+        /usr/bin/diff "$TMPDIR/want.tsv" "$TMPDIR/found.tsv" >&2; exit 1; }
+      /usr/bin/cut -f1 "$TMPDIR/want.tsv" | while read -r l; do /usr/bin/rm "$l"; done
+      /usr/bin/cp "$links" "$out/compat-links.tsv"
+      # The ELF RUNPATHs.
+      r=0
+      for f in $(/usr/bin/find etc var -type f); do
+        /usr/bin/elfdump -d "$f" 2>/dev/null | /usr/bin/grep -q NEEDED || continue
+        /usr/bin/chmod u+w "$f"; /usr/bin/elfedit -e "dyn:runpath $world/lib-32:$world/lib-64" "$f"
+        bad=$(/usr/bin/ldd "$f" 2>&1 | /usr/bin/awk '/not found/ || (/=>/ && $NF !~ /^\/nix\/store\//)')
+        [ -z "$bad" ] || { echo "FATAL: $f binds outside the store: $bad" >&2; exit 1; }
+        r=$((r+1))
+      done
+      [ "$r" -gt 0 ] || { echo "FATAL: no dynamic objects relocated (the gate tree changed?)" >&2; exit 1; }
+      # The #! lines.
+      n=0
+      for f in $(/usr/bin/find etc var -type f -perm -u+x); do
+        [ "$(/usr/bin/head -c 2 "$f")" = '#!' ] || continue
+        case "$(/usr/bin/head -1 "$f" | /usr/bin/sed 's/^#![[:space:]]*//')" in
+          /sbin/sh) i=sh ;;
+          /bin/ksh) i=ksh ;;
+          *) continue ;;
+        esac
+        /usr/bin/chmod u+w "$f"
+        { echo "#!/usr/bin/env $i"; /usr/bin/tail -n +2 "$f"; } > "$TMPDIR/sb" && /usr/bin/cat "$TMPDIR/sb" > "$f"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "FATAL: no #!/sbin/sh or #!/bin/ksh rewritten (the gate tree changed?)" >&2; exit 1; }
+      # PATH, SUPATH and the /usr/gnu/bin examples.
+      /usr/bin/chmod u+w etc/default/login etc/skel/.profile
+      /usr/bin/grep -v -e '^PATH=' -e '^SUPATH=' -e '^# PATH=' -e '^# sample with ' etc/default/login > "$TMPDIR/l"
+      /usr/bin/cat "$TMPDIR/l" > etc/default/login
+      /usr/bin/grep -v -e '^# Uncommenting PATH below' -e '^# adds /usr/sbin and /sbin' -e '^# export PATH=' \
+        etc/skel/.profile > "$TMPDIR/p"
+      /usr/bin/cat "$TMPDIR/p" > etc/skel/.profile
+      if /usr/bin/grep -n -e /usr/gnu/ -e 'PATH=' etc/default/login etc/skel/.profile >&2; then
+        echo "FATAL: etc/default/login or etc/skel/.profile still names a PATH" >&2; exit 1
+      fi
+      echo "stock: relocated $r dynamic objects onto $world, dropped $(/usr/bin/wc -l < "$TMPDIR/want.tsv") compatibility links, rewrote $n #! lines" >&2
+    '' ];
   };
   # the /etc driver database rendered from the gate's pkg manifests (./data/drivers).
   drivers = builtins.path { path = ./data/drivers; name = "illumos-driver-db"; };

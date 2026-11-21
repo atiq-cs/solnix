@@ -57,8 +57,16 @@ done
 S=$(rl "$ZONE_TOP/stock")
 ( cd "$S" && find etc var -print | cpio -pdm "$R" ) 2> /dev/null || die "copying the stock /etc /var"
 cd "$R" || die "cd $R"
+# the SVR4 compatibility links the stock store path lists but cannot carry (install-be.sh lay_compat_links)
+grep -v '^#' "$S/compat-links.tsv" | while IFS=$'\t' read -r p t; do
+	[[ -e $p || -h $p ]] && continue
+	mkdir -p "$(dirname "$p")" && ln -s "$t" "$p" || exit 1
+done || die "laying the compatibility links"
 find etc var ! -type l -exec chmod u+w {} + || die "chmod u+w"
 find etc var -type f -links +1 | while read -r f; do cp -p "$f" "$f.u" && mv -f "$f.u" "$f" || exit 1; done || die "unlinking"
+# the stock etc/default/login carries no PATH= or SUPATH= (install-be.sh lay_login_path writes a BE's): give the zone
+# the gate's own values, which it had before
+print 'PATH=/usr/bin:/usr/sbin:/sbin:/usr/gnu/bin\nSUPATH=/usr/sbin:/sbin:/usr/bin' >> etc/default/login || die "etc/default/login PATH"
 D=$(rl "$ZONE_TOP/drivers")
 nawk -F'\t' 'FILENAME=="etc/passwd"{split($0,a,":"); u[a[1]]=a[3]; next} FILENAME=="etc/group"{split($0,a,":"); g[a[1]]=a[3]; next}
     ($3 in u) && ($4 in g) {print $5, u[$3]":"g[$4], $2}' etc/passwd etc/group "$D/etc-var-attrs.tsv" |
