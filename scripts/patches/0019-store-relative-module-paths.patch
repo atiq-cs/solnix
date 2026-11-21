@@ -9,18 +9,26 @@ from the build's libc, and `solnix-rebuild` across a libc change.
 
 FIX: usr/src/common/selfpath/selfpath.h.  Each library finds its own resolved path (dladdr of a static function in
 itself, then resolvepath), strips its usual install directory (/lib/amd64, /usr/lib/amd64, ...) to get the root it was
-installed under, and opens <root><absolute path> when that exists.  At the usual location the root is empty and nothing
-changes; a missing module under the root falls back to the absolute path.  There is no environment override (glibc has
-GCONV_PATH), because an environment variable passes to children that may run another libc.
+installed under, and opens <root><system path> instead of the system path.  At the usual location the root is empty and
+nothing changes.  There is no environment override (glibc has GCONV_PATH), because an environment variable passes to
+children that may run another libc.
+
+A module missing under the root is NOT taken from the booted system: the open fails and the caller skips it, as it skips
+any provider it cannot load.  A tree that leaves a provider out on purpose (pkcs11_tpm.so.1, whose libtspi it lacks) would
+otherwise pick up the system's copy and its libc (measured: the world's digest on an OpenIndiana host, with the
+system's pkcs11_tpm.so.1 and two libcs).  The one exception is iconv, whose optional converters a system may add to
+/usr/lib/iconv beside the set shipped with libc; there a missing converter falls back to the system path.  Paths
+outside /usr/ and /lib/ (a module named by its own absolute path, e.g. in the store) are opened as given.
 
 Simple-name dlopens (nss_<src>.so.1, libzonecfg, libnvpair, libscf, rpcsec.so.1) resolve through the library's RUNPATH
 and are not changed here; 0020 keeps them, and every module above, to one libc.
+
 diff --git a/usr/src/common/selfpath/selfpath.h b/usr/src/common/selfpath/selfpath.h
 new file mode 100644
-index 0000000000..1af48adbad
+index 0000000000..4bfa1bc2c3
 --- /dev/null
 +++ b/usr/src/common/selfpath/selfpath.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,141 @@
 +/*
 + * This file and its contents are supplied under the terms of the
 + * Common Development and Distribution License ("CDDL"), version 1.0.
@@ -49,10 +57,18 @@ index 0000000000..1af48adbad
 + * linker then maps two libcs.
 + *
 + * selfpath_resolve() finds the root a library was installed under, from the
-+ * resolved path of the library itself, and prefers the module under that
++ * resolved path of the library itself, and opens the module under that
 + * root.  When the library sits at its usual place the root is empty and the
-+ * path is used as given, so an ordinary system behaves as before.  When the
-+ * module is missing under the root, the absolute path is used.
++ * path is used as given, so an ordinary system behaves as before.
++ *
++ * When the module is missing under the root, the caller chooses.  Without
++ * fallback the path under the root is returned anyway, so the open fails
++ * and the caller skips that module: a tree that leaves a provider out (one
++ * whose own libraries it lacks) must not pick up the booted system's copy.
++ * With fallback the absolute path is used, for module sets a system may add
++ * to /usr/lib beside the library's own (iconv's optional converters).
++ * Absolute paths outside the system directories are not rewritten, since
++ * selfpath_resolve() only acts on a path that exists under the root.
 + *
 + * Every function here is static, so each library that includes this header
 + * gets its own copy, and selfpath_anchor() is always an address inside the
@@ -120,13 +136,18 @@ index 0000000000..1af48adbad
 +
 +/*
 + * Return the path to use for the absolute module path abspath: the copy
-+ * under this object's root when it exists, else abspath itself.  out must
++ * under this object's root when it exists.  When it does not, return
++ * abspath if fallback is set, else the path under the root, which fails to
++ * open.  A path that already lies under the root, or one that does not start
++ * with a system directory (/usr/ or /lib/), is returned as given.  out must
 + * hold MAXPATHLEN bytes; the return value is out or abspath.
 + */
 +static const char *
-+selfpath_resolve(const char *instdir, const char *abspath, char *out)
++selfpath_resolve(const char *instdir, const char *abspath, char *out,
++    int fallback)
 +{
 +	char	root[MAXPATHLEN];
++	size_t	rlen;
 +	int	n;
 +
 +	if (abspath[0] != '/')
@@ -134,15 +155,23 @@ index 0000000000..1af48adbad
 +	selfpath_root(instdir, root);
 +	if (root[0] == '\0')
 +		return (abspath);
++	rlen = strlen(root);
++	if (strncmp(abspath, root, rlen) == 0 && abspath[rlen] == '/')
++		return (abspath);
++	if (strncmp(abspath, "/usr/", 5) != 0 &&
++	    strncmp(abspath, "/lib/", 5) != 0)
++		return (abspath);
 +	n = snprintf(out, MAXPATHLEN, "%s%s", root, abspath);
-+	if (n < 0 || n >= MAXPATHLEN || access(out, F_OK) != 0)
++	if (n < 0 || n >= MAXPATHLEN)
++		return (abspath);
++	if (fallback && access(out, F_OK) != 0)
 +		return (abspath);
 +	return (out);
 +}
 +
 +#endif	/* _SELFPATH_H */
 diff --git a/usr/src/lib/libc/port/gen/crypt.c b/usr/src/lib/libc/port/gen/crypt.c
-index 1da770529d..83c5dae618 100644
+index 1da770529d..a334044a45 100644
 --- a/usr/src/lib/libc/port/gen/crypt.c
 +++ b/usr/src/lib/libc/port/gen/crypt.c
 @@ -50,6 +50,7 @@
@@ -163,7 +192,7 @@ index 1da770529d..83c5dae618 100644
 +	if (ret != NULL) {
 +		char		buf[MAXPATHLEN];
 +		const char	*rp = selfpath_resolve("/lib" SELFPATH_ISA, ret,
-+		    buf);
++		    buf, 0);
 +		char		*n;
 +
 +		if (rp != ret && (n = strdup(rp)) != NULL) {
@@ -176,7 +205,7 @@ index 1da770529d..83c5dae618 100644
  }
  
 diff --git a/usr/src/lib/libc/port/gen/iconv.c b/usr/src/lib/libc/port/gen/iconv.c
-index d871a7be9b..a30d99c524 100644
+index d871a7be9b..44c6842106 100644
 --- a/usr/src/lib/libc/port/gen/iconv.c
 +++ b/usr/src/lib/libc/port/gen/iconv.c
 @@ -41,6 +41,7 @@
@@ -205,7 +234,7 @@ index d871a7be9b..a30d99c524 100644
 +static const char *
 +iconv_path(const char *abspath, char *buf)
 +{
-+	return (selfpath_resolve("/lib" SELFPATH_ISA, abspath, buf));
++	return (selfpath_resolve("/lib" SELFPATH_ISA, abspath, buf, 1));
 +}
  
  iconv_t
@@ -264,7 +293,7 @@ index d871a7be9b..a30d99c524 100644
  		/*
  		 * if no alias file found,
 diff --git a/usr/src/lib/libgss/g_initialize.c b/usr/src/lib/libgss/g_initialize.c
-index 9415b39bb1..301b977199 100644
+index 9415b39bb1..90662e6fc8 100644
 --- a/usr/src/lib/libgss/g_initialize.c
 +++ b/usr/src/lib/libgss/g_initialize.c
 @@ -52,6 +52,7 @@
@@ -292,14 +321,14 @@ index 9415b39bb1..301b977199 100644
 +		 * selfpath.h).
 +		 */
 +		if (selfpath_resolve("/usr/lib" SELFPATH_ISA, sharedPath,
-+		    modbuf) == modbuf)
++		    modbuf, 0) == modbuf)
 +			(void) strlcpy(sharedPath, modbuf, sizeof (sharedPath));
 +
  		/*
  		 * are we creating a new mechanism entry or
  		 * just modifying existing (non loaded) mechanism entry
 diff --git a/usr/src/lib/libkmf/libkmf/common/generalop.c b/usr/src/lib/libkmf/libkmf/common/generalop.c
-index fd52c64bbf..f9c233138d 100644
+index fd52c64bbf..81cf47a15f 100644
 --- a/usr/src/lib/libkmf/libkmf/common/generalop.c
 +++ b/usr/src/lib/libkmf/libkmf/common/generalop.c
 @@ -23,6 +23,7 @@
@@ -324,12 +353,12 @@ index fd52c64bbf..f9c233138d 100644
  	 */
 -	p->dldesc = dlopen(path, RTLD_LAZY | RTLD_PARENT);
 +	p->dldesc = dlopen(selfpath_resolve("/lib" SELFPATH_ISA, path,
-+	    modbuf), RTLD_LAZY | RTLD_PARENT);
++	    modbuf, 0), RTLD_LAZY | RTLD_PARENT);
  	if (p->dldesc == NULL) {
  		free(p->path);
  		free(p);
 diff --git a/usr/src/lib/libkmf/libkmf/common/mapping.c b/usr/src/lib/libkmf/libkmf/common/mapping.c
-index e351f87acc..d150f166e5 100644
+index e351f87acc..086ebe1198 100644
 --- a/usr/src/lib/libkmf/libkmf/common/mapping.c
 +++ b/usr/src/lib/libkmf/libkmf/common/mapping.c
 @@ -25,6 +25,7 @@
@@ -348,12 +377,12 @@ index e351f87acc..d150f166e5 100644
  
 -	map->dldesc = dlopen(map->curpathname, RTLD_LAZY | RTLD_PARENT);
 +	map->dldesc = dlopen(selfpath_resolve("/lib" SELFPATH_ISA,
-+	    map->curpathname, modbuf), RTLD_LAZY | RTLD_PARENT);
++	    map->curpathname, modbuf, 0), RTLD_LAZY | RTLD_PARENT);
  	if (map->dldesc == NULL)
  		return (KMF_ERR_MAPPER_OPEN);
  
 diff --git a/usr/src/lib/libpam/pam_framework.c b/usr/src/lib/libpam/pam_framework.c
-index 5c80442f7b..f3fc0913e4 100644
+index 5c80442f7b..9ad1f9ac68 100644
 --- a/usr/src/lib/libpam/pam_framework.c
 +++ b/usr/src/lib/libpam/pam_framework.c
 @@ -46,6 +46,7 @@
@@ -375,12 +404,12 @@ index 5c80442f7b..f3fc0913e4 100644
 +	 * The ownership and mode checks below apply to the file chosen.
 +	 */
 +	module_so = (char *)selfpath_resolve("/lib" SELFPATH_ISA, module_so,
-+	    modbuf);
++	    modbuf, 0);
  
  	/* Check the ownership and file modes */
  	if (stat64(module_so, &stb) < 0) {
 diff --git a/usr/src/lib/libsasl/lib/common.c b/usr/src/lib/libsasl/lib/common.c
-index a93fcbb7d4..6ac59a2946 100644
+index a93fcbb7d4..fd0e346245 100644
 --- a/usr/src/lib/libsasl/lib/common.c
 +++ b/usr/src/lib/libsasl/lib/common.c
 @@ -81,6 +81,7 @@
@@ -391,7 +420,7 @@ index a93fcbb7d4..6ac59a2946 100644
  
  static int _sasl_getpath(void *context __attribute__((unused)), const char **path);
  
-@@ -2708,6 +2709,15 @@ _sasl_getpath(void *context __attribute__((unused)),
+@@ -2708,6 +2709,16 @@ _sasl_getpath(void *context __attribute__((unused)),
  #endif /* _SUN_SDK_ */
      *path = PLUGINDIR;
  
@@ -400,7 +429,8 @@ index a93fcbb7d4..6ac59a2946 100644
 +    /* Prefer the plugins installed beside this libsasl (see selfpath.h). */
 +    static char plugdir[MAXPATHLEN];
 +
-+    *path = selfpath_resolve("/usr/lib" SELFPATH_ISA, PLUGINDIR, plugdir);
++    *path = selfpath_resolve("/usr/lib" SELFPATH_ISA, PLUGINDIR, plugdir,
++	0);
 +  }
 +#endif /* _SUN_SDK_ */
 +
@@ -408,7 +438,7 @@ index a93fcbb7d4..6ac59a2946 100644
  }
  
 diff --git a/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c b/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
-index d33f8808a8..d25990f348 100644
+index d33f8808a8..373cf639f8 100644
 --- a/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
 +++ b/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
 @@ -45,6 +45,7 @@
@@ -433,7 +463,7 @@ index d33f8808a8..d25990f348 100644
  		 */
 -		dldesc = dlopen(fullpath, RTLD_LAZY);
 +		dldesc = dlopen(selfpath_resolve("/usr/lib" SELFPATH_ISA,
-+		    fullpath, modbuf), RTLD_LAZY);
++		    fullpath, modbuf, 0), RTLD_LAZY);
  
  		/*
  		 * If we failed to load it, we will just skip this
