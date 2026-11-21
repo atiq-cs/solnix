@@ -425,12 +425,17 @@ mv etc/dacf.conf.new etc/dacf.conf || die "laying /etc/dacf.conf"
 # keeps that chmod as a shadow node in this dataset's /devices, which then wins over minor_perm in every
 # BE cloned from it (measured on the X1 Extreme Gen 5: card0/renderD128 root:root 0600 since a console logout on 10-27).
 # So logindevperm keeps card* only (the seat's nodes), and a cloned BE drops its DRM shadow nodes.
+# The panel backlight's brightness node (i915, /dev/backlight/<name>/brightness) goes to the console user too,
+# still 0644: what logind's SetBrightness allows the active session on Linux. Its shadow node goes as card*'s.
 lay_drm_perms() {
-  sed 's,/dev/dri/\*,/dev/dri/card[0-9]+,' etc/logindevperm > etc/logindevperm.new && mv etc/logindevperm.new etc/logindevperm \
+  sed 's,/dev/dri/\*,/dev/dri/card[0-9]+,' etc/logindevperm > etc/logindevperm.new \
+    && { grep -q '^/dev/vt/console_user[[:space:]].*/dev/backlight/' etc/logindevperm.new \
+      || printf '/dev/vt/console_user\t0644\t/dev/backlight/*/brightness\t# panel backlight\n' >> etc/logindevperm.new; } \
+    && mv etc/logindevperm.new etc/logindevperm \
     && chown 0:3 etc/logindevperm && chmod 0644 etc/logindevperm || die "laying /etc/logindevperm"
   # only a BE dataset's own /devices (devfs's attribute store), never a mounted devfs or the running root
   if [ -z "${SOLNIX_LIVE:-}" ] && [ "$(cd "$ROOT" && pwd -P)" != / ] && [ -d devices ] && [ "$(df -n devices 2>/dev/null | awk '{print $NF}')" = zfs ]; then
-    find devices -type c \( -name '*:card[0-9]' -o -name '*:card[0-9][0-9]' -o -name '*:renderD[0-9][0-9][0-9]' \) \
+    find devices -type c \( -name '*:card[0-9]' -o -name '*:card[0-9][0-9]' -o -name '*:renderD[0-9][0-9][0-9]' -o -name 'display@*:brightness' \) \
       -exec rm -f {} + || die "dropping DRM shadow nodes"
   fi
 }

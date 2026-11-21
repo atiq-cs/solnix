@@ -32,6 +32,9 @@
 #     -msse must fail simd-gate.sh's object and function checks;
 #   * simd-unbracketed: the module relinked with i915_memcpy.c rebuilt so
 #     kernel_fpu_begin/end are no-ops must fail simd-gate.sh's bracket check.
+#   * backlight: i915_backlight.h's write parser built to accept a level above
+#     max_brightness must fail test/test_backlight.c (src/drm-port/i915/Makefile
+#     test-backlight, run before the compile).
 #
 # OUTPUT:
 #   $out/kernel/drv/amd64/i915  the loadable kernel module
@@ -134,6 +137,11 @@ derivation {
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
     echo "obsd drm $(cat "$O/OPENBSD_REV")" >&2
+    # the backlight nodes' text (i915_backlight.h) and its negative control, before anything is built from it
+    ( cd "$P/i915" && gmake test-backlight ) > "$W/test-backlight.log" 2>&1 \
+      || { cat "$W/test-backlight.log" >&2; echo "FATAL: backlight text test" >&2; exit 1; }
+    grep -q 'backlight text: PASS' "$W/test-backlight.log" && grep -q 'FAILS as required' "$W/test-backlight.log" \
+      || { cat "$W/test-backlight.log" >&2; echo "FATAL: backlight test or its negative control did not run" >&2; exit 1; }
 
     # --- compile ---------------------------------------------------------------
     awk '$1=="file" && ($3=="drm" || $0 ~ /inteldrm/ || ($3=="ttm" && NF==3)) {sub("dev/pci/drm/","",$2); print $2}' \
@@ -280,7 +288,8 @@ derivation {
     chmod 0555 "$out/kernel/drv/amd64/i915"
     {
       echo "objects=$nobj undefined=$nund unresolved-proto=$np unresolved-kernel-nd=$nn non-interface-globals=$nleak collisions=$ncol/$nall"
-      echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL negctl-simd-unbracketed=FAIL"
+      echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL negctl-simd-unbracketed=FAIL negctl-backlight=FAIL"
+      grep '^backlight text:' "$W/test-backlight.log"
       grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log
       echo "obsd-drm=$(cat "$O/OPENBSD_REV")"
     } > "$out/.i915-gate"
