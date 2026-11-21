@@ -107,14 +107,18 @@ let
   # existing driver moves: omnios's IPS driver actions (driver-inotify.p5m, system-zones*.p5m). Without them
   # their modules fail modload with "no major number" (measured, lx2 on m5.large). No aliases: pseudo drivers.
   wantLx = config.solnix.lxDrivers;
-  finalDb = if wantLx then s.mkDriversDbWith finalDb1 [
+  finalDb2 = if wantLx then s.mkDriversDbWith finalDb1 [
       { name = "inotify"; perm = "0666 root sys"; aliases = [ ]; }
       { name = "zfd"; perm = null; aliases = [ ]; }
       { name = "lx_ptm"; perm = null; aliases = [ ]; minorPerms = [ "lx_ptmajor 0666 root sys" ]; }
       { name = "lx_systrace"; perm = "0644 root sys"; aliases = [ ]; }
       { name = "lxautofs"; perm = null; aliases = [ ]; minorPerms = [ "lxautofs 0600 root sys" ]; }
     ] else finalDb1;
-  finalKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
+  # ThinkPad hotkeys (options in ./thinkpad-hotkeys.nix) after everything else, so no existing major moves.
+  wantTphkey = config.hardware.thinkpad.hotkeys.enable;
+  finalDb = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
+  tpKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
+  finalKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
 
   # Networks highest priority first; each line "SSID<TAB>pskFile".
   sortNets = nets: lib.sort (a: b: a.priority > b.priority)
@@ -430,7 +434,7 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })

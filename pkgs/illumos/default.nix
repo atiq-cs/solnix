@@ -856,6 +856,19 @@ let
     };
   };
 
+  # tphkey: ThinkPad HKEY hotkeys (mic-mute, brightness, display, airplane, F9-F12, Fn+PrtSc) as an
+  # evdev keyboard (src/ports/tphkey, hardware.thinkpad.hotkeys).
+  tphkey-driver = import ./tphkey-driver.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd kernelNdSrcPatched ld;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # dgputemp: the X1E's dGPU temperature (EC GPUT) as a kstat, for the nvidia thermal guard.
   dgputemp = import ./dgputemp.nix {
     gate = gate';
@@ -1513,6 +1526,59 @@ let
     '' ];
   };
 
+  # mkTphkeyDriversDb base -- `base` with tphkey (a pseudo driver; tphkey.conf
+  # declares its one instance with ddi-forceattach). Its evdev minor ("event",
+  # node type ddi_input:evdev) is root-only like ihid's and /dev/kbd (seatd opens
+  # it for the compositor), and links as /dev/input/event<N> by the same
+  # devlink.tab rule mkTouchpadDriversDb adds (added here too when absent).
+  mkTphkeyDriversDb = base: derivation {
+    name = "illumos-driver-db-tphkey";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    db = mkDriversDbWith base [ { name = "tphkey"; perm = null; aliases = [ ]; } ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"; cp "$db"/* "$out"/; chmod u+w "$out"/*
+      grep -q '^tphkey:event ' "$out/minor_perm" || echo 'tphkey:event 0600 root sys' >> "$out/minor_perm"
+      l=$(printf 'type=ddi_input:evdev\tinput/event\\N0')
+      touch "$out/devlink.tab.add"
+      grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+      [ "$(grep -c '^tphkey:event 0600 root sys$' "$out/minor_perm")" -eq 1 ] || { echo "FATAL: tphkey minor_perm" >&2; exit 1; }
+      [ "$(grep -cxF "$l" "$out/devlink.tab.add")" -eq 1 ] || { echo "FATAL: evdev devlink" >&2; exit 1; }
+    '' ];
+  };
+
+  # mkTphkeyKernel base -- `base` (a kernel slice) with kernel/drv/amd64/tphkey
+  # and kernel/drv/tphkey.conf laid in, the mkTouchpadKernel way. The conf is
+  # what attaches it (a pseudo instance; tphkey fails attach on a non-ThinkPad).
+  mkTphkeyKernel = base: derivation {
+    name = "illumos-kernel-tphkey";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base;
+    module = tphkey-driver;
+    strip = [ base slices.kernel ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel tphkey-driver stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      ${stripSliceRefs}
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      mkdir -p "$out/kernel/drv/amd64"
+      [ ! -e "$out/kernel/drv/tphkey.conf" ] || { echo "FATAL: tphkey.conf in the tree" >&2; exit 1; }
+      cp "$module/kernel/drv/amd64/tphkey" "$out/kernel/drv/amd64/tphkey"; chmod 0555 "$out/kernel/drv/amd64/tphkey"
+      cp "$module/kernel/drv/tphkey.conf" "$out/kernel/drv/tphkey.conf"; chmod 0444 "$out/kernel/drv/tphkey.conf"
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
   # mkGpuKernel base { nvidia; gspFirmware; } -- `base` (a kernel slice, e.g.
   # mkIwxKernel's) with kernel/drv/amd64/i915 laid in, plus nvidia,
   # nvidia_modeset and nvidia_i2c when nvidia = true, plus NVIDIA's GSP
@@ -1660,6 +1726,7 @@ in
   inherit (mesaNvk) mesa-nvk tinymesa spirv-llvm-translator bindgen-cli;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
+  inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;
 
   inherit (srcPkgs) zlib libxml2 openssl openssh bash nspr nss git libcExtra binutils gnumake gccWrapper vi pkgconf;

@@ -1,0 +1,23 @@
+# Native illumos build of tphkey (pseudo driver). UTSINC = gate proto usr/include; UTSSRC = <illumos src>/usr/src/uts.
+UTSINC	?= /usr/include
+UTSSRC	?= /nonexistent
+LD	?= /usr/bin/ld
+KDEFS	= -D_KERNEL -D_SYSCALL32 -D_SYSCALL32_IMPL -D_ELF64 -D_DDI_STRICT -Dsun -D__sun -D__SVR4
+KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
+	  -mno-mmx -mno-sse -fno-asynchronous-unwind-tables \
+	  -mindirect-branch=thunk-extern -mindirect-branch-register \
+	  -fstack-protector-strong -fno-strict-aliasing -fno-common -nostdinc \
+	  -Wall -Werror -Wno-unknown-pragmas
+CC	= gcc $(KFLAGS) $(KDEFS) -I. -I$(UTSINC) -idirafter $(UTSSRC)/intel -idirafter $(UTSSRC)/common
+HDRS	= tphkey_map.h ../touchpad/evdev/input.h ../touchpad/evdev/input-event-codes.h
+
+tphkey: tphkey.o tphkey_map.o tphkey.mapfile
+	$(LD) -r -Breduce -M tphkey.mapfile -o $@ tphkey.o tphkey_map.o -dy -N misc/acpica
+
+%.o: %.c $(HDRS)
+	$(CC) -c -o $@ $<
+
+# userland check of the key map: gmake test
+test: tphkey_map_test.c tphkey_map.c tphkey_map.h
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o tphkey_map_test tphkey_map_test.c tphkey_map.c
+	./tphkey_map_test
