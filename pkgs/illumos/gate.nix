@@ -69,13 +69,14 @@
   # no build at all. protoUrl is the banked proto tarball, protoTarHash its flat
   # sha256, protoHash the NAR hash of the unpacked tree (fetch-tarball.nix, the
   # nixpkgs fetchzip shape).
-, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-wave11-20261120/proto-root_i386-gate-4a5822399e-wave11.tar.gz"   # 4a5822399e + the 15 patches below, the E1 method; URL proposed to infra, not yet served (the URL is not in any out path)
-, protoTarHash ? "e270ec34a604bd84ff5f180801e7d2f6477e7c6543f56d44d242f2258daf68e1"
-, protoHash ? "0lrmv5mqp9i7lm9gvda9vkgnd9sw33pmkkiw90dxp4qkh3scg0sd"
+, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-wave11-20261121b/proto-root_i386-gate-4a5822399e-wave11.tar.gz"   # 4a5822399e + the 17 patches below, the E1 method; URL proposed to infra, not yet served (the URL is not in any out path)
+, protoTarHash ? "ce8072e43eb1ab6ff5361c7ca89c4bc7bbbe6d5dcd8abdfaf882c21d19b0d239"
+, protoHash ? "0kwwxrba17b35lm6y4icfcdfgl5wjj1n979s24hdjfvr1ac4arv8"
   # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
-  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), and 0017. 0017 is
-  # userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
-  # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it.
+  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), 0017, 0019 and 0020.
+  # 0017 is userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
+  # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it. 0019 and 0020 are userland too (libc and the
+  # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.
 , patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
               ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
               ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
