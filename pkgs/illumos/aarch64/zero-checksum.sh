@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # aarch64/zero-checksum.sh <dir> <failfile> -- ../zero-checksum.sh (it says why DT_CHECKSUM -> 0), without elfedit:
-# illumos elfedit segfaults on ANY edit of a GNU-stripped aarch64 ELF (.SUNW_ldynsym sh_link 0; measured on the aarch64 builder,
+# illumos elfedit segfaults on ANY edit of a GNU-stripped aarch64 ELF (.SUNW_ldynsym sh_link 0; measured on dixa,
 # dixa4 2026-10-31), and nix-src.nix strips before mk-src-pkg zeroes. dd writes 8 zero bytes over the entry's
 # d_un (an Elf64_Dyn is d_tag 8 bytes + d_un 8 bytes), then elfdump must read the value back as 0.
 set -u

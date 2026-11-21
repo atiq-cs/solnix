@@ -49,7 +49,7 @@
 # 0015-lx-kernel-support.patch and 0016-lx-brand-modules.patch (the lx brand from illumos-omnios master
 # 6c1de855b3, CDDL): 0015 is the generic support (the 24 brand_ops hooks and their genunix call sites, the int80
 # syscall entry, drv/inotify, drv/zfd, socketmod/datafilt), 0016 the lx modules, which load only when an
-# lx-branded zone boots. Port notes: the lx2 lane's PORT.md.
+# lx-branded zone boots. Port notes: floki /scratch/solnix/lx2/PORT.md.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,

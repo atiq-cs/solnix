@@ -399,7 +399,7 @@ let
     inherit kernelNd kmodPath; inherit (srcPkgs) zlib; gate = gate'; gcc = gcc15Wrapper; };
   # The same kernel plus scripts/patches/0018-audiohd-sof-dmic.patch (audiohd's DSP
   # microphone path, off unless audiohd.conf sets sof-enable=1). Opt-in until it has
-  # recorded on the laptop, so kernelNd's drv, and every BE, stays as it is.
+  # recorded on lixi, so kernelNd's drv, and every BE, stays as it is.
   kernelNdSof = import ./kernel-nd.nix {
     gate = gate';
     extraPatches = [ ../../scripts/patches/0018-audiohd-sof-dmic.patch ];
