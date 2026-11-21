@@ -15,6 +15,27 @@ STATIC checks mount the boot_archive (need the illumos build node's lofiadm + mo
 ufs; they SKIP gracefully elsewhere, e.g. the Linux dev box, where only the git-blob
 comparison runs). The BOOT phase needs qemu.
 
+## The image build host: nodename solnix, hostid 0, set on purpose
+
+Every image pool records the build host's nodename and hostid in its vdev labels and
+its zpool history, and history can't be edited afterwards.  So images (cloud raw
+disks, installer media made with SOLNIX_IMAGE_BUILD) get built on a host whose
+nodename is `solnix` and whose hostid is 0.  `solnix-install` and `aa-make-image.sh`
+refuse anything else, and `solnix-image-identity-gate.sh` checks the result.
+
+Builders used to show hostid 0 only by accident: the bare `0x1b0b57ec` line the
+installer wrote to /etc/hostid didn't parse, so the kernel fell back to 0.  Since the
+installer writes no /etc/hostid, every host gets a real hostid from its SMBIOS UUID.
+An image build host therefore has to be set up explicitly, then rebooted:
+
+    echo solnix > /etc/nodename
+    printf '# DO NOT EDIT\n"_I_"\n' > /etc/hostid    # rot47 of 0x0, svc-hostid's form
+    reboot                                          # then check: uname -n; hostid
+
+Never do this on a machine that isn't an image build host.  Note that two
+hosts with the same hostid can import each other's pools without the
+multihost check, so this belongs only on a throwaway build instance.
+
 ## The checks and the lessons they guard
 
 | check | lesson / incident |

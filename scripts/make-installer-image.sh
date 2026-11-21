@@ -37,6 +37,8 @@
 #   the live overlays this script writes (each listed below, each explained).
 # The running root of this build host contributes NOTHING; the acceptance suite
 # (scripts/image-acceptance-test.sh) checks that.
+# Image builds run on a host set to nodename solnix and hostid 0 explicitly (a host has a real hostid
+# now that installs write no /etc/hostid): docs/image-acceptance-tests.md, "The image build host".
 set -euo pipefail
 TOP="${1:?usage: make-installer-image.sh <installer-toplevel> [outdir]}"
 OUT="${2:-/var/tmp/solnix-media}"
