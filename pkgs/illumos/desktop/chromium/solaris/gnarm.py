@@ -163,3 +163,145 @@ sub("build/toolchain/wrapper_utils.py", "    command = whole_archive.wrap_with_w
     "        command += ['-Wl,-R,' + a[2:] for a in command\n"
     "                    if a.startswith('-L/nix/store/')]\n")
 sub("build/toolchain/wrapper_utils.py", "import subprocess\nimport shutil\n", "import subprocess\nimport shutil\nimport sys\n")
+
+# node: GN actions run third_party/node/node.py, which picks a prebuilt by platform.system(); illumos reports SunOS.
+# localbase.sh links the store nodejs there, as FreeBSD's port links its node under freebsd/node-freebsd.
+sub("third_party/node/node.py", "    'FreeBSD': ('freebsd', 'node-freebsd', 'bin', 'node'),\n",
+    "    'FreeBSD': ('freebsd', 'node-freebsd', 'bin', 'node'),\n    'SunOS': ('solaris', 'node-solaris', 'bin', 'node'),\n")
+
+# V8: upstream's platform-solaris.cc (its timezone cache reads the timezone global: illumos's struct tm has no
+# tm_gmtoff, which platform-posix-time.cc needs).  The Solaris arm upstream dropped from BUILD.gn, restored.
+sub("v8/BUILD.gn", '    if (current_os != "aix" && current_os != "zos") {\n'
+    '      sources += [\n        "src/base/platform/platform-posix-time.cc",\n',
+    '    if (current_os != "aix" && current_os != "zos" && !is_solaris) {\n'
+    '      sources += [\n        "src/base/platform/platform-posix-time.cc",\n')
+sub("v8/BUILD.gn", '  } else if (is_freebsd) {\n    sources += [\n      "src/base/debug/stack_trace_posix.cc",\n'
+    '      "src/base/platform/platform-freebsd.cc",\n    ]\n    libs = [ "execinfo" ]\n',
+    '  } else if (is_freebsd) {\n    sources += [\n      "src/base/debug/stack_trace_posix.cc",\n'
+    '      "src/base/platform/platform-freebsd.cc",\n    ]\n    libs = [ "execinfo" ]\n'
+    '  } else if (is_solaris) {\n    sources += [\n      "src/base/debug/stack_trace_posix.cc",\n'
+    '      "src/base/platform/platform-solaris.cc",\n    ]\n')
+
+# expat: the Linux arm links the system libexpat with no include path (fontconfig's copy); solnix's expat lives in
+# the store, so build the bundled one, as other non-Linux platforms do.
+sub("third_party/expat/BUILD.gn", "if (((is_linux && !is_castos) || is_chromeos) && !use_fuzzing_engine) {\n",
+    "if (((is_linux && !is_castos && !is_solaris) || is_chromeos) && !use_fuzzing_engine) {\n")
+
+# TypeScript: typescript.py picks tsc by platform.system(); the illumos tsgo build sits in the linux-amd64 slot, as
+# FreeBSD's and OpenBSD's do.
+sub("third_party/typescript/typescript.py", "    'FreeBSD': ('linux-amd64', 'src', 'lib', 'tsc'),\n",
+    "    'FreeBSD': ('linux-amd64', 'src', 'lib', 'tsc'),\n    'SunOS': ('linux-amd64', 'src', 'lib', 'tsc'),\n")
+
+# Field trials: the config generator is passed --platform=$current_os.
+sub("tools/variations/fieldtrial_to_struct.py", "  'freebsd',\n]\n", "  'freebsd',\n  'solaris',\n]\n")
+
+# ui/events/keycodes:xkb includes <xkbcommon/...> but takes no xkbcommon config (Linux finds it in the sysroot);
+# solnix's libxkbcommon lives in the store, so add the pkg-config one from ui/events/ozone/layout.
+sub("ui/events/keycodes/BUILD.gn",
+    "    \"xkb_keysym.h\",\n  ]\n\n  public_deps = [\n    \"//ui/base:buildflags\",\n",
+    "    \"xkb_keysym.h\",\n  ]\n\n  if (is_solaris && use_xkbcommon) {\n"
+    "    public_configs = [ \"//ui/events/ozone/layout:xkbcommon\" ]\n  }\n\n"
+    "  public_deps = [\n    \"//ui/base:buildflags\",\n")
+
+# Memory dumps: os_metrics_solaris.cc (solaris/new/, psinfo) in place of the BSD file's sysctl(KERN_PROC).
+MI = "services/resource_coordinator/public/cpp/memory_instrumentation/BUILD.gn"
+sub(MI, "  if (is_bsd || is_solaris) {\n    sources += [ \"os_metrics_bsd.cc\" ]\n  }\n",
+    "  if (is_bsd) {\n    sources += [ \"os_metrics_bsd.cc\" ]\n  }\n\n"
+    "  if (is_solaris) {\n    sources += [ \"os_metrics_solaris.cc\" ]\n  }\n")
+
+# sandbox_linux_unittests on solaris: the tests of the services solaris builds (proc_util, thread_helpers,
+# libc_interceptor's users) and of the test harness.  scoped_process, syscall_wrappers and yama are out of
+# sandbox_services on solaris (as on the BSDs), so their tests go too; ResourceLimits.NoFork needs RLIMIT_NPROC,
+# which illumos doesn't have (process counts are rctls: project.max-lwps, zone.max-processes).
+SL = "sandbox/linux/BUILD.gn"
+sub(SL, "  if (use_base_test_suite) {\n    deps += [ \"//base/test:test_support\" ]\n"
+        "    defines = [ \"SANDBOX_USES_BASE_TEST_SUITE\" ]\n  }\n\n  if (compile_suid_client) {\n",
+    "  if (use_base_test_suite) {\n    deps += [ \"//base/test:test_support\" ]\n"
+    "    defines = [ \"SANDBOX_USES_BASE_TEST_SUITE\" ]\n  }\n\n"
+    "  if (is_solaris) {\n    sources -= [\n      \"services/resource_limits_unittest.cc\",\n"
+    "      \"services/scoped_process_unittest.cc\",\n      \"services/syscall_wrappers_unittest.cc\",\n"
+    "      \"services/yama_unittest.cc\",\n    ]\n  }\n\n  if (compile_suid_client) {\n")
+
+# <linux/input.h> and <linux/input-event-codes.h> (evdev key and button codes, read by the Wayland and keycode
+# code): FreeBSD's port finds evdev-proto under /usr/local/include; solnix's copy is the touchpad stack's
+# (src/ports/touchpad/evdev), which localbase.sh links under $LB/include/linux.  Only the two users take the path.
+sub("build/config/linux/BUILD.gn", "config(\"libresolv\") {",
+    "if (is_solaris) {\n  config(\"evdev_headers\") {\n    cflags = [\n      \"-isystem\",\n"
+    "      \"/var/tmp/chr3/lb/include\",\n    ]\n  }\n}\n\nconfig(\"libresolv\") {")
+sub("ui/events/BUILD.gn", "    \"keycodes/dom/keycode_converter.cc\",\n  ]\n\n  deps = [ \"//base\" ]\n",
+    "    \"keycodes/dom/keycode_converter.cc\",\n  ]\n\n  deps = [ \"//base\" ]\n"
+    "  if (is_solaris) {\n    configs += [ \"//build/config/linux:evdev_headers\" ]\n  }\n")
+sub("ui/ozone/platform/wayland/BUILD.gn", "  defines = [ \"OZONE_IMPLEMENTATION\" ]\n",
+    "  defines = [ \"OZONE_IMPLEMENTATION\" ]\n  if (is_solaris) {\n"
+    "    configs += [ \"//build/config/linux:evdev_headers\" ]\n  }\n")
+
+# viz's mojom thread id: illumos's PlatformThreadId is pthread_t, 32 bits (an LWP id), unlike the BSDs' 64.
+sub("services/viz/public/mojom/BUILD.gn", "  if (is_fuchsia || is_apple || is_bsd || is_solaris) {\n",
+    "  if (is_fuchsia || is_apple || is_bsd) {\n")
+
+# Policy templates: generate_policy_source.py's platform lists take solaris where they take the BSDs.
+GP = "components/policy/tools/generate_policy_source.py"
+sub(GP, "  'chrome.linux': ['linux', 'openbsd', 'freebsd'],\n",
+    "  'chrome.linux': ['linux', 'openbsd', 'freebsd', 'solaris'],\n")
+sub(GP, "  'chrome.*': ['win', 'mac', 'linux', 'openbsd', 'freebsd'],\n",
+    "  'chrome.*': ['win', 'mac', 'linux', 'openbsd', 'freebsd', 'solaris'],\n")
+
+# WebUSB: no libusb backend for illumos's ugen; take FreeBSD's empty UsbServiceFake.
+sub("services/device/usb/BUILD.gn", "  if (is_freebsd) {\n    sources += [\n      \"usb_service_fake.cc\",\n",
+    "  if (is_freebsd || is_solaris) {\n    sources += [\n      \"usb_service_fake.cc\",\n")
+sub("media/capture/BUILD.gn", "  if (is_linux || is_chromeos) {\n    deps += [ \"video/linux\" ]\n  }\n",
+    "  if ((is_linux && !is_solaris) || is_chromeos) {\n    deps += [ \"video/linux\" ]\n  }\n")
+
+# Dawn's Ozone shared-image representation imports dma-bufs into Vulkan (<vulkan/vulkan.h>, libsync's sync_file
+# ioctls), none of which illumos has: leave it out, and OzoneImageBacking::ProduceDawn() returns no representation
+# (cxxarm.py), as it does without Dawn.
+sub("gpu/command_buffer/service/BUILD.gn",
+    "    if (use_ozone) {\n      sources += [\n        \"shared_image/dawn_ozone_image_representation.cc\",\n",
+    "    if (use_ozone && !is_solaris) {\n      sources += [\n        \"shared_image/dawn_ozone_image_representation.cc\",\n")
+
+# v8's metagen parses with libclang too, so like bindgen it needs the wrapper's --sysroot (else libc++ finds no
+# illumos headers: "don't know how to get the definition of mbstate_t").
+sub("v8/BUILD.gn", "    if (is_win) {\n      # The SDK/UCRT include dirs never show up in `gn desc`",
+    "    if (is_solaris) {\n      args += [ \"--extra-flag=--sysroot=\" + solaris_gate_proto ]\n    }\n\n"
+    "    if (is_win) {\n      # The SDK/UCRT include dirs never show up in `gn desc`")
+sub("v8/BUILD.gn", "import(\"//build/config/sanitizers/sanitizers.gni\")\n",
+    "import(\"//build/config/sanitizers/sanitizers.gni\")\nimport(\"//build/config/sysroot.gni\")\n")
+
+# Blink's bindings generator formats its output with buildtools/linux64's clang-format and gn (localbase.sh links
+# the store's there); sys.platform is sunos5 on illumos.
+sub("third_party/blink/renderer/bindings/scripts/bind_gen/style_format.py",
+    'if sys.platform.startswith(("linux","openbsd","freebsd")):',
+    'if sys.platform.startswith(("linux","openbsd","freebsd","sunos")):')
+
+# ThreadTypeChange carries a PlatformThreadId; FreeBSD's port widened it to uint64 for the BSDs' 64-bit ids, and
+# illumos's are 32-bit (pthread_t), so the field's width follows the platform.
+sub("content/common/thread_type_switcher.mojom", "  uint64 platform_thread_id;\n",
+    "  [EnableIfNot=thread_id_is_32_bit] uint64 platform_thread_id;\n"
+    "  [EnableIf=thread_id_is_32_bit] uint32 platform_thread_id;\n")
+sub("content/common/BUILD.gn", "  if (is_posix && !is_android) {\n    enabled_features += [ \"is_non_android_posix\" ]\n  }\n",
+    "  if (is_posix && !is_android) {\n    enabled_features += [ \"is_non_android_posix\" ]\n  }\n"
+    "  if (is_solaris) {\n    enabled_features += [ \"thread_id_is_32_bit\" ]\n  }\n")
+
+# File System Access change observers: the BSD watcher is kqueue (no <sys/event.h> on illumos).  shortcut: the
+# stub (no change events) until it gets an event-port backend like base's file_path_watcher_solaris.cc.
+CB = "content/browser/BUILD.gn"
+sub(CB, "  if (is_bsd || is_solaris) {\n    sources += [\n      \"file_system_access/file_path_watcher/file_path_watcher_bsd.cc\",\n",
+    "  if (is_bsd) {\n    sources += [\n      \"file_system_access/file_path_watcher/file_path_watcher_bsd.cc\",\n")
+sub(CB, "  if (is_linux || is_chromeos) {\n    sources -=\n        [ \"file_system_access/file_path_watcher/file_path_watcher_stub.cc\" ]\n",
+    "  if ((is_linux && !is_solaris) || is_chromeos) {\n    sources -=\n"
+    "        [ \"file_system_access/file_path_watcher/file_path_watcher_stub.cc\" ]\n  }\n\n"
+    "  if (is_linux || is_chromeos) {\n")
+
+# V8's WebAssembly trap handler (guard-page bounds checks via SIGSEGV): trap-handler.h doesn't enable it on illumos
+# (V8_TRAP_HANDLER_SUPPORTED stays false, so Wasm uses explicit bounds checks), but GN's is_linux still pulls in
+# the POSIX handler sources, which #error off Linux, macOS and the BSDs.  shortcut: leave them out; porting the
+# handler (ucontext REG_RIP, SIGSEGV) is a speed item for later.
+V8B = "v8/BUILD.gn"
+sub(V8B, "      if (is_linux || is_chromeos || is_mac || is_ios ||\n          target_os == \"freebsd\") {\n"
+         "        sources += [ \"src/trap-handler/handler-inside-posix.h\" ]\n",
+    "      if ((is_linux && !is_solaris) || is_chromeos || is_mac || is_ios ||\n          target_os == \"freebsd\") {\n"
+    "        sources += [ \"src/trap-handler/handler-inside-posix.h\" ]\n")
+sub(V8B, "      if (is_linux || is_chromeos || is_mac || is_ios ||\n          target_os == \"freebsd\") {\n"
+         "        sources += [\n          \"src/trap-handler/handler-inside-posix.cc\",\n",
+    "      if ((is_linux && !is_solaris) || is_chromeos || is_mac || is_ios ||\n          target_os == \"freebsd\") {\n"
+    "        sources += [\n          \"src/trap-handler/handler-inside-posix.cc\",\n")

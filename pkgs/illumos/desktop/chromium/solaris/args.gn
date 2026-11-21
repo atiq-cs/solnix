@@ -50,9 +50,31 @@ use_official_google_api_keys = false
 use_unofficial_version_number = false
 v8_drumbrake_bounds_checks = true
 enable_rust = true
-rust_sysroot_absolute = "/nix/store/j977pz9d1cx1s0d2l5nkvv8f2clc2ykp-rust-1.99.1"
+rust_sysroot_absolute = "/nix/store/x1fr1szmsb0lmkg8czvyrnb4zlaqmsqd-rust-1.99.1"
 rust_bindgen_root = "/var/tmp/chr3/lb"
 rust_crubit_root = "//third_party/rust-toolchain"
 solaris_gate_proto = "/nix/store/601ihrx7zwba8xhx8zqkk2gfbwjjviac-illumos-gate-proto"
 # nocompile tests run the compiler with -Werror; the solnix clang wrapper adds -Wl,-R, which is unused when compiling.
 enable_nocompile_tests = false
+# shortcut (S3): no illumos ffmpeg config yet (build_ffmpeg.py), no Vulkan, VR or VA-API; headless needs none of
+# them.  Generate the ffmpeg config and revisit Vulkan for S4.
+media_use_ffmpeg = false
+media_use_libvpx = true
+enable_ffmpeg_video_decoders = false
+enable_vr = false
+enable_openxr = false
+enable_vulkan = false
+angle_enable_vulkan = false
+dawn_enable_vulkan = false
+enable_swiftshader_vulkan = false
+use_vaapi = false
+dawn_use_swiftshader = false
+# SwiftShader (the software Vulkan ICD) needs a ptrace and memfd port; headless composites in software without it.
+enable_swiftshader = false
+angle_shared_libvulkan = false
+# The store's libdrm and libffi build on illumos already (as NixOS's Chromium uses its system copies).  The
+# bundled libwayland stays: the tree needs 1.26, the store has 1.23.1.
+use_system_libdrm = true
+use_system_libffi = true
+# ANGLE: illumos has no libpci; GPU info comes from elsewhere (S4).
+use_libpci = false
