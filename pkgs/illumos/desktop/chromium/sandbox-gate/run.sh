@@ -1,5 +1,7 @@
 #!/bin/bash
 # run.sh <c++ compiler>: build the illumos sandbox gate and run it both ways.
+# Use the clang and lld Chromium builds with (illumos ld can't link a PIE), for
+# example: run.sh "<clang-wrapper>/bin/clang++ -fuse-ld=lld".
 #
 # The sandboxed run must deny every forbidden operation its profile doesn't
 # keep a privilege for, and the negative control (--no-drop) must allow them
@@ -17,9 +19,14 @@ if [ "$(id -u)" = 0 ]; then
   exit 2
 fi
 
-# The engine is the same file Chromium builds (solaris/new/ mirrors the tree).
-"$CXX" -std=c++20 -O2 -Wall -Wextra -Werror -D__EXTENSIONS__ \
-  -I "$here/../solaris/new" -static-libstdc++ -static-libgcc \
+# The engine is the same file Chromium builds (solaris/new/ mirrors the tree),
+# with the defines Chromium builds it with (XPG4v2 gives msghdr its
+# msg_control).
+# PIE, as Chromium's binaries are: the kernel lays out a PIE differently (its
+# brk heap starts at PAGESIZE), and a secflag can break one and not the other.
+# shellcheck disable=SC2086 # CXX may carry flags
+$CXX -std=c++20 -O2 -Wall -Wextra -Werror -D_XOPEN_SOURCE=700 -D__EXTENSIONS__ -fPIE -pie \
+  -I "$here/../solaris/new" \
   "$here/../solaris/new/sandbox/policy/solaris/solaris_sandbox.cc" \
   "$here/gate.cc" -lsocket -lnsl -o "$out"
 

@@ -11,7 +11,7 @@
 //    later exec, so nothing gets a dropped privilege back.
 //  - a new session per child (setsid(2)): without proc_session a process can
 //    neither signal nor open /proc of a process in another session.
-//  - security flags, secflags(7): aslr, forbidnullmap and noexecstack in the
+//  - security flags, secflags(7): aslr and noexecstack in the
 //    inheritable set before exec (they take effect at exec), then in the
 //    lower set after it, so the child can't turn them off.
 //  - resource controls: process-scope rlimits (process.max-data-size, as
@@ -46,6 +46,9 @@ struct Profile {
   // process.max-data-size in bytes (RLIMIT_DATA), soft and hard.  An address
   // space cap (RLIMIT_AS) would break V8's and PartitionAlloc's reservations,
   // which is why Linux caps the data size instead.
+  // NB: on illumos RLIMIT_DATA bounds only the brk heap (libc malloc), not
+  // anonymous mmap (measured), so unlike Linux it doesn't bound
+  // PartitionAlloc.  A heap cap that does is a stage S7 gap.
   uint64_t max_data_size;
   // process.max-file-descriptor (RLIMIT_NOFILE), soft and hard.
   uint64_t max_fds;
@@ -56,7 +59,7 @@ struct Profile {
 const Profile* FindProfile(const char* name);
 
 // Runs in the forked child just before it execs the new image: starts a new
-// session and puts aslr, forbidnullmap and noexecstack into the inheritable
+// session and puts aslr and noexecstack into the inheritable
 // security flags, so the exec'd image runs with them.  Async-signal-safe.
 // Returns 0, or the errno of the step that failed.
 int PrepareChildForExec();

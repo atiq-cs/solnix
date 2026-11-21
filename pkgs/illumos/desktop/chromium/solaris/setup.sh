@@ -17,5 +17,6 @@ if [ ! -e $TF/Ahem.ttf ]; then
 fi
 # New illumos source files (solaris/new/ mirrors the tree).
 (cd /var/tmp/chr3/new && find . -type f) | while read -r f; do
+  mkdir -p "$(dirname "$f")"
   cmp -s "/var/tmp/chr3/new/$f" "$f" || cp "/var/tmp/chr3/new/$f" "$f"
 done

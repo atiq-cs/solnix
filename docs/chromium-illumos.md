@@ -118,8 +118,10 @@ break V8's and PartitionAlloc's reservations) and its descriptor limit.  The bas
 | network | `net_access file_read file_write` |
 
 A child goes through two steps.  Between fork and exec, `PrepareChildForExec()` starts a new session and makes
-aslr, forbidnullmap and noexecstack inheritable (illumos applies security flags at exec, and refuses to change the
-effective set of a running process).  After its pre-sandbox hook, `EngageSandbox()` lowers the hard and soft
+aslr and noexecstack inheritable (illumos applies security flags at exec, and refuses to change the effective set
+of a running process).  forbidnullmap is left out: the kernel starts a PIE's brk heap at PAGESIZE, inside the
+64 KB that flag forbids, so every brk() in Chromium's PIE binaries fails and malloc returns NULL (measured).  A
+candidate kernel fix waits for the next world wave; the flag goes back in when it lands.  After its pre-sandbox hook, `EngageSandbox()` lowers the hard and soft
 limits, locks the security flags into the lower set and checks `/proc/self/secflags`, then sets the permitted,
 inheritable and limit privilege sets to the profile's list and reads all of them back.  Any failure is returned so
 the caller can refuse to run.  Files reach a child through the fd broker: the browser opens an allow-listed path
@@ -128,13 +130,30 @@ and sends the descriptor over the Unix socket (`BrokerOpen()`, `BrokerServeOne()
 
 The gate, `sandbox-gate/run.sh <c++>`, runs as an ordinary user.  For each type a child launched as above engages
 its profile and tries: open, create and list files, dlopen, fork, exec, TCP connect, connect to a named Unix
-socket, open the browser's `/proc/<pid>/as`, signal the browser, regain `proc_fork`, clear aslr, and map page 0.
+socket, open the browser's `/proc/<pid>/as`, signal the browser, regain `proc_fork`, and clear aslr.
 It also checks the operations that must keep working: a socketpair, reading a brokered fd (and the broker refusing
 a path off its list), the V8-style write-then-execute mapping, its own `/proc` stats, and getrandom(2).  The
 expected result of each forbidden operation is derived from the table through the privilege that operation needs.
-With `--no-drop` (the negative control) every forbidden operation must succeed.  Measured 2026-11-21: 76 of 76
-checks right in each mode, 5 runs of each.  With the `setsid()` removed, signalling the browser works from every
+With `--no-drop` (the negative control) every forbidden operation must succeed.  The gate builds as a PIE with
+clang and lld, as Chromium does (a non-PIE build missed the forbidnullmap problem above).  Measured 2026-11-21:
+72 of 72 checks right in each mode, 5 runs of each.  With the `setsid()` removed, signalling the browser works from every
 type and the types that keep `file_read` can open its `/proc/<pid>/as`, so the session is load-bearing.
+
+In Chromium, `sandbox_solaris.{h,cc}` is the `SandboxLinux` that `sandbox/policy/sandbox.h` picks on illumos.
+`InitializeSandbox()` runs the type's pre-sandbox hook and then engages its profile, CHECK-failing if a sandboxed
+type has no profile or the profile doesn't fully apply; `GetStatus()` reports `kPrivileges`.  The launcher
+(`child_process_launcher_helper_linux.cc`, zygote-less on illumos as on the BSDs) gives every sandboxed child a
+`SolarisChildPreExec`, the pre-exec delegate that calls `PrepareChildForExec()`.  The renderer loads no fonts
+before the drop, unlike the BSD ports: with no `file_read` it uses the font IPC, as on Linux.  `sandbox_unittests`
+adds `SolarisSandboxTest`, which launches a renderer through `base::LaunchProcess()` with the delegate and checks
+the drop, the session and an empty limit set; with the drop disabled it fails (measured).  sandbox_unittests passes
+in full, 3 runs as nobody.  Building it needed net and mojo fixes on the way (peer credentials through
+getpeerucred(3C), UDP without recvmmsg, GRO or SO_REUSEPORT, IPv4 multicast through `MCAST_JOIN_GROUP`).
+
+Still to do in S2b: run a real renderer, GPU and network process under it (that needs the headless shell, S3),
+and audit what the GPU process needs from mesa.  Gaps against Linux, for S7: no syscall filter, no PID or network
+namespace, file_read kept by the GPU process, no forbidnullmap yet, and `RLIMIT_DATA`, which on illumos bounds only
+the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound PartitionAlloc.
 
 ## Known shortcuts (each to be replaced)
 
@@ -153,6 +172,11 @@ type and the types that keep `file_read` can open its `/proc/<pid>/as`, so the s
   writes one).
 - **Process metrics**: no swap figures, `free` is freemem (the reclaimable ZFS ARC isn't counted), no disk or vmstat
   info, and the fd soft limit only for the calling process.
+- **IPv4 multicast interface by index**: illumos's `IP_MULTICAST_IF` takes an address, not an index, and has no
+  `ip_mreqn`; choosing the interface fails with ENOTSUP.  Map the index to the interface's address when something
+  needs it (mDNS on a multi-homed host).
+- **Run paths at link time**: pkg-config configs carry `-Wl,-R` only where GN propagates their ldflags, so the link
+  wrapper also adds a run path for every `-L/nix/store/...` directory.
 - **ungoogled flags** `enable_mdns`, `enable_service_discovery` and `safe_browsing_mode=0` need ungoogled's own
   patches (stage S5) and are left out until those apply.
 
@@ -165,6 +189,6 @@ type and the types that keep `file_read` can open its `/proc/<pid>/as`, so the s
 | S2a | pin 157.0.8103.78, `solaris-arm.py` | done, on main |
 | S2b | GN arm, `gn gen` | `gn gen` passes (35,729 targets) |
 | S2 | base/ port | base_unittests, launcher, 3 runs: 8,587-8,588 of 8,593 pass; the 5-6 left are explained above |
-| S2b | the privileges(7) sandbox | engine and gate done (76/76 both ways); Chromium wiring next |
+| S2b | the privileges(7) sandbox | engine, gate (72/72 both ways) and Chromium's SandboxLinux and launcher done; sandbox_unittests pass; real child processes wait on S3 |
 | S3-S6 | headless shell, Ozone/Wayland UI, ungoogled patches, Nix package | not started |
 | S7 | sandbox parity with Linux | after S6 |

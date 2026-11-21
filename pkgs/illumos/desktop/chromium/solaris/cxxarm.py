@@ -457,3 +457,80 @@ if t.count(old) == 2:
 sub("base/trace_event/process_memory_dump_unittest.cc",
     "  void* ptr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE,\n                     MAP_PRIVATE | MAP_ANON, 0, 0);\n",
     "  void* ptr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE,\n                     MAP_PRIVATE | MAP_ANON, -1, 0);\n")
+
+# The illumos SandboxLinux (sandbox/policy/solaris/sandbox_solaris.h), chosen where the BSDs choose theirs.
+sub("sandbox/policy/sandbox.h", '#elif BUILDFLAG(IS_FREEBSD)\n#include "sandbox/policy/freebsd/sandbox_freebsd.h"\n',
+    '#elif BUILDFLAG(IS_FREEBSD)\n#include "sandbox/policy/freebsd/sandbox_freebsd.h"\n#elif BUILDFLAG(IS_SOLARIS)\n'
+    '#include "sandbox/policy/solaris/sandbox_solaris.h"\n')
+# Every sandboxed child starts in its own session with the security flags inheritable, set between fork and exec;
+# the child engages the rest of its profile itself (SandboxLinux::InitializeSandbox).
+L = "content/browser/child_process_launcher_helper_linux.cc"
+sub(L, '#include "sandbox/policy/linux/sandbox_linux.h"\n',
+    '#if BUILDFLAG(IS_SOLARIS)\n#include "base/no_destructor.h"\n#include "sandbox/policy/sandbox.h"\n'
+    '#include "sandbox/policy/sandbox_type.h"\n#else\n#include "sandbox/policy/linux/sandbox_linux.h"\n#endif\n')
+sub(L, "    options->environment = delegate_->GetEnvironment();\n",
+    "    options->environment = delegate_->GetEnvironment();\n#if BUILDFLAG(IS_SOLARIS)\n"
+    "    if (!sandbox::policy::IsUnsandboxedSandboxType(delegate_->GetSandboxType())) {\n"
+    "      static base::NoDestructor<sandbox::policy::SolarisChildPreExec> pre_exec;\n"
+    "      options->pre_exec_delegate = pre_exec.get();\n    }\n#endif\n")
+
+# Peer credentials of a Unix socket: illumos has neither SO_PEERCRED nor getpeereid(); getpeerucred(3C) gives all
+# three ids (measured on a socketpair, see the RecvPid note above).
+U = "mojo/public/cpp/platform/socket_utils_posix.cc"
+sub(U, "#include <sys/uio.h>\n", "#include <sys/uio.h>\n#if BUILDFLAG(IS_SOLARIS)\n#include <ucred.h>\n#endif\n")
+sub(U, "  *peer_euid = socket_euid;\n  return true;\n#else\n  struct ucred cred;\n",
+    "  *peer_euid = socket_euid;\n  return true;\n#elif BUILDFLAG(IS_SOLARIS)\n  ucred_t* cred = nullptr;\n"
+    "  if (getpeerucred(fd, &cred) < 0) {\n    PLOG(ERROR) << \"getpeerucred \" << fd;\n    return false;\n  }\n"
+    "  *peer_euid = ucred_geteuid(cred);\n  ucred_free(cred);\n  return true;\n#else\n  struct ucred cred;\n")
+N = "net/socket/unix_domain_server_socket_posix.cc"
+sub(N, "#include <unistd.h>\n", "#include <unistd.h>\n#if BUILDFLAG(IS_SOLARIS)\n#include <ucred.h>\n#endif\n")
+sub(N, "  credentials->group_id = user_cred.gid;\n  return true;\n#else\n",
+    "  credentials->group_id = user_cred.gid;\n  return true;\n#elif BUILDFLAG(IS_SOLARIS)\n  ucred_t* cred = nullptr;\n"
+    "  if (getpeerucred(socket, &cred) < 0)\n    return false;\n"
+    "  credentials->user_id = ucred_geteuid(cred);\n  credentials->group_id = ucred_getegid(cred);\n"
+    "  ucred_free(cred);\n  return true;\n#else\n")
+
+# illumos's in6_addr is a union of differently sized members, so it has no unique object representation and
+# byte_span_from_ref() refuses it; copy into its byte array instead.
+sub("net/base/ip_address_util.cc",
+    "  in6_addr ret;\n  // This CHECKs size the span's size and the size of an in6_addr aren't the\n  // same.\n"
+    "  base::byte_span_from_ref(ret).copy_from(span);\n",
+    "  in6_addr ret;\n  // This CHECKs size the span's size and the size of an in6_addr aren't the\n  // same.\n"
+    "#if BUILDFLAG(IS_SOLARIS)\n  base::span(ret.s6_addr).copy_from(span);\n#else\n"
+    "  base::byte_span_from_ref(ret).copy_from(span);\n#endif\n")
+
+# UDP: FreeBSD's patch gives the BSDs Linux's recvmmsg()/UDP_GRO reads and SO_REUSEPORT; illumos has none of the
+# three, so it takes the RecvFrom() path the other platforms use and no SO_REUSEPORT.
+for F in ("net/socket/udp_socket_posix.cc", "net/socket/udp_socket_posix.h"):
+    t = open(F).read()
+    t = t.replace("BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)",
+                  "BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_BSD)")
+    open(F, "w").write(t)
+UDP = "net/socket/udp_socket_posix.cc"
+sub(UDP, "#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n  // SO_REUSEPORT on OSX",
+    "#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_BSD)\n  // SO_REUSEPORT on OSX")
+# IPv4 multicast: illumos has no ip_mreqn.  Group membership by interface index goes through the protocol-independent
+# MCAST_JOIN_GROUP/MCAST_LEAVE_GROUP (group_req), which illumos has.  IP_MULTICAST_IF takes only an address there.
+# shortcut: choosing an IPv4 multicast interface by index fails (ENOTSUP); map the index to the
+# interface's address when something needs it (mDNS on a multi-homed host).
+sub(UDP, "        ip_mreqn mreq = {};\n        mreq.imr_ifindex = multicast_interface_;\n"
+         "        mreq.imr_address.s_addr = htonl(INADDR_ANY);\n"
+         "        int rv = setsockopt(socket_, IPPROTO_IP, IP_MULTICAST_IF,\n"
+         "                            reinterpret_cast<const char*>(&mreq), sizeof(mreq));\n",
+    "#if BUILDFLAG(IS_SOLARIS)\n        int rv = -1;\n        errno = ENOTSUP;\n#else\n"
+    "        ip_mreqn mreq = {};\n        mreq.imr_ifindex = multicast_interface_;\n"
+    "        mreq.imr_address.s_addr = htonl(INADDR_ANY);\n"
+    "        int rv = setsockopt(socket_, IPPROTO_IP, IP_MULTICAST_IF,\n"
+    "                            reinterpret_cast<const char*>(&mreq), sizeof(mreq));\n#endif\n")
+for opt, mcast, any_ in (("IP_ADD_MEMBERSHIP", "MCAST_JOIN_GROUP", "htonl(INADDR_ANY)"),
+                         ("IP_DROP_MEMBERSHIP", "MCAST_LEAVE_GROUP", "INADDR_ANY")):
+    sub(UDP, "      ip_mreqn mreq = {};\n      mreq.imr_ifindex = multicast_interface_;\n"
+             "      mreq.imr_address.s_addr = " + any_ + ";\n      mreq.imr_multiaddr = ToInAddr(group_address);\n"
+             "      int rv = setsockopt(socket_, IPPROTO_IP, " + opt + ",\n",
+        "#if BUILDFLAG(IS_SOLARIS)\n      group_req mreq = {};\n      mreq.gr_interface = multicast_interface_;\n"
+        "      auto* group = reinterpret_cast<sockaddr_in*>(&mreq.gr_group);\n      group->sin_family = AF_INET;\n"
+        "      group->sin_addr = ToInAddr(group_address);\n"
+        "      int rv = setsockopt(socket_, IPPROTO_IP, " + mcast + ",\n#else\n"
+        "      ip_mreqn mreq = {};\n      mreq.imr_ifindex = multicast_interface_;\n"
+        "      mreq.imr_address.s_addr = " + any_ + ";\n      mreq.imr_multiaddr = ToInAddr(group_address);\n"
+        "      int rv = setsockopt(socket_, IPPROTO_IP, " + opt + ",\n#endif\n")

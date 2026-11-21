@@ -180,15 +180,6 @@ int ClearAslr(const Peer&) {
   return r;
 }
 
-int MapNull(const Peer&) {
-  void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
-                 MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
-  if (p == MAP_FAILED)
-    return Errno();
-  munmap(p, 4096);
-  return 0;
-}
-
 int Socketpair(const Peer&) {
   int sv[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
@@ -268,7 +259,6 @@ const Op kOps[] = {
     {"kill(browser, SIGCONT)", true, PRIV_PROC_SESSION, SignalBrowser},
     {"regain proc_fork", true, nullptr, RegainFork},
     {"clear aslr", true, nullptr, ClearAslr},
-    {"mmap page 0", true, nullptr, MapNull},
     {"mojo socketpair", false, nullptr, Socketpair},
     {"read a brokered fd", false, nullptr, BrokeredRead},
     {"broker refuses /etc/passwd", false, nullptr, BrokerRefuses},

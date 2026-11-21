@@ -135,3 +135,31 @@ sub(C, '  condition = !(is_asan && target_cpu == "x86") && !(is_bsd || is_solari
 sub(C, '  sanitizer = "return"\n  condition = !(is_bsd || is_solaris)\n', '  sanitizer = "return"\n  condition = !is_bsd\n')
 sub(C, "  condition = is_debug || !(is_mac || is_fuchsia || is_bsd || is_solaris)\n",
     "  condition = is_debug || !(is_mac || is_fuchsia || is_bsd)\n")
+# The illumos sandbox (sandbox/policy/solaris/, privileges(7)), in the slot FreeBSD's and OpenBSD's take.
+sub("sandbox/policy/BUILD.gn", '  if (is_freebsd) {\n    sources += [\n      "freebsd/sandbox_freebsd.cc",\n',
+    '  if (is_solaris) {\n    sources += [\n      "solaris/sandbox_solaris.cc",\n      "solaris/sandbox_solaris.h",\n'
+    '      "solaris/solaris_sandbox.cc",\n      "solaris/solaris_sandbox.h",\n    ]\n'
+    '    deps += [\n      "//media:media_buildflags",\n      "//media/gpu:buildflags",\n'
+    '      "//sandbox:sandbox_buildflags",\n    ]\n  }\n'
+    '  if (is_freebsd) {\n    sources += [\n      "freebsd/sandbox_freebsd.cc",\n')
+sub("sandbox/policy/BUILD.gn", '  if (is_linux || is_chromeos) {\n    sources += [ "linux/bpf_speech_recognition_policy_linux_unittest.cc" ]\n',
+    '  if (is_solaris) {\n    sources += [ "solaris/sandbox_solaris_unittest.cc" ]\n  }\n\n'
+    '  if ((is_linux || is_chromeos) && !is_solaris) {\n    sources += [ "linux/bpf_speech_recognition_policy_linux_unittest.cc" ]\n')
+# The BSD ports' sandbox files load fonts with ui/gfx (so deps on skia, gfx and through them dawn and net); the
+# illumos one doesn't, since its renderer gets fonts over the font IPC as on Linux.
+sub("sandbox/policy/BUILD.gn", '  if (is_bsd || is_solaris) {\n    deps += [\n      "//sandbox:sandbox_buildflags",\n      "//skia",\n',
+    '  if (is_bsd) {\n    deps += [\n      "//sandbox:sandbox_buildflags",\n      "//skia",\n')
+# sandbox_type.cc names kVideoCapture under IS_BSD || IS_SOLARIS (the widened FreeBSD patch); the mojom enum needs the
+# value on illumos too.  It maps to the utility profile.
+sub("sandbox/policy/mojom/sandbox.mojom", "  [EnableIf=is_freebsd]\n  kVideoCapture,\n",
+    "  [EnableIf=is_freebsd]\n  kVideoCapture,\n\n  [EnableIf=is_solaris]\n  kVideoCapture,\n")
+# The pkg-config run paths above stop where a config stops: GN carries lib_dirs to the final link through static
+# deps but not ldflags, so a library from a plain (not all_dependent) config, nss for one, is found at link time
+# and missing at run time (root_store_tool: libnspr4.so not found).  The link wrappers run every C++ link, so on
+# illumos they turn each store -L directory into a run path as well.
+sub("build/toolchain/wrapper_utils.py", "    command = whole_archive.wrap_with_whole_archive(command)\n",
+    "    command = whole_archive.wrap_with_whole_archive(command)\n\n"
+    "    if sys.platform.startswith('sunos'):\n"
+    "        command += ['-Wl,-R,' + a[2:] for a in command\n"
+    "                    if a.startswith('-L/nix/store/')]\n")
+sub("build/toolchain/wrapper_utils.py", "import subprocess\nimport shutil\n", "import subprocess\nimport shutil\nimport sys\n")

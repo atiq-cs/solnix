@@ -35,7 +35,8 @@ constexpr const char* kGpu[] = {PRIV_FILE_READ, nullptr};
 constexpr const char* kNetwork[] = {PRIV_NET_ACCESS, PRIV_FILE_READ,
                                     PRIV_FILE_WRITE, nullptr};
 
-// Linux's sandbox::kDataSizeLimit on 64-bit hosts.
+// Linux gives renderers and GPU 16-64 GB by physical memory; 16 GB is its
+// floor for those types.
 constexpr uint64_t kDataSize = uint64_t{1} << 34;
 constexpr uint64_t kFds = 8192;
 
@@ -46,8 +47,11 @@ constexpr Profile kProfiles[] = {
     {"utility", kNone, kDataSize, kFds},
 };
 
+// Note that forbidnullmap is left out: the kernel starts a PIE's brk heap at
+// PAGESIZE (exec/elf/elf.c), inside the 64 KB forbidnullmap refuses, so every
+// brk fails and malloc returns NULL in Chromium's PIE binaries (measured).  It
+// goes back in when the kernel places a PIE's break above that range.
 constexpr secflagset_t kSecflags = (secflagset_t{1} << PROC_SEC_ASLR) |
-                                   (secflagset_t{1} << PROC_SEC_FORBIDNULLMAP) |
                                    (secflagset_t{1} << PROC_SEC_NOEXECSTACK);
 
 // Adds the security flags to the process's `which` set.  illumos's wrapper
