@@ -2396,7 +2396,7 @@ done
 #         machine and this install, not the configuration (the analog of
 #         NixOS's hardware-configuration.nix + the answers to the prompts):
 #         console (loader.conf/bootenv.rc), device bindings (path_to_inst),
-#         hostid, and the SMF presets as a site profile
+#         and the SMF presets as a site profile
 #      d. the toplevel's own install-be step lays the BE: early-boot set as real
 #         files at their store paths, links into the toplevel for /usr etc.,
 #         /etc, the SMF repository + manifests, /boot, the boot_archive
@@ -2525,7 +2525,10 @@ else
   cp /etc/path_to_inst "$ALTROOT/etc/path_to_inst" || die "could not write $ALTROOT/etc/path_to_inst"
   log "first boot: reusing this machine's path_to_inst ($(wc -l < /etc/path_to_inst | tr -d ' ') bindings), no forced re-probe"
 fi
-[ -f "$ALTROOT/etc/hostid" ] || printf '0x1b0b57ec\n' > "$ALTROOT/etc/hostid"
+# No /etc/hostid, as NixOS writes one only for networking.hostId: the kernel derives the hostid from the
+# SMBIOS UUID (unique per machine and per EC2 instance) and system/hostid saves it in the rot47 quoted form
+# set_soft_hostid() reads. The bare 0x1b0b57ec written here before read as "hostid missing or corrupt", so
+# every machine and image instance ran with hostid 0.
 
 # Snapshot the machine inputs written above, so the check after install-be can
 # prove it kept them byte for byte. Existence is not enough: install-be once laid
@@ -2605,6 +2608,8 @@ for _cf in $_minputs; do
 done
 find "$_msnap" -depth -delete 2>/dev/null
 log "machine inputs kept by install-be: $_minputs"
+[ ! -e "$ALTROOT/etc/hostid" ] || grep -q '^"' "$ALTROOT/etc/hostid" \
+  || die "BE /etc/hostid is not the kernel's quoted form (first line: $(head -1 "$ALTROOT/etc/hostid")): the machine would boot with hostid 0"
 grep -q "^console=\"$TARGET_CONSOLE\"\$" "$ALTROOT/boot/loader.conf" || die "install-be overwrote the installed console in loader.conf"
 for _f in passwd shadow group; do
   [ -h "$ALTROOT/etc/$_f" ] && die "/etc/$_f is a symlink into the store; the installer must edit it (passwords, admin user)"
