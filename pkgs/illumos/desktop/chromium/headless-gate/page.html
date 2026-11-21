@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>solnix headless gate</title>
+<style>
+  body { margin: 0; background: #fff; font: 16px sans-serif; }
+  #box { width: 200px; height: 100px; background: rgb(0, 128, 255); }
+</style>
+<script src="lib.js"></script>
+</head>
+<body>
+<div id="box"></div>
+<canvas id="c" width="200" height="100"></canvas>
+<p id="out">pending</p>
+<script>
+  // Second script: uses lib.js's functions, so the result proves both ran in order.
+  const primes = sieve(10000);
+  const sum = primes.reduce((a, b) => a + b, 0);
+  drawStripes(document.getElementById("c"));
+  document.getElementById("out").textContent =
+      "primes=" + primes.length + " sum=" + sum + " fib30=" + fib(30) + " sha=" + checksum("solnix");
+</script>
+</body>
+</html>

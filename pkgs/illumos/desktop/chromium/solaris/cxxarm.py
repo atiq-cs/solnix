@@ -534,3 +534,216 @@ for opt, mcast, any_ in (("IP_ADD_MEMBERSHIP", "MCAST_JOIN_GROUP", "htonl(INADDR
         "      ip_mreqn mreq = {};\n      mreq.imr_ifindex = multicast_interface_;\n"
         "      mreq.imr_address.s_addr = " + any_ + ";\n      mreq.imr_multiaddr = ToInAddr(group_address);\n"
         "      int rv = setsockopt(socket_, IPPROTO_IP, " + opt + ",\n#endif\n")
+
+# Dawn: illumos takes the Linux desktop paths as FreeBSD does (dlopen DynamicLib, POSIX allocators); BSD marks only
+# the Vulkan loader name, which illumos shares with the BSDs.
+sub("third_party/dawn/src/utils/platform.h", "#elif defined(__OpenBSD__) || defined(__FreeBSD__)\n",
+    "#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__sun)\n")
+
+# nasm (a host build tool): FreeBSD's config-linux.h names <sys/endian.h> and <machine/endian.h>; illumos has
+# neither, but its <endian.h> is the Linux one.
+NC = "third_party/nasm/config/config-linux.h"
+sub(NC, "/* Define to 1 if you have the <machine/endian.h> header file. */\n#define HAVE_MACHINE_ENDIAN_H 1\n",
+    "/* Define to 1 if you have the <machine/endian.h> header file. */\n#ifdef __sun\n#define HAVE_ENDIAN_H 1\n"
+    "#else\n#define HAVE_MACHINE_ENDIAN_H 1\n#endif\n")
+sub(NC, "/* Define to 1 if you have the <sys/endian.h> header file. */\n#define HAVE_SYS_ENDIAN_H 1\n",
+    "/* Define to 1 if you have the <sys/endian.h> header file. */\n#ifndef __sun\n#define HAVE_SYS_ENDIAN_H 1\n#endif\n")
+
+# WebRTC: solaris shares WEBRTC_BSD (gnarm), but its byte-order header is Linux's <endian.h>.
+sub("third_party/webrtc/rtc_base/byte_order.h", "#elif defined(WEBRTC_BSD)\n#include <sys/endian.h>\n",
+    "#elif defined(WEBRTC_BSD) && !defined(__sun)\n#include <sys/endian.h>\n")
+
+# Crashpad's time zone snapshot reads tm_gmtoff, which illumos's struct tm lacks; illumos keeps the standard and
+# daylight offsets in the timezone and altzone globals (seconds west of UTC), set by tzset().
+CT = "third_party/crashpad/crashpad/snapshot/posix/timezone.cc"
+s = open(CT).read()
+if "GmtOff(" not in s:
+    s = s.replace("namespace crashpad {\nnamespace internal {\n",
+                  "namespace crashpad {\nnamespace internal {\n\n#if BUILDFLAG(IS_SOLARIS)\n"
+                  "static long GmtOff(const tm& t) { return -(t.tm_isdst > 0 ? altzone : timezone); }\n"
+                  "#else\nstatic long GmtOff(const tm& t) { return t.tm_gmtoff; }\n#endif\n", 1)
+    s = re.sub(r"\b(local|probe_tm)\.tm_gmtoff\b", r"GmtOff(\1)", s)
+    open(CT, "w").write(s)
+
+# marl (SwiftShader's fiber library): illumos has the same mmap/sysconf page API as the listed POSIX systems.
+sub("third_party/swiftshader/third_party/marl/src/memory.cpp",
+    "#if defined(__linux__) || defined(__FreeBSD__) || defined(__APPLE__) || defined(__EMSCRIPTEN__) || defined(__OpenBSD__)\n",
+    "#if defined(__linux__) || defined(__FreeBSD__) || defined(__APPLE__) || defined(__EMSCRIPTEN__) || defined(__OpenBSD__) || defined(__sun)\n")
+
+# SwiftShader's LLVM-subzero: illumos's <endian.h> is the Linux one (its <machine/endian.h> doesn't exist).
+sub("third_party/swiftshader/third_party/llvm-subzero/include/llvm/Support/Host.h",
+    "#if defined(__linux__) || defined(__GNU__) || defined(__HAIKU__)\n#include <endian.h>\n",
+    "#if defined(__linux__) || defined(__GNU__) || defined(__HAIKU__) || defined(__sun)\n#include <endian.h>\n")
+
+# iamf_tools: illumos's int8_t is plain char (sys/int_types.h, _CHAR_IS_SIGNED), and absl::StrCat rejects char.
+sub("third_party/iamf_tools/src/iamf/obu/audio_frame.cc",
+    '" encoded_uleb128_size=", encoded_uleb128_size));',
+    '" encoded_uleb128_size=", static_cast<int>(encoded_uleb128_size)));')
+sub("third_party/iamf_tools/src/iamf/common/leb_generator.cc",
+    '        " have a fixed size of ", val.coded_size);',
+    '        " have a fixed size of ", static_cast<int>(val.coded_size));')
+
+# V8 platform-posix.cc: illumos's <sys/mman.h> declares madvise(void *, ...) itself, so the old Solaris
+# declaration conflicts; and platform-solaris.cc defines ObtainCurrentThreadStackReservedLimit() (with
+# pthread_attr_get_np), so the generic one (pthread_getattr_np, which illumos lacks) stays out.
+PP = "v8/src/base/platform/platform-posix.cc"
+sub(PP, "#if defined(V8_OS_SOLARIS)\n#if (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE > 2) || defined(__EXTENSIONS__)\n"
+    "extern \"C\" int madvise(caddr_t, size_t, int);\n#else\nextern int madvise(caddr_t, size_t, int);\n#endif\n#endif\n",
+    "// illumos's <sys/mman.h> declares madvise().\n")
+sub(PP, "Stack::StackSlot Stack::ObtainCurrentThreadStackReservedLimit() {\n#if V8_OS_ZOS\n",
+    "#if !defined(V8_OS_SOLARIS)  // platform-solaris.cc has its own\n"
+    "Stack::StackSlot Stack::ObtainCurrentThreadStackReservedLimit() {\n#if V8_OS_ZOS\n")
+sub(PP, "  return base;\n#endif  // V8_OS_ZOS\n}\n\n\n// static\nvoid Stack::SetCurrentThreadStackBounds",
+    "  return base;\n#endif  // V8_OS_ZOS\n}\n#endif  // !defined(V8_OS_SOLARIS)\n\n\n// static\n"
+    "void Stack::SetCurrentThreadStackBounds")
+
+# libc_interceptor: illumos's struct tm has no tm_gmtoff or tm_zone (localtime callers use the timezone and altzone
+# globals).  The pickle keeps its Linux layout; illumos writes 0 and "" for the two fields and ignores them on read.
+LI = "sandbox/linux/services/libc_interceptor.cc"
+sub(LI, "  output->tm_gmtoff = result;\n", "#if !defined(__sun)\n  output->tm_gmtoff = result;\n#endif\n")
+sub(LI, "    output->tm_zone = timezone_out;\n", "#if !defined(__sun)\n    output->tm_zone = timezone_out;\n#endif\n")
+sub(LI, "    output->tm_zone = (char *)ret_pair.first->c_str();\n",
+    "#if !defined(__sun)\n    output->tm_zone = (char *)ret_pair.first->c_str();\n#else\n    (void)ret_pair;\n#endif\n")
+sub(LI, "  pickle->WriteInt(time.tm_gmtoff);\n  pickle->WriteString(time.tm_zone);\n",
+    "#if !defined(__sun)\n  pickle->WriteInt(time.tm_gmtoff);\n  pickle->WriteString(time.tm_zone);\n#else\n"
+    "  pickle->WriteInt(0);\n  pickle->WriteString(\"\");\n#endif\n")
+
+# proc_util: illumos's struct dirent has no d_type; lstat the entry for the stale-symlink check instead.
+sub("sandbox/linux/services/proc_util.cc", "if (stat_res == -1 && errno == ESTALE && de->d_type == DT_LNK) {",
+    "#if defined(__sun)\n    struct stat ls;\n    if (stat_res == -1 && errno == ESTALE &&\n"
+    "        fstatat(proc_self_fd, de->d_name, &ls, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(ls.st_mode)) {\n"
+    "#else\n    if (stat_res == -1 && errno == ESTALE && de->d_type == DT_LNK) {\n#endif")
+
+# illumos's in6_addr is a union (has_unique_object_representations is false), so byte_span_from_ref() refuses it;
+# copy into its s6_addr bytes.
+sub("components/webrtc/net_address_utils.cc", "    base::byte_span_from_ref(address).copy_from(ip_address.bytes().span());\n",
+    "    base::span(address.s6_addr).copy_from(ip_address.bytes().span());\n")
+
+# WebRTC CurrentThreadId(): solaris shares WEBRTC_BSD, but pthread_t is an integer LWP id there; return it as is.
+sub("third_party/webrtc/rtc_base/platform_thread_types.cc",
+    "#elif defined(WEBRTC_BSD)\n  return reinterpret_cast<uint64_t>(pthread_self());\n",
+    "#elif defined(WEBRTC_BSD) && defined(__sun)\n  return pthread_self();\n"
+    "#elif defined(WEBRTC_BSD)\n  return reinterpret_cast<uint64_t>(pthread_self());\n")
+
+# Host names: illumos's <limits.h> has no HOST_NAME_MAX; MAXHOSTNAMELEN (<netdb.h>) is its limit.
+sub("components/policy/core/common/cloud/cloud_policy_util.cc",
+    "std::string GetMachineName() {\n#if BUILDFLAG(IS_LINUX)",
+    "#if BUILDFLAG(IS_SOLARIS) && !defined(HOST_NAME_MAX)\n#include <netdb.h>\n#define HOST_NAME_MAX MAXHOSTNAMELEN\n#endif\n\n"
+    "std::string GetMachineName() {\n#if BUILDFLAG(IS_LINUX)")
+
+# OS names for update queries and minidumps.
+sub("components/update_client/update_query_params.cc", "#elif defined(OS_FREEBSD)\n    \"freebsd\";\n#else\n",
+    "#elif defined(OS_FREEBSD)\n    \"freebsd\";\n#elif BUILDFLAG(IS_SOLARIS)\n    \"solaris\";\n#else\n")
+sub("third_party/crashpad/crashpad/minidump/minidump_misc_info_writer.cc",
+    "#elif defined(OS_FREEBSD)\n  static constexpr char kOS[] = \"freebsd\";\n#else\n",
+    "#elif defined(OS_FREEBSD)\n  static constexpr char kOS[] = \"freebsd\";\n#elif defined(OS_SOLARIS)\n"
+    "  static constexpr char kOS[] = \"solaris\";\n#else\n")
+
+# LiteRT: with int8_t = char (illumos), absl::StrCat rejects numeric_limits<char>; unary + promotes to int.
+sub("third_party/litert/src/litert/cc/litert_any.h",
+    "                      std::numeric_limits<T>::lowest(), \" <= \", value,\n"
+    "                      \" <= \", std::numeric_limits<T>::max());\n",
+    "                      +std::numeric_limits<T>::lowest(), \" <= \", value,\n"
+    "                      \" <= \", +std::numeric_limits<T>::max());\n")
+
+# ThreadHelpers counts threads by the link count of /proc/self/task (2 + one per thread).  illumos's
+# /proc/<pid>/lwp/ has the same shape, one entry per LWP named by its id, and pthread_self() is that id
+# (base's PlatformThread::CurrentId() on Solaris), so only the directory name differs.  The GPU process's
+# StopThreadAndWatchProcFS() and the sandbox test harness's thread count go through these.
+TH = "sandbox/linux/services/thread_helpers.cc"
+sub(TH, "#include \"sandbox/linux/services/proc_util.h\"\n",
+    "#include \"sandbox/linux/services/proc_util.h\"\n\n"
+    "#if defined(__sun)\n#define SANDBOX_PROC_SELF_TASK \"self/lwp/\"\n#else\n"
+    "#define SANDBOX_PROC_SELF_TASK \"self/task/\"\n#endif\n")
+sub(TH, "fstatat(proc_fd, \"self/task/\", &task_stat, 0);", "fstatat(proc_fd, SANDBOX_PROC_SELF_TASK, &task_stat, 0);")
+sub(TH, "      \"self/task/\" + base::NumberToString(thread_id.raw()) + \"/\";",
+    "      SANDBOX_PROC_SELF_TASK + base::NumberToString(thread_id.raw()) + \"/\";")
+sub("sandbox/linux/tests/unit_tests.cc", "  int task_d = stat(\"/proc/self/task\", &task_stat);",
+    "#if defined(__sun)\n  int task_d = stat(\"/proc/self/lwp\", &task_stat);\n#else\n"
+    "  int task_d = stat(\"/proc/self/task\", &task_stat);\n#endif")
+
+# ANGLE: ANGLE_PLATFORM_BSD marks the Linux-like platforms that aren't Linux (EGL display, getprogname,
+# IsLinux()); illumos joins that group instead of the bare POSIX one.
+sub("third_party/angle/src/common/platform.h",
+    "#elif defined(__NetBSD__) ||              \\\n    defined(__DragonFly__) || defined(__sun) ||",
+    "#elif defined(__sun)\n#    define ANGLE_PLATFORM_SOLARIS 1\n#    define ANGLE_PLATFORM_POSIX 1\n"
+    "#    define ANGLE_PLATFORM_BSD 1\n#elif defined(__NetBSD__) ||              \\\n    defined(__DragonFly__) ||")
+
+# Khronos GLbyte (khronos_int8_t) is signed char, but Chromium passes int8_t buffers as GLbyte; illumos's int8_t is
+# plain char (sys/int_types.h, _CHAR_IS_SIGNED), so make GLbyte the same type, as it is wherever int8_t is
+# signed char.
+for KHR in ("third_party/khronos/KHR/khrplatform.h", "third_party/angle/include/KHR/khrplatform.h"):
+    s = open(KHR).read()
+    old = re.search(r"typedef signed   char          khronos_int8_t;\n", s).group(0)
+    sub(KHR, old, "#if defined(__sun)\n#include <sys/int_types.h>\ntypedef int8_t                 khronos_int8_t;\n"
+        "#else\n" + old + "#endif\n")
+
+# dma-buf ioctl numbers: nothing defines _IOW/_IOWR here on illumos, so they parse as calls.
+# illumos has no dma-buf (the ioctls fail with ENOTTY on any fd), so define Linux's encoding for the constants.
+sub("ui/gfx/linux/dmabuf_uapi.h", "#include <sys/types.h>\n",
+    "#include <sys/types.h>\n\n#if defined(__sun)\n"
+    "#define _IOW(t, n, s) ((1UL << 30) | (sizeof(s) << 16) | ((t) << 8) | (n))\n"
+    "#define _IOWR(t, n, s) ((3UL << 30) | (sizeof(s) << 16) | ((t) << 8) | (n))\n#endif\n")
+
+# Audio backend default: sndio and PulseAudio are off on solnix; auto as on FreeBSD.
+sub("media/base/media_switches.cc", "#elif BUILDFLAG(IS_FREEBSD)\n        AudioBackend::kAuto,\n#endif\n",
+    "#elif BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)\n        AudioBackend::kAuto,\n#endif\n")
+
+# EvdevCodeToDomCode() and the xkb keycode mapping: Linux and FreeBSD have them (evdev codes); so does illumos.
+for KC in ("ui/events/keycodes/dom/keycode_converter.h", "ui/events/keycodes/dom/keycode_converter.cc"):
+    s = open(KC).read()
+    if "IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)" not in s:
+        s = s.replace("BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FREEBSD)\n",
+                      "BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)\n")
+        open(KC, "w").write(s)
+# (usb_service_fake.h declares an empty UsbServiceImpl, which Create() already returns for IS_SOLARIS.)
+sub("services/device/usb/usb_service.cc", "#elif BUILDFLAG(IS_FREEBSD)\n#include \"services/device/usb/usb_service_fake.h\"\n",
+    "#elif BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)\n#include \"services/device/usb/usb_service_fake.h\"\n")
+
+# Blink's stack bounds: illumos has FreeBSD's pthread_attr_get_np() (not glibc's pthread_getattr_np()) and no
+# <pthread_np.h> (it's in <pthread.h>), so it takes the FreeBSD arm.
+ST = "third_party/blink/renderer/platform/wtf/stack_util.cc"
+s = open(ST).read()
+if "IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)" not in s:
+    s = s.replace("#if BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n#include <sys/signal.h>\n#include <pthread_np.h>\n",
+                  "#if BUILDFLAG(IS_BSD)\n#include <sys/signal.h>\n#include <pthread_np.h>\n")
+    s = s.replace("    BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_FUCHSIA)\n",
+                  "    BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_SOLARIS)\n")
+    s = s.replace("    BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_FUCHSIA)\n",
+                  "    BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_SOLARIS)\n")
+    s = s.replace("#if BUILDFLAG(IS_FREEBSD)\n", "#if BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)\n")
+    open(ST, "w").write(s)
+
+# Video capture: the Linux factory is V4L2 (<linux/videodev2.h>), which illumos lacks.  shortcut: no cameras on
+# illumos; the platform factory is the fake one (as on iOS), until a USB video class backend exists.
+CF = "media/capture/video/create_video_capture_device_factory.cc"
+sub(CF, "#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n#include \"media/capture/video/linux/",
+    "#if BUILDFLAG(IS_SOLARIS)\n// No camera backend (see CreatePlatformSpecificVideoCaptureDeviceFactory()).\n"
+    "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD)\n#include \"media/capture/video/linux/")
+sub(CF, "#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n  return std::make_unique<VideoCaptureDeviceFactoryLinux>",
+    "#if BUILDFLAG(IS_SOLARIS)\n  return CreateFakeVideoCaptureDeviceFactory();\n"
+    "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD)\n  return std::make_unique<VideoCaptureDeviceFactoryLinux>")
+
+# The renderer process limit: illumos has no RLIMIT_NPROC (process counts are rctls); report it unknown, as
+# platforms without one do.
+sub("content/browser/renderer_host/render_process_host_impl.cc",
+    "size_t GetPlatformProcessLimit() {\n#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n",
+    "size_t GetPlatformProcessLimit() {\n#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD)\n")
+
+# chrome_crashpad_handler: FreeBSD's port builds it as a stub that returns -1 (no crashpad handler on the BSDs);
+# illumos has none either.
+sub("components/crash/core/app/chrome_crashpad_handler.cc", "#if defined(__OpenBSD__) || defined(__FreeBSD__)\n",
+    "#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__sun)\n")
+# gpu/'s own GL typedefs repeat GLbyte as signed char; match the khrplatform change above.
+sub("gpu/command_buffer/common/gl2_types.h", "typedef signed char GLbyte;\n",
+    "#if defined(__sun)\ntypedef int8_t GLbyte;  // illumos's int8_t is char (khrplatform.h)\n#else\n"
+    "typedef signed char GLbyte;\n#endif\n")
+
+# OzoneImageBacking without dawn_ozone_image_representation (gnarm.py: dma-buf into Vulkan).
+OB = "gpu/command_buffer/service/shared_image/ozone_image_backing.cc"
+sub(OB, "#include \"gpu/command_buffer/service/shared_image/dawn_ozone_image_representation.h\"\n",
+    "#if !BUILDFLAG(IS_SOLARIS)\n#include \"gpu/command_buffer/service/shared_image/dawn_ozone_image_representation.h\"\n#endif\n")
+sub(OB, "  CHECK(!(usage().Has(SHARED_IMAGE_USAGE_CPU_ONLY_READ_WRITE)));\n\n#if BUILDFLAG(USE_DAWN)\n"
+        "  wgpu::TextureFormat webgpu_format = ToDawnFormat(format());",
+    "  CHECK(!(usage().Has(SHARED_IMAGE_USAGE_CPU_ONLY_READ_WRITE)));\n\n#if BUILDFLAG(USE_DAWN) && !BUILDFLAG(IS_SOLARIS)\n"
+    "  wgpu::TextureFormat webgpu_format = ToDawnFormat(format());")
