@@ -11,7 +11,7 @@
 #  2. /usr/lib/lddstub, /usr/lib/64/lddstub: ldd (the world's, a store path) execs a stub to load the object it inspects.
 #     Mechanism (illumos-gate cmd/sgs/libconv/common/lddstub.c conv_lddstub): as non-root it tries $ORIGIN/../../lib/64/lddstub
 #     (64-bit ldd; ../../lib/lddstub for 32-bit objects) and falls back to the compiled-in /usr/lib/64/lddstub. The world ships
-#     usr/lib/{,64/}lddstub but not lib/{,64/}lddstub, so the fallback is taken (truss on chef as nixbld). ldd runs only in the
+#     usr/lib/{,64/}lddstub but not lib/{,64/}lddstub, so the fallback is taken (truss on the OI build host as nixbld). ldd runs only in the
 #     closure gates; its output goes to the gates' fail lists, never into $out. Proper fix (bootstrap-tools wave; it moves the
 #     world): mk-proto-world links lib/lddstub -> ../usr/lib/lddstub and lib/64/lddstub -> ../../usr/lib/64/lddstub (tested:
 #     a copy tree with that link made ldd exec the world's stub). Root (euid 0) builds always take /usr/lib: builds run as nixbld.
