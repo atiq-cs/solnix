@@ -14,9 +14,9 @@ One line per fact, values only where they are host names (never file content):
 
 GATE_S4_ALLOWLIST=<file>: exact-content exemptions for S4, one per line: <path>TAB<sha256>TAB<reason>, where <path> is the
 file's path inside its store path (pkgs/illumos/kernel-nd.nix) and <sha256> the hex digest of the hit's whole line (the
-bytes between the newlines around it, without them). A hit is exempt only when its line's digest is on the list and,
-under a dir, the file's path ends in /<path>. Raw bytes (a lone file: a disk image, a ramdisk) carry no path, so there
-the digest alone decides. A line that a compressed block has cut up never matches, so it stays a finding.
+bytes between the newlines, or NULs, around it, without them). A hit is exempt only when its line's digest is on the list and,
+under a dir, the file's path ends in /<path>. Raw bytes (a lone file: a disk image, a ramdisk, or a NAR/tar/cpio whose
+members the gate also scans under their own paths) carry no path, so there the digest alone decides. A line that a compressed block has cut up never matches, so it stays a finding.
   LABEL <idx> <L0-3> <hostname|-> <hostid|->   (- = field absent; a label slot that does not decode: LABEL <idx> <Ln> BAD)
   POOL <idx> <offset> <length> <pool_guid> <pool-name>   (after its LABEL lines; only where at least one label decodes)
   ERR <why>
@@ -50,10 +50,12 @@ def s4_allowlist():
 ALLOW = s4_allowlist()
 
 def line_at(f, off):
-    """The bytes of the line holding offset off (the newlines around it excluded; at most 4 KiB on each side)."""
+    """The bytes of the line holding offset off (the newline or NUL around it excluded; at most 4 KiB on each side)."""
     pos = f.tell(); lo = max(0, off - 4096); f.seek(lo); b = f.read(off - lo + 4096); f.seek(pos)
-    i = b.rfind(b"\n", 0, off - lo) + 1; j = b.find(b"\n", off - lo)
-    return b[i:j if j >= 0 else len(b)]
+    # NUL bounds a line too: in raw bytes (a NAR, tar, or image) a text file's first line follows binary headers.
+    i = max(b.rfind(b"\n", 0, off - lo), b.rfind(b"\0", 0, off - lo)) + 1
+    ends = [x for x in (b.find(b"\n", off - lo), b.find(b"\0", off - lo)) if x >= 0]
+    return b[i:min(ends) if ends else len(b)]
 
 def s4_exempt(f, off, path):
     """-> the reason if the hit at off is allowlisted (exact line digest; under a dir also the path), else None."""
@@ -152,7 +154,12 @@ def scan_dir(root):
                     t = os.readlink(p).encode(errors="surrogateescape")
                     for m in HOSTNAME_RE.finditer(t): print(f"S4 {m.group(0).decode()} /{rel}@link")
                 elif os.path.isfile(p):
-                    with open(p, "rb") as f: s4_stream(f, "/" + rel, os.path.abspath(p))
+                    with open(p, "rb") as f:
+                        # A container file (NAR, tar, cpio) is also opened and its members scanned under their own
+                        # paths, so its raw bytes take the digest-only rule; the members still face the path rule.
+                        head = f.read(512); f.seek(0)
+                        box = head[8:21] == b"nix-archive-1" or head[257:262] == b"ustar" or head[:5] == b"07070"
+                        s4_stream(f, "/" + rel, None if box else os.path.abspath(p))
             except OSError as e:
                 print(f"ERR {rel}: {e.strerror}"); err = 1
 

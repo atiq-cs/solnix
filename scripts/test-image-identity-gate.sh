@@ -111,6 +111,7 @@ printf '%s\t%s\t%s\n' etc/notes "$(printf '%s' "$L1" | sha256sum | cut -c1-64)" 
 printf '%s\t%s\t%s\n' etc/notes "$(printf 'built on lixi' | sha256sum | cut -c1-64)" "test: raw line" >> s4.allow
 mkroot s4o; printf '%s\n# also seen on lixi\n' "$L1" > s4o/etc/notes; mktar s4-other-line.tar s4o
 mkroot s4p; mkdir -p s4p/etc/x; printf '%s\n' "$L1" > s4p/etc/x/other; mktar s4-other-path.tar s4p
+mkdir -p s4n s4m; mktar s4n/inner.tar s4t; mktar s4-nested.tar s4n; mktar s4m/inner.tar s4p; mktar s4-nested-other.tar s4m
 printf 'a\nbuilt on lixi\nb\n' > s4-raw-allowed.img
 printf 'a\nbuilt on lixi \nb\n' > s4-raw-other.img
 printf 'x\tnot-a-digest\treason\n' > s4-bad.allow
@@ -175,6 +176,8 @@ expect 0 '^CLEAN s4.tar$' "S4 hit on an allowlisted exact line (path + line sha2
 expect 1 "REJECT s4-other-line.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: another line naming the same host" s4-other-line.tar
 expect 1 "REJECT s4-other-path.tar!tar:/etc/x/other: host name 'lixi'" "NEG allowlist: the allowed line under another path" s4-other-path.tar
 expect 0 '^CLEAN s4-raw-allowed.img$' "S4 allowlisted line in raw bytes (digest alone): CLEAN" s4-raw-allowed.img
+expect 0 '^CLEAN s4-nested.tar$' "S4 allowlisted line in a tar inside a tar (member path + container bytes): CLEAN" s4-nested.tar
+expect 1 "REJECT s4-nested-other.tar!tar:/inner.tar!tar:/etc/x/other: host name 'lixi'" "NEG allowlist: the allowed line under another path inside a nested tar" s4-nested-other.tar
 expect 1 "REJECT s4-raw-other.img: host name 'lixi'" "NEG allowlist: a line differing by one byte in raw bytes" s4-raw-other.img
 EXP_ENV=GATE_S4_ALLOWLIST=s4-bad.allow
 expect 2 'want <path> TAB <sha256> TAB <reason>' "a malformed allowlist row is an error, never CLEAN" s4.tar
