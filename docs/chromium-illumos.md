@@ -103,6 +103,39 @@ it is inert (malloc binds to libc, checked with LD_DEBUG=bindings).
 Death tests write core files; on a host with global core dumps on (`coreadm`), PartitionAlloc's 25 GB reservation
 makes each core take over 30 s and the launcher times the test out.  Run the suite with `coreadm -d global`.
 
+## The sandbox
+
+The engine lives in `solaris/new/sandbox/policy/solaris/solaris_sandbox.{h,cc}` and depends on libc alone, so the
+same file serves Chromium and the standalone gate.  Its policy table is the only place a process type's policy is
+written: the privileges the type keeps, its data-size limit (Linux's `kDataSizeLimit`; an address-space cap would
+break V8's and PartitionAlloc's reservations) and its descriptor limit.  The basic set has nine privileges
+(`file_link_any file_read file_write net_access proc_exec proc_fork proc_info proc_secflags proc_session`):
+
+| type | keeps |
+|---|---|
+| renderer, utility | nothing |
+| gpu | `file_read` (mesa's drivers and shader cache, until stage S7 brokers them) |
+| network | `net_access file_read file_write` |
+
+A child goes through two steps.  Between fork and exec, `PrepareChildForExec()` starts a new session and makes
+aslr, forbidnullmap and noexecstack inheritable (illumos applies security flags at exec, and refuses to change the
+effective set of a running process).  After its pre-sandbox hook, `EngageSandbox()` lowers the hard and soft
+limits, locks the security flags into the lower set and checks `/proc/self/secflags`, then sets the permitted,
+inheritable and limit privilege sets to the profile's list and reads all of them back.  Any failure is returned so
+the caller can refuse to run.  Files reach a child through the fd broker: the browser opens an allow-listed path
+and sends the descriptor over the Unix socket (`BrokerOpen()`, `BrokerServeOne()`).  A per-child task (for
+`task.max-lwps`) is left out: `settaskid()` needs `proc_taskid`, which an ordinary user lacks.
+
+The gate, `sandbox-gate/run.sh <c++>`, runs as an ordinary user.  For each type a child launched as above engages
+its profile and tries: open, create and list files, dlopen, fork, exec, TCP connect, connect to a named Unix
+socket, open the browser's `/proc/<pid>/as`, signal the browser, regain `proc_fork`, clear aslr, and map page 0.
+It also checks the operations that must keep working: a socketpair, reading a brokered fd (and the broker refusing
+a path off its list), the V8-style write-then-execute mapping, its own `/proc` stats, and getrandom(2).  The
+expected result of each forbidden operation is derived from the table through the privilege that operation needs.
+With `--no-drop` (the negative control) every forbidden operation must succeed.  Measured 2026-11-21: 76 of 76
+checks right in each mode, 5 runs of each.  With the `setsid()` removed, signalling the browser works from every
+type and the types that keep `file_read` can open its `/proc/<pid>/as`, so the session is load-bearing.
+
 ## Known shortcuts (each to be replaced)
 
 - **Stack traces**: the in-process symbolizer skips its memory-region cache, as on the BSDs, though
@@ -132,6 +165,6 @@ makes each core take over 30 s and the launcher times the test out.  Run the sui
 | S2a | pin 157.0.8103.78, `solaris-arm.py` | done, on main |
 | S2b | GN arm, `gn gen` | `gn gen` passes (35,729 targets) |
 | S2 | base/ port | base_unittests, launcher, 3 runs: 8,587-8,588 of 8,593 pass; the 5-6 left are explained above |
-| S2b | the privileges(7) sandbox | not started |
+| S2b | the privileges(7) sandbox | engine and gate done (76/76 both ways); Chromium wiring next |
 | S3-S6 | headless shell, Ozone/Wayland UI, ungoogled patches, Nix package | not started |
 | S7 | sandbox parity with Linux | after S6 |
