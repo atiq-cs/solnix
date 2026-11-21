@@ -104,17 +104,15 @@ mkroot s4t; printf '# measured on lixi, 2026-11-15\n' > s4t/etc/notes; mktar s4.
 mkroot s4w; printf 'dixieland lixir floki_x DIXI\n' > s4w/etc/words; mktar s4-words.tar s4w
 # negative control for the scanner's window edge: an S4 hit straddling its 4 MiB read size
 { dd if=/dev/zero bs=1 count=$(( (4 << 20) - 10 )) 2>/dev/null; printf 'built on lixi\0'; } > s4-edge.img
-# GATE_S4_ALLOWLIST: an exact line (path + sha256 of the line) is exempt; the same host on another line, or the same line
-# under another path, is still a finding (the negative controls).
-L1='# measured on lixi, 2026-11-15'
-printf '%s\t%s\t%s\n' etc/notes "$(printf '%s' "$L1" | sha256sum | cut -c1-64)" "test: public repo comment" > s4.allow
-printf '%s\t%s\t%s\n' etc/notes "$(printf 'built on lixi' | sha256sum | cut -c1-64)" "test: raw line" >> s4.allow
-mkroot s4o; printf '%s\n# also seen on lixi\n' "$L1" > s4o/etc/notes; mktar s4-other-line.tar s4o
-mkroot s4p; mkdir -p s4p/etc/x; printf '%s\n' "$L1" > s4p/etc/x/other; mktar s4-other-path.tar s4p
-mkdir -p s4n s4m; mktar s4n/inner.tar s4t; mktar s4-nested.tar s4n; mktar s4m/inner.tar s4p; mktar s4-nested-other.tar s4m
-printf 'a\nbuilt on lixi\nb\n' > s4-raw-allowed.img
-printf 'a\nbuilt on lixi \nb\n' > s4-raw-other.img
-printf 'x\tnot-a-digest\treason\n' > s4-bad.allow
+# every private name, not only the NAR gate's five: a machine (werk) and an EC2 account (woof) in a host context
+mkroot s4x; printf 'built on werk\nbuilt on woof\n' > s4x/etc/notes; mktar s4-more-names.tar s4x
+# the solnix-channel copy: a bare machine name in a comment REJECTs there (any case), and not elsewhere; the same tree with
+# the comment reworded and a package that shares an account's name (melody) is CLEAN
+CH=nix/store/00000000000000000000000000000000-solnix-channel/pkgs
+mkroot chb; mkdir -p chb/$CH; printf '# measured on the test laptop, 2026-11-21\nmelody = pkg { };\n' > chb/$CH/a.nix; mktar chan-clean.tar chb
+mkroot cha; mkdir -p cha/$CH; printf '# Lixi saw it, 2026-11-21\n' > cha/$CH/a.nix; mktar chan-name.tar cha
+mkroot chm; mkdir -p chm/$CH; printf '# from meh home.packages\n' > chm/$CH/a.nix; mktar chan-word.tar chm
+mkroot chn; mkdir -p chn/etc; printf '# Lixi saw it, 2026-11-21\n' > chn/etc/notes; mktar chan-outside.tar chn
 # cpio: opened by GNU cpio or bsdtar, else scanned as opaque bytes (illumos /usr/bin/cpio): a key inside REJECTs either way
 python3 - "$KEY" <<'PY'
 import sys
@@ -171,18 +169,14 @@ expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "S4 host name in a com
 expect 1 "REJECT s4-bootarchive.iso!iso:/platform/i86pc/amd64/boot_archive!gz!tar:/etc/notes: host name 'lixi'" \
          "S4 host name in a gzipped boot_archive inside an ISO" s4-bootarchive.iso
 expect 0 '^CLEAN s4-words.tar$' "S4 words that are not host names (dixieland, lixir, DIXI): CLEAN" s4-words.tar
-EXP_ENV=GATE_S4_ALLOWLIST=s4.allow
-expect 0 '^CLEAN s4.tar$' "S4 hit on an allowlisted exact line (path + line sha256): CLEAN" s4.tar
-expect 1 "REJECT s4-other-line.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: another line naming the same host" s4-other-line.tar
-expect 1 "REJECT s4-other-path.tar!tar:/etc/x/other: host name 'lixi'" "NEG allowlist: the allowed line under another path" s4-other-path.tar
-expect 0 '^CLEAN s4-raw-allowed.img$' "S4 allowlisted line in raw bytes (digest alone): CLEAN" s4-raw-allowed.img
-expect 0 '^CLEAN s4-nested.tar$' "S4 allowlisted line in a tar inside a tar (member path + container bytes): CLEAN" s4-nested.tar
-expect 1 "REJECT s4-nested-other.tar!tar:/inner.tar!tar:/etc/x/other: host name 'lixi'" "NEG allowlist: the allowed line under another path inside a nested tar" s4-nested-other.tar
-expect 1 "REJECT s4-raw-other.img: host name 'lixi'" "NEG allowlist: a line differing by one byte in raw bytes" s4-raw-other.img
-EXP_ENV=GATE_S4_ALLOWLIST=s4-bad.allow
-expect 2 'want <path> TAB <sha256> TAB <reason>' "a malformed allowlist row is an error, never CLEAN" s4.tar
-EXP_ENV=
-expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: no GATE_S4_ALLOWLIST, the same tar REJECTs" s4.tar
+expect 1 "REJECT s4-more-names.tar!tar:/etc/notes: host name 'werk'" "S4 a machine beyond the NAR gate's five" s4-more-names.tar
+expect 1 "REJECT s4-more-names.tar!tar:/etc/notes: host name 'woof'" "S4 an EC2 account name" s4-more-names.tar
+expect 0 '^CLEAN chan-clean.tar$' "channel copy, generic wording + a package named like an account: CLEAN" chan-clean.tar
+expect 1 "REJECT chan-name.tar!tar:/$CH/a.nix: private name 'lixi' in the solnix-channel" \
+         "NEG channel copy: a bare machine name in a comment REJECTs" chan-name.tar
+expect 1 "REJECT chan-word.tar!tar:/$CH/a.nix: private name 'meh' in the solnix-channel" \
+         "NEG channel copy: a machine that is a common word (meh) REJECTs there" chan-word.tar
+expect 0 '^CLEAN chan-outside.tar$' "the same bare word outside a channel copy (prose, no host context): CLEAN" chan-outside.tar
 expect 0 '^CLEAN clean.cpio$' "clean cpio archive: CLEAN" clean.cpio
 expect 1 'REJECT key.cpio.*private key' "private key in a cpio archive" key.cpio
 expect 1 'REJECT key-cpio.tar!tar:/fixture.cpio.*private key' "private key in a cpio inside a tar" key-cpio.tar

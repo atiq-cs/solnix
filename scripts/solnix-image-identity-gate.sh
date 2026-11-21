@@ -27,8 +27,12 @@
 #
 # Build-host identity (infra 2026-11-15: the 11-10 cloud images' pool said `hostname = <a LAN host>` in every vdev label and
 # `uts <that host> ...` in its zpool history; neither is a file, so the rules above never saw them). Two more checks:
-#   - S4, gate-checks.py's HOSTNAME_RE (imported by scripts/image-bytes-scan.py, so it cannot drift from the NAR gate), over
-#     every byte of every file at every container level: a host name in a host context ("built on <host>", "<host>.lan").
+#   - S4, gate-checks.py's host contexts (imported by scripts/image-bytes-scan.py, so they cannot drift from the NAR gate)
+#     around every private machine and account name in image-bytes-scan.py's HOST_NAMES, over every byte of every file at
+#     every container level: "built on <host>", "<host>.lan". No allowlist: an image names none of them (maintainer
+#     2026-11-21). In a solnix-channel source copy found as a tree, any CHANNEL_NAMES name is a finding in any context (S4-CHAN):
+#     that copy is prose a user reads, and its uncompressed text is what counts, so gate the unpacked media or mounted root
+#     too, not only the raw pool image (lz4 blocks split words there, and can hide or invent a context).
 #   - the pools of a raw/disk image (every GPT partition whose vdev labels decode, or a bare vdev): each of the four labels'
 #     hostname must be `solnix` (or absent) and its hostid absent or 0; and `zdb -e -hh` (no import: on a carved copy of the
 #     partition) over the pool history: every record's host and the create record's uts nodename must be `solnix`.
@@ -245,7 +249,8 @@ s4_scan() { # s4_scan <file|dir> <label-prefix>
     case "$k" in
       S4) finding "$pfx${w%@*}" "host name '$a' in a host context (S4, offset ${w##*@})" ;;
       S4-MORE) echo "  ($pfx${w%@*}: $a more S4 hits)" ;;
-      S4-ALLOWED) echo "INFO $pfx${w%@*}: host name '$a' at offset ${w##*@} is allowlisted (GATE_S4_ALLOWLIST)" ;;
+      S4-CHAN) finding "$pfx${w%@*}" "private name '$a' in the solnix-channel source copy (S4-CHAN, offset ${w##*@})" ;;
+      S4-CHAN-MORE) echo "  ($pfx${w%@*}: $a more S4-CHAN hits)" ;;
       ERR) fatal "$pfx: $a $w" ;;
     esac
   done < "$out"
