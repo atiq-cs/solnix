@@ -19,5 +19,21 @@
       behind the DSP stay unsupported.
     '';
   };
-  # The driver DB is rendered with the wifi/GPU/touchpad drivers in ./wireless-iwx.nix.
+  options.hardware.audio.sofDmic.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      The audio DSP's digital microphones on Tiger Lake and Alder Lake controllers (the X1E5's 8086:51c8):
+      audiohd from pkgs.solnix.kernelNdSof (scripts/patches/0018), the Sound Open Firmware image and DMIC
+      topology from pkgs.solnix.sof-firmware, and audiohd.conf with sof-enable=1. audiohd then boots the DSP
+      and adds the microphones as a second, capture-only audio device. Needs hardware.audio.hdaIds to bind
+      audiohd to the controller. It has not recorded on hardware yet: keep it to a boot-once BE
+      (docs/hardware/lixi-x1e-gen5/sof-dmic-test.md).
+    '';
+  };
+  # The driver DB and kernel tree are rendered with the wifi/GPU/touchpad drivers in ./wireless-iwx.nix.
+  config.assertions = [{
+    assertion = !config.hardware.audio.sofDmic.enable || config.hardware.audio.hdaIds != [ ];
+    message = "hardware.audio.sofDmic.enable runs in audiohd: set hardware.audio.hdaIds to bind it to the controller.";
+  }];
 }

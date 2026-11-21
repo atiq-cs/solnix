@@ -987,6 +987,27 @@ let
       grep -q 'type=ddi_pseudo:nvidia	' "$out/devlink.tab.add" || { echo "FATAL: nvidia devlink" >&2; exit 1; }
     '' ];
   };
+  # mkNvidiaUvmDb base -- `base` (mkNvidiaBootDb's) plus the nvidia_uvm
+  # devlink.tab lines mkNvidiaBootDb leaves out (/dev/nvidia-uvm and
+  # nvidia-uvm-tools), for hardware.graphics.nvidia.uvm.  The major and the
+  # minor_perm line come from mkDriversDbWith.
+  mkNvidiaUvmDb = base: derivation {
+    name = "illumos-driver-db-nvidia-uvm";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin";
+    inherit base;
+    tab = "${nvidia-oss-modules}/share/nvidia-oss/devlink.tab";
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"; cp "$base"/* "$out"/; chmod u+w "$out"/*
+      grep nvidia_uvm "$tab" | while IFS= read -r l; do
+        grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+      done
+      [ "$(grep -c 'name=nvidia_uvm;' "$out/devlink.tab.add")" = 2 ] || { echo "FATAL: nvidia_uvm devlink lines" >&2; exit 1; }
+      grep -q '^nvidia_uvm ' "$out/name_to_major" || { echo "FATAL: no nvidia_uvm major" >&2; exit 1; }
+    '' ];
+  };
   # mkNvidiaBootKernel base gsp -- `base` (mkGpuKernel's tree with the nvidia
   # modules) plus what an nvidia bound at boot needs:
   #   kernel/drv/nvidia.conf  the pseudo node (/dev/nvidiactl) and
@@ -1447,6 +1468,98 @@ let
     '' ];
   };
 
+  # mkSofKernel base -- `base` with audiohd's DSP microphone path switched on
+  # (hardware.audio.sofDmic): kernel/drv/amd64/audiohd replaced by kernelNdSof's
+  # (the same kernel plus scripts/patches/0018), the DSP firmware and topology
+  # from sof-firmware in kernel/firmware/audiohd, and kernel/drv/audiohd.conf
+  # with sof-enable=1.  Only audiohd changes: kernelNdSof is kernelNd's source
+  # with one more patch, which touches no header another module includes.
+  mkSofKernel = base: derivation {
+    name = "illumos-kernel-sof";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base;
+    sof = kernelNdSof;
+    fw = sof-firmware;
+    strip = [ base slices.kernel kernelNdSof ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel kernelNdSof sof-firmware stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      # one file per name (an optimised store links identical files; tar keeps that, and the edits below are per name)
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64" "$out/kernel/firmware"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      # The base's audiohd must be there (we replace it, never add it), and kernelNdSof's must carry 0018.
+      [ -f "$out/kernel/drv/amd64/audiohd" ] || { echo "FATAL: no audiohd in the base tree" >&2; exit 1; }
+      grep -q audiohd_sof_attach "$sof/kernel/drv/amd64/audiohd" \
+        || { echo "FATAL: kernelNdSof's audiohd lacks the DSP path (0018)" >&2; exit 1; }
+      chmod u+w "$out/kernel/drv/amd64/audiohd"
+      cp "$sof/kernel/drv/amd64/audiohd" "$out/kernel/drv/amd64/audiohd"
+      chmod 0555 "$out/kernel/drv/amd64/audiohd"
+      # audiohd.conf: kernelNdSof's file (sof-enable=0), switched on.
+      [ -f "$sof/kernel/drv/audiohd.conf" ] || { echo "FATAL: no audiohd.conf in kernelNdSof" >&2; exit 1; }
+      [ -e "$out/kernel/drv/audiohd.conf" ] && chmod u+w "$out/kernel/drv/audiohd.conf"
+      sed 's/^sof-enable=0;$/sof-enable=1;/' "$sof/kernel/drv/audiohd.conf" > "$out/kernel/drv/audiohd.conf"
+      [ "$(grep -c '^sof-enable=' "$out/kernel/drv/audiohd.conf")" = 1 ] \
+        && grep -qx 'sof-enable=1;' "$out/kernel/drv/audiohd.conf" \
+        || { echo "FATAL: audiohd.conf does not set sof-enable=1 exactly once" >&2; exit 1; }
+      chmod 0444 "$out/kernel/drv/audiohd.conf"
+      mkdir -p "$out/kernel/firmware/audiohd"
+      for f in sof-adl.ri sof-hda-generic-2ch.tplg sof-license; do
+        cp "$fw/kernel/firmware/audiohd/$f" "$out/kernel/firmware/audiohd/$f"
+        chmod 0444 "$out/kernel/firmware/audiohd/$f"
+      done
+      ${stripSliceRefs}
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
+  # mkNvidiaUvmKernel allowGplv2Kernel base -- `base` (mkNvidiaBootKernel's
+  # tree) plus kernel/drv/amd64/nvidia_uvm and nvidia_uvm.conf (a pseudo node,
+  # no forceattach) from nvidiaOssCudaModules (hardware.graphics.nvidia.uvm).
+  # nvidia_uvm is GPL-2.0-only: allowGplv2Kernel is passed on as the cuda
+  # build's enableCuda, which refuses to build without it.  The cuda build
+  # compiles nvidia and nvidia_modeset again; they must be the same bytes as
+  # the MIT build's, which the BE loads, or nvidia_uvm would link against an
+  # RM other than the one running.
+  mkNvidiaUvmKernel = allowGplv2Kernel: base: let uvm = nvidiaOssCudaModules allowGplv2Kernel; in derivation {
+    name = "illumos-kernel-nvidia-uvm";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base uvm;
+    mit = nvidia-oss-modules;
+    strip = [ base slices.kernel kernelNdSrcPatched ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel kernelNdSrcPatched kernelNd uvm nvidia-oss-modules stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      # one file per name (an optimised store links identical files; tar keeps that, and the edits below are per name)
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      [ -e "$out/kernel/drv/amd64/nvidia" ] || { echo "FATAL: no nvidia module in the base tree" >&2; exit 1; }
+      for m in nvidia nvidia_modeset; do
+        cmp -s "$uvm/kernel/drv/amd64/$m" "$mit/kernel/drv/amd64/$m" \
+          || { echo "FATAL: the cuda build's $m differs from the MIT build's" >&2; exit 1; }
+      done
+      cp "$uvm/kernel/drv/amd64/nvidia_uvm" "$out/kernel/drv/amd64/nvidia_uvm"
+      cp "$uvm/share/nvidia-oss/nvidia_uvm.conf" "$out/kernel/drv/nvidia_uvm.conf"
+      grep -q '^name="nvidia_uvm" parent="pseudo"' "$out/kernel/drv/nvidia_uvm.conf" \
+        || { echo "FATAL: nvidia_uvm pseudo node line" >&2; exit 1; }
+      ${stripSliceRefs}
+      chmod 0555 "$out/kernel/drv/amd64/nvidia_uvm"; chmod 0444 "$out/kernel/drv/nvidia_uvm.conf"
+    '' ];
+  };
+
   # mkGpuKernel base { nvidia; gspFirmware; } -- `base` (a kernel slice, e.g.
   # mkIwxKernel's) with kernel/drv/amd64/i915 laid in, plus nvidia,
   # nvidia_modeset and nvidia_i2c when nvidia = true, plus NVIDIA's GSP
@@ -1588,6 +1701,7 @@ in
   inherit (mesaNvk) mesa-nvk tinymesa spirv-llvm-translator bindgen-cli;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
+  inherit mkSofKernel mkNvidiaUvmKernel mkNvidiaUvmDb;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;
 
   inherit (srcPkgs) zlib libxml2 openssl openssh bash nspr nss git libcExtra binutils gnumake gccWrapper vi pkgconf;

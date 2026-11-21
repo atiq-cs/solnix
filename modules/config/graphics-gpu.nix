@@ -205,6 +205,30 @@ in
         nvidia.drm.
       '';
     };
+    nvidia.allowGplv2Kernel = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Accept a GPL-2.0-only kernel module in this BE: NVIDIA's nvidia_uvm
+        (CUDA Unified Memory, src/drm-port/nvidia-oss/LICENSE-AUDIT.md). The
+        default kernel and drivers stay MIT/CDDL; nvidia.uvm needs this.
+      '';
+    };
+    nvidia.uvm = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        nvidia_uvm (pkgs.solnix.nvidiaOssCudaModules, GPL-2.0-only): lays
+        kernel/drv/amd64/nvidia_uvm and nvidia_uvm.conf, and
+        site/solnix-nvidia-uvm runs devfsadm -i nvidia_uvm once
+        site/solnix-nvidia has started, which loads it and makes
+        /dev/nvidia-uvm and /dev/nvidia-uvm-tools (0666, as nvidia's own
+        nodes). CUDA-style clients that drive the GPU through RM and UVM
+        ioctls need it (pkgs.solnix.tinygrad). Loading it opens no GPU. Needs
+        nvidia.attachAtBoot and nvidia.allowGplv2Kernel. Measured on an EC2
+        A10G only; keep it to a boot-once BE.
+      '';
+    };
     nvidia.maxTempC = lib.mkOption {
       type = lib.types.int;
       default = 80;
@@ -272,6 +296,14 @@ in
       hardware.graphics.nvidia.driver = "nouveau" is not wired into a BE yet:
       binding it waits on the nouveau thermal-guard design (nvk1 PLAN, N5).
       Load pkgs.solnix.nouveau-driver by hand on a test host instead.
+    '';
+  } {
+    assertion = !cfg.nvidia.uvm || (cfg.nvidia.attachAtBoot && cfg.nvidia.allowGplv2Kernel);
+    message = ''
+      hardware.graphics.nvidia.uvm lays nvidia_uvm, which is GPL-2.0-only and
+      runs on the bound nvidia driver: it needs
+      hardware.graphics.nvidia.attachAtBoot and
+      hardware.graphics.nvidia.allowGplv2Kernel = true.
     '';
   } {
     assertion = !(cfg.nvidia.attachAtBoot && cfg.onMedia);
