@@ -95,7 +95,7 @@ in {
   inherit spirv-tools glslang shaderc;
 
   # llama-cpp-vulkan (MIT): llama.cpp with its Vulkan backend (ggml-vulkan), so a GGUF model runs on any Vulkan GPU: here the Iris Xe
-  # through Mesa anv (lixi's VK_DRIVER_FILES). nixpkgs' llama-cpp.override { vulkanSupport = true; } at its 0.7.0 (eda2525): the
+  # through Mesa anv (the laptop's VK_DRIVER_FILES). nixpkgs' llama-cpp.override { vulkanSupport = true; } at its 0.7.0 (eda2525): the
   # server, tools, OpenSSL, shared libs, GGML_NATIVE off, its build number and commit. Departures, each measured or forced by illumos:
   # - no web UI: nixpkgs builds tools/ui with npm, which solnix lacks, and upstream's fallback downloads a prebuilt one: off, so
   #   llama-server serves the API only (its own "building without an embedded UI" path);
@@ -145,7 +145,7 @@ in {
       [ -f "$out/lib/amd64/libggml-vulkan.so" ] || { echo "FATAL: no libggml-vulkan.so" >&2; exit 1; }
       /usr/bin/elfdump -d "$out/lib/amd64/libggml-vulkan.so" | grep -q 'NEEDED.*libvulkan\.so\.1' || { echo "FATAL: ggml-vulkan does not link the loader" >&2; exit 1; }
       ${chk ''"$out/bin/llama-cli" --version'' "^version: 0\\.7\\.0 .build 11669, commit 620d222."}
-      # the Vulkan backend's device scan through the store loader: no ICD here, so no device (on lixi it lists the Iris Xe)
+      # the Vulkan backend's device scan through the store loader: no ICD here, so no device (on the laptop it lists the Iris Xe)
       E="XDG_CONFIG_HOME=$W XDG_DATA_HOME=$W XDG_DATA_DIRS=$W HOME=$W VK_DRIVER_FILES=$W/none.json"
       ${chk ''env $E "$out/bin/llama-cli" --list-devices'' "^Available devices:"}
       # a real model end to end on the CPU backend: load, tokenize, 16 tokens greedy, the timing line
