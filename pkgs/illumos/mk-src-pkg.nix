@@ -285,7 +285,7 @@ let
     : > "$W/fail"   # every check below appends; the closure gate fails the build if it is non-empty
     cp "$srcTar" "$W/src.tar"
     # illumos has no sha256sum; /usr/bin/digest -a sha256 is always present and
-    # emits lowercase hex, matching the plain-hex src.sha256 (verified on dixi).
+    # emits lowercase hex, matching the plain-hex src.sha256 (verified on the x86 builder).
     got=$("$IB/digest" -a sha256 "$W/src.tar")
     [ "$got" = "$srcSha256" ] || { echo "FATAL: sha256 want $srcSha256 got $got" >&2; exit 1; }
     # RUNPATH: store dirs only, per ELF class.
