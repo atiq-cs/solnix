@@ -57,6 +57,7 @@ let parts = rec {
     build = ''
       ${pre}
       patch -p1 < ${clangLldPatch}
+      patch -p1 < ${./patches/lld-tls-illumos.patch}
       cmake -S lld -B _b ${runpath [ llvm ]} -DLLVM_DIR=${llvm}/lib/cmake/llvm -DLLVM_TABLEGEN_EXE=${llvm}/bin/llvm-tblgen \
         -DLLD_BUILD_TOOLS=ON
       ${ninjaInstall}
@@ -118,6 +119,11 @@ let parts = rec {
       $out/bin/clang++ -o hcc h.cc; [ "$(./hcc)" = "hello c++" ]
       $out/bin/clang -fuse-ld=lld -o hcl h.c; [ "$(./hcl)" = "hello c" ]
       $out/bin/clang++ -fuse-ld=lld -o hccl h.cc; [ "$(./hccl)" = "hello c++" ]
+      # local-exec TLS: ld.lld must place an executable's TLS block where ld.so.1 does (TP minus p_memsz rounded up
+      # to 16), here with a p_memsz of 0x14.  Linux's layout reads a as the low half of b.
+      printf '#include <stdio.h>\n__thread int a = 7; __thread long b = 0x1122334455667788; __thread int z;\n%s\n' \
+        'int main(void){printf("%d %lx %d\n", a, b, z); return 0;}' > t.c
+      $out/bin/clang -O2 -fuse-ld=lld -o tl t.c; [ "$(./tl)" = "7 1122334455667788 0" ]
       echo "=== clang-wrapper: C and C++ hello run, Solaris ld and ld.lld ===" >&2
     '' ];
   };
