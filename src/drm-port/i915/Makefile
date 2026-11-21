@@ -165,4 +165,16 @@ clean:
 	    test/test_idr test/test_idr_neg test/idr/*.c test/idr/*.out test/idr/a/* test/idr/sys/_null.h \
 	    test/test_declock test/test_declock_neg test/declock/*.c test/declock/*.out
 
-.PHONY: obj test test-ioc test-console test-kref test-idr test-declock probe clean
+# test-backlight: the backlight nodes' text (i915_backlight.h: Linux sysfs
+# brightness read/write). The negative control (a value above max accepted)
+# must FAIL.
+test-backlight: test/test_backlight.c i915_backlight.h
+	$(CC) $(UFLAGS) -Wextra -o test/test_backlight test/test_backlight.c
+	./test/test_backlight
+	$(CC) $(UFLAGS) -Wextra -DI915_BL_SABOTAGE -o test/test_backlight_neg test/test_backlight.c
+	@if ./test/test_backlight_neg > test/test_backlight_neg.out; then \
+	    echo "NEGATIVE CONTROL (backlight) DID NOT FAIL"; exit 1; \
+	 else echo "negative control (above max accepted): FAILS as required:"; \
+	    grep ^FAIL test/test_backlight_neg.out; fi
+
+.PHONY: obj test test-backlight test-ioc test-console test-kref test-idr test-declock probe clean

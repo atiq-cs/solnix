@@ -16,6 +16,7 @@
 #include <drm/drm_client_event.h>
 #include <drm/drm_prime.h>
 #include <linux/dma-buf.h>
+#include <linux/backlight.h>
 #include "i915_drv.h"
 #include "gem/i915_gem_object.h"
 #include "gem/i915_gem_mman.h"
@@ -273,5 +274,52 @@ i915_glue_dmabuf_map(uint32_t slot, void **kvap, size_t *sizep, int *wbp,
 	*kvap = va;
 	*sizep = obj->base.size;
 	*objp = obj;
+	return (0);
+}
+
+/*
+ * The panel backlight for the backlight nodes (i915_illumos.c): the device
+ * inteldrm_native_backlight picked for wscons, the first connector's
+ * (dev_priv->backlight, NULL until the drm attach has run or when no
+ * connector has a backlight). attr is i915_backlight.h's: brightness is the
+ * requested level and actual_brightness the level read back from the
+ * hardware, as Linux's backlight class reports them. 0, or ENXIO with no
+ * backlight.
+ */
+int
+i915_glue_bl_get(void *self, uint32_t attr, uint32_t *val)
+{
+	struct drm_i915_private *i915 = self;
+	struct backlight_device *bd = i915 != NULL ? i915->backlight : NULL;
+	int v;
+
+	if (bd == NULL)
+		return (ENXIO);
+	if (attr == 0)
+		v = bd->props.brightness;
+	else if (attr == 1)
+		v = bd->props.max_brightness;
+	else
+		v = bd->ops->get_brightness(bd);
+	*val = v < 0 ? 0 : (uint32_t)v;
+	return (0);
+}
+
+/*
+ * Set the requested level (the caller has checked it against max), the way
+ * the DRM "Backlight" connector property does (drm_mode_object.c): the
+ * hardware update runs on systq, so a read of actual_brightness right after
+ * may still show the old level.
+ */
+int
+i915_glue_bl_set(void *self, uint32_t val)
+{
+	struct drm_i915_private *i915 = self;
+	struct backlight_device *bd = i915 != NULL ? i915->backlight : NULL;
+
+	if (bd == NULL)
+		return (ENXIO);
+	bd->props.brightness = (int)val;
+	backlight_schedule_update_status(bd);
 	return (0);
 }

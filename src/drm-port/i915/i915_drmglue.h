@@ -19,4 +19,7 @@ extern void i915_glue_dmabuf_close(uint32_t);
 extern int i915_glue_dmabuf_map(uint32_t, void **, size_t *, int *, void **);
 extern int64_t i915_glue_dmabuf_size(uint32_t);
 extern void obsd_dmabuf_register(dev_info_t *, major_t, int);
+/* the panel backlight (i915_backlight.h attrs) */
+extern int i915_glue_bl_get(void *, uint32_t, uint32_t *);
+extern int i915_glue_bl_set(void *, uint32_t);
 #endif

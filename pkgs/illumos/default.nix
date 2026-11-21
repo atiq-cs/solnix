@@ -1453,6 +1453,14 @@ let
           chmod u+w "$out/devlink.tab.add"
           l=$(printf 'type=ddi_display:drm\tdri/\\M0')
           grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+          # The panel backlight (i915_illumos.c): /dev/backlight/intel_backlight/<attr>, solnix's
+          # /sys/class/backlight/intel_backlight. World-readable as sysfs; brightness is written by root,
+          # or by the console user once logindevperm hands it over (install-be.sh lay_drm_perms).
+          l=$(printf 'type=ddi_display:backlight\tbacklight/intel_backlight/\\M0')
+          grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+          for m in brightness max_brightness actual_brightness; do
+            grep -qxF "i915:$m 0644 root sys" "$out/minor_perm" || printf 'i915:%s 0644 root sys\n' "$m" >> "$out/minor_perm"
+          done
         fi
       done
       [ "$(awk '{print $2}' "$out/name_to_major" | sort | uniq -d | wc -l)" -eq 0 ] || { echo "FATAL: duplicate major" >&2; exit 1; }
@@ -1812,8 +1820,14 @@ in
       install = "app target/xdgen/com.system76.CosmicTerm.desktop; meta res/com.system76.CosmicTerm.metainfo.xml; tree res/icons/hicolor share/icons/hicolor; "
         + "grep -q wgpu_hal::vulkan target/release/cosmic-term || { echo 'FATAL: no wgpu Vulkan backend in cosmic-term' >&2; exit 1; }"; };
     in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
+  # cosmic-settings-daemon with the display backlight on illumos (./csd-backlight-illumos.py): it reads and
+  # writes i915's /dev/backlight/<name>/<attr> nodes where Linux uses udev, sysfs and logind. Set here, not in
+  # graphics/, for the reason cosmic-term below is.
+  cosmic-settings-daemon = let a = removeAttrs cosmic.cosmic-settings-daemon.drvAttrs [ "buildKey" ] // {
+      prep = "python3 ${./csd-backlight-illumos.py} $PWD"; };
+    in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
   inherit (cosmic) cosmic-comp cosmic-session cosmic-panel cosmic-applets cosmic-launcher
-    cosmic-app-library cosmic-notifications cosmic-osd cosmic-settings-daemon cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
+    cosmic-app-library cosmic-notifications cosmic-osd cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
     cosmic-settings cosmic-files cosmic-edit cosmic-store cosmic-screenshot cosmic-greeter greetd;
   inherit (cosmicData) open-sans noto-sans noto-sans-mono fira-mono freefont-ttf hicolor-icon-theme pop-icon-theme cosmic-icons;
   inherit (cosmicData) fira-sans gyre-fonts noto-fonts-cjk-sans noto-fonts-cjk-serif;

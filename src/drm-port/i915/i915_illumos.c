@@ -43,6 +43,17 @@
 #include "i915_pciid.h"
 #include "i915_drmioc.h"
 #include "i915_drmglue.h"
+#include "i915_backlight.h"
+
+/*
+ * The backlight nodes' type: devlink.tab links ddi_display:backlight minors
+ * as /dev/backlight/intel_backlight/<minor name> (pkgs/illumos/default.nix,
+ * mkDriversDbWith), solnix's /sys/class/backlight/intel_backlight.
+ */
+#define	I915_IL_NT_BACKLIGHT	"ddi_display:backlight"
+static const char *i915_il_bl_names[I915_BL_NATTR] = {
+	"brightness", "max_brightness", "actual_brightness"
+};
 
 /* OpenBSD's inteldrm autoconf glue (i915_driver.c). */
 extern const struct cfattach inteldrm_ca;
@@ -144,6 +155,12 @@ i915_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    I915_IL_MINOR(inst, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS)
 		goto fail_minor;
+	for (uint32_t a = 0; a < I915_BL_NATTR; a++) {
+		if (ddi_create_minor_node(dip, i915_il_bl_names[a], S_IFCHR,
+		    I915_IL_MINOR(inst, I915_IL_BL + a, 0),
+		    I915_IL_NT_BACKLIGHT, 0) != DDI_SUCCESS)
+			goto fail_minor;
+	}
 	obsd_dmabuf_register(dip, ddi_driver_major(dip), inst);
 	cmn_err(CE_CONT, "?i915%d: %s gen%u gt%u, console on gfxp_fb; "
 	    "OpenBSD inteldrm attach on first open\n", inst, id->platform,
@@ -310,6 +327,8 @@ i915_il_console_sync(struct i915_il *il, dev_t odev)
 		il->il_graphics = master;
 }
 
+static int i915_il_bl_open(struct i915_il *, uint32_t, int);
+
 static int
 i915_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 {
@@ -327,6 +346,8 @@ i915_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 		return (gfxp_fb_open(devp, flag, otyp, cr, il->il_gfxp));
 	if (I915_IL_KIND(m) == I915_IL_DMABUF)	/* only fdinsert opens these */
 		return (i915_glue_dmabuf_open(I915_IL_CLONE(m)));
+	if (I915_IL_IS_BL(I915_IL_KIND(m)))
+		return (i915_il_bl_open(il, I915_IL_KIND(m) - I915_IL_BL, flag));
 	if (I915_IL_KIND(m) != I915_IL_CARD && I915_IL_KIND(m) != I915_IL_RENDER)
 		return (ENXIO);
 
@@ -351,6 +372,90 @@ i915_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 out:
 	mutex_exit(&il->il_lock);
 	return (err);
+}
+
+/* ---------------------------------------------------------- backlight */
+/*
+ * The backlight nodes: what Linux's backlight class shows in
+ * /sys/class/backlight/intel_backlight, for cosmic-settings-daemon, which
+ * owns brightness there. Each node is one attribute (i915_backlight.h):
+ * read gives the value as text, and a write to brightness sets the level
+ * as the DRM "Backlight" property does, without DRM master. Write access
+ * comes from the node's mode: minor_perm makes it 0644 root, and
+ * logindevperm(5) gives brightness to the console user for the session,
+ * as logind lets the active session set brightness on Linux.
+ *
+ * The nodes exist from attach, but answer ENXIO until the inteldrm attach
+ * (the first open of card0, by the compositor) has registered a backlight:
+ * opening them does not start the modeset, and a GPU with no panel
+ * backlight has none to offer.
+ */
+static int
+i915_il_bl_open(struct i915_il *il, uint32_t attr, int flag)
+{
+	uint32_t v;
+
+	/* the read-only attributes are 0444 in sysfs: no write opens */
+	if ((flag & FWRITE) != 0 && attr != I915_BL_BRIGHTNESS)
+		return (EACCES);
+	if (il->il_drm_state <= 0 ||
+	    i915_glue_bl_get(il->il_self, attr, &v) != 0)
+		return (ENXIO);
+	return (0);
+}
+
+/*
+ * read(9E) of a backlight node: "<value>\n" from the file offset, then EOF.
+ * NB: obsd_kern.h makes uiomove the three-argument OpenBSD call, which
+ * always copies out; here and in i915_il_write the parentheses call the
+ * illumos function, with the direction given.
+ */
+static int
+i915_il_bl_read(struct i915_il *il, uint32_t attr, struct uio *uio)
+{
+	char buf[I915_BL_TEXTMAX];
+	uint32_t v;
+	size_t n;
+	offset_t off = uio->uio_loffset;
+
+	if (il->il_drm_state <= 0 || i915_glue_bl_get(il->il_self, attr, &v))
+		return (ENXIO);
+	n = i915_bl_format(v, buf);
+	if (off < 0)
+		return (EINVAL);
+	if ((size_t)off >= n)
+		return (0);
+	return ((uiomove)(buf + off, MIN(n - (size_t)off, uio->uio_resid),
+	    UIO_READ, uio));
+}
+
+/*
+ * write(9E) of brightness: the whole level in one write, decimal, as
+ * Linux's brightness_store parses it; EINVAL above max_brightness.
+ */
+static int
+i915_il_write(dev_t dev, struct uio *uio, cred_t *cr)
+{
+	struct i915_il *il = i915_il_get(dev);
+	char buf[I915_BL_TEXTMAX];
+	size_t n = uio->uio_resid;
+	uint32_t max, v;
+	int err;
+
+	(void) cr;
+	if (il == NULL || I915_IL_KIND(getminor(dev)) !=
+	    I915_IL_BL + I915_BL_BRIGHTNESS)
+		return (ENXIO);
+	if (il->il_drm_state <= 0 ||
+	    i915_glue_bl_get(il->il_self, I915_BL_MAX, &max) != 0)
+		return (ENXIO);
+	if (n == 0 || n >= sizeof (buf))
+		return (EINVAL);
+	if ((err = (uiomove)(buf, n, UIO_WRITE, uio)) != 0)
+		return (err);
+	if ((err = i915_bl_parse(buf, n, max, &v)) != 0)
+		return (err);
+	return (i915_glue_bl_set(il->il_self, v));
 }
 
 static int
@@ -401,6 +506,10 @@ i915_il_read(dev_t dev, struct uio *uio, cred_t *cr)
 	struct i915_il *il = i915_il_drmfile(dev);
 
 	(void) cr;
+	if (I915_IL_IS_BL(I915_IL_KIND(getminor(dev))) &&
+	    (il = i915_il_get(dev)) != NULL)
+		return (i915_il_bl_read(il, I915_IL_KIND(getminor(dev)) -
+		    I915_IL_BL, uio));
 	if (il == NULL)
 		return (ENXIO);
 	return (drmread(i915_il_odev(il, dev), uio,
@@ -653,7 +762,7 @@ static struct cb_ops i915_il_cb_ops = {
 	.cb_print = nodev,
 	.cb_dump = nodev,
 	.cb_read = i915_il_read,
-	.cb_write = nodev,
+	.cb_write = i915_il_write,
 	.cb_ioctl = i915_il_ioctl,
 	.cb_devmap = i915_il_devmap,
 	.cb_mmap = nodev,
