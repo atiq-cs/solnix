@@ -53,7 +53,7 @@ diff --git a/libcxx/include/math.h b/libcxx/include/math.h
 index 1db6153..00b44d3 100644
 --- a/libcxx/include/math.h
 +++ b/libcxx/include/math.h
-@@ -300,6 +300,11 @@ long double    truncl(long double x);
+@@ -300,9 +300,22 @@ long double    truncl(long double x);
  #      pragma GCC system_header
  #    endif
  
@@ -61,10 +61,21 @@ index 1db6153..00b44d3 100644
 +// illumos headers declare std::abs for float, double and long double unless this is defined; libc++'s
 +// overloads in <__math/abs.h> replace them (otherwise std::abs(double) is ambiguous).
 +#      define _CXX_ABS_FLOAT_DEFINED
++// iso/math_iso.h also defines float and long double overloads (std::ldexp(float), ...) inline in namespace std,
++// which make every such call ambiguous with libc++'s std::__math ones.  Its C++ block goes to a namespace of its
++// own instead; the C declarations stay global, and <cmath> brings those into std as on any other libc.
++#      pragma push_macro("std")
++#      define std __illumos_libc_std
 +#    endif
  #    if __has_include_next(<math.h>)
  #      include_next <math.h>
  #    endif
++#    if defined(__sun__)
++#      pragma pop_macro("std")
++#    endif
+ 
+ #    ifdef __cplusplus
+ 
 diff --git a/libcxx/include/stdlib.h b/libcxx/include/stdlib.h
 index 8dfdfa4..4a05a7c 100644
 --- a/libcxx/include/stdlib.h

@@ -5,7 +5,6 @@ cd /var/tmp/chr2/src || exit 1
 python3 /var/tmp/chr3/gnarm.py
 bash /var/tmp/chr3/localbase.sh
 python3 /var/tmp/chr3/cxxarm.py
-bash /var/tmp/chr3/fixinc.sh /var/tmp/chr3/fixinc
 bash /var/tmp/chr3/mkpc.sh
 # The -lite tarball leaves out third_party/test_fonts/test_fonts (a GCS dep in DEPS; base_unittests needs it).
 TF=third_party/test_fonts/test_fonts

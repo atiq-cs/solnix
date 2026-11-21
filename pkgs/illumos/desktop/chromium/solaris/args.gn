@@ -53,8 +53,6 @@ enable_rust = true
 rust_sysroot_absolute = "/nix/store/j977pz9d1cx1s0d2l5nkvv8f2clc2ykp-rust-1.99.1"
 rust_bindgen_root = "/var/tmp/chr3/lb"
 rust_crubit_root = "//third_party/rust-toolchain"
-# fixinc.sh shims: the gate's C++ std overloads in iso/math_iso.h collide with libc++'s.
-extra_cxxflags = "-isystem /var/tmp/chr3/fixinc"
 solaris_gate_proto = "/nix/store/601ihrx7zwba8xhx8zqkk2gfbwjjviac-illumos-gate-proto"
 # nocompile tests run the compiler with -Werror; the solnix clang wrapper adds -Wl,-R, which is unused when compiling.
 enable_nocompile_tests = false

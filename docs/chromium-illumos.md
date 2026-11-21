@@ -34,7 +34,7 @@ The tree is built in three layers, each reproducible from the pins:
      store paths and fills in the placeholders FreeBSD's Makefile substitutes.  It also applies the S0 libc++ patch to
      the bundled libc++.
    - `cxxarm.py`: the C++ side, one commented edit per site (perfetto's own OS flags, PartitionAlloc, base/).
-   - `fixinc.sh` and `mkpc.sh`: header and pkg-config shims for problems in other solnix packages (below).
+   - `mkpc.sh`: a pkg-config shim for a problem in another solnix package (below).
    - `new/`: illumos source files the tree doesn't have, copied in place.  Today these are base/'s process and
      system queries (`process_{handle,iterator,metrics}_solaris.cc`, `sys_info_solaris.cc`), in the slot FreeBSD's
      sysctl and libkvm files take.  They read `/proc/<pid>/psinfo` and `/proc/<pid>/path/a.out`, sysconf(3C), and
@@ -80,11 +80,9 @@ Linux build files are used, while in C++ each site follows Linux only where a pa
 - **rustfmt**: the rust package has none; bindgen's output is left unformatted.
 - **libssp**: rustc's illumos target always links `-lssp` and passes `-z ignore`, which lld rejects; Rust links take
   `-Wl,--as-needed` ahead of the libraries so lld drops it, as illumos ld would.
-- **Other packages**: the gate's `iso/math_iso.h` declares float and long double overloads inside namespace std,
-  which collide with libc++'s (`fixinc.sh` hides that block when `_LIBCPP_VERSION` is defined; the fix belongs in the
-  gate header).  `<sys/ccompile.h>` defines a function-like `__sentinel` macro that breaks libc++'s ranges; the bundled
-  libc++ pushes and undefines it as it does curses' `refresh`.  The nss package ships no `nss.pc` (`mkpc.sh` writes
-  one).
+- **Other packages**: `<sys/ccompile.h>` defines a function-like `__sentinel` macro that breaks libc++'s ranges; the
+  bundled libc++ pushes and undefines it as it does curses' `refresh`.  The nss package ships no `nss.pc` (`mkpc.sh`
+  writes one).
 - **Process metrics**: no swap figures, `free` is freemem (the reclaimable ZFS ARC isn't counted), no disk or vmstat
   info, and the fd soft limit only for the calling process.
 - **ungoogled flags** `enable_mdns`, `enable_service_discovery` and `safe_browsing_mode=0` need ungoogled's own

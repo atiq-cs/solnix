@@ -5,7 +5,9 @@
 # copy.  The arm (./patches/libcxx-23-illumos.patch, which says why at each hunk) is small, because illumos libc has the
 # POSIX 2008 locale API (newlocale, uselocale and every *_l function libc++'s Linux arm calls):
 #   - __sun__ takes the pthread thread API, the default rune table, and the Linux locale-base header;
-#   - illumos's own C++ overloads in <stdlib.h>/<math.h> (std::div, std::abs for floating types) are not redeclared;
+#   - illumos's own C++ overloads in <stdlib.h>/<math.h> (std::div, std::abs for floating types) are not redeclared,
+#     and <math.h> moves iso/math_iso.h's float and long double inlines out of std (they made std::ldexp(float)
+#     and the like ambiguous with libc++'s);
 #   - std::filesystem copies with fstreams, not sendfile() (illumos's lives in libsendfile and has other semantics).
 #
 # Unwinder: libgcc_s, which every solnix C++ program already loads (clang-wrapper's -rtlib=libgcc).  LLVM's libunwind

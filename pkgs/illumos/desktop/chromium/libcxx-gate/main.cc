@@ -3,6 +3,7 @@
 // have no locale data installed: the classic-locale checks always run).
 #include <cassert>
 #include <charconv>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <filesystem>
@@ -61,7 +62,8 @@ int main(int argc, char **argv) {
   CHECK(fs::file_size(dir / "b") == 5);
   int k = 0; for (auto &e : fs::directory_iterator(dir)) { (void)e; k++; } CHECK(k == 2);
   CHECK(fs::remove_all(dir) == 3);
-  // 5. format and charconv
+  // 5. format and charconv; the float and long double <cmath> overloads resolve (illumos math_iso.h has its own)
+  CHECK(std::ldexp(1.5f, 2) == 6.0f && std::pow(2.0L, 3.0L) == 8.0L && std::abs(-2.5f) == 2.5f);
   CHECK(std::format("{:>6.2f}|{}", 3.14159, 42) == "  3.14|42");
   char buf[32]; auto r = std::to_chars(buf, buf + 32, 0.1); CHECK(std::string(buf, r.ptr) == "0.1");
   std::printf(fail ? "S0 GATE FAILED (%d)\n" : "S0 GATE PASSED\n", fail);
