@@ -186,7 +186,13 @@ let
   # NSPR's own suite (pr/tests runtests.sh, ~100 programs, each killed after TEST_TIMEOUT s): every test must pass, switch included.
   # Without the priority patch switch hangs (PR_CreateThread(HIGH) returns NULL): the control, wave6u.
   nsprTests = ''
-    r=0; ( cd pr/tests && gmake -j4 >&2 && TEST_TIMEOUT=300 sh ./runtests.sh ../../dist > "$W/nspr-tests-$ABI.out" 2>&1 ) || r=$?
+    # sendzlf: NSPR dlopens libsendfile.so by bare name, which neither the libc slice nor the test RUNPATH holds, so ld.so.1
+    # took the build host's /lib/amd64 copy; on a non-solnix host that one links the host libc, and the test SIGSEGVed with two
+    # libcs (the OI build host). Point the run at the store world's (on PATH: the seed world in nativeTools).
+    sf=""; for d in $(echo "$PATH" | tr : ' '); do [ -e "$d/../lib/amd64/libsendfile.so" ] && { sf=$(cd "$d/.." && pwd); break; }; done
+    [ -n "$sf" ] || { echo "FATAL: nspr tests: no store world with lib/amd64/libsendfile.so on PATH" >&2; exit 1; }
+    r=0; ( cd pr/tests && gmake -j4 >&2 && LD_LIBRARY_PATH_64="$sf/lib/amd64" LD_LIBRARY_PATH_32="$sf/lib" \
+      TEST_TIMEOUT=300 sh ./runtests.sh ../../dist > "$W/nspr-tests-$ABI.out" 2>&1 ) || r=$?
     cat "$W/nspr-tests-$ABI.out" >&2
     n=$(grep -c 'Passed$' "$W/nspr-tests-$ABI.out" || true); f=$(grep -c 'FAILED$' "$W/nspr-tests-$ABI.out" || true)
     grep -q '^switch .*Passed$' "$W/nspr-tests-$ABI.out" || { echo "FATAL: nspr switch test did not pass (ABI $ABI)" >&2; exit 1; }
