@@ -221,7 +221,7 @@ sharefs		-		/etc/dfs/sharetab	sharefs	-	no	-
 fd		-		/dev/fd		fd	-	no	-
 swap		-		/tmp		tmpfs	-	yes	-
 EOF
-[ -f "$BEROOT/etc/hostid" ] || printf '0x1b0b57ec\n' > "$BEROOT/etc/hostid"
+# No /etc/hostid (as solnix-install): a bare 0x... line is not the kernel's quoted form and boots hostid 0.
 mkdir -p "$BEROOT/boot/solaris"
 cat > "$BEROOT/boot/solaris/bootenv.rc" <<'EOF'
 setprop console ttya

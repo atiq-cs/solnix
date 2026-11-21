@@ -1173,7 +1173,7 @@ fi
 # NOT copy the host's live mnttab (stale entries confuse the fs milestone).
 : > "$RDROOT/etc/mnttab"
 cp /etc/security/device_policy "$RDROOT/etc/security/device_policy" 2>/dev/null || true
-[ -f "$RDROOT/etc/hostid" ] || printf '0x1b0b57ec\n' > "$RDROOT/etc/hostid"
+# No /etc/hostid (as solnix-install): a bare 0x... line is not the kernel's quoted form and boots hostid 0.
 
 # 3c'. devfsadm link-generator modules + devlink.tab — WITHOUT these devfsadm
 #      can't create the /dev/dsk + /dev/rdsk cNtNdN links, so zpool/format/the

@@ -77,6 +77,8 @@ install-be)
     # (the X1's NVMe boot hung after cpu5 with the stock bootstrap path_to_inst).
     stock-pti)    echo '#path_to_inst_bootstrap_1' > "$R/etc/path_to_inst" ;;
     stock-hostid) echo '' > "$R/etc/hostid" ;;
+    # the real-world defect: a bare 0x... hostid (the kernel wants the rot47 quoted form; dixi1 booted hostid 0)
+    bare-hostid)  printf '0x1b0b57ec\n' > "$R/etc/hostid" ;;
     # declared keys that sshd would ignore or refuse
     no-akf)       echo 'UsePAM yes' > "$R/etc/ssh/sshd_config" ;;
     akd-link)     rm -f "$R/etc/ssh/authorized_keys.d/gburd"; ln -s /nix/store/11111111111111111111111111111111-solnix-etc/etc/ssh/authorized_keys.d/gburd "$R/etc/ssh/authorized_keys.d/gburd" ;;
@@ -139,7 +141,8 @@ no-loader    left the BE without: boot/loader64.efi
 trunc-ba     truncated gzip
 drop-presets removed the machine input /etc/svc/profile/site/solnix-install.xml
 stock-pti    replaced the machine input /etc/path_to_inst
-stock-hostid replaced the machine input /etc/hostid
+stock-hostid BE /etc/hostid is not the kernel's quoted form
+bare-hostid  BE /etc/hostid is not the kernel's quoted form
 no-akf       sshd_config does not read /etc/ssh/authorized_keys.d
 akd-link     no real /etc/ssh/authorized_keys.d/gburd
 akd-mode     authorized_keys.d/gburd is not root-owned 0444
