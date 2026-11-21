@@ -78,7 +78,7 @@ cargo = "@S0@/bin/cargo"
 rustdoc = "@S0@/bin/rustdoc"
 docs = false
 extended = true
-tools = ["cargo"]
+tools = ["cargo", "rustfmt"]
 submodules = false
 verbose = 1
 local-rebuild = false
@@ -108,7 +108,12 @@ export CC=$W/w/cc CXX=$W/w/c++ CC_x86_64_unknown_illumos=$W/w/cc \
   OPENSSL_DIR=$openssl OPENSSL_LIB_DIR=$openssl/lib/amd64 OPENSSL_INCLUDE_DIR=$openssl/include \
   OPENSSL_NO_VENDOR=1 PKG_CONFIG_PATH= \
   PKG_CONFIG_LIBDIR=$openssl/lib/amd64/pkgconfig:$zlib/lib/amd64/pkgconfig
-"$python3/bin/python3" x.py install rustc cargo std -j "${NIX_BUILD_CORES:-8}" >&2
+"$python3/bin/python3" x.py install rustc cargo std rustfmt -j "${NIX_BUILD_CORES:-8}" >&2
+# rustc-dev (the compiler's own crates, for tools that link rustc_driver: crubit, clippy), as nixpkgs' rustc.nix.
+"$python3/bin/python3" x.py dist rustc-dev -j "${NIX_BUILD_CORES:-8}" >&2
+tar xf "build/dist/rustc-dev-$version-x86_64-unknown-illumos.tar.xz"
+cp -R "rustc-dev-$version-x86_64-unknown-illumos/rustc-dev/lib/." "$out/lib/"
+ls "$out"/lib/rustlib/x86_64-unknown-illumos/lib/librustc_middle-*.rmeta > /dev/null
 # the installer's log names the build dir 54x, and uninstall.sh makes no sense in a store path (nixpkgs rustc.nix).
 rm -f "$out/lib/rustlib/install.log" "$out/lib/rustlib/uninstall.sh"
 cd "$W"
