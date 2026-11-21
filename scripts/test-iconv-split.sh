@@ -75,4 +75,16 @@ for v in off on; do
     [ -h "$d" ] && [ "$(rl "$d")" = "$WORLD/usr/lib/iconv" ] && ok "on -> off over the old farm: one link again" || bad "on -> off: $(ls -ld "$d" 2>&1 | cut -c1-80)"
   fi
 done
+# 4. usr/lib/brand on a BE cloned from a generation without brands: one link into the old world. The new farm must
+# replace the link and leave the old world's store path as it was (lx9: the farm wrote into it on lx6-kt-m5).
+OLDW=/nix/store/oooo-illumos-userland; mkdir -p "$R$OLDW/usr/lib/brand/shared" "$R$WORLD/usr/lib/brand/shared" "$R/nix/store/bbbb-brand-lx"
+echo old > "$R$OLDW/usr/lib/brand/shared/common.ksh"; echo new > "$R$WORLD/usr/lib/brand/shared/common.ksh"
+TOP=/nix/store/tttt-brand; mkdir -p "$R$TOP/brand"; ln -s /nix/store/bbbb-brand-lx "$R$TOP/brand/lx"
+BE=$W/be-brand; mkdir -p "$BE/usr/lib"; ln -s "$R$OLDW/usr/lib/brand" "$BE/usr/lib/brand"
+( cd "$BE" && . "$W/fn.sh" && farm usr/lib ) > "$W/farm-brand.out" 2>&1
+[ "$(ls -A "$R$OLDW/usr/lib/brand")" = shared ] && [ "$(ls -A "$R$OLDW/usr/lib/brand/shared")" = common.ksh ] \
+  && ok "brand: the old world's usr/lib/brand is untouched" || bad "brand: farm wrote into the old world: $(ls -A "$R$OLDW/usr/lib/brand" | tr '\n' ' ')"
+[ -d "$BE/usr/lib/brand" ] && [ ! -h "$BE/usr/lib/brand" ] && [ "$(rl "$BE/usr/lib/brand/lx")" = /nix/store/bbbb-brand-lx ] \
+  && ok "brand: a real dir with the generation's lx brand" || bad "brand: $(ls -ld "$BE/usr/lib/brand" | sed 's/.* -> //')"
+
 [ -z "$FAILED" ] && echo "ALL ICONV-SPLIT CHECKS PASS" || { echo "ICONV-SPLIT CHECKS FAILED"; exit 1; }

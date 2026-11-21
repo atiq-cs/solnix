@@ -165,6 +165,9 @@ farm() {   # $1 = dir relative to /, mirrors $WORLD/$1
     if [ "$1/$e" = usr/lib/brand ]; then
       [ -d usr/lib/brand ] && [ ! -h usr/lib/brand ] && find usr/lib/brand -depth -delete
       if [ -d "$R$TOP/brand" ]; then
+        # a BE cloned from a generation without brands has usr/lib/brand as one link into that world: farming through it
+        # would write into the old world's store path (measured on lx6-kt-m5: nix-store --verify-path failed on it).
+        [ -h usr/lib/brand ] && rm -f usr/lib/brand
         farm usr/lib/brand
         for b in $(ls -A "$R$TOP/brand"); do relink "$(rl "$R$TOP/brand/$b")" "usr/lib/brand/$b"; done
         continue
