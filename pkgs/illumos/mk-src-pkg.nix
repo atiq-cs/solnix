@@ -162,8 +162,11 @@ let
     # recipes10). NixOS gets UTC from its sandbox (no /etc/localtime). Store-only x86; the seed instance and aarch64 do not move.
   } // (if storeOnly then { TZ = "UTC"; } else { }) // {
     args = map (x: (if storeOnly then cmakeX else (y: y)) (builtins.replaceStrings
-    [ ''export PATH="''${btPath:+$btPath:}/usr/gnu/bin:/usr/bin:/usr/sbin"'' ''export CC="$W/cc$ABI" ABI LIBSUB'' ]
-    [ (''export PATH="''${btPath:+$btPath:}$ntPath" CONFIG_SITE=${if storeOnly then ./config-x86.site else ./config.site}''   # config.site: host-state probes pinned (x86 store-only: config-x86.site)
+    ([ ''export PATH="''${btPath:+$btPath:}/usr/gnu/bin:/usr/bin:/usr/sbin"'' ''export CC="$W/cc$ABI" ABI LIBSUB'' ]
+     # coreutils' sha256sum (on every store-only PATH), not the world's digest: on a non-solnix build host digest's libpkcs11
+     # dlopens the host's pkcs11_kernel.so.1, whose libc is the host's, and digest SIGSEGVs (two libcs; nspr on the OI host).
+     ++ (if storeOnly then [ ''got=$("$IB/digest" -a sha256 "$W/src.tar")'' ] else [ ]))
+    ([ (''export PATH="''${btPath:+$btPath:}$ntPath" CONFIG_SITE=${if storeOnly then ./config-x86.site else ./config.site}''   # config.site: host-state probes pinned (x86 store-only: config-x86.site)
        + (if storeOnly then "\n    /usr/bin/bash ${./path-gate.sh}" else "")
        # the illumos elfedit/elfdump/ldd for the shared gate scripts: the world's (a nativeTools entry), never /usr/gnu's GNU elfedit
        + (if storeOnly then "\n    . ${./illumos-bin.sh}" else "")   # exempt: IB stays /usr/bin (the OI host's illumos tools)
@@ -174,6 +177,7 @@ let
        # SunOS when MAKE is unset; recipes1). /usr/bin/bash stays the shell (the builder interpreter, a documented exemption).
        + (if storeOnly then "\n    MAKE=$(command -v gmake) INSTALL=\"$(command -v install) -c\" CMAKE_TOOLCHAIN_FILE=${./solnix-toolchain.cmake}; export MAKE INSTALL CMAKE_TOOLCHAIN_FILE   # not M4: the world m4 is SVR4; a recipe needing GNU m4 lists gnum4" else ""))
       (if !storeOnly then ''export CC="$W/cc$ABI" CC_FOR_BUILD="$W/cc$ABI" ABI LIBSUB'' else ccByName) ]
+     ++ (if storeOnly then [ ''got=$(sha256sum "$W/src.tar" | cut -c1-64)'' ] else [ ]))
     # .la links too (libpng.la -> libpng16.la dangled once the files went: gate B6; recipes1 W5 WAVE6-NOTES 8)
     (if storeOnly then builtins.replaceStrings [ "find \"$out\" -name '*.la' -type f -delete" ] [ "find \"$out\" -name '*.la' \\( -type f -o -type l \\) -delete" ] x else x))) a.args; };
   # cmake builds (the recipe text runs cmake; NixOS: the cmake setup hook comes with cmake in nativeBuildInputs, so only those drvs move).
