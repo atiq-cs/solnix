@@ -10,6 +10,7 @@
 #  (d) no lease ever: the lease wait stops at 60 s and falls back to ifconfig, the DNS wait stops at 30 s;
 #  (e) eval: services that need the network at start wait for solnix-net and solnix-netd (smf.networkOnline), solnix-net
 #      itself does not.
+#  (f) the live hostname is /etc/nodename's (NEG: the pre-fix method sets the baked hostName);
 #
 #   sh scripts/test-net-bringup.sh [repo]   # floki: evaluates both methods (nix), then runs them
 #   NET_NEW=f NET_OLD=f sh scripts/test-net-bringup.sh   # run already generated methods (an illumos host, /sbin/sh)
@@ -38,7 +39,7 @@ else gen "git+file://$F" "$T/new.txt"; gen "git+file://$F?rev=$OLD_REV" "$T/old.
 mkdir -p "$T/bin" "$T/etc"
 for v in new old; do
   sed -e 's|/usr/sbin/|@T@/bin/|g' -e 's|/sbin/dhcpinfo|@T@/bin/dhcpinfo|g' -e 's|/usr/bin/|@T@/bin/|g' \
-      -e 's|/etc/resolv\.conf|@T@/etc/resolv.conf|g' -e 's|/lib/svc/share/smf_include\.sh|@T@/smf_include.sh|g' \
+      -e 's|/etc/resolv\.conf|@T@/etc/resolv.conf|g' -e 's|/etc/nodename|@T@/etc/nodename|g' -e 's|/lib/svc/share/smf_include\.sh|@T@/smf_include.sh|g' \
       "$T/$v.txt" > "$T/$v.sed"
   if sed 1d "$T/$v.sed" | grep -v '^[ 	]*#' | sed 's|/dev/null||g' | grep -nE '(^|[^A-Za-z0-9_.@])/(usr|sbin|bin|etc|lib|var|dev)/'; then
     echo "FAIL: $v method has a host path the fakes do not cover (above)"; exit 1
@@ -106,6 +107,18 @@ if waited 0 && [ "$sleep_n" -eq 2 ] && resolv_ok && grep -q 'DHCP lease on ena0 
 then ok "(c) DNSserv empty for 2 polls: resolv.conf written after 4 s"; else no "(c) late DNSserv (sleeps $sleep_n)"; fi
 run old 0 2
 if ! resolv_ok; then ok "(c) NEG pre-fix: late DNSserv leaves no resolv.conf"; else no "(c) NEG pre-fix wrote resolv.conf"; fi
+# (f) the live name is /etc/nodename's (system/identity:node's), not the hostName baked into the method: a host
+# that writes its own /etc/nodename keeps it (dixi1 2026-11-20: the image's solnix-net reset the builders to "solnix").
+# NEG: the pre-fix method sets the baked name. No /etc/nodename at all: the baked name.
+echo builder-x > "$T/etc/nodename"
+run new 0 0
+grep -qx 'hostname builder-x' "$NB/calls" && ok "(f) hostname from /etc/nodename (builder-x)" || no "(f) hostname from /etc/nodename"
+run old 0 0
+grep -qx 'hostname solnix' "$NB/calls" && ok "(f) NEG pre-fix sets the baked name solnix" || no "(f) NEG pre-fix should set solnix"
+rm -f "$T/etc/nodename"
+run new 0 0
+grep -qx 'hostname solnix' "$NB/calls" && ok "(f) no /etc/nodename: the hostName option (solnix)" || no "(f) no /etc/nodename fallback"
+
 # (d) never a lease: both waits are bounded
 run new 999 999
 if fallback && [ "$sleep_n" -eq 45 ] && grep -q 'ena0: after 60 s: ipadm dhcp:ok:?' "$T/log" &&

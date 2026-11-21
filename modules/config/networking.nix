@@ -221,7 +221,12 @@ let
         echo "-- no DNS servers in a DHCP lease after $__w s (last tried '$__if', DNSserv empty); /etc/resolv.conf left as it is"
       fi
     ''}
-    /usr/bin/hostname ${cfg.hostName} 2>/dev/null || true
+    # The live name comes from /etc/nodename, as system/identity:node set it earlier in boot, not from the
+    # option baked in here: a host that writes its own /etc/nodename (a builder made from the image) kept
+    # losing it to "solnix" when this ran after identity:node. Note that the option still decides the
+    # file (toplevel etc/nodename), so a declared hostName wins after a switch.
+    __nn=$(cat /etc/nodename 2>/dev/null); [ -n "$__nn" ] || __nn=${cfg.hostName}
+    /usr/bin/hostname "$__nn" 2>/dev/null || true
     # nudge dns/client online (its refresh-dep on network/location may miss the
     # boot-time state change on our image); harmless if already online.
     /usr/sbin/svcadm enable svc:/network/location:default 2>/dev/null || true
