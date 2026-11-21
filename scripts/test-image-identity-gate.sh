@@ -104,6 +104,16 @@ mkroot s4t; printf '# measured on lixi, 2026-11-15\n' > s4t/etc/notes; mktar s4.
 mkroot s4w; printf 'dixieland lixir floki_x DIXI\n' > s4w/etc/words; mktar s4-words.tar s4w
 # negative control for the scanner's window edge: an S4 hit straddling its 4 MiB read size
 { dd if=/dev/zero bs=1 count=$(( (4 << 20) - 10 )) 2>/dev/null; printf 'built on lixi\0'; } > s4-edge.img
+# GATE_S4_ALLOWLIST: an exact line (path + sha256 of the line) is exempt; the same host on another line, or the same line
+# under another path, is still a finding (the negative controls).
+L1='# measured on lixi, 2026-11-15'
+printf '%s\t%s\t%s\n' etc/notes "$(printf '%s' "$L1" | sha256sum | cut -c1-64)" "test: public repo comment" > s4.allow
+printf '%s\t%s\t%s\n' etc/notes "$(printf 'built on lixi' | sha256sum | cut -c1-64)" "test: raw line" >> s4.allow
+mkroot s4o; printf '%s\n# also seen on lixi\n' "$L1" > s4o/etc/notes; mktar s4-other-line.tar s4o
+mkroot s4p; mkdir -p s4p/etc/x; printf '%s\n' "$L1" > s4p/etc/x/other; mktar s4-other-path.tar s4p
+printf 'a\nbuilt on lixi\nb\n' > s4-raw-allowed.img
+printf 'a\nbuilt on lixi \nb\n' > s4-raw-other.img
+printf 'x\tnot-a-digest\treason\n' > s4-bad.allow
 # S4 inside a gzipped boot_archive in an ISO: only a scan at every container level sees it
 if have xorriso; then mkdir -p s4iso/platform/i86pc/amd64; gzip -c s4.tar > s4iso/platform/i86pc/amd64/boot_archive; mkiso s4-bootarchive.iso s4iso; fi
 
@@ -146,6 +156,16 @@ expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "S4 host name in a com
 expect 1 "REJECT s4-bootarchive.iso!iso:/platform/i86pc/amd64/boot_archive!gz!tar:/etc/notes: host name 'lixi'" \
          "S4 host name in a gzipped boot_archive inside an ISO" s4-bootarchive.iso
 expect 0 '^CLEAN s4-words.tar$' "S4 words that are not host names (dixieland, lixir, DIXI): CLEAN" s4-words.tar
+EXP_ENV=GATE_S4_ALLOWLIST=s4.allow
+expect 0 '^CLEAN s4.tar$' "S4 hit on an allowlisted exact line (path + line sha256): CLEAN" s4.tar
+expect 1 "REJECT s4-other-line.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: another line naming the same host" s4-other-line.tar
+expect 1 "REJECT s4-other-path.tar!tar:/etc/x/other: host name 'lixi'" "NEG allowlist: the allowed line under another path" s4-other-path.tar
+expect 0 '^CLEAN s4-raw-allowed.img$' "S4 allowlisted line in raw bytes (digest alone): CLEAN" s4-raw-allowed.img
+expect 1 "REJECT s4-raw-other.img: host name 'lixi'" "NEG allowlist: a line differing by one byte in raw bytes" s4-raw-other.img
+EXP_ENV=GATE_S4_ALLOWLIST=s4-bad.allow
+expect 2 'want <path> TAB <sha256> TAB <reason>' "a malformed allowlist row is an error, never CLEAN" s4.tar
+EXP_ENV=
+expect 1 "REJECT s4.tar!tar:/etc/notes: host name 'lixi'" "NEG allowlist: no GATE_S4_ALLOWLIST, the same tar REJECTs" s4.tar
 # the zdb history half, on REAL pools (zpool create on illumos; the fixture maker for these is the build host's job):
 #   POOLDIR/lixi.raw      created and exported under nodename lixi -> REJECT (labels, history, S4 in the label bytes)
 #   POOLDIR/lixihist.raw  created under lixi, exported under solnix: export rewrites the labels, the history keeps the
