@@ -205,6 +205,21 @@ in
         nvidia.drm.
       '';
     };
+    nvidia.uvm = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        nvidia_uvm (pkgs.solnix.nvidiaOssCudaModules, CUDA Unified Memory):
+        lays kernel/drv/amd64/nvidia_uvm and nvidia_uvm.conf, and
+        site/solnix-nvidia-uvm runs devfsadm -i nvidia_uvm once
+        site/solnix-nvidia has started, which loads it and makes
+        /dev/nvidia-uvm and /dev/nvidia-uvm-tools (0666, as nvidia's own
+        nodes). CUDA-style clients that drive the GPU through RM and UVM
+        ioctls need it (pkgs.solnix.tinygrad). Loading it opens no GPU. Needs
+        nvidia.attachAtBoot. Measured on an EC2 A10G only; keep it to a
+        boot-once BE.
+      '';
+    };
     nvidia.maxTempC = lib.mkOption {
       type = lib.types.int;
       default = 80;
@@ -280,5 +295,11 @@ in
   } {
     assertion = !(cfg.nvidia.attachAtBoot && cfg.onMedia);
     message = "hardware.graphics.nvidia.attachAtBoot is for an installed system, not installer media (onMedia).";
+  } {
+    assertion = !cfg.nvidia.uvm || cfg.nvidia.attachAtBoot;
+    message = ''
+      hardware.graphics.nvidia.uvm lays nvidia_uvm, which runs on the bound
+      nvidia driver: it needs hardware.graphics.nvidia.attachAtBoot.
+    '';
   }];
 }
