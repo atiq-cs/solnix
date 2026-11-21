@@ -207,9 +207,11 @@ derivation {
     chmod 0555 "$out/kernel/drv/amd64/iwm" "$out/usr/lib/inet/wpa-pmk"
 
     # record what was checked, for the ledger / audit
+    # Names, not store paths: Nix scans outputs for store hashes, so a path here would make the
+    # driver reference the kernels it was checked against.
     {
       echo "undefined=$nunref unresolved=$nunres non-interface-globals=$nleak"
-      echo "reference-kernel=$gate (DEBUG proto: unix+genunix+misc/mac)"
+      echo "reference-kernel=''${gate#/nix/store/*-} (DEBUG proto: unix+genunix+misc/mac)"
     } > "$out/.iwm-gate"
 
     cd /; rm -rf "$WORK" || true

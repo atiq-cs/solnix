@@ -179,9 +179,11 @@ derivation {
     mkdir -p "$out/kernel/drv/amd64"
     cp iwx "$out/kernel/drv/amd64/iwx"
     chmod 0555 "$out/kernel/drv/amd64/iwx"
+    # Names, not store paths: Nix scans outputs for store hashes, so a path here would make the
+    # driver reference the kernels it was checked against.
     {
       echo "undefined=$nunref unresolved-proto=$np unresolved-kernel-nd=$nn non-interface-globals=$nleak iwm-symbols=$niwm negctl=$nneg"
-      echo "reference-kernels=$gate $kernelNd"
+      echo "reference-kernels=''${gate#/nix/store/*-} ''${kernelNd#/nix/store/*-}"
     } > "$out/.iwx-gate"
     cd /; rm -rf "$WORK" || true
     echo "=== iwx-driver: module built, gate green ===" >&2
