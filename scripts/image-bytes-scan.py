@@ -10,12 +10,19 @@
 One line per fact, values only where they are host names (never file content):
   S4 <name> <where>@<offset>               a host name in a host context; where = "" for a file, /<rel> under a dir
                                            (offset "link" for a symlink target); first 20 per file, then S4-MORE <n> <where>
+  S4-ALLOWED <name> <where>@<offset> <reason>   the same, but its exact line is on GATE_S4_ALLOWLIST (below)
+
+GATE_S4_ALLOWLIST=<file>: exact-content exemptions for S4, one per line: <path>TAB<sha256>TAB<reason>, where <path> is the
+file's path inside its store path (pkgs/illumos/kernel-nd.nix) and <sha256> the hex digest of the hit's whole line (the
+bytes between the newlines around it, without them). A hit is exempt only when its line's digest is on the list and,
+under a dir, the file's path ends in /<path>. Raw bytes (a lone file: a disk image, a ramdisk) carry no path, so there
+the digest alone decides. A line that a compressed block has cut up never matches, so it stays a finding.
   LABEL <idx> <L0-3> <hostname|-> <hostid|->   (- = field absent; a label slot that does not decode: LABEL <idx> <Ln> BAD)
   POOL <idx> <offset> <length> <pool_guid> <pool-name>   (after its LABEL lines; only where at least one label decodes)
   ERR <why>
 Exit 0 after a full scan (the caller judges the facts), 2 if anything could not be read.
 """
-import importlib.util, os, struct, sys
+import hashlib, importlib.util, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("gate_checks", os.path.join(HERE, "gate-checks.py"))
@@ -27,7 +34,35 @@ CHUNK, CTX = 4 << 20, 32           # a match plus its look-around is < 20 bytes:
 LABEL, NVOFF, NVLEN = 256 << 10, 16 << 10, 112 << 10
 err = 0
 
-def s4_stream(f, where=""):
+def s4_allowlist():
+    """-> {sha256: [(path, reason)]} from GATE_S4_ALLOWLIST, or {} when it is unset. A malformed row is an error."""
+    src = os.environ.get("GATE_S4_ALLOWLIST")
+    if not src: return {}
+    rows = {}
+    with open(src) as f:
+        for n, l in enumerate(f, 1):
+            if not l.strip() or l.startswith("#"): continue
+            c = l.rstrip("\n").split("\t")
+            if len(c) != 3 or not c[0] or not c[2] or not re.fullmatch(r"[0-9a-f]{64}", c[1]):
+                raise SystemExit(f"image-bytes-scan: {src}:{n}: want <path> TAB <sha256> TAB <reason>")
+            rows.setdefault(c[1], []).append((c[0].lstrip("/"), c[2]))
+    return rows
+ALLOW = s4_allowlist()
+
+def line_at(f, off):
+    """The bytes of the line holding offset off (the newlines around it excluded; at most 4 KiB on each side)."""
+    pos = f.tell(); lo = max(0, off - 4096); f.seek(lo); b = f.read(off - lo + 4096); f.seek(pos)
+    i = b.rfind(b"\n", 0, off - lo) + 1; j = b.find(b"\n", off - lo)
+    return b[i:j if j >= 0 else len(b)]
+
+def s4_exempt(f, off, path):
+    """-> the reason if the hit at off is allowlisted (exact line digest; under a dir also the path), else None."""
+    if not ALLOW: return None
+    for p, why in ALLOW.get(hashlib.sha256(line_at(f, off)).hexdigest(), []):
+        if path is None or path.endswith("/" + p): return why
+    return None
+
+def s4_stream(f, where="", path=None):
     """S4 over a binary stream. A match is taken from the buffer where it has CTX bytes of context on both sides (or
     the file edge), so a window edge can neither hide a match nor invent one from cut-off context."""
     seen, hits, base, prev = set(), 0, 0, b""
@@ -38,7 +73,10 @@ def s4_stream(f, where=""):
             for m in HOSTNAME_RE.finditer(buf):
                 s, e = m.start(), m.end()
                 if (s >= CTX or base == 0) and (e <= len(buf) - CTX or last) and base + s not in seen:
-                    seen.add(base + s); hits += 1
+                    seen.add(base + s)
+                    why = s4_exempt(f, base + s, path)
+                    if why: print(f"S4-ALLOWED {m.group(0).decode()} {where}@{base + s} {why}"); continue
+                    hits += 1
                     if hits <= 20: print(f"S4 {m.group(0).decode()} {where}@{base + s}")   # where: "" (a file) or /<rel> (a tree)
         if last: break
         keep = min(len(buf), 3 * CTX)   # a match deferred for want of right context has >= CTX of left context here
@@ -114,7 +152,7 @@ def scan_dir(root):
                     t = os.readlink(p).encode(errors="surrogateescape")
                     for m in HOSTNAME_RE.finditer(t): print(f"S4 {m.group(0).decode()} /{rel}@link")
                 elif os.path.isfile(p):
-                    with open(p, "rb") as f: s4_stream(f, "/" + rel)
+                    with open(p, "rb") as f: s4_stream(f, "/" + rel, os.path.abspath(p))
             except OSError as e:
                 print(f"ERR {rel}: {e.strerror}"); err = 1
 

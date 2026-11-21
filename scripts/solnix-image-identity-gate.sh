@@ -235,6 +235,7 @@ s4_scan() { # s4_scan <file|dir> <label-prefix>
     case "$k" in
       S4) finding "$pfx${w%@*}" "host name '$a' in a host context (S4, offset ${w##*@})" ;;
       S4-MORE) echo "  ($pfx${w%@*}: $a more S4 hits)" ;;
+      S4-ALLOWED) echo "INFO $pfx${w%@*}: host name '$a' at offset ${w##*@} is allowlisted (GATE_S4_ALLOWLIST)" ;;
       ERR) fatal "$pfx: $a $w" ;;
     esac
   done < "$out"
