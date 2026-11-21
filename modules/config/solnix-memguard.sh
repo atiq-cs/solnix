@@ -6,7 +6,7 @@
 # the smallest build alone, and kills the largest if that cannot help (the stopped builds may hold the memory). A build process = real uid one of the build group's users (MG_GROUP, nix.conf's
 # build-users-group) AND real gid that group: `pgrep -U <uids> -G <gid>`, ids from /etc/passwd and /etc/group, each pid
 # re-checked (numeric, real and effective uid a build user, never 0) before its signal. No argv patterns: nothing else
-# is ever signalled. A `pkill -f 'nix build'` (lixi's hand-run memguard to 2026-11-15) stops only the client: the
+# is ever signalled. A `pkill -f 'nix build'` (the test laptop's hand-run memguard to 2026-11-15) stops only the client: the
 # daemon's build ran on, measured 7 -> 17 ticks in 10 s. TERM (svcadm disable, :kill) CONTs what it paused; at start
 # it adopts builds a killed instance left stopped (paused=1), so the next good round CONTs them. Log: stdout (the SMF log).
 #   solnix-memguard [list]     no args: the SMF loop; list: print the build pids it would signal
@@ -56,7 +56,7 @@ memfree() {
 killsid() {
   sigsid TERM "$1"; sigsid CONT "$1"; sleep "$KILL_WAIT"; sigsid KILL "$1"; }
 # One paused round. The stopped builds may be what holds the memory, so waiting for free to rise can wait forever
-# (lixi 2026-11-19: two llvm links, 23 GB, stopped 2 h at 4.1 GB free). Progress = free rose by 256 MiB or a build
+# (the test laptop 2026-11-19: two llvm links, 23 GB, stopped 2 h at 4.1 GB free). Progress = free rose by 256 MiB or a build
 # ended. After STUCK rounds without it, CONT the smallest build alone so it can finish; the rest stay stopped. If the
 # one running pushes free under HARD_KB, or GIVEUP rounds pass without progress, kill the largest build (nix fails
 # that build; the queue builder holds the job).

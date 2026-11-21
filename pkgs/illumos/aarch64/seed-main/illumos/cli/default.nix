@@ -1,4 +1,4 @@
-# cli/ -- the maintainer's headless CLI set (werk/meh home.packages) as solnix
+# cli/ -- the maintainer's headless CLI set (the maintainer's home.packages) as solnix
 # derivations: C/autotools on mk-src-pkg (./c-*.nix), Rust on cargoPkg (../cargo.nix,
 # ./rust.nix), Go on a from-source go1.4 -> current chain (./go.nix, ./go-tools.nix).
 { base, world, graphics, cargoPkg ? null, goChain ? null, shared ? { } }:   # shared: one readline from the caller (aarch64 final)

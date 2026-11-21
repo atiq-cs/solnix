@@ -1,6 +1,6 @@
 # cli/go-recipes3.nix -- Go tools the x86 build queue has jobs for (recipes3, 2026-11-08), on goPkg storeOnly (../go-pkg-build2.sh:
 # store tools + the world on PATH, path-gated), as go-recipes2.nix. Versions are the queue's targets, ldflags nixpkgs'. Each source
-# is pinned by sha256 and its vendor dir by its NAR hash (the vendor fixed-output build, measured on woof). Statically linked (CGO=0).
+# is pinned by sha256 and its vendor dir by its NAR hash (the vendor fixed-output build, measured on the x86 EC2 builder). Statically linked (CGO=0).
 { goPkg, chk }:
 let
   gh = repo: tag: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/refs/tags/${tag}"; inherit sha256; };

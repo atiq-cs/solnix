@@ -33,7 +33,7 @@
 #   scripts/patches/0005) and once let it read 95 C (2026-11-03): it cuts at about 95 C. A GPU that RM stops
 #   managing heats up to 1.6 C/s, 5 C per 3 s sample, so 90 is the highest limit whose next sample still lands
 #   under 95. RM's own target on Linux is 87 C (X1E Gen 5, RTX 3070 Ti Laptop GPU, nvidia-smi 2026-11-17). If RM
-#   holds lixi at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
+#   holds the test laptop at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
 #   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
 #   samples, then counts as too hot.
 # A warm first reading used to reboot (MAXT - 10): on 2026-11-20 that rebooted the X1 Extreme Gen 5 twice, at 75 and 70 C GPUT

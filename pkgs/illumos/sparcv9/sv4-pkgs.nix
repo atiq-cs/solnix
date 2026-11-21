@@ -1,4 +1,4 @@
-# sparcv9/sv4-pkgs.nix -- the SV4 batch (idle1b): the next queue jobs lixu's builder plans NO-RECIPE, at the queue's versions, on
+# sparcv9/sv4-pkgs.nix -- the SV4 batch (idle1b): the next queue jobs the sparcv9 builder plans NO-RECIPE, at the queue's versions, on
 # the same store-only stdenv as SV3 (./stdenv.nix's mkSrcPkg). Sources and hashes are the served x86 rows' for the same
 # (pname, version). Each recipe is x86's (file named per recipe) without the world, the host tools and the x86-only flags. They
 # need only what sparcv9 already serves: no perl, python, cmake, meson or bzip2-compressed source yet.

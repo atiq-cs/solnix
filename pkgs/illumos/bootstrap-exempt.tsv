@@ -2,8 +2,8 @@
 # the bootstrap-tools wave (/scratch/solnix/wave6/BOOTSTRAP-TOOLS-DESIGN.md) gives the chain a store root. Orchestrator, 2026-11-02:
 # the BOOTSTRAP SET is the seed instance and the gate/world slices. Anything else with a host PATH entry FAILS, even if it looks
 # like a slice. Read by: scripts/drv-gate.sh (gate2) and `pkgs/illumos/path-gate.sh --exempt-check <drv>...` (both apply the markers).
-# COMPENSATED: every exempt out needs a cross-host proof (chef = OpenIndiana with /usr/gnu, dixi = solnix without it, same NarHash),
-# recorded per drv in wave6's HANDOFF. One that differs is fixed, not exempted. aarch64 has one host (dixa), so its rows' proof is
+# COMPENSATED: every exempt out needs a cross-host proof (the OI build host = OpenIndiana with /usr/gnu, the x86 builder = solnix without it, same NarHash),
+# recorded per drv in wave6's HANDOFF. One that differs is fixed, not exempted. aarch64 has one host (the aarch64 builder), so its rows' proof is
 # same-host (nix-store --check in a second build dir, as for its served rows), named in the row's why; no cross-host proof exists.
 #
 # A drv is exempt iff its env `name` matches the name regex (anchored) AND the marker holds:
@@ -27,9 +27,9 @@
 #              (x86 builds take the system instance's), so they are not under `seed`; aarch64's store-only set takes the seed's as tools
 #   sv9gccseed: sparcv9's gcc 14 (pkgs/illumos/sparcv9/gcc-src.nix) compiled by OI's IPS gcc-13 (OI's sparc catalog has no gcc-14):
 #              drv system and env system sparcv9-solaris, builder /usr/bin/bash, env keys exactly its 20, stage0 /usr/gcc/13.
-#              sparcv9 has one host (zone lixu), so its proof is same-host (nix-store --check), as aarch64's
+#              sparcv9 has one host (the sparcv9 build zone), so its proof is same-host (nix-store --check), as aarch64's
 #   sv9seed  : sparcv9's seed tools the `seed` rule does not name (gawk: sparcv9 has no world awk): env btPath "", drv system and env
-#              system sparcv9-solaris (pkgs/illumos/sparcv9/stdenv.nix, sv9-2 S2c); proof same-host only (lixu --check)
+#              system sparcv9-solaris (pkgs/illumos/sparcv9/stdenv.nix, sv9-2 S2c); proof same-host only (--check)
 #   a64glibs : the frozen aarch64 seed's mkGateLibs (gate libraries copied from the proto, RUNPATH -> itself + libc slice + zlib):
 #              aarch64-solaris, builder /usr/bin/bash, env keys exactly builder gate libc name out roots system zlib, no inputSrcs,
 #              and exactly 3 input drvs, each the out its env key names: the pinned aarch64 gate proto (fod), the libc slice, the
@@ -37,8 +37,8 @@
 # name-regex	marker	why
 ^(bash|binutils|bzip2-bin|coreutils|diffutils|findutils|gnugrep|gnum4|gnumake|gnupatch|gnused|gnutar|gzip|libxml2|nspr|nss|openssl|perl|pkgconf|xz|zlib)-[0-9][0-9.a-z]*$	seed	the seed instance: built on the OI host's /usr/gnu + /usr/bin, compiles the first store tools (bash: gcc15's CONFIG_SHELL, wave6t)
 ^gcc-14\.3\.0$	gccseed	gcc 14 from the OI IPS gcc-14 (stage0 of gcc15)
-^gcc-14\.3\.0$	sv9gccseed	sparcv9's gcc 14 from the OI IPS gcc-13 (stage0 /usr/gcc/13; the sparcv9 stage0 of gcc15, sv9-2 S2b); proof same-host only (lixu --check)
-^gawk-[0-9][0-9.a-z]*$	sv9seed	sparcv9's seed gawk (pkgs/illumos/sparcv9/stdenv.nix: configure's and the store-only builds' awk); proof same-host only (lixu --check)
+^gcc-14\.3\.0$	sv9gccseed	sparcv9's gcc 14 from the OI IPS gcc-13 (stage0 /usr/gcc/13; the sparcv9 stage0 of gcc15, sv9-2 S2b); proof same-host only (--check)
+^gawk-[0-9][0-9.a-z]*$	sv9seed	sparcv9's seed gawk (pkgs/illumos/sparcv9/stdenv.nix: configure's and the store-only builds' awk); proof same-host only (--check)
 ^(libc|ld|rtld|sys|base-tools)$	slice	gate proto slices, copied with the gate's own tools (mk-illumos-component)
 ^illumos-(early|zfs|halt|core-utils|oamuser|smf)$	pslice	gate proto slices with a computed library closure, the gate's own tools (mk-proto-slice)
 ^illumos-userland$	world	the whole gate userland, relocated (mk-proto-world)

@@ -302,7 +302,7 @@ derivation ({
     # `dtrace -G` records the BUILD HOST's uname(2) (nodename solnix-builder-build, `uname -v`) in every USDT object's DOF
     # (libdtrace dt_open.c uname(&dt_uts); dt_dof.c adds DOF_SECT_UTSNAME + DOF_SECT_COMMENTS unless DTRACE_D_STRIP), and libc,
     # libzpool, mountd, nfsmapid, isnsd, libfksmbsrv ship it. solnix.io policy: no build-host facts in a NAR (exception E1).
-    # -xstrip drops only those two unloadable sections; probes register and fire the same (measured, pii1 dofx.sh on chef).
+    # -xstrip drops only those two unloadable sections; probes register and fire the same (measured, pii1 dofx.sh on the OI build host).
     sed -i 's@^DTRACE=\([[:space:]]*\)/usr/sbin/dtrace -xnolibs$@DTRACE=\1/usr/sbin/dtrace -xnolibs -xstrip@' usr/src/Makefile.master
     grep -q '^DTRACE=.*/usr/sbin/dtrace -xnolibs -xstrip$' usr/src/Makefile.master || { echo "FATAL: DTRACE -xstrip not applied" >&2; exit 1; }
     # No `git clean`: the store src is pristine by construction (that is what

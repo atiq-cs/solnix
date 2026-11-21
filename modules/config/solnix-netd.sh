@@ -38,7 +38,7 @@ hasaddr() { ipadm show-addr -p -o addrobj,state "$1/" 2>/dev/null | grep -v ':di
 gone() {	# $1 link: a USB NIC whose device has left: its hub port reports no device (cfgadm receptacle "empty").
 	# The link and its IP interface outlive the device while IP holds it open: hubd can't free a dip that is in use, so
 	# the old usbecm0 stays with the lease's address and the replugged dongle's new usbecm1 can't take that address
-	# (lixi 2026-11-19: dhcpagent "cannot set IP address on usbecm1: Cannot assign requested address"). Linux frees the
+	# (the test laptop 2026-11-19: dhcpagent "cannot set IP address on usbecm1: Cannot assign requested address"). Linux frees the
 	# netdev on unplug and NetworkManager drops it. Only USB links (/dev/<link> -> .../device@<port>:<link>) qualify.
 	typeset t d hub port
 	t=$(ls -l "${NETD_DEV:-/dev}/$1" 2>/dev/null) || return 1

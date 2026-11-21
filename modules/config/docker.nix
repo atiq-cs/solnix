@@ -1,5 +1,5 @@
 # docker.nix -- virtualisation.docker (NixOS's option names): the docker CLI plus solnix-dockerd, a Docker Engine API subset over
-# illumos zones (floki DOCKER-PLAN.md, P1). NixOS runs moby's dockerd on containerd + runc; neither runs on illumos, so the engine
+# illumos zones (DOCKER-PLAN.md, P1). NixOS runs moby's dockerd on containerd + runc; neither runs on illumos, so the engine
 # here is solnix-dockerd (src/solnix-dockerd, MIT): each container is a solnix-brand zone in zones.nix's shared-store shape (the
 # GZ's /nix/store lofs read-only, /usr /lib /sbin the GZ's link farms, the same install hook), its process run by zlogin.
 # Images are store paths plus a default command (virtualisation.docker.images), so creating a container copies nothing.

@@ -5,7 +5,7 @@
 { base, graphics, cli, noto-sans, cargoPkg, rust, world, libpulseaudio }:
 let
   inherit (base) zlib libxml2 gettext nixChain;
-  # Every recipe here is store-only (mk-src-pkg nativeTools, NixOS stdenv's PATH): built on chef with the OI host PATH, they
+  # Every recipe here is store-only (mk-src-pkg nativeTools, NixOS stdenv's PATH): built on the OI build host with the OI host PATH, they
   # took tools a solnix host lacks (gdk-pixbuf's glib-compile-resources from OI's /usr/bin, GNU install/mkdir/nm/dd/ar from
   # /usr/gnu/bin, cmake/git/unzip from /usr/bin; gtkfix audit), so a solnix host could not rebuild them. The PATH is the recipe's
   # nativeTools, then gtkTools, then base.hostTools (coreutils, findutils, the world), and ../../path-gate.sh fails the build on any
@@ -14,7 +14,7 @@ let
     name = "solnix-gtk-build-tools"; pname = "solnix-gtk-build-tools"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     inherit (base) binutils bash coreutils;
     # unprefixed GNU binutils (configure/libtool/meson/mach probe ar, nm, ranlib, strip, objcopy, readelf by these names; the
-    # OI host's /usr/gnu/bin gave GNU ones) and sh -> store bash (NixOS stdenv's /bin/sh; chef's /usr/gnu/bin/sh was bash)
+    # OI host's /usr/gnu/bin gave GNU ones) and sh -> store bash (NixOS stdenv's /bin/sh; the OI build host's /usr/gnu/bin/sh was bash)
     args = [ "-c" ''
       set -eu; export PATH=$coreutils/bin; mkdir -p "$out/bin"; cd "$out/bin"
       for t in ar nm ranlib strip objcopy objdump readelf; do ln -s "$binutils/bin/g$t" "$t"; done

@@ -57,7 +57,7 @@ rec {
             sha256 = "919f529512961a12e81cd4b4b466a48c3933469e7f9a310c6513cd4fb252ba3c"; };
     deps = [ glib libpng libjpeg-turbo ];
     linkDeps = pcPriv ++ giNative;
-    # glib's bin on PATH (NixOS nativeBuildInputs = [ glib ]): meson finds glib-compile-resources by name; on chef it took OI's
+    # glib's bin on PATH (NixOS nativeBuildInputs = [ glib ]): meson finds glib-compile-resources by name; on the OI build host it took OI's
     # /usr/bin/glib-compile-resources 2.86.5, and a solnix host has none ("Program 'glib-compile-resources' not found", a solnix host)
     nativeTools = [ glib ] ++ giNative;
     build = ''
@@ -122,7 +122,7 @@ rec {
             sha256 = "80931fa472a77b9a164f6740e3c0b444fac6770054632d35a7ff9d679e5e7b9f"; };
     deps = [ glib cairo pango harfbuzz fribidi fontconfig freetype gdk-pixbuf libepoxy at-spi2-core wayland libxkbcommon mesa ];
     linkDeps = pcPriv ++ [ wayland-protocols pixman graphics.libdrm dbus libxml2 ] ++ giNative;
-    # + libxml2's xmllint: glib-compile-resources' xml-stripblanks (NixOS gtk3 nativeBuildInputs has libxml2; chef's build took the OI
+    # + libxml2's xmllint: glib-compile-resources' xml-stripblanks (NixOS gtk3 nativeBuildInputs has libxml2; the OI build host's build took the OI
     # host's /usr/bin/xmllint silently, store-only builds warned "XMLLINT is not set" and kept the blanks)
     nativeTools = [ glib libxml2 ] ++ giNative;   # glib-mkenums & co. by name, as NixOS nativeBuildInputs (gdk-pixbuf says why)
     build = ''

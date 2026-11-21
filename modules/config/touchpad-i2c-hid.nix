@@ -30,7 +30,7 @@ in
       default = "0x15";
       description = ''
         The touchpad's 7-bit I2C address on dwiic0/0: 0x15 for the ELAN0686 part
-        (lixi), 0x2c for the Synaptics SYNA801D variant the same DSDT describes.
+        (the test laptop), 0x2c for the Synaptics SYNA801D variant the same DSDT describes.
         ihid refuses an address with no ACPI node.
       '';
     };

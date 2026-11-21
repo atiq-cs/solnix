@@ -456,8 +456,8 @@ rowed() { nawk -F'\t' -v o="$1" 'NR > 1 && $9 == o {f = 1} END {exit !f}' "$BUIL
 rowsha() { nawk -F'\t' -v o="$1" 'NR > 1 && ($9 == o || $10 == o)' "$BUILDER_STATE/recipes.tsv" 2> /dev/null | digest -a sha256; }	# the served rows naming <out>
 refused() {	# refused <tried/drv^o> <out>: is the refusal memo <m>.pub still in force? A memo stands while the served rows naming <out>
 	# are the ones it was made against (<m>.pub.row: "<epoch> <rowsha>") and for BUILDER_REFUSAL_SECS (1 day); a changed row (infra fixed
-	# its deps: lixu zlib-debug, 2026-11-11) or an old memo is retried once, as if never refused. A memo with no .row is stamped now.
-	# infra's "eval input not published" judges the eval path's walk, not the out (dixa, A18 2026-11-16: 6 attrs held a day after
+	# its deps: the sparcv9 builder zlib-debug, 2026-11-11) or an old memo is retried once, as if never refused. A memo with no .row is stamped now.
+	# infra's "eval input not published" judges the eval path's walk, not the out (the aarch64 builder, A18 2026-11-16: 6 attrs held a day after
 	# their rows were served): it ends at once when a served row names <out> (the row path has no such walk) or the input it names is served.
 	typeset rft rfr rfs rfn rfe	# rf*: name() functions share the caller's scope
 	[[ -f $1.pub ]] || return 1
@@ -637,7 +637,7 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 		log "$1: submitting $2 as $BUILDER_PUBLISH_ID$([[ $BUILDER_PUBLISH == dry ]] && print ' (BUILDER_PUBLISH=dry: no /begin)')"
 		fsubmit "$2" "$fl" "${@:4}"
 		# /begin's 403 "address not registered": the egress address changed under a registration (infra's Traefik edge, 2026-11-16 19:57Z:
-		# lixu 403'd until a restart registered it anew): register now, then submit once more (the same stage and slot)
+		# the sparcv9 builder 403'd until a restart registered it anew): register now, then submit once more (the same stage and slot)
 		[[ $fres == begin-failed && $BUILDER_EGRESS == 1 ]] && grep -q '^  begin: HTTP 403 .*not registered' "$fl" &&
 		    { log "$1: /begin answered 403 (address not registered): registering egress, then submitting $2 once more"; egress; fsubmit "$2" "$fl" "${@:4}"; }
 		fss=$(sed -n 's/^  status: \([^ ]*\).*/\1/p' "$fl" | tail -1); [[ $fss == +([a-z_]) ]] || fss=
@@ -920,7 +920,7 @@ job() {	# job <pname> <outs> <version> <commit|->: one BUILD row, start to finis
 tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-ticks soon
 	typeset rows=$BUILDER_STATE/rows.json rec=$BUILDER_STATE/recipes.tsv z k c b p
 	# a killed build leaves its fixed W (/var/tmp/<kind>-<buildKey>, the same path on every host) owned by its nixbld uid, and the next build
-	# of that drv, as another uid, cannot replace it. Older than the longest build and no process of its owner in it: remove (wave4, chef uv).
+	# of that drv, as another uid, cannot replace it. Older than the longest build and no process of its owner in it: remove (wave4, uv on the OI build host).
 	[[ -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" $(( BUILDER_BUILD_SECS + 3600 )) | while read -r l; do log "$l"; done
 	z=$(size); k=${z%% *} z=${z#* } c=${z%% *} b=${z#* }
 	(( k > 0 )) || { log "not idle ($b of $BUILDER_NCPU CPUs busy; loadMax $BUILDER_LOAD_MAX, $c cores a job)"; return 1; }

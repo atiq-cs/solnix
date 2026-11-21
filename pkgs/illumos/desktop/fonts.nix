@@ -88,7 +88,7 @@ in rec {
   };
 
   # Ubuntu Classic 0.83 (nixpkgs ubuntu-classic: launchpad's git import/0.83-6ubuntu2, whose 14 TTFs are byte-identical to this
-  # upstream zip's; measured on werk). The zip's __MACOSX copies are skipped.
+  # upstream zip's; measured on a workstation). The zip's __MACOSX copies are skipped.
   ubuntu-classic = data {
     name = "ubuntu-classic-0.83-6ubuntu2";
     src = fetchurl { url = "https://assets.ubuntu.com/v1/0cef8205-ubuntu-font-family-0.83.zip";

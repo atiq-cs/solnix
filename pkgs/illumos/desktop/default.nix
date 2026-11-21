@@ -66,7 +66,7 @@ in (import ./data.nix { tools = hostfixTools; inherit world python3; }) // (impo
     libs = [ graphics.libxkbcommon ];   # smithay-client-toolkit (cosmic-toplevel plugin) links -lxkbcommon
     # gettext-sys (freedesktop-desktop-entry): the illumos libintl, as graphics/cosmic-build.sh does.
     # SOURCE_DATE_EPOCH, as mk-src-pkg.nix (NixOS stdenv): mimalloc's options.c bakes __DATE__ __TIME__, and two
-    # builds differed in exactly those bytes ("21:39:08" vs "21:48:11", nix-store --check, measured on chef).
+    # builds differed in exactly those bytes ("21:39:08" vs "21:48:11", nix-store --check, measured on the OI build host).
     env = ''export GETTEXT_DIR="$gate" GETTEXT_LIB_DIR="$gate/usr/lib/amd64" GETTEXT_INCLUDE_DIR="$gate/usr/include" SOURCE_DATE_EPOCH=315532800'';
     # rustix ioctls, wayland-backend's illumos socket arms, and polling's epoll backend (the calloop self-wake fix):
     # the vendor fixups every COSMIC client takes. Then the source edits (./pop-launcher-src-fixup.py).

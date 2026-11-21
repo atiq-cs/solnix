@@ -48,7 +48,7 @@ rec {
     pname = "cbindgen"; version = "0.29.4";
     src = { url = "https://codeload.github.com/mozilla/cbindgen/tar.gz/refs/tags/v0.29.4";
             sha256 = "9b5757e915cf8be523d3aca282b9b5651bafa112e14bf1ba488562ba282807d6"; };
-    vendorHash = "sha256-P4FJ0vTLusee7n/cRRE0vyUFV3TfliBHmBFNQ4wijdA=";   # chef rust199 cargo vendor --locked
+    vendorHash = "sha256-P4FJ0vTLusee7n/cRRE0vyUFV3TfliBHmBFNQ4wijdA=";   # the OI build host rust199 cargo vendor --locked
     bins = "cbindgen";
     check = ''"$out/bin/cbindgen" --version | grep -qx 'cbindgen 0.29.4' || { echo "FATAL: cbindgen --version" >&2; exit 1; }'';
   };

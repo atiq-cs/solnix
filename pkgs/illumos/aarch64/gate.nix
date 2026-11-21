@@ -5,7 +5,7 @@
 # GATE A of docs/design-gate-derivation.md §1, PROTO-INGEST variant, aarch64.
 #
 # The aarch64 proto is the richlowe arm64-gate output (gate rev 73466454),
-# restored onto an ouch builder from:
+# restored onto an EC2 builder from:
 #   https://s3.solnix.io/solnix-cache/archive/aarch64/aarch64-proto-73466454.tar.zst
 #   (sha256 b4c89fadde66db90936b98f403cb293358551590b2a9afbd61a75a684b23e3db)
 # untarred to /aarch64/arm64-gate/illumos-gate/proto/root_aarch64. We INGEST
@@ -14,7 +14,7 @@
 #
 # TODO(A4/P2): replace this ingest with the real build FOD that RUNS the
 # richlowe arm64-gate `make download/setup/illumos` cross-build (needs the cross
-# gcc / $CROSS, which was NOT in the archived proto — it died with numa). Until
+# gcc / $CROSS, which was NOT in the archived proto — it died with an earlier EC2 account). Until
 # the gate is rebuilt, this ingest of the restored proto is the source of truth.
 
 # protoDir: a local proto tree (the cross build host's /aarch64/arm64-gate/illumos-gate/proto/root_aarch64).

@@ -1,4 +1,4 @@
-# gcc-src.nix (sparcv9) -- GCC 14.3.0 built FROM SOURCE on sparcv9 illumos (zone lixu), the sparcv9 twin of ../gcc-src.nix
+# gcc-src.nix (sparcv9) -- GCC 14.3.0 built FROM SOURCE on sparcv9 illumos (the sparcv9 build zone), the sparcv9 twin of ../gcc-src.nix
 # (x86) and ../aarch64/gcc-src.nix. Upstream GCC still has sparc*-*-solaris2.11, so the source is the x86 recipe's tarball
 # (the same FOD). stage0 = OI's IPS developer/gcc-13 (/usr/gcc/13), the only gcc in OI's sparc catalog: it compiles cc1/cc1plus,
 # then the new xgcc builds libgcc/libstdc++. That stage0 is the `sv9gccseed` marker (../bootstrap-exempt.tsv), as x86's
