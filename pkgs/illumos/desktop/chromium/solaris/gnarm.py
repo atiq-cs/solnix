@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Hand GN arm for solaris: BUILDCONFIG.gn, the toolchain dir, mojom.gni.  Idempotent; run in the src root."""
+import os
+import re
+def sub(path, old, new, count=1):
+    s = open(path).read()
+    if new in s:
+        return
+    assert old in s, (path, old)
+    open(path, "w").write(s.replace(old, new, count))
+B = "build/config/BUILDCONFIG.gn"
+sub(B, '             current_os == "freebsd" ||\n', '             current_os == "freebsd" || current_os == "solaris" ||\n')
+sub(B, '  } else if (host_os == "freebsd") {\n    host_toolchain = "//build/toolchain/freebsd:clang_$host_cpu"\n',
+       '  } else if (host_os == "freebsd") {\n    host_toolchain = "//build/toolchain/freebsd:clang_$host_cpu"\n'
+       '  } else if (host_os == "solaris") {\n    host_toolchain = "//build/toolchain/solaris:clang_$host_cpu"\n')
+sub(B, '} else if (target_os == "openbsd" || target_os == "freebsd") {',
+       '} else if (target_os == "openbsd" || target_os == "freebsd" ||\n           target_os == "solaris") {')
+sub(B, 'is_linux = current_os == "linux" || current_os == "openbsd" ||\n           current_os == "freebsd"\n',
+       'is_linux = current_os == "linux" || current_os == "openbsd" ||\n           current_os == "freebsd" || current_os == "solaris"\n')
+sub(B, 'is_bsd = current_os == "openbsd" || current_os == "freebsd"\n',
+       'is_bsd = current_os == "openbsd" || current_os == "freebsd"\nis_solaris = current_os == "solaris"\n')
+os.makedirs("build/toolchain/solaris", exist_ok=True)
+t = open("build/toolchain/freebsd/BUILD.gn").read()
+# Only the clang x64 toolchain: solnix x86 builds with clang; arm64 joins with the aarch64 port.
+m = re.search(r'clang_toolchain\("clang_x64"\) \{.*?\n\}\n', t, re.S)
+hdr = t[:t.index('clang_toolchain(')]
+open("build/toolchain/solaris/BUILD.gn", "w").write(hdr + m.group(0).replace('"freebsd"', '"solaris"'))
+M = "mojo/public/tools/bindings/mojom.gni"
+sub(M, '    if (is_freebsd) {\n', '    if (is_solaris) {\n      enabled_features += [ "is_solaris" ]\n    }\n\n    if (is_freebsd) {\n')
+# GN sites that test the OS name literally (not is_bsd): add solaris where the branch is generic.
+for p in ("third_party/typescript/tsgo.gni", "third_party/devtools-frontend/src/scripts/build/typescript/typescript_vars.gni"):
+    s = open(p).read()
+    if '"solaris"' not in s:
+        s = s.replace('host_os == "freebsd")', 'host_os == "freebsd" ||\n    host_os == "solaris")', 1)
+        open(p, "w").write(s)
+W = "ui/webui/webui_features.gni"
+s = open(W).read()
+if '"solaris"' not in s:
+    open(W, "w").write(s.replace('target_os == "openbsd" ||\n        target_os == "freebsd"\n',
+                                 'target_os == "openbsd" ||\n        target_os == "freebsd" || target_os == "solaris"\n'))
+# Rust's std links these on illumos (rustc --print native-static-libs, rust 1.99.1, measured).
+sub("build/rust/std/BUILD.gn", '    } else if (target_os == "netbsd") {\n',
+    '    } else if (target_os == "solaris") {\n      libs = [\n        "socket",\n        "posix4",\n'
+    '        "pthread",\n        "resolv",\n        "nsl",\n        "umem",\n        "rt",\n'
+    '        "sendfile",\n        "lgrp",\n      ]\n'
+    '    } else if (target_os == "netbsd") {\n')
+# build/modules lists system headers for clang modules (use_clang_modules, off here); illumos headers are not under
+# ${sysroot}/usr/include (the gate proto is in the store), so solaris lists none.
+sub("build/modules/BUILD.gn", '  } else if (is_linux || is_mac || is_android || is_chromeos) {\n    root_include_dir = "usr/include"\n',
+    '  } else if (is_solaris) {\n    root_include_dir = ""\n'
+    '  } else if (is_linux || is_mac || is_android || is_chromeos) {\n    root_include_dir = "usr/include"\n')
+# FreeBSD probes /usr/include/string.h for mempcpy; solnix has no /usr/include, and illumos libc has no mempcpy.
+sub("third_party/nasm/BUILD.gn", '  _string_h_lines =\n        read_file("/usr/include/string.h", "list lines")\n',
+    '  _string_h_lines = []\n  if (!is_solaris) {\n    _string_h_lines =\n'
+    '        read_file("/usr/include/string.h", "list lines")\n  }\n')
+# The BSD sandboxes pull in //ui/gfx/x for X11 pre-sandbox setup; solnix's UI is Wayland-only (COSMIC).
+sub("sandbox/policy/BUILD.gn", '      "//skia",\n      "//ui/gfx/x",\n    ]\n  }\n',
+    '      "//skia",\n    ]\n    if (ozone_platform_x11) {\n      deps += [ "//ui/gfx/x" ]\n    }\n  }\n')
+# Rust names the platform illumos (x86_64-unknown-illumos), not solaris (x86_64-pc-solaris is Oracle's).
+sub("build/config/rust.gni", '  rust_abi_target = string_replace(rust_abi_target, "linux-gnu", current_os)\n}\n',
+    '  rust_abi_target = string_replace(rust_abi_target, "linux-gnu", current_os)\n}\n'
+    'if (is_solaris) {\n  rust_abi_target = string_replace(rust_abi_target, "solaris", "illumos")\n}\n')
+# illumos hides the X/Open socket API (msg_control, CMSG_*) unless _XOPEN_SOURCE >= 500 picks the XPG4.2 interfaces;
+# __EXTENSIONS__ keeps everything else visible, as glibc's _GNU_SOURCE does.
+sub("build/config/compiler/BUILD.gn", '      defines += [ "_GNU_SOURCE" ]\n',
+    '      defines += [ "_GNU_SOURCE" ]\n      if (is_solaris) {\n'
+    '        defines += [\n          "_XOPEN_SOURCE=700",\n          "__EXTENSIONS__",\n        ]\n      }\n')
+# rustc's illumos target always links -lssp and passes -z ignore, which illumos ld reads as as-needed; lld rejects
+# that value and keeps libssp.so.0 NEEDED (not on the runtime path, and nothing uses it).  Ahead of the libraries,
+# --as-needed gives lld the same meaning.
+sub("build/config/compiler/BUILD.gn", '    rustflags += [ "-Crelocation-model=pic" ]\n',
+    '    rustflags += [ "-Crelocation-model=pic" ]\n    if (is_solaris) {\n'
+    '      rustflags += [ "-Zpre-link-arg=-Wl,--as-needed" ]\n    }\n')
+# illumos has no futex(2): libc++abi's static-init guards use its default global mutex, as on FreeBSD.
+sub("buildtools/third_party/libc++abi/BUILD.gn", '  if ((is_linux || is_android) && !is_freebsd) {\n    defines += [ "_LIBCXXABI_USE_FUTEX" ]\n',
+    '  if ((is_linux || is_android) && !is_freebsd && !is_solaris) {\n    defines += [ "_LIBCXXABI_USE_FUTEX" ]\n')
+# pkg-config.py prints empty results unless the host is Linux or a BSD; python's sys.platform is "sunos5" here.
+sub("build/config/linux/pkg-config.py", "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd'])):\n",
+    "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd', 'sunos'])):\n")
+# shortcut: illumos has no kqueue; file watching uses upstream's stub (Watch() fails) until the event-ports (FEN,
+# PORT_SOURCE_FILE) watcher lands as base/files/file_path_watcher_solaris.cc.
+sub("base/BUILD.gn", '    sources += [\n      "files/file_path_watcher_kqueue.cc",\n      "files/file_path_watcher_kqueue.h",\n'
+    '      "files/file_path_watcher_bsd.cc",\n      "threading/platform_thread_bsd.cc",\n    ]\n  }\n',
+    '    sources += [ "threading/platform_thread_bsd.cc" ]\n    if (is_solaris) {\n'
+    '      sources += [ "files/file_path_watcher_stub.cc" ]\n    } else {\n      sources += [\n'
+    '        "files/file_path_watcher_kqueue.cc",\n        "files/file_path_watcher_kqueue.h",\n'
+    '        "files/file_path_watcher_bsd.cc",\n      ]\n    }\n  }\n')
+# Crubit's cc_bindings_from_rs links rustc's private crates (the rustc-dev component), which solnix's rust package
+# doesn't ship yet, so no target that generates C++ bindings from Rust can build.  base_unittests reaches them only
+# through //build/rust/tests' C++-from-Rust test; leave that out on solaris until the crubit tools exist.
+sub("build/rust/tests/BUILD.gn", "    if (enable_cpp_api_from_rust) {\n      deps += [ \"//build/rust/tests/test_cpp_api_from_rust\" ]\n",
+    "    if (enable_cpp_api_from_rust && !is_solaris) {\n      deps += [ \"//build/rust/tests/test_cpp_api_from_rust\" ]\n")
+# SQLite builds with SQLITE_USE_ALLOCA and expects alloca() from <stdlib.h>; on illumos it is in <alloca.h> only.
+sub("third_party/sqlite/BUILD.gn", "  defines = sqlite_common_configuration_flags\n",
+    "  defines = sqlite_common_configuration_flags\n  if (is_solaris) {\n"
+    "    cflags = [\n      \"-include\",\n      \"alloca.h\",\n    ]\n  }\n")
+# bindgen loads libclang directly, so it misses what solnix's clang wrapper adds: --sysroot=<the gate proto>.
+sub("build/rust/rust_bindgen_generator.gni", '    if (!is_win) {\n      args += [ "-fvisibility=default" ]\n    }\n',
+    '    if (!is_win) {\n      args += [ "-fvisibility=default" ]\n    }\n    if (is_solaris) {\n'
+    '      args += [ "--sysroot=" + solaris_gate_proto ]\n    }\n')
+sub("build/config/sysroot.gni", "declare_args() {\n",
+    "declare_args() {\n  # The illumos gate proto area the solnix clang wrapper uses as its sysroot (bindgen needs it too).\n"
+    "  solaris_gate_proto = \"\"\n")
+sub("build/rust/rust_bindgen_generator.gni", 'import("//build/config/rust.gni")\n',
+    'import("//build/config/rust.gni")\nimport("//build/config/sysroot.gni")\n')
+# Hardware performance counters through libpfm4 use Linux's perf_event; illumos has cpc(3CPC) instead.
+sub("third_party/google_benchmark/BUILD.gn", "  if (is_linux) {\n    # Include hardware performance counter support.\n",
+    "  if (is_linux && !is_solaris) {\n    # Include hardware performance counter support.\n")
+# illumos's process and system queries (process_*_solaris.cc, sys_info_solaris.cc: /proc psinfo, sysconf, kstat),
+# in the slot FreeBSD's and OpenBSD's take.
+sub("base/BUILD.gn", '  } else if (is_freebsd) {\n    sources += [\n      "process/process_handle_freebsd.cc",\n',
+    '  } else if (is_solaris) {\n    sources += [\n      "process/process_handle_solaris.cc",\n'
+    '      "process/process_iterator_solaris.cc",\n      "process/process_metrics_solaris.cc",\n'
+    '      "system/sys_info_solaris.cc",\n    ]\n    libs += [ "kstat" ]\n'
+    '  } else if (is_freebsd) {\n    sources += [\n      "process/process_handle_freebsd.cc",\n')

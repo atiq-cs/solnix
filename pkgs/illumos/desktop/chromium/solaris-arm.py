@@ -13,7 +13,7 @@ and never claims to be a BSD.
 
 Only `+` lines change, and each stays one line, so every hunk's line counts still hold and the output patches apply
 to the same tree FreeBSD's do.  Flags naming one BSD (IS_FREEBSD, is_openbsd, __FreeBSD__, ...) are left alone:
-those sites use that BSD's own kernel API, and the illumos code for them is written by hand (patches/solaris/).
+those sites use that BSD's own kernel API, and the illumos code for them is written by hand (solaris/cxxarm.py).
 The GN definition of is_bsd itself is not widened either: BUILDCONFIG.gn's solaris arm is hand-written.
 
 A FreeBSD port bump regenerates the base with this script; --report lists, per patch, the sites it widened, so a
