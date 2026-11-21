@@ -1,6 +1,6 @@
 audiohd: the Intel audio DSP's digital microphones (SOF, IPC3), off by default.
 
-On Tiger Lake and Alder Lake laptops (lixi, the X1 Extreme Gen 5) the built-in
+On Tiger Lake and Alder Lake laptops (e.g., the X1 Extreme Gen 5) the built-in
 microphones are PDM DMICs wired to the audio DSP, not to the HDA codec, so plain
 audiohd cannot record from them.  With sof-enable=1 in audiohd.conf, audiohd boots
 the DSP with Sound Open Firmware (firmware/audiohd/sof-adl.ri), builds the DMIC
