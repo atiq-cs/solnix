@@ -78,11 +78,15 @@ sub("buildtools/third_party/libc++abi/BUILD.gn", '  if ((is_linux || is_android)
 sub("build/config/linux/pkg-config.py", "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd'])):\n",
     "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd', 'sunos'])):\n")
 # shortcut: illumos has no kqueue; file watching uses upstream's stub (Watch() fails) until the event-ports (FEN,
-# PORT_SOURCE_FILE) watcher lands as base/files/file_path_watcher_solaris.cc.
+# PORT_SOURCE_FILE) watcher lands as base/files/file_path_watcher_solaris.cc.  Thread types: platform_thread_solaris.cc
+# (priocntl), not FreeBSD's stubs; thread CPU time from the LWP's /proc lwpstatus, not Linux's /proc/<tid>/stat.
 sub("base/BUILD.gn", '    sources += [\n      "files/file_path_watcher_kqueue.cc",\n      "files/file_path_watcher_kqueue.h",\n'
     '      "files/file_path_watcher_bsd.cc",\n      "threading/platform_thread_bsd.cc",\n    ]\n  }\n',
-    '    sources += [ "threading/platform_thread_bsd.cc" ]\n    if (is_solaris) {\n'
-    '      sources += [ "files/file_path_watcher_stub.cc" ]\n    } else {\n      sources += [\n'
+    '    if (is_solaris) {\n'
+    '      sources -= [ "threading/platform_thread_metrics_linux.cc" ]\n'
+    '      sources += [\n        "files/file_path_watcher_stub.cc",\n        "threading/platform_thread_solaris.cc",\n'
+    '        "threading/platform_thread_metrics_solaris.cc",\n'
+    '      ]\n    } else {\n      sources += [\n        "threading/platform_thread_bsd.cc",\n'
     '        "files/file_path_watcher_kqueue.cc",\n        "files/file_path_watcher_kqueue.h",\n'
     '        "files/file_path_watcher_bsd.cc",\n      ]\n    }\n  }\n')
 # Crubit's cc_bindings_from_rs links rustc's private crates (the rustc-dev component), which solnix's rust package

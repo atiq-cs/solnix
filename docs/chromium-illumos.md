@@ -39,6 +39,10 @@ The tree is built in three layers, each reproducible from the pins:
      system queries (`process_{handle,iterator,metrics}_solaris.cc`, `sys_info_solaris.cc`), in the slot FreeBSD's
      sysctl and libkvm files take.  They read `/proc/<pid>/psinfo` and `/proc/<pid>/path/a.out`, sysconf(3C), and
      the cpu_info kstat.
+     `platform_thread_solaris.cc` sets thread types per LWP with priocntl(2): the user priority in the thread's
+     class (TS, IA, FSS or FX), converted from Linux's nice values as the TS class converts them; raising above the
+     default needs PRIV_PROC_PRIOCNTL, and realtime audio is SCHED_RR at 8, as on Linux.
+     `platform_thread_metrics_solaris.cc` reads a thread's CPU time from `/proc/self/lwp/<id>/lwpstatus`.
    - `test_fonts`: the `-lite` tarball leaves out a GCS dependency base_unittests needs; setup.sh fetches it and
      checks the sha256 pinned in DEPS.
 
@@ -96,7 +100,7 @@ Linux build files are used, while in C++ each site follows Linux only where a pa
 | S1 | gn on illumos | done, on main |
 | S2a | pin 157.0.8103.78, `solaris-arm.py` | done, on main |
 | S2b | GN arm, `gn gen` | `gn gen` passes (35,729 targets) |
-| S2 | base/ port | `base` compiles; base_unittests compiles (link and run: see the agents' HANDOFF) |
+| S2 | base/ port | base_unittests, full launcher run: 8,522 of 8,591 pass (51 fail, 11 time out, 7 crash) |
 | S2b | the privileges(7) sandbox | not started |
 | S3-S6 | headless shell, Ozone/Wayland UI, ungoogled patches, Nix package | not started |
 | S7 | sandbox parity with Linux | after S6 |

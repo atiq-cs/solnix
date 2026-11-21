@@ -228,3 +228,88 @@ sub("base/threading/platform_thread_unittest.cc",
     "  return PlatformThread::CurrentId().raw() == reinterpret_cast<int64_t>(pthread_self());\n",
     "#if BUILDFLAG(IS_SOLARIS)\n  return PlatformThread::CurrentId().raw() == pthread_self();\n#else\n"
     "  return PlatformThread::CurrentId().raw() == reinterpret_cast<int64_t>(pthread_self());\n#endif\n")
+
+# BeingDebugged(): a /proc controller (mdb, truss, dbx) traces signals, faults or system calls through the process's
+# trace sets, and ptrace(2) users set PR_PTRACE; /proc/self/status (a pstatus_t) shows both.  Measured on illumos:
+# all four sets are empty when nothing is attached, truss sets all four, a stopped-and-continued mdb sets sig, flt and
+# sysexit.  Like the Linux arm this only open(2)s and read(2)s, so it is async-signal safe.
+DP = "base/debug/debugger_posix.cc"
+sub(DP, "#if BUILDFLAG(IS_FREEBSD)\n#include <sys/user.h>\n#endif\n",
+    "#if BUILDFLAG(IS_FREEBSD)\n#include <sys/user.h>\n#endif\n\n#if BUILDFLAG(IS_SOLARIS)\n#include <procfs.h>\n#endif\n")
+SOLARIS_DEBUGGED = '''#elif BUILDFLAG(IS_SOLARIS)
+
+namespace {
+
+// True if any byte of the set is non-zero (premptyset() is a macro over the words of a fixed-size set).
+template <typename T>
+bool AnyTraced(const T& set) {
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(&set);
+  for (size_t i = 0; i < sizeof(set); i++) {
+    if (p[i] != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool BeingDebugged() {
+  // NOTE: This code MUST be async-signal safe (it's used by in-process
+  // stack dumping signal handler). NO malloc or stdio is allowed here.
+  int fd = open("/proc/self/status", O_RDONLY);
+  if (fd == -1) {
+    return false;
+  }
+  pstatus_t status;
+  ssize_t num_read = HANDLE_EINTR(read(fd, &status, sizeof(status)));
+  IGNORE_EINTR(close(fd));
+  if (num_read != static_cast<ssize_t>(sizeof(status))) {
+    return false;
+  }
+  return (status.pr_flags & PR_PTRACE) || AnyTraced(status.pr_sigtrace) ||
+         AnyTraced(status.pr_flttrace) || AnyTraced(status.pr_sysentry) ||
+         AnyTraced(status.pr_sysexit);
+}
+
+void VerifyDebugger() {}
+
+#else
+
+bool BeingDebugged() {
+  NOTIMPLEMENTED();
+'''
+sub(DP, "#else\n\nbool BeingDebugged() {\n  NOTIMPLEMENTED();\n", SOLARIS_DEBUGGED)
+
+# CloseSuperfluousFds() closes every fd its directory lists.  illumos's /dev/fd lists every slot below the highest open
+# fd, closed ones included (measured: fds 0-3 open, /dev/fd shows 0-6), so close() fails with EBADF and the DPCHECK
+# kills the child.  /proc/self/fd lists only the open ones, as on Linux.
+sub("base/process/launch_posix.cc", '#elif BUILDFLAG(IS_SOLARIS)\nstatic const char kFDDir[] = "/dev/fd";\n',
+    '#elif BUILDFLAG(IS_SOLARIS)\nstatic const char kFDDir[] = "/proc/self/fd";\n')
+
+# Thread types: illumos sets them per LWP with priocntl(2) (new/base/threading/platform_thread_solaris.cc, in place
+# of FreeBSD's stubs), so the generic POSIX paths that the BSDs skip apply: CanChangeThreadType, the effective-type
+# query, and setting the requested type on every new thread.
+TI = "base/threading/platform_thread_internal_posix.cc"
+sub(TI, "int GetCurrentThreadNiceValue() {\n#if " + BSDS + "\n",
+    "int GetCurrentThreadNiceValue() {\n#if BUILDFLAG(IS_SOLARIS)\n  return GetSolarisThreadNice(PlatformThread::CurrentId());\n"
+    "#elif BUILDFLAG(IS_BSD)\n")
+sub(TI, "int GetThreadNiceValue(PlatformThreadId id) {\n#if " + BSDS + "\n",
+    "int GetThreadNiceValue(PlatformThreadId id) {\n#if BUILDFLAG(IS_SOLARIS)\n  return GetSolarisThreadNice(id);\n"
+    "#elif BUILDFLAG(IS_BSD)\n")
+sub(TI, "bool SetThreadNiceFromType(PlatformThreadId thread_id, ThreadType thread_type) {\n#if " + BSDS + "\n",
+    "bool SetThreadNiceFromType(PlatformThreadId thread_id, ThreadType thread_type) {\n#if BUILDFLAG(IS_SOLARIS)\n"
+    "  return SetSolarisThreadNice(thread_id, ThreadTypeToNiceValue(thread_type));\n#elif BUILDFLAG(IS_BSD)\n")
+sub("base/threading/platform_thread_internal_posix.h",
+    "bool SetThreadNiceFromType(PlatformThreadId thread_id, ThreadType thread_type);\n",
+    "bool SetThreadNiceFromType(PlatformThreadId thread_id, ThreadType thread_type);\n\n#if BUILDFLAG(IS_SOLARIS)\n"
+    "// platform_thread_solaris.cc: the calling class's user priority as a nice value, and back.\n"
+    "int GetSolarisThreadNice(PlatformThreadId id);\nbool SetSolarisThreadNice(PlatformThreadId id, int nice_value);\n"
+    "#endif\n")
+TP = "base/threading/platform_thread_posix.cc"
+sub(TP, "#if !(" + BSDS + ")\n#if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)\n",
+    "#if !BUILDFLAG(IS_BSD)\n#if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)\n")
+sub(TP, "bool PlatformThreadBase::CanChangeThreadType(ThreadType from, ThreadType to) {\n#if " + BSDS + "\n",
+    "bool PlatformThreadBase::CanChangeThreadType(ThreadType from, ThreadType to) {\n#if BUILDFLAG(IS_BSD)\n")
+sub(TP, "ThreadType PlatformThreadBase::GetCurrentEffectiveThreadTypeForTest() {\n#if " + BSDS + "\n",
+    "ThreadType PlatformThreadBase::GetCurrentEffectiveThreadTypeForTest() {\n#if BUILDFLAG(IS_BSD)\n")
