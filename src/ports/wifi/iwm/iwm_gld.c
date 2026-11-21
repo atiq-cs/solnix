@@ -333,13 +333,48 @@ iwm_m_unicst(void *arg, const uint8_t *macaddr)
 	return (0);
 }
 
+/*
+ * mc_getstat: the generic MAC counters from the OpenBSD ifnet (iwm_il_stats),
+ * so link:0:<link> rbytes64/ipackets64/... and `dladm show-link -s` move. The
+ * byte counts are of the Ethernet frames on the OpenBSD side of the wifi
+ * plugin translation. Raw giant, as iwm_gld_link_hook: n80211_giant_exit
+ * would hand queued RX to mac_rx from inside a stat read.
+ */
 static int
 iwm_m_stat(void *arg, uint_t stat, uint64_t *val)
 {
-	(void) arg;
-	(void) stat;
-	(void) val;
-	return (ENOTSUP);
+	struct iwm_gld *g = arg;
+	struct iwm_il_stats st;
+
+	mutex_enter(&n80211_giant);
+	iwm_il_stats(g->g_sc, &st);
+	mutex_exit(&n80211_giant);
+	switch (stat) {
+	case MAC_STAT_IPACKETS:
+		*val = st.st_ipackets;
+		break;
+	case MAC_STAT_RBYTES:
+		*val = st.st_ibytes;
+		break;
+	case MAC_STAT_IERRORS:
+		*val = st.st_ierrors;
+		break;
+	case MAC_STAT_OPACKETS:
+		*val = st.st_opackets;
+		break;
+	case MAC_STAT_OBYTES:
+		*val = st.st_obytes;
+		break;
+	case MAC_STAT_OERRORS:
+		*val = st.st_oerrors;
+		break;
+	case MAC_STAT_NOXMTBUF:
+		*val = st.st_noxmtbuf;
+		break;
+	default:
+		return (ENOTSUP);
+	}
+	return (0);
 }
 
 /*

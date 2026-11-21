@@ -31,6 +31,7 @@ RENAME	= -Diwm_gld_register=iwx_gld_register \
 	  -Diwm_gld_fini_ops=iwx_gld_fini_ops \
 	  -Diwm_il_start=iwx_il_start -Diwm_il_stop=iwx_il_stop \
 	  -Diwm_il_tx=iwx_il_tx -Diwm_il_getstate=iwx_il_getstate \
+	  -Diwm_il_stats=iwx_il_stats \
 	  -Diwm_il_nodes=iwx_il_nodes -Diwm_il_scan=iwx_il_scan \
 	  -Diwm_il_set_essid=iwx_il_set_essid -Diwm_il_join=iwx_il_join \
 	  -Diwm_dma_mblk_alloc=iwx_dma_mblk_alloc \

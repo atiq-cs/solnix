@@ -231,9 +231,15 @@ iwm_il_tx(void *arg, mblk_t *mp)
 		return (NULL);
 	}
 	for (; mp != NULL; mp = next) {
+		size_t len = iwx_m_pktlen(mp);
+
 		next = mp->b_next;
 		mp->b_next = NULL;
-		(void) ifq_enqueue(&ifp->if_snd, mp);	/* frees on overflow */
+		/* ifq_enqueue frees on overflow (counted in ifq_drops) */
+		if (ifq_enqueue(&ifp->if_snd, mp) == 0) {
+			ifp->if_opackets++;
+			ifp->if_obytes += len;
+		}
 	}
 	iwm_start(ifp);
 	n80211_giant_exit();
@@ -289,6 +295,22 @@ iwm_il_fill_node(struct ieee80211com *ic, struct ieee80211_node *ni,
 		n->n_rates[i] = ni->ni_rates.rs_rates[
 		    ni->ni_rates.rs_nrates - i - 1] & IEEE80211_RATE_VAL;
 	n->n_nrates = (uint8_t)nr;
+}
+
+/* mc_getstat's counters. Caller holds giant. */
+void
+iwm_il_stats(void *arg, struct iwm_il_stats *st)
+{
+	struct iwm_softc *sc = arg;
+	struct ifnet *ifp = IC2IFP(&sc->sc_ic);
+
+	st->st_ipackets = ifp->if_ipackets;
+	st->st_ibytes = ifp->if_ibytes;
+	st->st_ierrors = ifp->if_ierrors;
+	st->st_opackets = ifp->if_opackets;
+	st->st_obytes = ifp->if_obytes;
+	st->st_oerrors = ifp->if_oerrors;
+	st->st_noxmtbuf = ifp->if_snd.ifq_drops;
 }
 
 void

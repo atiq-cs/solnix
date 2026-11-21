@@ -42,11 +42,23 @@ struct iwm_il_state {
 	uint16_t	s_freq;		/* BSS MHz, 0 if none */
 };
 
+/* the ifnet counters mc_getstat reports (MAC_STAT_*); Ethernet-frame view */
+struct iwm_il_stats {
+	uint64_t	st_ipackets;
+	uint64_t	st_ibytes;
+	uint64_t	st_ierrors;
+	uint64_t	st_opackets;
+	uint64_t	st_obytes;
+	uint64_t	st_oerrors;
+	uint64_t	st_noxmtbuf;	/* if_snd overflow drops */
+};
+
 extern int iwm_il_start(void *);
 extern void iwm_il_stop(void *);
 extern mblk_t *iwm_il_tx(void *, mblk_t *);
 
 extern void iwm_il_getstate(void *, struct iwm_il_state *);
+extern void iwm_il_stats(void *, struct iwm_il_stats *);
 extern int iwm_il_nodes(void *, struct iwm_il_node *, int);
 extern int iwm_il_scan(void *, struct iwm_il_node *, int, int *);
 extern int iwm_il_set_essid(void *, const uint8_t *, int);
