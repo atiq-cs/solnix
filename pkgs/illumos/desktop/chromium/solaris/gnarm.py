@@ -38,10 +38,13 @@ s = open(W).read()
 if '"solaris"' not in s:
     open(W, "w").write(s.replace('target_os == "openbsd" ||\n        target_os == "freebsd"\n',
                                  'target_os == "openbsd" ||\n        target_os == "freebsd" || target_os == "solaris"\n'))
-# Rust's std links these on illumos (rustc --print native-static-libs, rust 1.99.1, measured).
+# Rust's std links these on illumos (rustc --print native-static-libs, rust 1.99.1, measured), less libumem: std
+# calls only malloc/posix_memalign, and linking libumem makes it the whole browser's malloc.  With it, a fork()
+# from a threaded process deadlocked (one thread in fork's prefork handler waiting on stdio's lock, others in
+# fdopen holding it and waiting on a umem cache lock; base_unittests' launcher, 2 of 3 runs).
 sub("build/rust/std/BUILD.gn", '    } else if (target_os == "netbsd") {\n',
     '    } else if (target_os == "solaris") {\n      libs = [\n        "socket",\n        "posix4",\n'
-    '        "pthread",\n        "resolv",\n        "nsl",\n        "umem",\n        "rt",\n'
+    '        "pthread",\n        "resolv",\n        "nsl",\n        "rt",\n'
     '        "sendfile",\n        "lgrp",\n      ]\n'
     '    } else if (target_os == "netbsd") {\n')
 # build/modules lists system headers for clang modules (use_clang_modules, off here); illumos headers are not under
@@ -77,14 +80,14 @@ sub("buildtools/third_party/libc++abi/BUILD.gn", '  if ((is_linux || is_android)
 # pkg-config.py prints empty results unless the host is Linux or a BSD; python's sys.platform is "sunos5" here.
 sub("build/config/linux/pkg-config.py", "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd'])):\n",
     "    if not sys.platform.startswith(tuple(['linux', 'openbsd', 'freebsd', 'sunos'])):\n")
-# shortcut: illumos has no kqueue; file watching uses upstream's stub (Watch() fails) until the event-ports (FEN,
-# PORT_SOURCE_FILE) watcher lands as base/files/file_path_watcher_solaris.cc.  Thread types: platform_thread_solaris.cc
+# illumos has no kqueue; file watching uses event ports (FEN, PORT_SOURCE_FILE) in
+# base/files/file_path_watcher_solaris.cc.  Thread types: platform_thread_solaris.cc
 # (priocntl), not FreeBSD's stubs; thread CPU time from the LWP's /proc lwpstatus, not Linux's /proc/<tid>/stat.
 sub("base/BUILD.gn", '    sources += [\n      "files/file_path_watcher_kqueue.cc",\n      "files/file_path_watcher_kqueue.h",\n'
     '      "files/file_path_watcher_bsd.cc",\n      "threading/platform_thread_bsd.cc",\n    ]\n  }\n',
     '    if (is_solaris) {\n'
     '      sources -= [ "threading/platform_thread_metrics_linux.cc" ]\n'
-    '      sources += [\n        "files/file_path_watcher_stub.cc",\n        "threading/platform_thread_solaris.cc",\n'
+    '      sources += [\n        "files/file_path_watcher_solaris.cc",\n        "threading/platform_thread_solaris.cc",\n'
     '        "threading/platform_thread_metrics_solaris.cc",\n'
     '      ]\n    } else {\n      sources += [\n        "threading/platform_thread_bsd.cc",\n'
     '        "files/file_path_watcher_kqueue.cc",\n        "files/file_path_watcher_kqueue.h",\n'
@@ -117,3 +120,18 @@ sub("base/BUILD.gn", '  } else if (is_freebsd) {\n    sources += [\n      "proce
     '      "process/process_iterator_solaris.cc",\n      "process/process_metrics_solaris.cc",\n'
     '      "system/sys_info_solaris.cc",\n    ]\n    libs += [ "kstat" ]\n'
     '  } else if (is_freebsd) {\n    sources += [\n      "process/process_handle_freebsd.cc",\n')
+# Store libraries have no default search path: every pkg-config -L directory also becomes a run path, so a
+# binary finds its glib, gtk, ... where it was linked against them (the Nix way; on Linux the system ld.so
+# path covers /usr/lib).
+sub("build/config/linux/pkg_config.gni", "      libs = pkgresult[2]\n      lib_dirs = pkgresult[3]\n",
+    "      libs = pkgresult[2]\n      lib_dirs = pkgresult[3]\n      if (is_solaris) {\n        ldflags = []\n"
+    "        foreach(_dir, lib_dirs) {\n          ldflags += [ \"-Wl,-R,$_dir\" ]\n        }\n      }\n")
+# UBSan trap hardening (-fsanitize=array-bounds, return, unreachable with -fsanitize-trap): FreeBSD's patch
+# turns it off for the BSDs; solnix's clang 23 takes the flags and traps on illumos (measured), so illumos
+# keeps the hardening Linux builds have.
+C = "build/config/compiler/BUILD.gn"
+sub(C, '  condition = !(is_asan && target_cpu == "x86") && !(is_bsd || is_solaris)\n',
+    '  condition = !(is_asan && target_cpu == "x86") && !is_bsd\n')
+sub(C, '  sanitizer = "return"\n  condition = !(is_bsd || is_solaris)\n', '  sanitizer = "return"\n  condition = !is_bsd\n')
+sub(C, "  condition = is_debug || !(is_mac || is_fuchsia || is_bsd || is_solaris)\n",
+    "  condition = is_debug || !(is_mac || is_fuchsia || is_bsd)\n")

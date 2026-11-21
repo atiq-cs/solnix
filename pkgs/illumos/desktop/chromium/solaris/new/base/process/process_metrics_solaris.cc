@@ -27,8 +27,12 @@ namespace base {
 namespace {
 
 // Reads /proc/<pid>/psinfo.  Returns false if the process is gone or not
-// readable.
+// readable, and for kNullProcessHandle: pid 0 is a real process on illumos
+// (sched), not "no process".
 bool ReadPsinfo(ProcessHandle process, psinfo_t* info) {
+  if (process == kNullProcessHandle) {
+    return false;
+  }
   const std::string path = StringPrintf("/proc/%d/psinfo", process);
   ScopedFD fd(HANDLE_EINTR(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
   if (!fd.is_valid()) {

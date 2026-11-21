@@ -313,3 +313,147 @@ sub(TP, "bool PlatformThreadBase::CanChangeThreadType(ThreadType from, ThreadTyp
     "bool PlatformThreadBase::CanChangeThreadType(ThreadType from, ThreadType to) {\n#if BUILDFLAG(IS_BSD)\n")
 sub(TP, "ThreadType PlatformThreadBase::GetCurrentEffectiveThreadTypeForTest() {\n#if " + BSDS + "\n",
     "ThreadType PlatformThreadBase::GetCurrentEffectiveThreadTypeForTest() {\n#if BUILDFLAG(IS_BSD)\n")
+
+# ThreadTicks: illumos has CLOCK_THREAD_CPUTIME_ID (the LWP's user plus system time) but leaves
+# _POSIX_THREAD_CPUTIME undefined in <unistd.h> (sysconf(_SC_THREAD_CPUTIME) answers), so base's and
+# PartitionAlloc's compile-time test sends the clock to NOTREACHED.
+for path, flag in (("base/time/time.h", "BUILDFLAG"), ("base/time/time_now_posix.cc", "BUILDFLAG"),
+                   ("base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/time.h",
+                    "PA_BUILDFLAG"),
+                   ("base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/"
+                    "time_now_posix.cc", "PA_BUILDFLAG")):
+    t = open(path).read()
+    if flag + "(IS_SOLARIS) ||" not in t:
+        old = "#if (defined(_POSIX_THREAD_CPUTIME) && (_POSIX_THREAD_CPUTIME >= 0)) || \\\n"
+        assert t.count(old) == 1, path
+        t = t.replace(old, old + "    " + flag + "(IS_SOLARIS) || \\\n")
+        open(path, "w").write(t)
+
+# uname(2) returns a non-negative value on success: illumos returns 1, POSIX promises only "not -1".
+sub("base/system/sys_info_posix.cc", "  CHECK_EQ(uname(&info), 0);\n", "  CHECK_GE(uname(&info), 0);\n")
+
+# Peer pid for UnixDomainSocket::RecvMsgWithPid().  illumos sends a sender's ucred with SCM_UCRED only on
+# datagram sockets (SO_RECVUCRED is EINVAL on stream and seqpacket, measured); getpeerucred() gives the peer
+# that made the connection, like the Apple branch's LOCAL_PEERPID.  NB: for a socketpair that is the process
+# that called socketpair(), not a child that inherited the other end (measured).  As on Linux, EOF reports no
+# pid.
+US = "base/posix/unix_domain_socket.cc"
+sub(US, "#include \"build/build_config.h\"\n", "#include \"build/build_config.h\"\n\n#if BUILDFLAG(IS_SOLARIS)\n#include <ucred.h>\n#endif\n")
+sub(US, "#elif BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n    NOTIMPLEMENTED();\n    pid = -1;\n",
+    "#elif BUILDFLAG(IS_SOLARIS)\n    ucred_t* peer = nullptr;\n    pid = -1;\n"
+    "    if ((r > 0 || msg_hdr.msg_controllen > 0) && getpeerucred(fd, &peer) == 0) {\n"
+    "      pid = ucred_getpid(peer);\n      ucred_free(peer);\n    }\n"
+    "#elif BUILDFLAG(IS_BSD)\n    NOTIMPLEMENTED();\n    pid = -1;\n")
+
+# ReadProcMaps(): illumos has no /proc/self/maps text.  It has /proc/self/map, an array of prmap_t
+# (proc(5)), which this renders in the Linux format so ParseProcMaps() and its callers work unchanged.
+# shortcut: the in-process stack-trace symbolizer still skips the memory-region cache on illumos, as on the
+# BSDs (stack_trace_posix.cc); wiring it to ReadProcMaps() is a separate change.  Device and inode are 0; the
+# name is the mapping's object name under /proc/self/object, or [heap]/[stack].
+PM = "base/debug/proc_maps_linux.cc"
+sub(PM, "#include \"build/build_config.h\"\n", "#include \"build/build_config.h\"\n\n#if BUILDFLAG(IS_SOLARIS)\n"
+    "#include <procfs.h>\n\n#include \"base/strings/stringprintf.h\"\n#endif\n")
+sub(PM, "bool ReadProcMaps(std::string* proc_maps) {\n", '''bool ReadProcMaps(std::string* proc_maps) {
+#if BUILDFLAG(IS_SOLARIS)
+  base::ScopedFD fd(HANDLE_EINTR(open("/proc/self/map", O_RDONLY)));
+  if (!fd.is_valid()) {
+    DPLOG(ERROR) << "Couldn't open /proc/self/map";
+    return false;
+  }
+  // The map can grow between reads (this thread allocates too), so read it whole into a buffer
+  // with room to spare and retry with a bigger one when it filled.
+  std::vector<prmap_t> maps(256);
+  ssize_t bytes_read;
+  for (;;) {
+    bytes_read = HANDLE_EINTR(pread(fd.get(), maps.data(), maps.size() * sizeof(prmap_t), 0));
+    if (bytes_read < 0) {
+      DPLOG(ERROR) << "Couldn't read /proc/self/map";
+      return false;
+    }
+    if (static_cast<size_t>(bytes_read) < maps.size() * sizeof(prmap_t)) {
+      break;
+    }
+    maps.resize(maps.size() * 2);
+  }
+  proc_maps->clear();
+  for (size_t i = 0; i < static_cast<size_t>(bytes_read) / sizeof(prmap_t); ++i) {
+    const prmap_t& m = maps[i];
+    const char* name = m.pr_mflags & MA_STACK ? "[stack]" : m.pr_mflags & MA_BREAK ? "[heap]" : m.pr_mapname;
+    base::StringAppendF(proc_maps, "%lx-%lx %c%c%c%c %08llx 00:00 0 %s\\n",
+                        static_cast<unsigned long>(m.pr_vaddr),
+                        static_cast<unsigned long>(m.pr_vaddr + m.pr_size),
+                        m.pr_mflags & MA_READ ? 'r' : '-', m.pr_mflags & MA_WRITE ? 'w' : '-',
+                        m.pr_mflags & MA_EXEC ? 'x' : '-', m.pr_mflags & MA_SHARED ? 's' : 'p',
+                        static_cast<unsigned long long>(m.pr_offset), name);
+  }
+  return true;
+#else
+''')
+sub(PM, '''    if (ContainsGateVMA(proc_maps, pos)) {
+      break;
+    }
+  }
+
+  return true;
+}
+''', '''    if (ContainsGateVMA(proc_maps, pos)) {
+      break;
+    }
+  }
+
+  return true;
+#endif  // BUILDFLAG(IS_SOLARIS)
+}
+''')
+
+# CountResidentBytes(): illumos has mincore(2) (caddr_t, size_t, char *), bit 0 meaning resident.
+MD = "base/trace_event/process_memory_dump.cc"
+sub(MD, "#elif BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n    // TODO(crbug.com/42050620)",
+    "#elif BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_BSD)\n    // TODO(crbug.com/42050620)")
+sub(MD, "#if BUILDFLAG(IS_AIX)\n          mincore(reinterpret_cast<char*>(chunk_start), chunk_size,\n",
+    "#if BUILDFLAG(IS_AIX) || BUILDFLAG(IS_SOLARIS)\n          mincore(reinterpret_cast<char*>(chunk_start), chunk_size,\n")
+
+# Perfetto's AlignedAlloc(): illumos posix_memalign() succeeds with a NULL pointer for size 0 (measured), and
+# the trace processor asks for empty slabs; allocate a byte so PERFETTO_CHECK(res) holds, as on glibc.
+sub("third_party/perfetto/src/base/utils.cc", "  ignore_result(posix_memalign(&res, alignment, size));\n",
+    "  ignore_result(posix_memalign(&res, alignment, size ? size : 1));\n")
+
+# Tests whose platform lists predate the BSD ports, where illumos takes the code path the list now covers:
+# CancelableEvent's sem_t implementation (cancelable_event.h already selects it for Solaris), the hang
+# watcher's GPU default (FreeBSD's patch enables it for the BSDs and Solaris), and DIR_USER_DESKTOP (an XDG
+# path that needn't exist, as on Linux).
+sub("base/synchronization/cancelable_event_unittest.cc",
+    "#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || \\\n    BUILDFLAG(IS_ANDROID)\n",
+    "#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || \\\n    BUILDFLAG(IS_ANDROID) || "
+    "BUILDFLAG(IS_SOLARIS)\n")
+sub("base/threading/hang_watcher_unittest.cc",
+    "#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS) || \\\n    BUILDFLAG(IS_LINUX)\n"
+    "  EXPECT_TRUE(hang_watcher.IsEnabled());\n",
+    "#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS) || \\\n    BUILDFLAG(IS_LINUX) || "
+    "BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n  EXPECT_TRUE(hang_watcher.IsEnabled());\n")
+sub("base/path_service_unittest.cc",
+    "#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)\n  // On the linux try-bots: a path is returned",
+    "#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_SOLARIS)\n  // On the linux try-bots: a path is returned")
+
+# CHECK_OP prints pointers with %p, which glibc and the BSDs render as 0x...; illumos prints bare hex digits.
+sub("base/check_op.cc", '  snprintf(buf, sizeof(buf), "%p", v);\n',
+    '#if BUILDFLAG(IS_SOLARIS)\n  snprintf(buf, sizeof(buf), "0x%" PRIxPTR, reinterpret_cast<uintptr_t>(v));\n#else\n'
+    '  snprintf(buf, sizeof(buf), "%p", v);\n#endif\n')
+sub("base/check_op.cc", "#include \"base/strings/strcat.h\"\n",
+    "#include \"base/strings/strcat.h\"\n#include \"build/build_config.h\"\n")
+sub("base/check_op.cc", "#include <string.h>\n", "#include <inttypes.h>\n#include <string.h>\n")
+
+# TakeOrFail() runs the same descriptor checks on illumos as on Linux (FreeBSD's patch widened them), so a
+# Writable region taken as Unsafe fails with kUnexpectedReadOnlyFd and an Unsafe one taken as Writable with
+# kFcntlFailed, as the Linux expectations say.
+SM = "base/memory/platform_shared_memory_region_unittest.cc"
+t = open(SM).read()
+old = "#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)\n    EXPECT_THAT("
+if t.count(old) == 2:
+    open(SM, "w").write(t.replace(old, "#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_SOLARIS)\n"
+                                       "    EXPECT_THAT("))
+
+# The test maps anonymous memory with fd 0; illumos (as POSIX) wants -1 with MAP_ANON and fails otherwise.
+sub("base/trace_event/process_memory_dump_unittest.cc",
+    "  void* ptr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE,\n                     MAP_PRIVATE | MAP_ANON, 0, 0);\n",
+    "  void* ptr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE,\n                     MAP_PRIVATE | MAP_ANON, -1, 0);\n")
