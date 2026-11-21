@@ -118,7 +118,10 @@ let
   wantTphkey = config.hardware.thinkpad.hotkeys.enable;
   finalDb = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
   tpKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
-  finalKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  hkKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
+  wantSof = config.hardware.audio.sofDmic.enable;
+  finalKern = if wantSof then s.mkSofKernel hkKern else hkKern;
 
   # Networks highest priority first; each line "SSID<TAB>pskFile".
   sortNets = nets: lib.sort (a: b: a.priority > b.priority)
@@ -434,7 +437,7 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })
