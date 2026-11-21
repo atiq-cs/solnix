@@ -44,7 +44,7 @@ find "$out" -type f | LC_ALL=C sort | while read -r f; do
     if [ -z "$id" ]; then
       id=$(printf '%s' "$key:${f#$out/}" | /usr/bin/digest -a sha1)
       # the note's three header words (namesz 4, descsz 20, type 3) in the ELF's byte order: EI_DATA 1 little-endian, 2 big-endian
-      # (sparcv9). ../split-debug-od.sh writes them little-endian only, which readelf rejects on a big-endian ELF (sv9q2, lixu).
+      # (sparcv9). ../split-debug-od.sh writes them little-endian only, which readelf rejects on a big-endian ELF (sv9q2).
       ed=$(od -An -tu1 -j5 -N1 "$f" | tr -d ' ')
       if [ "$ed" -eq 2 ] 2>/dev/null; then hd='\000\000\000\004\000\000\000\024\000\000\000\003'
       elif [ "$ed" -eq 1 ] 2>/dev/null; then hd='\004\000\000\000\024\000\000\000\003\000\000\000'

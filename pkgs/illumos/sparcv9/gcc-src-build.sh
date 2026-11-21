@@ -1,6 +1,6 @@
 set -eu
 # builder for sparcv9/gcc-src.nix (see its header). LP64 only: the runtime lives in lib/sparcv9 (MULTILIB_OSDIRNAMES . sparcv9).
-# What differs from ../gcc-src.nix (x86), each measured in zone lixu (sv9gcc, floki /scratch/solnix/sv9gcc/progress.txt):
+# What differs from ../gcc-src.nix (x86), each measured in the sparcv9 build zone (sv9gcc):
 #  - GNU ar 2.46.1 bus-errors once ~17 input files are open at once (its link copy-relocates libc's __iob past its own .bss);
 #    with `ulimit -n 64` bfd keeps <= 8 open and the same archives come out right and deterministic, so the det-ar wrapper sets it.
 #    illumos ar has no D modifier (members keep their mtime/uid), so it can't be the wrapper's ar.
