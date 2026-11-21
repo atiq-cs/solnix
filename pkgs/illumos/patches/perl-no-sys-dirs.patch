@@ -1,6 +1,6 @@
 # nixpkgs pkgs/development/interpreters/perl/no-sys-dirs.patch (nixpkgs 7f81d69 fork input), Configure hunks only (the
 # freebsd/openbsd hint hunks do not apply here). Configure searches /usr/gnu/lib, /usr/lib, /usr/ccs/lib, /bin ... of the BUILD HOST
-# (loclibpth/glibpth/paths); its -D x= form cannot empty them ("ignoring -D loclibpth="), so chef and dixi baked different
+# (loclibpth/glibpth/paths); its -D x= form cannot empty them ("ignoring -D loclibpth="), so the OI build host and the x86 builder baked different
 # Config.pm/Config_heavy.pl (recipes1 W3: -L/usr/gnu/lib, perl5=/bin/perl on OpenIndiana only).
 diff --git a/Configure b/Configure
 index 4da7088bff..1a86e0a77d 100755

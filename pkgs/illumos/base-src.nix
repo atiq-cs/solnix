@@ -208,7 +208,7 @@ let
       E=""; [ "$ABI" = 64 ] && E=--enable-64bit
       ${if buildTools == [ ] then "" else ''
       # _pth.h's fixed SOLARIS thread priority range 1..127: illumos libc rejects an explicit SCHED_OTHER priority outside -60..60
-      # (EINVAL), so PR_CreateThread(PR_PRIORITY_HIGH/URGENT) returned NULL (measured on chef, t/nsprprio.c; a64s on the aarch64 builder). Range from
+      # (EINVAL), so PR_CreateThread(PR_PRIORITY_HIGH/URGENT) returned NULL (measured on the OI build host, t/nsprprio.c; a64s on the aarch64 builder). Range from
       # libc, as NSPR does for Linux/FreeBSD (./patches/nspr/0001-illumos-thread-priority-range.patch; applied with sed: GNU patch
       # depends on the world, which depends on nspr). The seed instance is unchanged (bootstrap only, never shipped).
       H=nspr/pr/include/md/_pth.h
@@ -661,7 +661,7 @@ let
     url = "https://mirrors.kernel.org/gnu/tar/tar-1.35.tar.xz";
     sha256 = "4d62ff37342ec7aed748535323930c7cf94acf71c3591882b26a7ea50f3edc16";
     flags = "--disable-gcc-warnings";
-    nativeTools = hostTools;   # store-only PATH + config.site: chef and a solnix host probed different locales/iconv/tools (wave4)
+    nativeTools = hostTools;   # store-only PATH + config.site: the OI build host and a solnix host probed different locales/iconv/tools (wave4)
   };
   findutils = gnuTool {
     pname = "findutils"; version = "4.10.0";
@@ -688,7 +688,7 @@ let
     url = "https://mirrors.kernel.org/gnu/diffutils/diffutils-3.10.tar.xz";
     sha256 = "90e5e93cc724e4ebe12ede80df1634063c7a855692685919bfe60b556c9bd09e";
     flags = "--disable-gcc-warnings";
-    nativeTools = hostTools;   # store-only PATH + config.site: chef and a solnix host probed different locales/iconv/O_NOATIME/install (wave4 cfg/diffutils-3.10.diff)
+    nativeTools = hostTools;   # store-only PATH + config.site: the OI build host and a solnix host probed different locales/iconv/O_NOATIME/install (wave4 cfg/diffutils-3.10.diff)
   };
 
   # Install-media tools NixOS's minimal ISO ships (profiles/base.nix,
@@ -916,7 +916,7 @@ let
     linkDeps = [ xorgproto ];
     nativeTools = [ self.pkgconf ] ++ hostTools;   # store-only: configure needs pkg-config for xorg-macros (the OI host's before)
     build = ''
-      # xorg-macros reads the HOST's /usr/share/man/man7/attributes.7 to pick SysV vs BSD man sections (host state; yes on chef and on
+      # xorg-macros reads the HOST's /usr/share/man/man7/attributes.7 to pick SysV vs BSD man sections (host state; yes on the OI build host and on
       # a solnix host whose /usr/share/man is the profile's): pinned to the answer both give, the BSD sections (NixOS: no such file
       # in the sandbox -> the same answer as here only by luck, so pin). shortcut: per recipe; move to config.site in the next full rebuild.
       ac_cv_file__usr_share_man_man7_attributes_7=yes ./configure --prefix="$out"
