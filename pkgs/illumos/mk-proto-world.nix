@@ -152,7 +152,18 @@ derivation {
       done
     done
     done
-    echo "replaced $n libc-slice objects with links into $libc $sharedLibsArg" >&2
+    # the modules libc opens (0019: iconv converters, crypt modules) ship in the libc slice: the world's copies become links.
+    m=0
+    for sub in usr/lib/iconv usr/lib/security; do
+      [ -d "$libc/$sub" ] || continue
+      ( cd "$libc/$sub" && find . -type f ) | sed 's,^\./,,' > .world/libc-mods
+      while read -r f; do
+        t="$sub/$f"
+        if [ -f "$t" ] && [ ! -L "$t" ]; then rm -f "$t"; ln -s "$libc/$t" "$t"; m=$((m+1)); fi
+      done < .world/libc-mods
+    done
+    rm -f .world/libc-mods
+    echo "replaced $n libc-slice objects and $m libc-slice modules with links into $libc $sharedLibsArg" >&2
 
     # flat per-ABI lib dirs: every shared object here + the deps', one RUNPATH entry per ABI.
     mkdir -p lib-32 lib-64

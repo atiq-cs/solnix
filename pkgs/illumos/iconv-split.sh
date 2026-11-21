@@ -16,13 +16,13 @@ grep -v '^#' "$KEEP" | grep . | LC_ALL=C sort -u > "$T/keep"
 LC_ALL=C comm -23 "$T/keep" "$T/all" > "$T/missing"
 [ ! -s "$T/missing" ] || { echo "FATAL: iconv-split: $(wc -l < "$T/missing" | tr -d ' ') listed entries are not in the world:" >&2; head "$T/missing" >&2; exit 1; }
 LC_ALL=C comm -13 "$T/keep" "$T/all" > "$T/move"
-# a relative link must resolve on its own side of the split (absolute links: none in the gate's iconv; refuse any)
+# a relative link must resolve on its own side of the split (absolute links: only the store links into the libc slice, which stay in out; refuse any other)
 lt() { ls -ld "$D/$1" | sed 's/.* -> //'; }
 side() { if grep -qxF "$1" "$T/keep"; then echo keep; else echo move; fi; }
 norm() { echo "$1" | sed -e ':a' -e 's,[^/][^/]*/\.\./,,' -e 'ta' -e 's,^\./,,'; }
 while read -r f; do
   [ -h "$D/$f" ] || continue
-  t=$(lt "$f"); case "$t" in /*) echo "FATAL: iconv-split: absolute link $D/$f -> $t" >&2; exit 1 ;; esac
+  t=$(lt "$f"); case "$t" in /nix/store/*) continue ;; /*) echo "FATAL: iconv-split: absolute link $D/$f -> $t" >&2; exit 1 ;; esac
   dd=$(dirname "$f"); [ "$dd" = . ] && r=$(norm "$t") || r=$(norm "$dd/$t")
   [ "$(side "$f")" = "$(side "$r")" ] || { echo "FATAL: iconv-split: link $D/$f -> $t crosses the split" >&2; exit 1; }
 done < "$T/all"

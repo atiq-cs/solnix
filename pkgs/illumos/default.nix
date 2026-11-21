@@ -78,6 +78,9 @@ let
   # Interpolating the derivation forces its realisation and yields the concrete
   # /nix/store/...-libc path.
   libcLibDirs = [ "${libc}/lib/amd64" "${libc}/lib" ];
+  # the usr/lib/iconv entries of illumos's system/library/iconv/utf-8 package (the world's default set).
+  iconvUtf8 = builtins.filter (l: l != "" && builtins.substring 0 1 l != "#")
+    (builtins.filter builtins.isString (builtins.split "\n" (builtins.readFile ./data/iconv-utf-8.list)));
 
   # GATE B: libc slice — ABI-complete (64-bit in lib/amd64, 32-bit in lib).
   # illumos ships SMF (svc.startd/svcs/init) as 32-bit ONLY, so base-tools needs
@@ -156,7 +159,26 @@ let
       "usr/lib/libelf.so"
       # full system header tree
       "usr/include"
-    ];
+      # --- the modules libc itself opens (0019: libc looks for them under its own root first, so a libc that is
+      # not the booted system's never loads the booted system's copies, which link another libc). The world's
+      # usr/lib/iconv and usr/lib/security entries for these become links here (mk-proto-world), so the bytes
+      # ship once. iconv: illumos's system/library/iconv/utf-8 set (the world's default) + the geniconvtbl engine.
+      "usr/lib/iconv/geniconvtbl.so"
+      "usr/lib/iconv/amd64/geniconvtbl.so"
+      "usr/lib/security/crypt_bsdbf.so.1" "usr/lib/security/crypt_bsdmd5.so.1" "usr/lib/security/crypt_sha256.so.1"
+      "usr/lib/security/crypt_sha512.so.1" "usr/lib/security/crypt_sunmd5.so.1"
+      "usr/lib/security/amd64/crypt_bsdbf.so.1" "usr/lib/security/amd64/crypt_bsdmd5.so.1"
+      "usr/lib/security/amd64/crypt_sha256.so.1" "usr/lib/security/amd64/crypt_sha512.so.1"
+      "usr/lib/security/amd64/crypt_sunmd5.so.1"
+      "usr/lib/security/64"   # -> amd64: crypt(3C) and libpam name the 64-bit dir /usr/lib/security/64/
+      # nss backends: libc dlopens nss_<source>.so.1 by simple name, which its $ORIGIN RUNPATH finds here.
+      "lib/nss_compat.so.1" "lib/nss_dns.so.1" "lib/nss_files.so.1" "lib/nss_nis.so.1" "lib/nss_user.so.1"
+      "lib/amd64/nss_compat.so.1" "lib/amd64/nss_dns.so.1" "lib/amd64/nss_files.so.1" "lib/amd64/nss_nis.so.1"
+      "lib/amd64/nss_user.so.1"
+    ] ++ map (f: "usr/lib/iconv/${f}") iconvUtf8;
+    # $ORIGIN parts for the module dirs too: usr/lib/{iconv,security} (32-bit) and usr/lib/{iconv,security}/amd64.
+    originParts = [ "$ORIGIN" "$ORIGIN/../lib/amd64" "$ORIGIN/../../lib/amd64" "$ORIGIN/../../../lib"
+                    "$ORIGIN/../../../../lib/amd64" ];
     # passthru-equivalent (consumed by cc-wrapper later): incdir=/usr/include,
     # libdir=/usr/lib/amd64. Plain derivation has no passthru; the fork sets it.
   };
