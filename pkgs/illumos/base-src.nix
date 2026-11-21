@@ -259,7 +259,13 @@ let
       [ "$ABI" = 64 ] && cp dist/public/nss/*.h dist/public/dbm/*.h "$out/include/nss/"
       if [ "$ABI" = 64 ]; then
         mkdir -p "$out/bin"
-        for t in certutil modutil pk12util; do cp "$O/bin/$t" "$out/bin/"; done
+        for t in certutil modutil pk12util; do cp "$O/bin/$t" "$out/bin/"; done${if aarch64 then "" else "\n" + ''
+        # nss.pc, as nixpkgs' nss writes it (coreconf installs none).  x86 only: aarch64 shares this recipe, and
+        # its served set stays unmoved until its own rebuild.
+        mkdir -p "$out/$LIBSUB/pkgconfig"
+        printf 'prefix=%s\nlibdir=''${prefix}/%s\nincludedir=''${prefix}/include/nss\n\nName: NSS\nDescription: Network Security Services\nVersion: 3.98\nRequires: nspr\nLibs: -L''${libdir} -lssl3 -lsmime3 -lnss3 -lnssutil3\nCflags: -I''${includedir}\n' \
+          "$out" "$LIBSUB" > "$out/$LIBSUB/pkgconfig/nss.pc"
+        ''}
       fi
       for l in libnss3 libssl3 libsmime3 libnssutil3 libsoftokn3; do
         [ -e "$out/$LIBSUB/$l.so" ] || { echo "FATAL: $l.so not built for ABI $ABI" >&2; exit 1; }
