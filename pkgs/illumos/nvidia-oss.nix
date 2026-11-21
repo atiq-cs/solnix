@@ -5,19 +5,17 @@
 # kernel-module tree + a solnix compile gate that proves the glue compiles
 # against OUR illumos headers, WITHOUT a GPU.
 #
-# This file exposes TWO LICENSE-GATED ATTRIBUTES (the NixOS allowUnfree model):
+# This file exposes two compile-gate attributes, both MIT:
 #
-#   nvidia-oss        DEFAULT. nvidia + nvidia_modeset + nvidia_i2c.
-#                     meta.license = MIT. ZERO GPL obligation. The display /
+#   nvidia-oss        nvidia + nvidia_modeset + nvidia_i2c. The display /
 #                     KMS / i2c / graphics path. Compile gate: gate-mit.
 #
-#   nvidia-oss-cuda   OPT-IN. adds nvidia_uvm (CUDA Unified Memory), which
-#                     compiles NVIDIA's GPLv2 kernel-open/nvidia-uvm/
-#                     uvm_common.c. meta.license = gpl2Only. GATED behind an
-#                     explicit allowance (`enableCuda` / `allowGplv2Kernel`,
-#                     default FALSE): a system that forbids GPL-only in
-#                     kernel/base never realises it; a system that opts in gets
-#                     it. Compile gate: gate-uvm.
+#   nvidia-oss-cuda   adds nvidia_uvm (CUDA Unified Memory). Compile gate:
+#                     gate-uvm. NVIDIA's one GPL-2.0-only UVM file,
+#                     kernel-open/nvidia-uvm/uvm_common.c, is not built:
+#                     kernel-illumos/nvidia-uvm/uvm_common_mit.c, a clean-room
+#                     MIT implementation, replaces it (src/drm-port/nvidia-oss/
+#                     PROVENANCE.md).
 #
 # The gate does NOT build a loadable module (that needs nv-kernel.o from the
 # ~2M-line RM in src/, a full link, and Turing+ hardware). Its job is the GATE:
@@ -84,11 +82,6 @@
 , patchDir ? ../../src/drm-port/nvidia-oss/patches
 , binutils ? null            # GNU binutils slice (gld/gobjcopy). null => host g*.
 , lib ? null                 # nixpkgs lib for lib.licenses; null => string tags.
-  # LICENSE GATE (NixOS allowUnfree model). nvidia-oss-cuda is only realisable
-  # when the caller opts in; otherwise forcing it is an eval error naming the
-  # license, exactly like allowUnfree. Default FALSE keeps base MIT-clean.
-, enableCuda ? false         # opt in to the CUDA/UVM package (nvidia_uvm)
-, allowGplv2Kernel ? false   # alias: accept a GPLv2-only kernel module in base
 , system ? "x86_64-solaris"
 , nvossSrc ? builtins.path {
     # The vendored tree lives under src/drm-port/nvidia-oss, NOT next to this
@@ -112,7 +105,6 @@
 let
   # license tags: use lib.licenses when a nixpkgs lib is supplied, else strings.
   mit      = if lib != null then lib.licenses.mit      else "mit";
-  gpl2Only = if lib != null then lib.licenses.gpl2Only else "gpl2Only";
 
   # the shared compile-gate derivation; `goal` selects the license set.
   mkGate = { goal, license, pname }:
@@ -164,7 +156,7 @@ let
         objs=$(find "$KI/_out" -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
         {
           echo "nvidia-oss compile gate: pname=${pname} goal=$goal objects=$objs"
-          echo "license=${if lib != null then license.spdxId or "GPL-2.0-only" else license}"
+          echo "license=${if lib != null then license.spdxId else license}"
           echo "illumosSrc=$illumosSrc"
           echo "NOTE: COMPILE gate (no nv-kernel.o link, no GPU). Turing+ only; not Pascal/X1."
         } > "$out/GATE-RESULT.txt"
@@ -184,31 +176,18 @@ let
     };
   };
 
-  # OPT-IN: CUDA/UVM path. Adds nvidia_uvm (GPLv2 uvm_common.c). GATED.
-  # Forcing this attribute without opting in is an eval error naming the
-  # license -- the NixOS allowUnfree pattern applied to a GPLv2-only kernel
-  # module in base.
-  cudaAllowed = enableCuda || allowGplv2Kernel;
-  nvidia-oss-cuda =
-    if !cudaAllowed then
-      throw ("nvidia-oss-cuda includes nvidia_uvm, whose "
-        + "kernel-open/nvidia-uvm/uvm_common.c is GPL-2.0-only (NVIDIA CUDA "
-        + "Unified Memory). It is refused by default so base stays MIT-clean. "
-        + "To build it, pass enableCuda = true (or allowGplv2Kernel = true), "
-        + "e.g. `pkgs.solnix.nvidia-oss-cuda.override { enableCuda = true; }` "
-        + "or set it in your system config. See src/drm-port/nvidia-oss/"
-        + "LICENSE-AUDIT.md.")
-    else
-      (mkGate { goal = "gate-uvm"; license = gpl2Only; pname = "nvidia-oss-cuda"; }) // {
-        meta = {
-          description = "NVIDIA open-kernel-module illumos port + nvidia_uvm (CUDA UVM) -- GPLv2 opt-in";
-          license = gpl2Only;
-          platforms = [ "x86_64-solaris" ];
-        };
-      };
+  # The CUDA/UVM path: adds nvidia_uvm, with uvm_common_mit.c for the
+  # GPL-2.0-only uvm_common.c.
+  nvidia-oss-cuda = (mkGate { goal = "gate-uvm"; license = mit; pname = "nvidia-oss-cuda"; }) // {
+    meta = {
+      description = "NVIDIA open-kernel-module illumos port + nvidia_uvm (CUDA UVM)";
+      license = mit;
+      platforms = [ "x86_64-solaris" ];
+    };
+  };
   # THE REAL MODULES, linked and checked against `kernel` (see header).
   # mkModules false is nvidia-oss-modules, the MIT set.  mkModules true is
-  # nvidia-oss-cuda-modules: the same three plus nvidia_uvm (GPLv2), with the
+  # nvidia-oss-cuda-modules: the same three plus nvidia_uvm, with the
   # patches in src/drm-port/nvidia-oss-uvm-patches on top.  Every uvm-only
   # piece of the builder below expands to "" when uvm is false, so the MIT
   # derivation is the same with or without this function.
@@ -357,9 +336,9 @@ let
     } // lib'.optionalAttrs uvm { inherit uvmPatches; }) // {
       meta = {
         description = if uvm
-          then "NVIDIA open GPU kernel modules for illumos plus nvidia_uvm (CUDA UVM, GPLv2 opt-in), linked against kernelNd"
+          then "NVIDIA open GPU kernel modules for illumos plus nvidia_uvm (CUDA UVM), linked against kernelNd"
           else "NVIDIA open GPU kernel modules for illumos (nvidia, nvidia_modeset, nvidia_i2c), linked against kernelNd";
-        license = if uvm then gpl2Only else mit;
+        license = mit;
         platforms = [ "x86_64-solaris" ];
       };
     };
@@ -377,12 +356,21 @@ let
       (builtins.filter (p: builtins.match ".*\\.patch" p != null)
         (builtins.attrNames (builtins.readDir uvmPatchDir))));
 
-  # Applied after patches/, then the source assertion: uvm_illumos_stack.c
+  # The pinned upstream tree carries NVIDIA's GPL-2.0-only uvm_common.c:
+  # remove it, add the vendored copy's uvm_common_mit.c (the clean-room MIT
+  # implementation patch 0003 builds in its place), and fail if any UVM
+  # source left carries a GPL notice.  The uvm patches follow, then the
+  # source assertion: uvm_illumos_stack.c
   # calls thread_splitstack(), which kernel patch 0015 (lx) adds to
   # <sys/proc.h> and genunix.  Stock illumos-gate has neither, and the module
   # does not compile there.
   uvmPatchStep = ''
 
+        unlink kernel-open/nvidia-uvm/uvm_common.c
+        cp $nvossSrc/kernel-illumos/nvidia-uvm/uvm_common_mit.c kernel-illumos/nvidia-uvm/
+        if grep -rl 'GNU General Public' kernel-open/nvidia-uvm kernel-illumos/nvidia-uvm > $W/gpl; then
+          echo "FATAL: GPL notices in the nvidia_uvm sources:" >&2; sed 's/^/  /' $W/gpl >&2; exit 1
+        fi
         for p in $uvmPatches; do
           echo "=== uvm patch $p" >&2
           patch -p1 --fuzz=0 --no-backup-if-mismatch < $p
@@ -404,15 +392,9 @@ let
         '';
 
   nvidia-oss-modules = mkModules false;
-  # OPT-IN: refused without enableCuda / allowGplv2Kernel, as nvidia-oss-cuda.
-  nvidia-oss-cuda-modules =
-    if !cudaAllowed then
-      throw ("nvidia-oss-cuda-modules includes nvidia_uvm (GPL-2.0-only). "
-        + "Pass enableCuda = true (or allowGplv2Kernel = true); see src/drm-port/nvidia-oss/LICENSE-AUDIT.md.")
-    else mkModules true;
+  nvidia-oss-cuda-modules = mkModules true;
 in
 {
   inherit nvidia-oss nvidia-oss-cuda nvidia-oss-modules nvidia-oss-cuda-modules;
-  # default attribute is the MIT package.
   default = nvidia-oss;
 }

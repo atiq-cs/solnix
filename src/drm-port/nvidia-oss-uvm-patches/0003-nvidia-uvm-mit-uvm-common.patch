@@ -1,0 +1,42 @@
+nvidia_uvm: build uvm_common_mit.c instead of uvm_common.c
+
+kernel-open/nvidia-uvm/uvm_common.c is the one GPL-2.0-only file in the
+tree.  solnix does not build it: kernel-illumos/nvidia-uvm/uvm_common_mit.c,
+a clean-room MIT implementation of the interface uvm_common.h declares,
+takes its place, compiled like the other UVM glue that builds against the
+Linux compatibility headers.  The build removes uvm_common.c before this
+patch applies, so nothing can compile it.
+
+--- a/kernel-illumos/Makefile
++++ b/kernel-illumos/Makefile
+@@ -173,15 +173,17 @@
+ 
+ include $(KOPEN_UVM)/nvidia-uvm-sources.Kbuild
+ 
+-# Three sources have illumos replacements.
++# Four sources have illumos replacements.  uvm_common_mit.c replaces
++# uvm_common.c, which is GPL-2.0-only and is not in the build tree.
+ NVIDIA_UVM_KOPEN_SRCS := $(filter-out nv-kthread-q.c uvm_ats_faults.c \
+-    uvm_populate_pageable.c, $(notdir $(NVIDIA_UVM_SOURCES)))
++    uvm_common.c uvm_populate_pageable.c, $(notdir $(NVIDIA_UVM_SOURCES)))
+ 
+ # Sources that build against the Linux compatibility headers, like the
+ # kernel-open ones, and sources that use illumos headers only.
+ NVIDIA_UVM_KPI_SRCS := \
+     nvidia-uvm/nv_kthread_q_illumos.c \
+     nvidia-uvm/uvm_ats_faults_stub.c \
++    nvidia-uvm/uvm_common_mit.c \
+     nvidia-uvm/uvm_illumos_bitmap.c \
+     nvidia-uvm/uvm_illumos_rbtree.c \
+     nvidia-uvm/uvm_illumos_release.c \
+--- a/kernel-illumos/nvidia-uvm/uvm_illumos.c
++++ b/kernel-illumos/nvidia-uvm/uvm_illumos.c
+@@ -54,7 +54,7 @@
+ /* nvidia.kmod */
+ extern NvBool nv_rm_is_initialized(void);
+ 
+-/* kernel-open/nvidia-uvm/uvm_common.c */
++/* uvm_common_mit.c */
+ extern int uvm_enable_builtin_tests;
+ 
+ /* kernel-open/nvidia-uvm/uvm.c, through the module_init/exit macros */

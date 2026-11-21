@@ -986,12 +986,11 @@ let
     xz = srcPkgs.nixChain.xz;
   };
   nvidia-oss-modules = (import ./nvidia-oss.nix nvidiaOssArgs).nvidia-oss-modules;
-  # nvidiaOssCudaModules enableCuda -- the same modules plus nvidia_uvm, which is
-  # GPL-2.0-only: an opt-in leaf like iwmFirmware, refused unless enableCuda is
-  # true, and named by no system closure.  The modules' kernel must match the
-  # running kernel exactly (they link against kernelNd's symbols).
-  nvidiaOssCudaModules = enableCuda:
-    (import ./nvidia-oss.nix (nvidiaOssArgs // { inherit enableCuda; })).nvidia-oss-cuda-modules;
+  # nvidiaOssCudaModules -- the same modules plus nvidia_uvm (CUDA UVM, MIT): a
+  # hardware opt-in leaf named by no system closure unless the config asks for
+  # it.  The modules' kernel must match the running kernel exactly (they link
+  # against kernelNd's symbols).
+  nvidiaOssCudaModules = (import ./nvidia-oss.nix nvidiaOssArgs).nvidia-oss-cuda-modules;
   # pkgs.solnix.nvidia-drm-driver -- nvidia-drm (MIT) over the OpenBSD drm
   # layer i915 runs on (./nvidia-drm-driver.nix, src/drm-port/nvidia-drm):
   # kernel/drv/amd64/nvidia_drm, card<N>/renderD<128+N> for each GPU NVKMS

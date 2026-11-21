@@ -1,7 +1,7 @@
 # cli/py-tg1.nix -- tinygrad (MIT), lane tg1 (2026-11-19), on ../python.nix's buildPythonPackage, as ./py-dd1.nix.
 #
 # tinygrad's NV backend drives the nvidia-open RM's ioctls directly (/dev/nvidiactl, /dev/nvidia<N>, /dev/nvidia-uvm): no
-# libcuda and no NVIDIA userspace.  On solnix that needs nvidiaOssCudaModules (nvidia_uvm, the GPL-2.0-only opt-in) loaded
+# libcuda and no NVIDIA userspace.  On solnix that needs nvidiaOssCudaModules (nvidia_uvm, the CUDA UVM opt-in) loaded
 # on the kernel it was built against.  The NV runtime picks autogen/nv_615.py for any 615.x RM; that file is regenerated
 # here from 615.71.09, the RM solnix builds (../patches/tinygrad-nv615-615.71.09.patch).  The commit is master, since no
 # release has nv_615 yet (v0.14.0 is from 2026-08-24).  No runtime dependency (pyproject.toml: dependencies = []).

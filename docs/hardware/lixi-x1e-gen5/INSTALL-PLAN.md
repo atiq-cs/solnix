@@ -73,7 +73,7 @@ clean, reversible path. Options for the second drive:
 - Stage 1: load the module (boot-once BE + deadman + dump armed, operator present --
   same discipline as i915 on dixi), open /dev/nvidiactl, confirm attach on the
   Ampere. This is the FIRST hardware test of the vendor-open-kernel-module path.
-- CUDA/UVM: opt-in (nvidia-oss-cuda, GPLv2-gated) -- later, needs the thread_splitstack
+- CUDA/UVM: opt-in (nvidia-oss-cuda, a hardware opt-in, MIT) -- later, needs the thread_splitstack
   runtime resolution too.
 
 ## Safety (same discipline as dixi)
