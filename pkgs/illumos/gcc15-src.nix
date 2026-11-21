@@ -261,9 +261,7 @@ let
       set -- $sym; [ "$(($2))" = 16 ] || { echo "FATAL: $f executable_checksum: [$sym]" >&2; exit 1; }
       read -r sn sa so < <(elfdump -c "$f" | awk -v i="$(($3))" '$1 == "Section" {x = ($2 == "Header[" i "]:"); n = $4} x && /sh_addr:/ {a = $2} x && /sh_offset:/ {print n, a, $2; exit}')
       [ "$sn" = .rodata ] || { echo "FATAL: $f executable_checksum in [$sn], expected .rodata" >&2; exit 1; }
-      # coreutils' md5sum, not the world's digest: on the OI build host digest's libpkcs11 dlopens the host's pkcs11_kernel.so.1,
-      # which brings the host libc into a process running the store libc, and digest SIGSEGVed in _init.
-      h=$(printf '%s' "gcc-$version-$buildKey" | md5sum | cut -c1-32)
+      h=$(printf '%s' "gcc-$version-$buildKey" | digest -a md5)
       # the 16 bytes as printf octal escapes, built with awk's %c 92 (a backslash written in this Nix string reached sed as plain x)
       e=""; i=0; while [ $i -lt 32 ]; do e="$e$(printf '%d' "0x''${h:$i:2}" | awk '{printf "%c%03o", 92, $1}')"; i=$((i + 2)); done
       chmod u+w "$f"; printf "$e" | dd of="$f" bs=1 seek=$(($1 - sa + so)) conv=notrunc 2>/dev/null
