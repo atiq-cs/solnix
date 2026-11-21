@@ -81,9 +81,11 @@ SysInfo::HardwareInfo SysInfo::GetHardwareInfoSync() {
   if (sysinfo(SI_HW_PROVIDER, buf, sizeof(buf)) > 0) {
     info.manufacturer = buf;
   }
-  if (sysinfo(SI_PLATFORM, buf, sizeof(buf)) > 0) {
-    info.model = buf;
-  }
+  // shortcut: no model, as on FreeBSD.  SI_PLATFORM is the platform
+  // ("i86pc"), not the machine's model.  The model is in the SMBIOS system
+  // structure, but libsmbios links libumem, which must not become the
+  // process's malloc (docs/chromium-illumos.md); read /dev/smbios directly
+  // when the model is needed.
   DCHECK(IsStringUTF8(info.manufacturer));
   DCHECK(IsStringUTF8(info.model));
   return info;

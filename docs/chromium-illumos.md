@@ -43,6 +43,10 @@ The tree is built in three layers, each reproducible from the pins:
      class (TS, IA, FSS or FX), converted from Linux's nice values as the TS class converts them; raising above the
      default needs PRIV_PROC_PRIOCNTL, and realtime audio is SCHED_RR at 8, as on Linux.
      `platform_thread_metrics_solaris.cc` reads a thread's CPU time from `/proc/self/lwp/<id>/lwpstatus`.
+     `file_path_watcher_solaris.cc` watches files with event ports (`PORT_SOURCE_FILE`): it associates every
+     existing component of the path, the target, and a watched directory's entries, and after each batch of events
+     drops them all and associates again (a file association fires once).  The port's fd is pollable, so the
+     watcher runs on the IO loop like the kqueue one.
    - `test_fonts`: the `-lite` tarball leaves out a GCS dependency base_unittests needs; setup.sh fetches it and
      checks the sha256 pinned in DEPS.
 
@@ -73,11 +77,38 @@ Linux build files are used, while in C++ each site follows Linux only where a pa
 - **Processes without kqueue.**  `Process::CreationTime()` and waiting for a non-child read `/proc/<pid>/psinfo`
   (`pr_start`, and `pr_nlwp == 0` for a zombie).
 - **Thread ids.**  A `PlatformThreadId` on illumos is its `pthread_t`, the LWP id.
+- **UBSan trap hardening** (`-fsanitize=array-bounds,return,unreachable` with traps) stays on, as on Linux;
+  FreeBSD's patch turns it off for the BSDs.
+- **Run paths.**  Each pkg-config library directory is also a run path (`-Wl,-R`), so binaries find store libraries
+  without LD_LIBRARY_PATH.
+
+### Test results that are not port bugs
+
+base_unittests' remaining failures each come from an illumos behaviour the test doesn't expect:
+
+- `TimeTest.Explode_Y10KCompliance`: illumos `gmtime_r()` is one day off for every date before 0001-03-01 (a libc
+  bug; the test explodes `Time::Min()`).
+- `DirReaderPosixUnittest.Read`, `FileUtilTest.MakeAbsoluteFilePathNoResolveSymbolicLinks`: the tests remove their
+  working directory; illumos `rmdir()` refuses the cwd with EINVAL, which POSIX permits.
+- `SyncSocketTest.NonBlockingWriteTest`, and `IOWatcherFdTest.Write` in 2 runs of 3: after an AF_UNIX stream
+  socket fills, illumos reports it writable again only once the reader has drained most of the buffer, while Linux
+  reports it as soon as any space frees.
+- `RustGTestInteropTest.VerifyTestsRegistered`: the crubit test left out (above).
+
+libumem must not be linked: whichever library links it first makes it the process's malloc, and the test
+launcher's fork() then deadlocked against fdopen() (2 runs of 3).  Rust's std doesn't need it (it calls only
+malloc and posix_memalign), so the std link list leaves it out; libuuid still pulls it in late, behind libc, where
+it is inert (malloc binds to libc, checked with LD_DEBUG=bindings).
+
+Death tests write core files; on a host with global core dumps on (`coreadm`), PartitionAlloc's 25 GB reservation
+makes each core take over 30 s and the launcher times the test out.  Run the suite with `coreadm -d global`.
 
 ## Known shortcuts (each to be replaced)
 
-- **File watching** uses upstream's stub (Watch() fails).  The real watcher uses event ports with
-  `PORT_SOURCE_FILE` (FEN).
+- **Stack traces**: the in-process symbolizer skips its memory-region cache, as on the BSDs, though
+  `ReadProcMaps()` now renders `/proc/self/map` in the Linux format.
+- **Hardware info** reports the manufacturer (sysinfo(2)) but no model, as on FreeBSD.  The model is in SMBIOS, but
+  libsmbios brings libumem along; read `/dev/smbios` directly if the model is needed.
 - **Crubit**: `cc_bindings_from_rs` needs rustc's private crates (the rustc-dev component), which solnix's rust package
   doesn't ship.  Blink and several components need C++ bindings from Rust, so the full browser waits on that.
   base_unittests leaves out the one Rust test that needs it.
@@ -100,7 +131,7 @@ Linux build files are used, while in C++ each site follows Linux only where a pa
 | S1 | gn on illumos | done, on main |
 | S2a | pin 157.0.8103.78, `solaris-arm.py` | done, on main |
 | S2b | GN arm, `gn gen` | `gn gen` passes (35,729 targets) |
-| S2 | base/ port | base_unittests, full launcher run: 8,522 of 8,591 pass (51 fail, 11 time out, 7 crash) |
+| S2 | base/ port | base_unittests, launcher, 3 runs: 8,587-8,588 of 8,593 pass; the 5-6 left are explained above |
 | S2b | the privileges(7) sandbox | not started |
 | S3-S6 | headless shell, Ozone/Wayland UI, ungoogled patches, Nix package | not started |
 | S7 | sandbox parity with Linux | after S6 |
