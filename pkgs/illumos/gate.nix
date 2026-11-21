@@ -90,7 +90,9 @@
               ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
               ../../scripts/patches/0015-lx-kernel-support.patch
               ../../scripts/patches/0016-lx-brand-modules.patch
-              ../../scripts/patches/0017-lx-userland.patch ]
+              ../../scripts/patches/0017-lx-userland.patch
+              ../../scripts/patches/0019-store-relative-module-paths.patch
+              ../../scripts/patches/0020-rtld-one-libc-per-link-map.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -240,6 +242,15 @@ derivation ({
     case " $patches " in *-lx-userland.patch*)
       [ -f usr/src/lib/brand/lx/lx_brand/common/lx_brand.c ] && grep -q '^zone_get_nroot()' usr/src/lib/libc/port/sys/zone.c \
         || { echo "FATAL: lx userland (0017) not applied" >&2; exit 1; } ;;
+    esac
+    # 0019/0020: modules relative to the library that opens them, and one libc per link-map list.
+    case " $patches " in *-store-relative-module-paths.patch*)
+      grep -q 'selfpath_resolve' usr/src/lib/libc/port/gen/iconv.c \
+        || { echo "FATAL: store-relative module paths (0019) not applied" >&2; exit 1; } ;;
+    esac
+    case " $patches " in *-rtld-one-libc-per-link-map.patch*)
+      grep -q 'A process has one libc per link-map list' usr/src/cmd/sgs/rtld/common/analyze.c \
+        || { echo "FATAL: one libc per link-map (0020) not applied" >&2; exit 1; } ;;
     esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="

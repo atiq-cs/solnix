@@ -1,0 +1,439 @@
+solnix: helper modules relative to the library that opens them (iconv, crypt, PAM, PKCS#11, SASL, GSS, KMF).
+
+PROBLEM (lx8, 2026-11-20): libc opens iconv converters by absolute path (/usr/lib/iconv/amd64/<from>%<to>.so), and
+libpkcs11, libpam, crypt(3C), libsasl, libgss and libkmf do the same for their providers under /usr/lib or /lib/crypto.
+Those paths belong to the booted system.  A libc installed elsewhere (a Nix store path) that opens them gets modules whose
+libc.so.1 is the booted system's, and the runtime linker maps two libcs: the process dies (seen as SIGSEGV in
+__cxa_finalize of UTF-8%646.so, and in pkcs11_kernel.so.1's _init).  It hits every build on a host whose world differs
+from the build's libc, and `solnix-rebuild` across a libc change.
+
+FIX: usr/src/common/selfpath/selfpath.h.  Each library finds its own resolved path (dladdr of a static function in
+itself, then resolvepath), strips its usual install directory (/lib/amd64, /usr/lib/amd64, ...) to get the root it was
+installed under, and opens <root><absolute path> when that exists.  At the usual location the root is empty and nothing
+changes; a missing module under the root falls back to the absolute path.  There is no environment override (glibc has
+GCONV_PATH), because an environment variable passes to children that may run another libc.
+
+Simple-name dlopens (nss_<src>.so.1, libzonecfg, libnvpair, libscf, rpcsec.so.1) resolve through the library's RUNPATH
+and are not changed here; 0020 keeps them, and every module above, to one libc.
+diff --git a/usr/src/common/selfpath/selfpath.h b/usr/src/common/selfpath/selfpath.h
+new file mode 100644
+index 0000000000..1af48adbad
+--- /dev/null
++++ b/usr/src/common/selfpath/selfpath.h
+@@ -0,0 +1,120 @@
++/*
++ * This file and its contents are supplied under the terms of the
++ * Common Development and Distribution License ("CDDL"), version 1.0.
++ * You may only use this file in accordance with the terms of version
++ * 1.0 of the CDDL.
++ *
++ * A full copy of the text of the CDDL should have accompanied this
++ * source.  A copy of the CDDL is also available via the Internet at
++ * http://www.illumos.org/license/CDDL.
++ */
++
++/*
++ * Copyright 2026 solnix contributors
++ */
++
++#ifndef _SELFPATH_H
++#define	_SELFPATH_H
++
++/*
++ * Helper modules (iconv converters, PKCS#11 providers, PAM, crypt, SASL and
++ * GSS mechanisms) are named by absolute paths such as /usr/lib/iconv.  Those
++ * paths belong to the booted system.  When a library runs from somewhere
++ * else, e.g. from a relocated tree where /lib/amd64/libc.so.1 lives at
++ * <root>/lib/amd64/libc.so.1, the modules under /usr/lib may be linked
++ * against a different libc than the one in the process, and the runtime
++ * linker then maps two libcs.
++ *
++ * selfpath_resolve() finds the root a library was installed under, from the
++ * resolved path of the library itself, and prefers the module under that
++ * root.  When the library sits at its usual place the root is empty and the
++ * path is used as given, so an ordinary system behaves as before.  When the
++ * module is missing under the root, the absolute path is used.
++ *
++ * Every function here is static, so each library that includes this header
++ * gets its own copy, and selfpath_anchor() is always an address inside the
++ * including library (an exported function's address could resolve to a PLT
++ * entry in the executable).
++ */
++
++#include <sys/types.h>
++#include <sys/param.h>
++#include <dlfcn.h>
++#include <string.h>
++#include <stdio.h>
++#include <unistd.h>
++
++#if defined(__sparcv9)
++#define	SELFPATH_ISA	"/sparcv9"
++#elif defined(__amd64)
++#define	SELFPATH_ISA	"/amd64"
++#else
++#define	SELFPATH_ISA	""
++#endif
++
++static void
++selfpath_anchor(void)
++{
++}
++
++/*
++ * Store in root (MAXPATHLEN bytes) the directory that this object was
++ * installed under, given instdir, the directory the object
++ * normally lives in (e.g. "/lib" SELFPATH_ISA for libc).  The root is empty
++ * when the object lives at instdir itself, or when it cannot be determined.
++ */
++static void
++selfpath_root(const char *instdir, char *root)
++{
++	Dl_info	dli;
++	char	real[MAXPATHLEN];
++	char	*slash;
++	size_t	dlen, ilen;
++	int	n;
++
++	root[0] = '\0';
++	if (dladdr((void *)selfpath_anchor, &dli) == 0 || dli.dli_fname == NULL)
++		return;
++	n = resolvepath(dli.dli_fname, real, sizeof (real) - 1);
++	if (n <= 0)
++		return;
++	real[n] = '\0';
++
++	/*
++	 * Strip the file name, then instdir.  An object found anywhere other
++	 * than below a matching instdir gets no root.
++	 */
++	if ((slash = strrchr(real, '/')) == NULL)
++		return;
++	*slash = '\0';
++	dlen = strlen(real);
++	ilen = strlen(instdir);
++	if (dlen <= ilen || strcmp(real + dlen - ilen, instdir) != 0)
++		return;
++	real[dlen - ilen] = '\0';
++	(void) strlcpy(root, real, MAXPATHLEN);
++}
++
++/*
++ * Return the path to use for the absolute module path abspath: the copy
++ * under this object's root when it exists, else abspath itself.  out must
++ * hold MAXPATHLEN bytes; the return value is out or abspath.
++ */
++static const char *
++selfpath_resolve(const char *instdir, const char *abspath, char *out)
++{
++	char	root[MAXPATHLEN];
++	int	n;
++
++	if (abspath[0] != '/')
++		return (abspath);
++	selfpath_root(instdir, root);
++	if (root[0] == '\0')
++		return (abspath);
++	n = snprintf(out, MAXPATHLEN, "%s%s", root, abspath);
++	if (n < 0 || n >= MAXPATHLEN || access(out, F_OK) != 0)
++		return (abspath);
++	return (out);
++}
++
++#endif	/* _SELFPATH_H */
+diff --git a/usr/src/lib/libc/port/gen/crypt.c b/usr/src/lib/libc/port/gen/crypt.c
+index 1da770529d..83c5dae618 100644
+--- a/usr/src/lib/libc/port/gen/crypt.c
++++ b/usr/src/lib/libc/port/gen/crypt.c
+@@ -50,6 +50,7 @@
+ #include <crypt.h>
+ #include <libc.h>
+ #include "tsd.h"
++#include "../../../../common/selfpath/selfpath.h"
+ 
+ #define	CRYPT_ALGORITHMS_ALLOW		"CRYPT_ALGORITHMS_ALLOW"
+ #define	CRYPT_ALGORITHMS_DEPRECATE	"CRYPT_ALGORITHMS_DEPRECATE"
+@@ -771,6 +772,21 @@ isa_path(const char *path)
+ 		}
+ 	}
+ 
++	/*
++	 * Prefer the module installed beside this libc (see selfpath.h).
++	 */
++	if (ret != NULL) {
++		char		buf[MAXPATHLEN];
++		const char	*rp = selfpath_resolve("/lib" SELFPATH_ISA, ret,
++		    buf);
++		char		*n;
++
++		if (rp != ret && (n = strdup(rp)) != NULL) {
++			free(ret);
++			ret = n;
++		}
++	}
++
+ 	return (ret);
+ }
+ 
+diff --git a/usr/src/lib/libc/port/gen/iconv.c b/usr/src/lib/libc/port/gen/iconv.c
+index d871a7be9b..a30d99c524 100644
+--- a/usr/src/lib/libc/port/gen/iconv.c
++++ b/usr/src/lib/libc/port/gen/iconv.c
+@@ -41,6 +41,7 @@
+ #include "iconv.h"
+ #include "iconvP.h"
+ #include "../i18n/_loc_path.h"
++#include "../../../../common/selfpath/selfpath.h"
+ 
+ static iconv_p	iconv_open_all(const char *, const char *, char *);
+ static iconv_p	iconv_open_passthru(void);
+@@ -83,7 +84,22 @@ static void	passthru_icv_close(iconv_t);
+  *	PSARC/2009/561 Pass-through iconv code conversion
+  *
+  * The PSARC/2001/072 includes the /usr/lib/iconv/alias interface.
++ *
++ * All of these paths are first looked up under the root this libc was
++ * installed under (see selfpath.h), so that a libc outside /lib opens the
++ * converters that were built with it rather than those of the booted
++ * system, whose libc may differ.
++ */
++
++/*
++ * Return the path to use for the module or table abspath; buf must hold
++ * MAXPATHLEN bytes.
+  */
++static const char *
++iconv_path(const char *abspath, char *buf)
++{
++	return (selfpath_resolve("/lib" SELFPATH_ISA, abspath, buf));
++}
+ 
+ iconv_t
+ iconv_open(const char *tocode, const char *fromcode)
+@@ -208,6 +224,9 @@ iconv_open_all(const char *to, const char *from, char *ipath)
+ {
+ 	iconv_p	cv;
+ 	int	len;
++	char	*tbuf = alloca(MAXPATHLEN);
++	char	*lbuf = alloca(MAXPATHLEN);
++	const char	*tbl, *lib;
+ 
+ 	/*
+ 	 * First, try using the geniconvtbl conversion, which is performed by
+@@ -219,11 +238,13 @@ iconv_open_all(const char *to, const char *from, char *ipath)
+ 	 */
+ 
+ 	len = snprintf(ipath, MAXPATHLEN, _GENICONVTBL_PATH, from, to);
+-	if ((len <= MAXPATHLEN) && (access(ipath, R_OK) == 0)) {
++	if ((len <= MAXPATHLEN) &&
++	    (access(tbl = iconv_path(ipath, tbuf), R_OK) == 0)) {
+ 		/*
+ 		 * from%to.bt exists in the table dir
+ 		 */
+-		cv = iconv_open_private(_GENICONVTBL_INT_PATH, ipath);
++		cv = iconv_open_private(iconv_path(_GENICONVTBL_INT_PATH,
++		    lbuf), tbl);
+ 		if (cv != (iconv_p)-1) {
+ 			/* found a valid module for this conversion */
+ 			return (cv);
+@@ -232,12 +253,13 @@ iconv_open_all(const char *to, const char *from, char *ipath)
+ 
+ 	/* Next, try /usr/lib/iconv/from%to.so */
+ 	len = snprintf(ipath, MAXPATHLEN, _ICONV_PATH, from, to);
+-	if ((len <= MAXPATHLEN) && (access(ipath, R_OK) == 0)) {
++	if ((len <= MAXPATHLEN) &&
++	    (access(lib = iconv_path(ipath, lbuf), R_OK) == 0)) {
+ 		/*
+ 		 * /usr/lib/iconv/from%to.so exists
+ 		 * errno will be set by iconv_open_private on error
+ 		 */
+-		return (iconv_open_private(ipath, NULL));
++		return (iconv_open_private(lib, NULL));
+ 	}
+ 
+ 	/*
+@@ -264,8 +286,9 @@ iconv_search_alias(const char *tocode, const char *fromcode, char *ipath)
+ 	struct stat64	statbuf;
+ 	caddr_t	addr;
+ 	size_t	buflen;
++	char	*abuf = alloca(MAXPATHLEN);
+ 
+-	fd = open(_ENCODING_ALIAS_PATH, O_RDONLY);
++	fd = open(iconv_path(_ENCODING_ALIAS_PATH, abuf), O_RDONLY);
+ 	if (fd == -1) {
+ 		/*
+ 		 * if no alias file found,
+diff --git a/usr/src/lib/libgss/g_initialize.c b/usr/src/lib/libgss/g_initialize.c
+index 9415b39bb1..301b977199 100644
+--- a/usr/src/lib/libgss/g_initialize.c
++++ b/usr/src/lib/libgss/g_initialize.c
+@@ -52,6 +52,7 @@
+ #include <synch.h>
+ #include <dlfcn.h>
+ #include <libintl.h>
++#include "../../common/selfpath/selfpath.h"
+ 
+ 
+ #ifndef TEXT_DOMAIN
+@@ -714,6 +715,7 @@ const char *fileName;
+ 	char buffer[BUFSIZ], *oidStr, *oid, *sharedLib, *kernMod, *endp;
+ 	char *modOptions;
+ 	char sharedPath[sizeof (MECH_LIB_PREFIX) + BUFSIZ];
++	char modbuf[MAXPATHLEN];
+ 	char *tmpStr;
+ 	FILE *confFile;
+ 	gss_OID mechOid;
+@@ -855,6 +857,14 @@ const char *fileName;
+ 		(void) strcpy(sharedPath, MECH_LIB_PREFIX);
+ 		(void) strcat(sharedPath, sharedLib);
+ 
++		/*
++		 * Prefer the mechanism installed beside this libgss (see
++		 * selfpath.h).
++		 */
++		if (selfpath_resolve("/usr/lib" SELFPATH_ISA, sharedPath,
++		    modbuf) == modbuf)
++			(void) strlcpy(sharedPath, modbuf, sizeof (sharedPath));
++
+ 		/*
+ 		 * are we creating a new mechanism entry or
+ 		 * just modifying existing (non loaded) mechanism entry
+diff --git a/usr/src/lib/libkmf/libkmf/common/generalop.c b/usr/src/lib/libkmf/libkmf/common/generalop.c
+index fd52c64bbf..f9c233138d 100644
+--- a/usr/src/lib/libkmf/libkmf/common/generalop.c
++++ b/usr/src/lib/libkmf/libkmf/common/generalop.c
+@@ -23,6 +23,7 @@
+ 
+ #include <stdio.h>
+ #include <dlfcn.h>
++#include "../../../../common/selfpath/selfpath.h"
+ #include <link.h>
+ #include <fcntl.h>
+ #include <ctype.h>
+@@ -307,6 +308,7 @@ out:
+ static KMF_RETURN
+ InitializePlugin(KMF_KEYSTORE_TYPE kstype, char *path, KMF_PLUGIN **plugin)
+ {
++	char modbuf[MAXPATHLEN];
+ 	KMF_PLUGIN *p = NULL;
+ 	KMF_PLUGIN_FUNCLIST *(*sym)();
+ 
+@@ -331,7 +333,8 @@ InitializePlugin(KMF_KEYSTORE_TYPE kstype, char *path, KMF_PLUGIN **plugin)
+ 	 * from libpkcs11.so.1 when kmf is used via libelfsign.so.1
+ 	 * called from kcfd.
+ 	 */
+-	p->dldesc = dlopen(path, RTLD_LAZY | RTLD_PARENT);
++	p->dldesc = dlopen(selfpath_resolve("/lib" SELFPATH_ISA, path,
++	    modbuf), RTLD_LAZY | RTLD_PARENT);
+ 	if (p->dldesc == NULL) {
+ 		free(p->path);
+ 		free(p);
+diff --git a/usr/src/lib/libkmf/libkmf/common/mapping.c b/usr/src/lib/libkmf/libkmf/common/mapping.c
+index e351f87acc..d150f166e5 100644
+--- a/usr/src/lib/libkmf/libkmf/common/mapping.c
++++ b/usr/src/lib/libkmf/libkmf/common/mapping.c
+@@ -25,6 +25,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <dlfcn.h>
++#include "../../../../common/selfpath/selfpath.h"
+ #include <libgen.h>
+ #include <kmftypes.h>
+ #include <kmfapiP.h>
+@@ -92,8 +93,10 @@ static KMF_RETURN
+ open_mapper_library(KMF_MAPPER_RECORD *map)
+ {
+ 	KMF_RETURN ret = KMF_OK;
++	char modbuf[MAXPATHLEN];
+ 
+-	map->dldesc = dlopen(map->curpathname, RTLD_LAZY | RTLD_PARENT);
++	map->dldesc = dlopen(selfpath_resolve("/lib" SELFPATH_ISA,
++	    map->curpathname, modbuf), RTLD_LAZY | RTLD_PARENT);
+ 	if (map->dldesc == NULL)
+ 		return (KMF_ERR_MAPPER_OPEN);
+ 
+diff --git a/usr/src/lib/libpam/pam_framework.c b/usr/src/lib/libpam/pam_framework.c
+index 5c80442f7b..f3fc0913e4 100644
+--- a/usr/src/lib/libpam/pam_framework.c
++++ b/usr/src/lib/libpam/pam_framework.c
+@@ -46,6 +46,7 @@
+ #include <libintl.h>
+ 
+ #include "pam_impl.h"
++#include "../../common/selfpath/selfpath.h"
+ 
+ static char *pam_snames [PAM_NUM_MODULE_TYPES] = {
+ 	PAM_ACCOUNT_NAME,
+@@ -1821,6 +1822,14 @@ open_module(pam_handle_t *pamh, char *module_so)
+ 	fd_list		*module_fds = 0;
+ 	fd_list		*trail = 0;
+ 	fd_list		*traverse = 0;
++	char		modbuf[MAXPATHLEN];
++
++	/*
++	 * Prefer the module installed beside this libpam (see selfpath.h).
++	 * The ownership and mode checks below apply to the file chosen.
++	 */
++	module_so = (char *)selfpath_resolve("/lib" SELFPATH_ISA, module_so,
++	    modbuf);
+ 
+ 	/* Check the ownership and file modes */
+ 	if (stat64(module_so, &stb) < 0) {
+diff --git a/usr/src/lib/libsasl/lib/common.c b/usr/src/lib/libsasl/lib/common.c
+index a93fcbb7d4..6ac59a2946 100644
+--- a/usr/src/lib/libsasl/lib/common.c
++++ b/usr/src/lib/libsasl/lib/common.c
+@@ -81,6 +81,7 @@
+ #ifdef HAVE_UNISTD_H
+ #include <unistd.h>
+ #endif
++#include "../../../common/selfpath/selfpath.h"
+ 
+ static int _sasl_getpath(void *context __attribute__((unused)), const char **path);
+ 
+@@ -2708,6 +2709,15 @@ _sasl_getpath(void *context __attribute__((unused)),
+ #endif /* _SUN_SDK_ */
+     *path = PLUGINDIR;
+ 
++#ifdef _SUN_SDK_
++  {
++    /* Prefer the plugins installed beside this libsasl (see selfpath.h). */
++    static char plugdir[MAXPATHLEN];
++
++    *path = selfpath_resolve("/usr/lib" SELFPATH_ISA, PLUGINDIR, plugdir);
++  }
++#endif /* _SUN_SDK_ */
++
+   return SASL_OK;
+ }
+ 
+diff --git a/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c b/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
+index d33f8808a8..d25990f348 100644
+--- a/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
++++ b/usr/src/lib/pkcs11/libpkcs11/common/pkcs11Conf.c
+@@ -45,6 +45,7 @@
+ #include "pkcs11Conf.h"
+ #include "pkcs11Slot.h"
+ #include "metaGlobal.h"
++#include "../../../../common/selfpath/selfpath.h"
+ 
+ /*
+  * Fastpath is used when there is only one slot available from a single provider
+@@ -260,6 +261,7 @@ pkcs11_slot_mapping(uentrylist_t *pplist, CK_VOID_PTR pInitArgs)
+ 
+ 	void *dldesc = NULL;
+ 	char *isa, *fullpath = NULL, *dl_error;
++	char modbuf[MAXPATHLEN];
+ 	uentrylist_t *phead;
+ 	uint_t prov_count = 0;
+ 	pkcs11_slot_t *cur_slot;
+@@ -335,7 +337,8 @@ pkcs11_slot_mapping(uentrylist_t *pplist, CK_VOID_PTR pInitArgs)
+ 		 * Note that for proper operation, all plugins must be
+ 		 * built with direct bindings enabled.
+ 		 */
+-		dldesc = dlopen(fullpath, RTLD_LAZY);
++		dldesc = dlopen(selfpath_resolve("/usr/lib" SELFPATH_ISA,
++		    fullpath, modbuf), RTLD_LAZY);
+ 
+ 		/*
+ 		 * If we failed to load it, we will just skip this
