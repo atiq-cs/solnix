@@ -169,6 +169,8 @@ in
   inherit (cliQ) conduit doxygen flamegraph lcms2 libtiff libwebp pfetch;
   # a64w11 b4: four more with aarch64 fixes (./default.nix perPkg: their own gate-lib sets, optipng's configure)
   inherit (cliQ) fastfetch iperf3 optipng redir;
+  # arch1: the maintainer's lsof (its own gate-lib set, ./default.nix perPkg) and the queue's vim
+  inherit (cliQ) lsof vim;
   # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
   inherit (cliQ)
     banner bar bgpq4 c-ares catdoc ccd2iso cfv cksfv clzip cpputest csv2latex csv2odf diction docbook-xsl-nons dpic dvd-vr

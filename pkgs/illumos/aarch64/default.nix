@@ -266,7 +266,7 @@ let
         if b == args.build then throw "a64r texinfo: configure anchor" else b; };
       # lsof's dproc.c defines ARCH64B (the isalist word of a 64-bit kernel) for sparc and x86 only: aarch64's isalist says aarch64.
       # and it links the proto's libctf -> libdwarf, which NEEDs libz (x86: the world has it): zlib as a dep (link path + RUNPATH).
-      lsof = { deps = args.deps ++ [ srcPkgs.zlib ]; build = "sed -i 's|^#    if defined(__i386) \\|\\| defined(__amd64)$|#    if defined(__aarch64__)\\n#        define ARCH64B \"aarch64\"\\n#    elif defined(__i386) \\|\\| defined(__amd64)|' lib/dialects/sun/dproc.c\n"
+      lsof = { deps = args.deps ++ [ srcPkgs.zlib lsofWorld ]; build = "sed -i 's|^#    if defined(__i386) \\|\\| defined(__amd64)$|#    if defined(__aarch64__)\\n#        define ARCH64B \"aarch64\"\\n#    elif defined(__i386) \\|\\| defined(__amd64)|' lib/dialects/sun/dproc.c\n"
         + "grep -q 'define ARCH64B \"aarch64\"' lib/dialects/sun/dproc.c || { echo 'FATAL: lsof ARCH64B anchor' >&2; exit 1; }\n" + args.build; };
       # libgit2: cmake found the host's /usr/lib/libz.so + /usr/include ("Found ZLIB: /usr/lib/libz.so", gate L5; also /usr/lib/libpcre.so,
       # unused: REGEX_BACKEND=builtin). mk-src-pkg's env CMAKE_PREFIX_PATH is ';'-joined, which cmake splits on ':' on Unix, so it names
@@ -404,6 +404,9 @@ let
       # first escapes that rewrite, as rhash.
       optipng = { build = rep1 "optipng" "./configure --prefix=\"$out\" --with-system-zlib" "./configure --with-system-zlib --prefix=\"$out\"" args.build; };
       redir = { deps = args.deps ++ [ redirWorld ]; };   # a64w11: the host libwrap (closure gate)
+      # arch1: vim's sample csh scripts (tools/vim132) get their #! from the world's csh on x86; aarch64 has no world csh, so the
+      # #!/bin/csh stayed (publish-gate B9, the aarch64 host): non-executable data, as the recipe treats the other missing shells.
+      vim = { build = rep1 "vim" "\"#!/bin/dash\"*|" "\"#!/bin/csh\"*|\"#!/bin/dash\"*|" args.build; };
       # a64w11: doxygen's Release build sets CMAKE_INTERPROCEDURAL_OPTIMIZATION (gcc -flto -ffat-lto-objects); the aarch64 gcc has no
       # LTO linker plugin for illumos ld ("supported only with linker plugin", the aarch64 host): no IPO. Plus cmakePP's export.
       doxygen = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + ''
@@ -459,6 +462,8 @@ let
   fastfetchWorld = srcPkgs.mkGateLibs "illumos-gate-libs-fastfetch" "libsocket.so.1 libkstat.so.1 libproc.so.1 libdevinfo.so.1";
   iperfWorld = srcPkgs.mkGateLibs "illumos-gate-libs-iperf3" "libsctp.so.1 libsocket.so.1 libnsl.so.1";
   redirWorld = srcPkgs.mkGateLibs "illumos-gate-libs-redir" "libwrap.so.1 libsocket.so.1 libnsl.so.1";
+  # arch1: lsof's libkvm and libctf (-> libdwarf, libavl), which the aarch64 world lacks, so it bound the host's (closure gate).
+  lsofWorld = srcPkgs.mkGateLibs "illumos-gate-libs-lsof" "libkvm.so.1 libctf.so.1";
   # one ncurses/readline/libiconv/less/sqlite per set, as NixOS has (the seed keeps its served duplicates): base-src's and cli's
   # copies are srcPkgs', and nixChain links the set's sqlite 3.50.4 (homePkgs.sqlite) instead of its own 3.46.1.
   shared = if stage == "seed" then { } else { inherit (srcPkgs) ncurses readline libiconv less; };
@@ -496,7 +501,8 @@ homePkgs // (if stage == "seed" then { } else final // {
   # the build-only tools under their pnames (solnix-builder.sh drv_for finds an attr by pname, _ or camelCase)
   illumos-build-tools = a64.illumosTools; cc-store-names = a64.ccNames; sh-store = a64.shAlias; solnix-a64-build-tools = a64.buildToolsFarm;
   illumos-libc-extra = nssLibcExtra;   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
-  illumos-gate-libs-fastfetch = fastfetchWorld; illumos-gate-libs-iperf3 = iperfWorld; illumos-gate-libs-redir = redirWorld; }   # a64w11
+  illumos-gate-libs-fastfetch = fastfetchWorld; illumos-gate-libs-iperf3 = iperfWorld; illumos-gate-libs-redir = redirWorld;
+  illumos-gate-libs-lsof = lsofWorld; }   # a64w11, arch1
   # x86-served recipes on the store-only aarch64 set (a64r): the same recipe files (./a64r-pkgs.nix)
   // import ./a64r-pkgs.nix { inherit srcPkgs homePkgs a64 final system sshWorld screenWorld; }) // {
   gate = gate';
