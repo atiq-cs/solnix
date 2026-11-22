@@ -1,0 +1,32 @@
+OI oi-userland c4ba3ad8a3 Bug2055533.patch, forward-ported to 163.0a1: ANGLE's GN-generated moz.build files have no
+SunOS arm. angle_common gets OI's SunOS block of sources. In angle_program_version_id, 163 generates
+ANGLEShaderProgramVersion.h itself inside each OS block (160 generated it once), and the .rsp.in OI named
+(e7baa50acf1f48ae, 160's Linux list) is gone, so SunOS takes the Linux block, list and header both.
+
+--- a/third_party/angle/angle_common_gn/moz.build
++++ b/third_party/angle/angle_common_gn/moz.build
+@@ -170,6 +170,13 @@
+         "/third_party/angle/src/common/system_utils_posix.cpp"
+     ]
+ 
++if CONFIG["OS_TARGET"] == "SunOS":
++
++    UNIFIED_SOURCES += [
++        "/third_party/angle/src/common/system_utils_linux.cpp",
++        "/third_party/angle/src/common/system_utils_posix.cpp"
++    ]
++
+ if CONFIG["OS_TARGET"] == "WINNT":
+ 
+     CXXFLAGS += [
+--- a/third_party/angle/angle_program_version_id_gn/moz.build
++++ b/third_party/angle/angle_program_version_id_gn/moz.build
+@@ -1115,7 +1115,7 @@
+         script="/python/mozbuild/mozbuild/action/file_generate_wrapper.py",
+     )
+ 
+-if CONFIG["OS_TARGET"] == "Linux":
++if CONFIG["OS_TARGET"] in ("Linux", "SunOS"):
+ 
+     GeneratedFile(
+         "/third_party/angle/gen/ANGLEShaderProgramVersion.h.rsp",

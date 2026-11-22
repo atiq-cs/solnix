@@ -1,0 +1,15 @@
+NSS's mozpkix.gyp (163) adds -Wl,--as-needed to every library linking libssl on any OS but win/mac/ios. illumos ld
+has no such option (libssl3.so: "ld: fatal: unrecognized option '--as-needed'", measured on 163.0a1). Leave solaris
+out, as config.gypi already does for its other GNU-ld-only flags; the C++ runtime it would drop stays NEEDED.
+
+--- a/security/nss/lib/mozpkix/mozpkix.gyp
++++ b/security/nss/lib/mozpkix/mozpkix.gyp
+@@ -120,7 +120,7 @@
+                   '-lgcc',
+                 ],
+               }],
+-              [ 'OS!="win" and OS!="mac" and OS!="ios"', {
++              [ 'OS!="win" and OS!="mac" and OS!="ios" and OS!="solaris"', {
+                 # Drop the C++ runtime that the C++ link driver adds, which
+                 # libssl doesn't use.
+                 'libraries': [

@@ -1841,6 +1841,10 @@ in
     inherit (srcPkgs) coreutils findutils gnused bash; };
   firefox-esr = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-esr; inherit (speech) speechd;
     inherit (srcPkgs) coreutils findutils gnused bash; };
+  # Nightly installs as its own app (bin/firefox-nightly), beside Release.
+  firefox-nightly-unwrapped = gtk.firefox-nightly;
+  firefox-nightly = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-nightly; app = "firefox-nightly";
+    inherit (speech) speechd; inherit (srcPkgs) coreutils findutils gnused bash; };
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;

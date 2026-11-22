@@ -29,7 +29,33 @@ let
                 # missed it (style: "expected usize, found u64", measured), so this one strips the const first
                 bindgenPatch = ./patches/firefox-159-bindgen-illumos-using-size_t.patch;
                 sha256 = "3d98df785894057fce60603e845828e758a5411ad79aaaaff2b8230597f500d9"; };
+    # Nightly as nixpkgs' firefox-devedition: from source, its own app name (bin/firefox-nightly, lib/firefox-nightly, app id
+    # firefox-nightly), so it installs beside Release. The 2026-11-21-09-35-49 mozilla-central nightly: buildid 20261121093549,
+    # hg c8d4699f7d2c = git b8cbe7118bdf (hg json-rev's git_commit). Mozilla publishes no nightly source tarball, so src is
+    # GitHub's archive of that commit (sha256 measured on the dev host), and sourcestamp.txt, which that archive lacks, is written
+    # as Mozilla's own source tarballs carry it (buildid, then the source URL). Mozconfig as Release; no update channel set,
+    # so "default" (with --disable-updater, nothing updates); OI's newest patch set (160.0.1), firefox-oi-patches-163.nix.
+    nightly = { pname = "firefox-nightly"; version = "163.0a1-unstable-2026-11-21"; tag = "163.0a1"; app = "firefox-nightly";
+                url = "https://codeload.github.com/mozilla-firefox/firefox/tar.gz/b8cbe7118bdf7af47a632105e49472221b9efb32";
+                oiRev = "c4ba3ad8a338a6f0daab0814d7b33cc48a70d532"; oiList = ./firefox-oi-patches-163.nix;
+                triple = "x86_64-unknown-illumos"; bindgenPatch = ./patches/firefox-159-bindgen-illumos-using-size_t.patch;
+                # Nightly turns on MOZ_DIAGNOSTIC_ASSERT_ENABLED, so dom/quota's CheckedUnsafePtr records a
+                # std::source_location, and inlined through libstdc++'s _Construct its file_name() is that header's
+                # path: libxul named the gcc store path (closure gate, measured). Map it as mk-src-pkg's DBGMAP maps
+                # the debug info; Release and ESR never embed it.
+                preBuild = ''
+                  for w in "$(command -v $CC)" "$(command -v $CXX)"; do sed -i "s@ -D_TS_ERRNO @ -D_TS_ERRNO -fmacro-prefix-map=$gcc=/build/gcc @" "$w"; done
+                  grep -q -- "-fmacro-prefix-map=$gcc=" "$(command -v $CXX)" || { echo "FATAL: c++ wrapper macro map" >&2; exit 1; }
+                  printf '%s\n' 20261121093549 https://hg.mozilla.org/mozilla-central/rev/c8d4699f7d2c798707aa30fb8359d4613f6440f9 > sourcestamp.txt
+                  patch -p1 < ${./patches/firefox-163-mach-no-pypi.patch}
+                  patch -p1 < ${./patches/firefox-163-angle-sunos.patch}
+                  patch -p1 < ${./patches/firefox-163-buffersurface-include.patch}
+                  patch -p1 < ${./patches/firefox-163-nss-no-as-needed.patch}
+                  bash ${./vendor-fix.sh} "$PWD" ${./patches/firefox-163-vendor-illumos.patch}
+                '';
+                sha256 = "25973c4e0491d35ff189927c85ce118fa17f08543b49c57a46ada1645ad524a2"; };
   }.${edition};
+  app = ed.app or "firefox";
   oi = n: sha256: import <nix/fetchurl.nix> {
     url = "https://raw.githubusercontent.com/OpenIndiana/oi-userland/${ed.oiRev}/components/web/firefox/patches/${n}"; inherit sha256; };
   # OI's list minus 08-branding (points the welcome page at an OI path). sha256 = /scratch/solnix/browser1/ff/p153.sha256
@@ -38,7 +64,7 @@ let
 in
 mkSrcPkg {
   inherit (ed) pname version;
-  src = { url = "https://ftp.mozilla.org/pub/firefox/releases/${ed.tag}/source/firefox-${ed.tag}.source.tar.xz"; inherit (ed) sha256; };
+  src = { url = ed.url or "https://ftp.mozilla.org/pub/firefox/releases/${ed.tag}/source/firefox-${ed.tag}.source.tar.xz"; inherit (ed) sha256; };
   # world: rust's std NEEDs libumem.so.1, which the libc slice lacks; without world in RUNPATH it resolved to the host's
   # /lib/64 copy, whose host libc.so.1 then loaded beside the slice's, and every cargo build script SEGVed in libgcc's
   # __register_frame_info (measured: 2 libc.so.1 in the core; nodejs.nix has the same fix for libkstat)
@@ -47,7 +73,7 @@ mkSrcPkg {
   linkDeps = [ wayland-protocols pcre2 expat nixChain.bzip2 nixChain.brotli ];
   build = ''
     ${tools.path}
-    for p in ${builtins.concatStringsSep " " patches}; do patch -p1 < "$p"; done
+    ${ed.preBuild or ""}for p in ${builtins.concatStringsSep " " patches}; do patch -p1 < "$p"; done
     patch -p1 < ${./patches/firefox-153-wayland-proxy-filio.patch}   # FIONREAD (patch says why)
     # nixpkgs build-mozilla-mach's 136-no-buildconfig.patch (byte-identical): about:buildconfig lists the full compiler
     # command lines, i.e. every build-input store path, which would make the whole toolchain a runtime reference
@@ -86,13 +112,13 @@ mkSrcPkg {
     # (measured: 2 libc.so.1 in the core). NODEFLIB keeps every bare dlopen on the RUNPATH, where libpulse.so.0 is the store's.
     # The store-only wrappers carry their -R in L=, set only for a call with a non-flag argument (mk-src-pkg 0734958); its L is
     # unquoted on the exec line, so the two flags reach gcc as two arguments.
-    for w in "$(command -v $CC)" "$(command -v $CXX)"; do sed -i "s@ L=-Wl,-R,\([^;]*\);@ L=\"-Wl,-z,nodefaultlib -Wl,-R,$out/lib/firefox:\1\";@" "$w"; done
-    grep -q -- "-Wl,-z,nodefaultlib -Wl,-R,$out/lib/firefox:" "$(command -v $CXX)" || { echo "FATAL: c++ wrapper RUNPATH" >&2; exit 1; }
+    for w in "$(command -v $CC)" "$(command -v $CXX)"; do sed -i "s@ L=-Wl,-R,\([^;]*\);@ L=\"-Wl,-z,nodefaultlib -Wl,-R,$out/lib/${app}:\1\";@" "$w"; done
+    grep -q -- "-Wl,-z,nodefaultlib -Wl,-R,$out/lib/${app}:" "$(command -v $CXX)" || { echo "FATAL: c++ wrapper RUNPATH" >&2; exit 1; }
     # llvm-clang bin: llvm-objdump/llvm-ar that mach requires (nixpkgs: llvmPackages.bintools); CC/CXX stay gcc (mozconfig)
     export PATH=${llvm-clang}/bin:${rust}/bin:${cbindgen}/bin:${nodejs}/bin:${tools.nasm}/bin:${cli.perl}/bin:${cli.gnum4}/bin:$PATH
     export HOME="$TMPDIR/home" MOZBUILD_STATE_PATH="$TMPDIR/mozbuild" MOZ_OBJDIR="$PWD/objdir" MOZ_NOSPAM=1
     export MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=none MOZ_BUILD_DATE=$(head -n1 sourcestamp.txt) MOZILLA_OFFICIAL=1
-    export MOZ_APP_REMOTINGNAME=firefox CARGO_HOME="$TMPDIR/cargo" RUSTFLAGS="--remap-path-prefix=$W=/build"
+    export MOZ_APP_REMOTINGNAME=${app} CARGO_HOME="$TMPDIR/cargo" RUSTFLAGS="--remap-path-prefix=$W=/build"
     # bindgen: the from-source libclang parses Gecko's C++ with gcc's libstdc++ headers, in g++'s own search order, then
     # the gate's (as nixpkgs' bindgenHook passes the cc's include dirs; without them: "'version' file not found", measured)
     X=$(ls -d $gcc/include/c++/[0-9]* | head -1)   # the stdenv gcc's libstdc++ headers (14.3.0 or 15.3.0)
@@ -101,7 +127,7 @@ mkSrcPkg {
     ac_add_options --prefix=$out
     ac_add_options --enable-application=browser
     ac_add_options --enable-default-toolkit=cairo-gtk3-wayland-only
-    ac_add_options --with-app-name=firefox
+    ac_add_options --with-app-name=${app}
     ac_add_options --with-distribution-id=io.solnix
     ac_add_options --enable-release --enable-optimize --disable-debug --disable-debug-symbols
     ac_add_options --disable-tests --disable-updater --disable-crashreporter --disable-webrtc
@@ -126,11 +152,11 @@ mkSrcPkg {
     python3 ./mach build -j''${NIX_BUILD_CORES:-8}
     python3 ./mach install
     # the NixOS wrapper (wrapFirefox): Wayland on, the store GTK modules dir, no telemetry upload by policy
-    mv "$out/bin/firefox" "$out/bin/.firefox-unwrapped"
-    printf '#!/usr/bin/bash\nexport MOZ_ENABLE_WAYLAND=1\nexec %s/lib/firefox/firefox "$@"\n' "$out" > "$out/bin/firefox"
-    chmod +x "$out/bin/firefox"
-    mkdir -p "$out/lib/firefox/distribution"
-    printf '{"policies":{"DisableTelemetry":true,"DisableFirefoxStudies":true,"DisableAppUpdate":true}}\n' > "$out/lib/firefox/distribution/policies.json"
+    mv "$out/bin/${app}" "$out/bin/.${app}-unwrapped"
+    printf '#!/usr/bin/bash\nexport MOZ_ENABLE_WAYLAND=1\nexec %s/lib/${app}/${app} "$@"\n' "$out" > "$out/bin/${app}"
+    chmod +x "$out/bin/${app}"
+    mkdir -p "$out/lib/${app}/distribution"
+    printf '{"policies":{"DisableTelemetry":true,"DisableFirefoxStudies":true,"DisableAppUpdate":true}}\n' > "$out/lib/${app}/distribution/policies.json"
     # The desktop entry and icons, as NixOS's wrapFirefox: COSMIC's dock and app library find an app only through a .desktop
     # file on XDG_DATA_DIRS (the dock's "firefox" favourite matched none: a placeholder icon, and a click did nothing; lixi,
     # BE solnix-51). wrapFirefox's makeDesktopItem for firefox-esr (nixpkgs all-packages: wmClass and icon "firefox-esr"), whose
@@ -138,33 +164,33 @@ mkSrcPkg {
     # Unbranded (no --enable-official-branding: docs/desktop-firefox.md says why), so no Mozilla name or logo: Name is the
     # build's own brandShortName (the unofficial branding's "Nightly", what its window and About dialog show), read from its
     # omni.ja, and the icons are the unofficial branding's globe that mach installs as default<N>.png.
-    name=$(python3 -c 'import re, sys, zipfile; t = zipfile.ZipFile(sys.argv[1]).read("chrome/en-US/locale/branding/brand.properties").decode(); print(re.search(r"^brandShortName=(.+)$", t, re.M).group(1).strip())' "$out/lib/firefox/browser/omni.ja")
+    name=$(python3 -c 'import re, sys, zipfile; t = zipfile.ZipFile(sys.argv[1]).read("chrome/en-US/locale/branding/brand.properties").decode(); print(re.search(r"^brandShortName=(.+)$", t, re.M).group(1).strip())' "$out/lib/${app}/browser/omni.ja")
     [ -n "$name" ] || { echo "FATAL: no brandShortName in omni.ja" >&2; exit 1; }
     mkdir -p "$out/share/applications"
     printf '%s\n' '[Desktop Entry]' 'Actions=new-private-window;new-window;profile-manager-window' 'Categories=Network;WebBrowser' \
-      'Exec=firefox --name firefox %U' 'GenericName=Web Browser' 'Icon=firefox' \
+      'Exec=${app} --name ${app} %U' 'GenericName=Web Browser' 'Icon=${app}' \
       'MimeType=text/html;text/xml;application/xhtml+xml;application/vnd.mozilla.xul+xml;x-scheme-handler/http;x-scheme-handler/https' \
-      "Name=$name" 'StartupNotify=true' 'StartupWMClass=firefox' 'Terminal=false' 'Type=Application' 'Version=1.5' "" \
-      '[Desktop Action new-private-window]' 'Exec=firefox --private-window %U' 'Name=New Private Window' "" \
-      '[Desktop Action new-window]' 'Exec=firefox --new-window %U' 'Name=New Window' "" \
-      '[Desktop Action profile-manager-window]' 'Exec=firefox --ProfileManager' 'Name=Profile Manager' > "$out/share/applications/firefox.desktop"
+      "Name=$name" 'StartupNotify=true' 'StartupWMClass=${app}' 'Terminal=false' 'Type=Application' 'Version=1.5' "" \
+      '[Desktop Action new-private-window]' 'Exec=${app} --private-window %U' 'Name=New Private Window' "" \
+      '[Desktop Action new-window]' 'Exec=${app} --new-window %U' 'Name=New Window' "" \
+      '[Desktop Action profile-manager-window]' 'Exec=${app} --ProfileManager' 'Name=Profile Manager' > "$out/share/applications/${app}.desktop"
     # wrapFirefox's icons: lib/firefox's default<N>.png as hicolor <N>x<N>/apps/firefox.png (relative links, inside $out)
     for n in 16 32 48 64 128; do
-      [ -f "$out/lib/firefox/browser/chrome/icons/default/default$n.png" ] || { echo "FATAL: no default$n.png" >&2; exit 1; }
+      [ -f "$out/lib/${app}/browser/chrome/icons/default/default$n.png" ] || { echo "FATAL: no default$n.png" >&2; exit 1; }
       mkdir -p "$out/share/icons/hicolor/''${n}x$n/apps"
-      ln -s "../../../../../lib/firefox/browser/chrome/icons/default/default$n.png" "$out/share/icons/hicolor/''${n}x$n/apps/firefox.png"
+      ln -s "../../../../../lib/${app}/browser/chrome/icons/default/default$n.png" "$out/share/icons/hicolor/''${n}x$n/apps/${app}.png"
     done
     # desktop-file-validate's checks a launcher depends on (makeDesktopItem's checkPhase; no desktop-file-utils here yet), plus
     # what it cannot see: Exec's program is in $out/bin and Icon resolves in $out's hicolor at each size. Negative controls: an
     # entry naming a program and an icon $out lacks must fail.
-    python3 ${./desktop-entry-check.py} "$out/share/applications/firefox.desktop" "$out/bin" "$out/share/icons/hicolor"
-    sed -e 's/^Exec=firefox --name/Exec=firefox-nosuch --name/' -e 's/^Icon=firefox$/Icon=firefox-nosuch/' \
-      "$out/share/applications/firefox.desktop" > "$TMPDIR/neg.desktop"
+    python3 ${./desktop-entry-check.py} "$out/share/applications/${app}.desktop" "$out/bin" "$out/share/icons/hicolor"
+    sed -e 's/^Exec=${app} --name/Exec=${app}-nosuch --name/' -e 's/^Icon=${app}$/Icon=${app}-nosuch/' \
+      "$out/share/applications/${app}.desktop" > "$TMPDIR/neg.desktop"
     n=$(python3 ${./desktop-entry-check.py} "$TMPDIR/neg.desktop" "$out/bin" "$out/share/icons/hicolor" 2>&1 | grep -c -e 'not in' -e 'is in no') || true
     [ "$n" -eq 2 ] || { echo "FATAL: desktop-entry-check negative control found $n of 2 problems" >&2; exit 1; }
-    "$out/lib/firefox/firefox" --version | grep -q 'Mozilla Firefox ${ed.tag}' || { echo "FATAL: firefox --version" >&2; exit 1; }
+    "$out/lib/${app}/${app}" --version | grep -q 'Mozilla Firefox ${ed.tag}' || { echo "FATAL: firefox --version" >&2; exit 1; }
     # every shipped ELF that links libc must carry NODEFLIB (a stray link without the wrapper would reopen the host-lib hole)
-    for f in "$out"/lib/firefox/*.so "$out"/lib/firefox/firefox; do
+    for f in "$out"/lib/${app}/*.so "$out"/lib/${app}/${app}; do
       elfdump -d "$f" | grep -q 'NODEFLIB' || { echo "FATAL: $f lacks -z nodefaultlib" >&2; exit 1; }
     done
     # The shot needs every user address below 2^47 (SpiderMonkey's NaN-boxed JS::Value; solnix.kernel.userLimit47,
@@ -177,7 +203,7 @@ mkSrcPkg {
     # $TMPDIR names noto-sans; nothing in $out refers to it.
     mkdir -p "$TMPDIR/ffhome" "$TMPDIR/ffprof"; printf '<html><body><h1>solnix</h1></body></html>\n' > "$TMPDIR/t.html"
     printf '<?xml version="1.0"?><fontconfig><dir>%s/share/fonts</dir><cachedir>%s/fc</cachedir></fontconfig>\n' ${noto-sans} "$TMPDIR" > "$TMPDIR/fonts.conf"
-    env -i HOME="$TMPDIR/ffhome" PATH="$PATH" CHARSET=UTF-8 FONTCONFIG_FILE="$TMPDIR/fonts.conf" MOZ_HEADLESS=1 "$out/lib/firefox/firefox" --no-remote --profile "$TMPDIR/ffprof" \
+    env -i HOME="$TMPDIR/ffhome" PATH="$PATH" CHARSET=UTF-8 FONTCONFIG_FILE="$TMPDIR/fonts.conf" MOZ_HEADLESS=1 "$out/lib/${app}/${app}" --no-remote --profile "$TMPDIR/ffprof" \
       --screenshot "$TMPDIR/shot.png" "file://$TMPDIR/t.html" > "$TMPDIR/shot.log" 2>&1 || true
     [ -s "$TMPDIR/shot.png" ] || { echo "FATAL: headless screenshot" >&2; tail -20 "$TMPDIR/shot.log" >&2; exit 1; }
   '';

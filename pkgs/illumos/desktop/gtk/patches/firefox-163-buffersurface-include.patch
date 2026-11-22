@@ -1,0 +1,14 @@
+widget/gtk/BufferSurface.cpp (new in 163) calls GdkIsWaylandDisplay(), declared in WidgetUtilsGtk.h, without including
+that header, and nothing else in its unified chunk brings it in for this build: "'GdkIsWaylandDisplay' was not
+declared in this scope" (measured on 163.0a1). Include it directly, as the other widget/gtk sources do.
+
+--- a/widget/gtk/BufferSurface.cpp
++++ b/widget/gtk/BufferSurface.cpp
+@@ -17,6 +17,7 @@
+ #include "GLContextEGL.h"
+ #include "GLContextProvider.h"
+ #include "ScopedGLHelpers.h"
++#include "WidgetUtilsGtk.h"
+ #include "mozilla/widget/DMABufDevice.h"
+ 
+ using namespace mozilla;
