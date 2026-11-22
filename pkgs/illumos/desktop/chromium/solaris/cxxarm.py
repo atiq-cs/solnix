@@ -503,9 +503,10 @@ sub("net/base/ip_address_util.cc",
 # three, so it takes the RecvFrom() path the other platforms use and no SO_REUSEPORT.
 for F in ("net/socket/udp_socket_posix.cc", "net/socket/udp_socket_posix.h"):
     t = open(F).read()
-    t = t.replace("BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)",
+    u = t.replace("BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)",
                   "BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_BSD)")
-    open(F, "w").write(t)
+    if u != t:
+        open(F, "w").write(u)
 UDP = "net/socket/udp_socket_posix.cc"
 sub(UDP, "#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)\n  // SO_REUSEPORT on OSX",
     "#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_BSD)\n  // SO_REUSEPORT on OSX")
@@ -747,3 +748,77 @@ sub(OB, "  CHECK(!(usage().Has(SHARED_IMAGE_USAGE_CPU_ONLY_READ_WRITE)));\n\n#if
         "  wgpu::TextureFormat webgpu_format = ToDawnFormat(format());",
     "  CHECK(!(usage().Has(SHARED_IMAGE_USAGE_CPU_ONLY_READ_WRITE)));\n\n#if BUILDFLAG(USE_DAWN) && !BUILDFLAG(IS_SOLARIS)\n"
     "  wgpu::TextureFormat webgpu_format = ToDawnFormat(format());")
+
+# The network service's pre-sandbox hook: FreeBSD's port takes sandbox/policy/sandbox.h on the named BSDs (the .cc
+# already tests IS_SOLARIS); illumos's SandboxLinux comes from there too, not from policy/linux.
+sub("services/network/network_sandbox_hook_linux.h", "#if defined(__OpenBSD__) || defined(__FreeBSD__)\n",
+    "#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__sun)\n")
+sub("content/services/isolated_xr_device/xr_sandbox_hook_linux.h", "#if defined(__OpenBSD__) || defined(__FreeBSD__)\n",
+    "#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__sun)\n")
+
+# headless: no crash reporter on the BSDs or illumos (crashpad_linux.cc isn't built; InitializeCrashpad() is already
+# skipped just above), so no first-chance handler to install either, as chrome_main_delegate.cc does.
+sub("headless/lib/headless_content_main_delegate.cc",
+    "#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_ANDROID)\n    crash_reporter::SetFirstChanceExceptionHandler(",
+    "#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_ANDROID) && !(BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS))\n"
+    "    crash_reporter::SetFirstChanceExceptionHandler(")
+# ... and with video/linux out of the build, no V4L2 GPU-buffer tracker: GPU buffers fall to the nullptr arm.
+VT = "media/capture/video/video_capture_buffer_tracker_factory_impl.cc"
+s = open(VT).read()
+if "IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)" in s:
+    open(VT, "w").write(s.replace("IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)", "IS_LINUX) || BUILDFLAG(IS_BSD)"))
+
+# MessagePumpForIO and MessagePumpForUI (when glib is off) are MessagePumpEventPort on illumos (gnarm.py says why).
+# IS_LINUX holds on illumos, so the epoll-only feature setup and the fd-watch test's epoll parameter skip it.
+FIO = "base/message_loop/message_pump_for_io.h"
+sub(FIO, "#elif BUILDFLAG(IS_FUCHSIA)\n#include \"base/message_loop/message_pump_fuchsia.h\"\n#elif BUILDFLAG(IS_POSIX)\n"
+         "#include \"base/message_loop/message_pump_epoll.h\"\n",
+    "#elif BUILDFLAG(IS_FUCHSIA)\n#include \"base/message_loop/message_pump_fuchsia.h\"\n#elif BUILDFLAG(IS_SOLARIS)\n"
+    "#include \"base/message_loop/message_pump_event_port.h\"\n#elif BUILDFLAG(IS_POSIX)\n"
+    "#include \"base/message_loop/message_pump_epoll.h\"\n")
+sub(FIO, "#elif BUILDFLAG(IS_POSIX)\nusing MessagePumpForIO = MessagePumpEpoll;\n",
+    "#elif BUILDFLAG(IS_SOLARIS)\nusing MessagePumpForIO = MessagePumpEventPort;\n"
+    "#elif BUILDFLAG(IS_POSIX)\nusing MessagePumpForIO = MessagePumpEpoll;\n")
+FUI = "base/message_loop/message_pump_for_ui.h"
+sub(FUI, "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD)\n#include \"base/message_loop/message_pump_epoll.h\"\n",
+    "#elif BUILDFLAG(IS_SOLARIS)\n#include \"base/message_loop/message_pump_event_port.h\"\n"
+    "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD)\n#include \"base/message_loop/message_pump_epoll.h\"\n")
+sub(FUI, "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD)\nusing MessagePumpForUI = MessagePumpEpoll;\n",
+    "#elif BUILDFLAG(IS_SOLARIS)\nusing MessagePumpForUI = MessagePumpEventPort;\n"
+    "#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_BSD)\nusing MessagePumpForUI = MessagePumpEpoll;\n")
+for EP in ("base/features.cc", "base/message_loop/fd_watch_controller_posix_unittest.cc"):
+    s = open(EP).read()
+    old = "#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)\n"
+    new = "#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_SOLARIS)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)\n"
+    if old in s:
+        open(EP, "w").write(s.replace(old, new))
+
+# message_pump_event_port_unittest.cc: MessagePumpEpoll's own tests, run against MessagePumpEventPort.  The test
+# file is derived from the epoll one so the two keep asserting the same behaviour: the class names change, and the
+# two hooks into pump internals map to the event-port pump's (HandleEvent() on a controller becomes RunCallbacks() on it; one non-blocking epoll_wait() becomes one non-blocking port_getn()).
+EU = open("base/message_loop/message_pump_epoll_unittest.cc").read()
+EU = EU.replace("pump->HandleEvent(0, /*can_read=*/true, /*can_write=*/true, controller);",
+                "pump->RunCallbacks(controller, controller->fd_, /*can_read=*/true, /*can_write=*/true);")
+EU = EU.replace("pump->WaitForEpollEvents(TimeDelta())", "pump->WaitForEvents(TimeDelta())")
+EU = EU.replace("#include \"base/message_loop/message_pump_epoll.h\"\n",
+                "#include \"base/message_loop/message_pump_event_port.h\"\n\n#include <poll.h>\n")
+EU = EU.replace("MessagePumpEpoll", "MessagePumpEventPort")
+EV = "base/message_loop/message_pump_event_port_unittest.cc"
+if not os.path.exists(EV) or open(EV).read() != EU:
+    open(EV, "w").write(EU)
+
+# headless forces the network service out of its sandbox on every platform (crbug.com/364362654, about headful
+# mode).  On illumos the network process takes its privileges(7) profile like every other child: follow the
+# platform's kNetworkServiceSandbox default (enabled on the BSDs and illumos), as chrome does.
+HC = "headless/lib/browser/headless_content_browser_client.cc"
+sub(HC, "bool HeadlessContentBrowserClient::ShouldSandboxNetworkService() {\n  return false;\n}\n",
+    "bool HeadlessContentBrowserClient::ShouldSandboxNetworkService() {\n#if BUILDFLAG(IS_SOLARIS)\n"
+    "  return sandbox::policy::features::IsNetworkSandboxEnabled();\n#else\n  return false;\n#endif\n}\n")
+sub(HC, "#include \"sandbox/policy/switches.h\"\n",
+    "#include \"sandbox/policy/switches.h\"\n#if BUILDFLAG(IS_SOLARIS)\n#include \"sandbox/policy/features.h\"\n#endif\n")
+
+# sandbox/linux/tests/unit_tests.h: kMMapNr (Linux syscall numbers) serves only the seccomp-BPF tests, which
+# solaris doesn't build.
+sub("sandbox/linux/tests/unit_tests.h", "#ifdef __NR_mmap2\nconst int kMMapNr = __NR_mmap2;\n#else\nconst int kMMapNr = __NR_mmap;\n#endif\n",
+    "#if defined(__sun)\n// No kMMapNr: the seccomp-BPF tests that use it aren't built on illumos.\n#elif defined(__NR_mmap2)\n"
+    "const int kMMapNr = __NR_mmap2;\n#else\nconst int kMMapNr = __NR_mmap;\n#endif\n")

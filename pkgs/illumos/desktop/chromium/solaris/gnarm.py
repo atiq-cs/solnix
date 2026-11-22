@@ -24,7 +24,10 @@ t = open("build/toolchain/freebsd/BUILD.gn").read()
 # Only the clang x64 toolchain: solnix x86 builds with clang; arm64 joins with the aarch64 port.
 m = re.search(r'clang_toolchain\("clang_x64"\) \{.*?\n\}\n', t, re.S)
 hdr = t[:t.index('clang_toolchain(')]
-open("build/toolchain/solaris/BUILD.gn", "w").write(hdr + m.group(0).replace('"freebsd"', '"solaris"'))
+TC = hdr + m.group(0).replace('"freebsd"', '"solaris"')
+# Written only on a change, so a rerun doesn't make ninja regenerate.
+if not os.path.exists("build/toolchain/solaris/BUILD.gn") or open("build/toolchain/solaris/BUILD.gn").read() != TC:
+    open("build/toolchain/solaris/BUILD.gn", "w").write(TC)
 M = "mojo/public/tools/bindings/mojom.gni"
 sub(M, '    if (is_freebsd) {\n', '    if (is_solaris) {\n      enabled_features += [ "is_solaris" ]\n    }\n\n    if (is_freebsd) {\n')
 # GN sites that test the OS name literally (not is_bsd): add solaris where the branch is generic.
@@ -305,3 +308,19 @@ sub(V8B, "      if (is_linux || is_chromeos || is_mac || is_ios ||\n          ta
          "        sources += [\n          \"src/trap-handler/handler-inside-posix.cc\",\n",
     "      if ((is_linux && !is_solaris) || is_chromeos || is_mac || is_ios ||\n          target_os == \"freebsd\") {\n"
     "        sources += [\n          \"src/trap-handler/handler-inside-posix.cc\",\n")
+
+# The message pump: MessagePumpEventPort (solaris/new/base/message_loop/), not MessagePumpEpoll.  illumos's epoll
+# and eventfd open /dev/poll and need file_read and file_write, which every sandboxed child drops (measured: the
+# renderer, GPU and utility processes died at message_pump_epoll.cc:143); event ports need no privilege.
+BG = "base/BUILD.gn"
+sub(BG, "use_epoll = is_linux || is_chromeos || is_android\n",
+    "use_epoll = (is_linux && !is_solaris) || is_chromeos || is_android\n")
+sub(BG, "  if (use_epoll) {\n    sources += [\n      \"message_loop/message_pump_epoll.cc\",\n"
+        "      \"message_loop/message_pump_epoll.h\",\n    ]\n  }\n",
+    "  if (use_epoll) {\n    sources += [\n      \"message_loop/message_pump_epoll.cc\",\n"
+    "      \"message_loop/message_pump_epoll.h\",\n    ]\n  }\n\n"
+    "  if (is_solaris) {\n    sources += [\n      \"message_loop/message_pump_event_port.cc\",\n"
+    "      \"message_loop/message_pump_event_port.h\",\n    ]\n  }\n")
+sub(BG, "  if (use_epoll) {\n    sources += [ \"message_loop/message_pump_epoll_unittest.cc\" ]\n  }\n",
+    "  if (use_epoll) {\n    sources += [ \"message_loop/message_pump_epoll_unittest.cc\" ]\n  }\n\n"
+    "  if (is_solaris) {\n    sources += [ \"message_loop/message_pump_event_port_unittest.cc\" ]\n  }\n")

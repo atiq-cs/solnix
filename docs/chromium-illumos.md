@@ -150,10 +150,48 @@ the drop, the session and an empty limit set; with the drop disabled it fails (m
 in full, 3 runs as nobody.  Building it needed net and mojo fixes on the way (peer credentials through
 getpeerucred(3C), UDP without recvmmsg, GRO or SO_REUSEPORT, IPv4 multicast through `MCAST_JOIN_GROUP`).
 
-Still to do in S2b: run a real renderer, GPU and network process under it (that needs the headless shell, S3),
-and audit what the GPU process needs from mesa.  Gaps against Linux, for S7: no syscall filter, no PID or network
-namespace, file_read kept by the GPU process, no forbidnullmap yet, and `RLIMIT_DATA`, which on illumos bounds only
-the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound PartitionAlloc.
+### The message pump, and real children under the sandbox
+
+illumos's epoll emulation opens `/dev/poll` read-write, and its eventfd and timerfd need the same: each needs
+both file_read and file_write (measured: with either one dropped, `epoll_create1()` fails with EACCES, and truss
+shows the open).  Every sandboxed child dropped them, so Chromium's MessagePumpEpoll could not start in a renderer,
+GPU or utility process (the child died at `message_pump_epoll.cc:143` on its next thread).  An event port
+(port_create(3C)) is a kernel object with no file behind it, and `port_create()`, `port_associate()` and
+`port_send()` work with an empty privilege set.  So on illumos base/'s IO pump, and its UI pump when glib is off,
+is `MessagePumpEventPort` (`solaris/new/base/message_loop/message_pump_event_port.{h,cc}`).  An fd association is
+one-shot, so the pump associates the fd again after each dispatch with the union of its controllers' events; it
+reads the fd's state again with poll(2) before dispatching, since a port event carries the state at the time it
+was queued and callers expect the state at wait time, as epoll gives; ScheduleWork() is a `port_send()`.
+base_unittests' pump suites (`MessagePump*`, `*FdWatchController*`, `*IOWatcher*`, `*FileDescriptorWatcher*`,
+`*SingleThreadTaskExecutor*`, 198 tests, including MessagePumpEpoll's own tests run against this pump) pass,
+3 runs as nobody, with one exclusion: `IOWatcherFdTest.Write` needs a POLLOUT wakeup on an AF_UNIX stream socket
+whose full send buffer another thread drains, and illumos never delivers it, to poll(2), epoll or event ports
+alike (measured with a 20-line C program; pipes are fine).  That is a kernel bug, and Mojo writers that fill
+their socket buffer could stall on it.
+
+The build uses the clang-wrapper whose lld carries `lld-tls-illumos.patch`: with the older wrapper's lld,
+headless_shell crashed in its first `thread_local` (a three-variable `__thread` test reads `9 3 0` instead of
+`7 9 3`).  Blink needs at least one font for its last-resort fallback; the gate points fontconfig at the store's
+Noto Sans.
+
+The headless gate (`headless-gate/run.sh <out> <fonts dir> [--no-sandbox]`, run as nobody) loads a page with an
+external and an inline script, a canvas and a styled box.  It screenshots it and checks five pixels, dumps the
+DOM and checks the scripts' results (the same values node computes), and reads every live child's privilege sets
+with ppriv against the policy table.  Measured 2026-11-22, 3 runs with the sandbox on: all pass, the renderer
+holding the empty set in E, I, P and L, the GPU process file_read, the network process file_read, file_write and
+net_access, each child the leader of its own session.  headless forces the network service out of its sandbox on
+every platform upstream; on illumos it follows `kNetworkServiceSandbox` (on by default, as on the BSDs).  With
+`--no-sandbox` the children keep the basic set (the control).  The same tree built with the epoll pump fails the
+gate with the sandbox on: its children die at `message_pump_epoll.cc:143` with EACCES.
+
+sandbox_linux_unittests builds the tests of the services illumos uses (ProcUtil, ThreadHelpers, the test
+harness): 23 tests pass, 3 runs as nobody.  ThreadHelpers counts threads through `/proc/self/lwp` (2 + one link
+per LWP, like Linux's `/proc/self/task`); with the Linux path its tests crash (measured).  sandbox_unittests still
+passes in full.
+
+Still to do: audit what the GPU process needs from mesa.  Gaps against Linux, for S7: no syscall filter, no PID
+or network namespace, file_read kept by the GPU process, no forbidnullmap yet, and `RLIMIT_DATA`, which on illumos
+bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound PartitionAlloc.
 
 ## Known shortcuts (each to be replaced)
 
@@ -161,10 +199,12 @@ the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound
   `ReadProcMaps()` now renders `/proc/self/map` in the Linux format.
 - **Hardware info** reports the manufacturer (sysinfo(2)) but no model, as on FreeBSD.  The model is in SMBIOS, but
   libsmbios brings libumem along; read `/dev/smbios` directly if the model is needed.
-- **Crubit**: `cc_bindings_from_rs` needs rustc's private crates (the rustc-dev component), which solnix's rust package
-  doesn't ship.  Blink and several components need C++ bindings from Rust, so the full browser waits on that.
-  base_unittests leaves out the one Rust test that needs it.
-- **rustfmt**: the rust package has none; bindgen's output is left unformatted.
+- **Crubit**: `solaris/crubit.sh` builds `cc_bindings_from_rs` from the bundled crubit on the build host, with
+  the rust package's rustc-dev component; the Nix package (S6) makes it a derivation.
+- **The S3 build's off switches** (in args.gn and the scripts, each commented): no ffmpeg config yet, no Vulkan,
+  SwiftShader, VR or VA-API, no camera (the fake capture factory), the fake WebUSB service, the stub File System
+  Access watcher, no crash handler, and V8's Wasm trap handler left out (V8 already uses explicit bounds checks on
+  illumos).
 - **libssp**: rustc's illumos target always links `-lssp` and passes `-z ignore`, which lld rejects; Rust links take
   `-Wl,--as-needed` ahead of the libraries so lld drops it, as illumos ld would.
 - **Other packages**: `<sys/ccompile.h>` defines a function-like `__sentinel` macro that breaks libc++'s ranges; the
@@ -189,6 +229,7 @@ the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound
 | S2a | pin 157.0.8103.78, `solaris-arm.py` | done, on main |
 | S2b | GN arm, `gn gen` | `gn gen` passes (35,729 targets) |
 | S2 | base/ port | base_unittests, launcher, 3 runs: 8,587-8,588 of 8,593 pass; the 5-6 left are explained above |
-| S2b | the privileges(7) sandbox | engine, gate (72/72 both ways) and Chromium's SandboxLinux and launcher done; sandbox_unittests pass; real child processes wait on S3 |
-| S3-S6 | headless shell, Ozone/Wayland UI, ungoogled patches, Nix package | not started |
+| S2b | the privileges(7) sandbox | engine, gate (72/72 both ways), SandboxLinux and launcher done; real renderer, GPU and network children run under it (S3 gate) |
+| S3 | headless_shell, the event-port pump, the headless gate | builds; gate passes with the sandbox on (3/3) and fails with the epoll pump |
+| S4-S6 | Ozone/Wayland UI, ungoogled patches, Nix package | not started |
 | S7 | sandbox parity with Linux | after S6 |

@@ -1,5 +1,5 @@
 #!/bin/bash
-# run.sh <out dir> [--no-sandbox]: the stage S3 gate for headless_shell on illumos.
+# run.sh <out dir> <fonts dir> [--no-sandbox]: the stage S3 gate for headless_shell on illumos.
 #
 # Renders page.html (two scripts, a canvas and a styled box) to a PNG with
 # --screenshot, dumps the DOM after the scripts ran with --dump-dom, and while
@@ -14,8 +14,9 @@
 # children would differ from the table for reasons that have nothing to do
 # with the sandbox.
 set -euo pipefail
-OUT=${1:?usage: run.sh <out dir> [--no-sandbox]}
-MODE=${2:-sandbox}
+OUT=${1:?usage: run.sh <out dir> <fonts dir> [--no-sandbox]}
+FONTS=${2:?usage: run.sh <out dir> <fonts dir> [--no-sandbox]}
+MODE=${3:-sandbox}
 here=$(cd "$(dirname "$0")" && pwd)
 work=${TMPDIR:-/var/tmp}/headless-gate.$$
 mkdir -p "$work"
@@ -24,6 +25,18 @@ if [ "$(id -u)" = 0 ]; then
   exit 2
 fi
 cp "$here/page.html" "$here/lib.js" "$work/"
+# Blink needs at least one font (font_fallback_list.cc's last-resort fallback); a
+# fontconfig file naming only the given directory keeps the result independent
+# of what the host has installed.
+cat > "$work/fonts.conf" <<EOF
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>$FONTS</dir>
+  <cachedir>$work/fc-cache</cachedir>
+</fontconfig>
+EOF
+export FONTCONFIG_FILE="$work/fonts.conf"
 flags=(--headless --disable-gpu-compositing --user-data-dir="$work/profile")
 if [ "$MODE" = --no-sandbox ]; then
   flags+=(--no-sandbox)
