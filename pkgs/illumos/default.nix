@@ -1826,6 +1826,10 @@ in
   cosmic-settings-daemon = let a = removeAttrs cosmic.cosmic-settings-daemon.drvAttrs [ "buildKey" ] // {
       prep = "python3 ${./csd-backlight-illumos.py} $PWD"; };
     in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
+  # the COSMIC helper apps beyond the core set (./desktop/cosmic-extra.nix): cosmic-edit's cargoApp attrs with their own
+  # source, so graphics/ and its outs do not move.
+  inherit (import ./desktop/cosmic-extra.nix { base = cosmic.cosmic-edit; inherit (srcPkgs) openssl; })
+    cosmic-osk cosmic-ext-calendar cosmic-ext-tweaks;
   inherit (cosmic) cosmic-comp cosmic-session cosmic-panel cosmic-applets cosmic-launcher
     cosmic-app-library cosmic-notifications cosmic-osd cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
     cosmic-settings cosmic-files cosmic-edit cosmic-store cosmic-screenshot cosmic-greeter greetd;

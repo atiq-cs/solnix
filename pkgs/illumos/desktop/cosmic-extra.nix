@@ -1,0 +1,103 @@
+# desktop/cosmic-extra.nix -- the COSMIC helper apps beyond the core set: System76's cosmic-osk (NixOS
+# services.desktopManager.cosmic installs it; Pop!_OS's cosmic-session depends on it), and the cosmic-utils community
+# apps cosmic-ext-calendar and cosmic-ext-tweaks.
+#
+# Each one is graphics/cosmic.nix's cargoApp derivation, taken from cosmic-edit's attrs with its own source, vendor
+# FOD, features and install, the way default.nix derives cosmic-term-wgpu. That keeps these files out of graphics/,
+# which every COSMIC app takes as its fixups input (fixups = ./.), so adding one here moves no existing COSMIC out.
+# The builder (graphics/cosmic-build.sh) runs the vendor fixups, widens libcosmic's linux gates to illumos, links with
+# a store RUNPATH, gates the closure, and runs the check (by default `<bin> --help` with every symbol bound).
+#
+# Not here, and why:
+#   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
+#     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
+#   cosmic-reader links MuPDF (mupdf-sys), cosmic-viewer libheif and libjpeg-turbo through cmake -sys crates.
+#   cosmic-ext-calculator runs qalc (libqalculate) for every result; solnix has no libqalculate.
+#   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
+#   cosmic-monitor builds, but its sysinfo (jackpot51's redox-0.39 branch) has no illumos backend: it takes the
+#     unknown/ arm (IS_SUPPORTED_SYSTEM = false), so every CPU, memory and process list would be empty.
+{ base, openssl }:
+let
+  a0 = removeAttrs base.drvAttrs [ "buildKey" ];
+  # the source tarball, unpacked by Nix as cosmic.nix's unpack does (builtin:unpack-channel)
+  unpack = tar: derivation (base.src.drvAttrs // { name = "${tar.name}-unpacked"; src = tar; });
+  # the vendor FOD, as cosmic.nix's vendorOf (same builder and PATH), on this app's source
+  vendorOf = name: src: narHash: derivation (base.vendor.drvAttrs // {
+    name = "${name}-vendor"; inherit src; outputHash = narHash; });
+  # mk <attrs>: one app. url/sha256 = its source tarball; the rest overrides cosmic-edit's cargoApp attrs, with its
+  # features, install, prep and check reset so none of cosmic-edit's leaks in.
+  mk = { pname, version, url, sha256, vendorHash, libDirs ? a0.libDirs, ... }@a:
+    let tar = import <nix/fetchurl.nix> { name = "${pname}-${version}.tar.gz"; inherit url sha256; };
+        src = unpack tar;
+        attrs = a0 // {
+          name = "${pname}-${version}"; inherit pname version src libDirs;
+          vendor = vendorOf "${pname}-${version}" src vendorHash;
+          appFixups = pname; check = ""; prep = ""; cargoArgs = ""; features = ""; install = "";
+        } // removeAttrs a [ "url" "sha256" "vendorHash" "libDirs" ];
+    in derivation (attrs // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON attrs)); });
+  epoch = repo: "https://codeload.github.com/pop-os/${repo}/tar.gz/refs/tags/epoch-1.11.0";
+  # Cargo.toml edit for the apps that name libcosmic's features themselves: drop wgpu (no illumos backend: Instance::new
+  # panics, the reason every COSMIC app here is tiny-skia), and where an app keeps libcosmic's default features
+  # (x11 among them), take it without them, as cosmic-edit does. Each anchor must match once (FATAL otherwise).
+  tomlEdit = edits: ''
+    python3 - Cargo.toml <<'EOF'
+    import sys
+    p = sys.argv[1]; s = open(p).read()
+    for old, new in ${builtins.toJSON edits}:
+        if s.count(old) != 1: sys.exit("FATAL: Cargo.toml anchor x%d: %r" % (s.count(old), old))
+        s = s.replace(old, new)
+    open(p, "w").write(s)
+    EOF
+  '';
+in {
+  # The on-screen keyboard (a layer-shell client; cosmic-session's Pop!_OS package depends on it). libudev-sys links
+  # solnix's libudev (realInput, as cosmic-edit's attrs carry). Dropped: wgpu.
+  cosmic-osk = mk {
+    pname = "cosmic-osk"; version = "1.11.0"; url = epoch "cosmic-osk";
+    sha256 = "bdb94386f451e672c2512ddb65bd0c8691921d5488595d0988fd935ce7e43bb6";
+    vendorHash = "sha256-N4zyQ5YF7JjHNQCsYZ3/uUY1VllXc8VyYwhS3N58wLE=";
+    bins = "cosmic-osk"; cargoArgs = "-p cosmic-osk";   # the justfile installs only the binary
+  };
+  # cosmic-utils' calendar (local ICS calendars, no online accounts), at its main-branch commit: no release tag yet.
+  cosmic-ext-calendar = mk {
+    pname = "cosmic-ext-calendar"; version = "0.1.0-unstable-2026-11-21";
+    url = "https://codeload.github.com/cosmic-utils/cosmic-ext-calendar/tar.gz/401898561d5b00d4ca80ce0405cd9671106603d9";
+    sha256 = "6a5cc17a88bcb6b14160c991df526c4979b47c82798225f4114f17ea0138fd0d";
+    vendorHash = "sha256-n6zvqf4nIznJs5SxrK/OrO0B435+XMKQAeHXA1g07dY=";
+    bins = "cosmic-ext-calendar";
+    # build.rs asks git for these unless set (no .git in a tarball), as nixpkgs' VERGEN_GIT_SHA = rev
+    VERGEN_GIT_SHA = "401898561d5b00d4ca80ce0405cd9671106603d9"; VERGEN_GIT_COMMIT_DATE = "2026-11-21";
+    prep = tomlEdit [
+      [ "[dependencies.libcosmic]\ngit = \"https://github.com/pop-os/libcosmic.git\"\n"
+        "[dependencies.libcosmic]\ngit = \"https://github.com/pop-os/libcosmic.git\"\ndefault-features = false\n" ]
+      [ "    # GPU-accelerated rendering\n    \"wgpu\",\n" "" ] ] + ''
+      # i18n-embed-fl 0.9.4's fl!() emits one args.insert() per argument in HashMap order, which differs per
+      # proc-macro run, so the binary differed between two builds (nix-store --check). 0.10 keeps them in a Vec
+      # (source order); here they are emitted sorted by name, and the file's checksum re-stamped.
+      f=vendor/i18n-embed-fl-0.9.4/src/lib.rs; o='            for (key, value) in &specified_args {'
+      [ "$(grep -cF "$o" $f)" = 1 ] || { echo "FATAL: i18n-embed-fl 0.9.4 anchor" >&2; exit 1; }
+      sed -i "s|^$o\$|            let mut sorted_args: Vec<_> = specified_args.iter().collect(); sorted_args.sort_by_key(\|(k, _)\| k.value()); for (key, value) in sorted_args {|" $f
+      grep -q 'sorted_args.sort_by_key' $f || { echo "FATAL: i18n-embed-fl 0.9.4 edit" >&2; exit 1; }
+      sed -i "s|\"src/lib.rs\":\"[0-9a-f]\{64\}\"|\"src/lib.rs\":\"$(sha256sum $f | cut -d' ' -f1)\"|" vendor/i18n-embed-fl-0.9.4/.cargo-checksum.json
+    '';
+    install = ''
+      install -Dm0644 resources/app.desktop "$out/share/applications/dev.edfloreshz.Calendar.desktop"
+      install -Dm0644 resources/app.metainfo.xml "$out/share/metainfo/dev.edfloreshz.Calendar.metainfo.xml"
+      icon resources/icons/hicolor/scalable/apps/icon.svg dev.edfloreshz.Calendar.svg
+    '';
+  };
+  # cosmic-utils' tweaks (themes, panel/dock layouts, snapshots). openssl: reqwest's native-tls (theme downloads),
+  # as nixpkgs' buildInputs. Dropped: wgpu.
+  cosmic-ext-tweaks = mk {
+    pname = "cosmic-ext-tweaks"; version = "0.2.2";
+    url = "https://codeload.github.com/cosmic-utils/cosmic-ext-tweaks/tar.gz/refs/tags/0.2.2";
+    sha256 = "38d639300cb0c95fea29ca360146e7c4d45a0e820bc317113271d2dbcb185cfc";
+    vendorHash = "sha256-0TeOSbtinfKktAsoijbhpT11/c4z+f43iH88Il1Eez0=";
+    libDirs = "${openssl} ${a0.libDirs}"; bins = "cosmic-ext-tweaks";
+    prep = tomlEdit [ [ "    # GPU-accelerated rendering\n    \"wgpu\",\n" "" ] ];
+    install = ''
+      install -Dm0644 res/app.desktop "$out/share/applications/dev.edfloreshz.CosmicTweaks.desktop"
+      icon res/icons/hicolor/scalable/apps/icon.svg dev.edfloreshz.CosmicTweaks.svg
+    '';
+  };
+}
