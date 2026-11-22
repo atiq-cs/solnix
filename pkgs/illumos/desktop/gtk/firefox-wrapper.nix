@@ -37,7 +37,8 @@ derivation {
       'export MOZ_ENABLE_WAYLAND=''${MOZ_ENABLE_WAYLAND-1}' \
       "exec $out/lib/firefox/firefox \"\$@\"" > "$out/bin/firefox"
     chmod 0555 "$out/bin/firefox"
-    grep -q "^export LD_LIBRARY_PATH=$libPath" "$out/bin/firefox" || { echo "FATAL: wrapper lacks the speechd path" >&2; exit 1; }
+    [ -n "$(sed -n "\\|^export LD_LIBRARY_PATH=$libPath|p" "$out/bin/firefox")" ] \
+      || { echo "FATAL: wrapper lacks the speechd path" >&2; exit 1; }
     [ -z "$(find "$out" -type l ! -exec test -e {} \; -print | head -1)" ] || { echo "FATAL: dangling links in $out" >&2; exit 1; }
   '' ];
 }
