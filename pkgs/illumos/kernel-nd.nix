@@ -53,6 +53,9 @@
 # 0021-mmap-hint-stock-choose-addr.patch reverts the one non-lx change 0015 brought along in grow.c (omnios b1f45cd047,
 # "3786 mmap doesn't respect address hints"), so a hinted mmap no longer lands at the brk end and breaks node's heap;
 # choose_addr() is illumos-gate's (and SmartOS's) again (scripts/test-mmap-hint-brk.sh).
+# 0022-tl-lowat-equals-hiwat-pollout.patch sets tl's low water mark to its high water mark, so a writer waiting for
+# POLLOUT on a full AF_UNIX stream socket wakes as soon as poll(2) would call it writable; with the gate's 256-byte
+# mark a peer that drains once leaves ~9 KB queued in tl and no wakeup comes (scripts/test-afunix-pollout.sh).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -75,7 +78,8 @@
               ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
               ../../scripts/patches/0015-lx-kernel-support.patch
               ../../scripts/patches/0016-lx-brand-modules.patch
-              ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch ]
+              ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch
+              ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
@@ -167,6 +171,8 @@ derivation {
       || { echo "FATAL: xhci re-address-after-port-reset patch not applied" >&2; exit 1; }
     grep -q "solnix: flush any mmap()'d data first" usr/src/uts/common/fs/zfs/zfs_vnops.c \
       || { echo "FATAL: zfs SEEK_HOLE mmap-flush patch not applied" >&2; exit 1; }
+    grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
+      || { echo "FATAL: tl low-water POLLOUT patch (0022) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
