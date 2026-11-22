@@ -15,7 +15,9 @@ ln -sfn /nix/store/31j579fzm5rj8r3dq7qsj78zp4xksynr-bindgen-cli-0.72.1/bin/bindg
 ln -sfn $RUST/bin/rustfmt "$LB"/bin/rustfmt
 ln -sfn $LLVM/bin "$LB"/llvm23/bin
 # FreeBSD's clang_toolchain calls cc/c++/readelf/ar/nm from PATH (its Makefile sets CC=clang etc.).
-CW=/nix/store/r4kgk755c0gsnixq5a02bkavyb71z5c5-clang-wrapper-23.1.4/bin
+# This wrapper's lld carries lld-tls-illumos.patch (6704cf8d): an older one put an executable's thread_locals
+# where illumos ld.so.1 doesn't, and headless_shell crashed in its first thread_local (measured).
+CW=/nix/store/qhpf132lq7l38y39mxw2kcpgjcb3w2rh-clang-wrapper-23.1.4/bin
 ln -sfn $CW/clang "$LB"/bin/cc; ln -sfn $CW/clang++ "$LB"/bin/c++
 for t in readelf ar nm; do ln -sfn $CW/llvm-$t "$LB"/bin/$t; done
 ln -sfn $CLANG/lib "$LB"/llvm23/lib
