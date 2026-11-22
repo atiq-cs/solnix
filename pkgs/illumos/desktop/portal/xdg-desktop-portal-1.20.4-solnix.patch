@@ -1,0 +1,440 @@
+--- a/meson.build
++++ b/meson.build
+@@ -128,6 +128,11 @@
+ )
+ pipewire_dep = dependency('libpipewire-0.3', version: '>= 0.2.90')
+ libsystemd_dep = dependency('libsystemd', required: get_option('systemd'))
++# solnix (illumos): app identity from the caller's process contract, set by solnix-app-launch.
++libcontract_dep = cc.find_library('contract', required: get_option('solnix-apps'))
++if libcontract_dep.found()
++  config_h.set('HAVE_SOLNIX_APPS', 1)
++endif
+ gudev_dep = dependency('gudev-1.0', required: get_option('gudev'))
+ umockdev_dep = dependency('umockdev-1.0', required: get_option('tests'))
+ libglnx_dep = libglnx.get_variable('libglnx_dep')
+@@ -152,7 +157,14 @@
+   required: get_option('tests'),
+ )
+ 
+-bwrap = find_program('bwrap', required: get_option('sandboxed-image-validation').allowed() or get_option('sandboxed-sound-validation').allowed())
++# On illumos the validators run under solnix-sandbox-exec (privileges(7))
++# instead of bubblewrap; -Dsolnix-sandbox-exec=<path> names it.
++solnix_sandbox_exec = get_option('solnix-sandbox-exec')
++if solnix_sandbox_exec != ''
++  bwrap = find_program(solnix_sandbox_exec, required: true)
++else
++  bwrap = find_program('bwrap', required: get_option('sandboxed-image-validation').allowed() or get_option('sandboxed-sound-validation').allowed())
++endif
+ 
+ if not bwrap.found()
+   warning('''
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -54,3 +54,11 @@
+        type: 'feature',
+        value: 'enabled',
+        description: 'Use Bubblewrap to sandbox sound validation. Disabling this option may lead to security vulnerabilities.')
++option('solnix-sandbox-exec',
++       type: 'string',
++       value: '',
++       description: 'Path of solnix-sandbox-exec, which sandboxes the validators with privileges(7) where there is no Bubblewrap (illumos)')
++option('solnix-apps',
++       type: 'feature',
++       value: 'disabled',
++       description: 'Identify solnix apps (illumos) by the process contract solnix-app-launch starts them in')
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -81,6 +81,11 @@
+   xdp_utils_deps += [libsystemd_dep]
+ endif
+ 
++if libcontract_dep.found()
++  xdp_utils_sources += files('xdp-app-info-solnix.c')
++  xdp_utils_deps += [libcontract_dep]
++endif
++
+ xdg_desktop_portal_sources = files(
+   'account.c',
+   'background.c',
+@@ -198,6 +203,9 @@
+ validate_icon_c_args = ['-D_GNU_SOURCE=1']
+ if bwrap.found()
+   validate_icon_c_args += '-DHELPER="@0@"'.format(bwrap.full_path())
++  if solnix_sandbox_exec != ''
++    validate_icon_c_args += '-DHELPER_SOLNIX=1'
++  endif
+ endif
+ 
+ xdp_validate_icon = executable(
+@@ -212,6 +220,9 @@
+ validate_sound_c_args = ['-D_GNU_SOURCE=1']
+ if bwrap.found()
+   validate_sound_c_args += '-DHELPER="@0@"'.format(bwrap.full_path())
++  if solnix_sandbox_exec != ''
++    validate_sound_c_args += '-DHELPER_SOLNIX=1'
++  endif
+ endif
+ 
+ xdp_validate_sound = executable(
+--- a/src/validate-icon.c
++++ b/src/validate-icon.c
+@@ -208,6 +208,60 @@
+ 
+ #ifdef HELPER
+ 
++#ifdef HELPER_SOLNIX
++/*
++ * illumos has no bubblewrap.  solnix-sandbox-exec (HELPER) runs this
++ * validator again with an empty privilege set, in its own session and
++ * process contract, with a clean environment, holding only the input fd.
++ */
++static int
++rerun_in_sandbox (int input_fd)
++{
++  g_autofree char *arg_input_fd = g_strdup_printf ("%d", input_fd);
++  char validate_icon[PATH_MAX + 1];
++  ssize_t symlink_size;
++  const char *args[20];
++  int n = 0;
++
++  symlink_size = readlink ("/proc/self/path/a.out", validate_icon, sizeof (validate_icon) - 1);
++  if (symlink_size < 0 || (size_t) symlink_size >= sizeof (validate_icon))
++    {
++      g_printerr ("Error: failed to read /proc/self/path/a.out\n");
++      return 1;
++    }
++  validate_icon[symlink_size] = 0;
++
++  args[n++] = HELPER;
++  args[n++] = "--fd";
++  args[n++] = arg_input_fd;
++  args[n++] = "--setenv";
++  args[n++] = "GIO_USE_VFS";
++  args[n++] = "local";
++  /* Without file_read, glib can't open iconv's alias table to convert
++   * the locale's codeset, and GOption fails; CHARSET tells it the codeset. */
++  args[n++] = "--setenv";
++  args[n++] = "CHARSET";
++  args[n++] = "UTF-8";
++  if (g_getenv ("G_MESSAGES_DEBUG"))
++    {
++      args[n++] = "--setenv";
++      args[n++] = "G_MESSAGES_DEBUG";
++      args[n++] = g_getenv ("G_MESSAGES_DEBUG");
++    }
++  args[n++] = "--";
++  args[n++] = validate_icon;
++  args[n++] = "--fd";
++  args[n++] = arg_input_fd;
++  args[n++] = "--ruleset";
++  args[n++] = ruleset->name;
++  args[n] = NULL;
++
++  execv (HELPER, (char **) args);
++  g_printerr ("Icon validation: execv %s: %s\n", HELPER, g_strerror (errno));
++  return 1;
++}
++#else
++
+ G_GNUC_NULL_TERMINATED
+ static void
+ add_args (GPtrArray *argv_array, ...)
+@@ -333,6 +387,7 @@
+   g_printerr ("Icon validation: execvpe %s: %s\n", flatpak_get_bwrap (), g_strerror (errno));
+   return 1;
+ }
++#endif /* HELPER_SOLNIX */
+ #endif
+ 
+ int
+--- a/src/validate-sound.c
++++ b/src/validate-sound.c
+@@ -188,6 +188,58 @@
+ 
+ #ifdef HELPER
+ 
++#ifdef HELPER_SOLNIX
++/*
++ * illumos has no bubblewrap.  solnix-sandbox-exec (HELPER) runs this
++ * validator again with an empty privilege set, in its own session and
++ * process contract, with a clean environment, holding only the input fd.
++ */
++static int
++rerun_in_sandbox (int input_fd)
++{
++  g_autofree char *arg_input_fd = g_strdup_printf ("%d", input_fd);
++  char validate_sound[PATH_MAX + 1];
++  ssize_t symlink_size;
++  const char *args[20];
++  int n = 0;
++
++  symlink_size = readlink ("/proc/self/path/a.out", validate_sound, sizeof (validate_sound) - 1);
++  if (symlink_size < 0 || (size_t) symlink_size >= sizeof (validate_sound))
++    {
++      g_printerr ("Error: failed to read /proc/self/path/a.out\n");
++      return 1;
++    }
++  validate_sound[symlink_size] = 0;
++
++  args[n++] = HELPER;
++  args[n++] = "--fd";
++  args[n++] = arg_input_fd;
++  args[n++] = "--setenv";
++  args[n++] = "GIO_USE_VFS";
++  args[n++] = "local";
++  /* Without file_read, glib can't open iconv's alias table to convert
++   * the locale's codeset, and GOption fails; CHARSET tells it the codeset. */
++  args[n++] = "--setenv";
++  args[n++] = "CHARSET";
++  args[n++] = "UTF-8";
++  if (g_getenv ("G_MESSAGES_DEBUG"))
++    {
++      args[n++] = "--setenv";
++      args[n++] = "G_MESSAGES_DEBUG";
++      args[n++] = g_getenv ("G_MESSAGES_DEBUG");
++    }
++  args[n++] = "--";
++  args[n++] = validate_sound;
++  args[n++] = "--fd";
++  args[n++] = arg_input_fd;
++  args[n] = NULL;
++
++  execv (HELPER, (char **) args);
++  g_printerr ("Sound validation: execv %s: %s\n", HELPER, g_strerror (errno));
++  return 1;
++}
++#else
++
+ G_GNUC_NULL_TERMINATED
+ static void
+ add_args (GPtrArray *argv_array, ...)
+@@ -309,6 +361,7 @@
+   g_printerr ("Sound validation: execvpe %s: %s\n", flatpak_get_bwrap (), g_strerror (errno));
+   return 1;
+ }
++#endif /* HELPER_SOLNIX */
+ #endif
+ 
+ static gboolean  opt_sandbox;
+--- a/src/xdp-app-info.c
++++ b/src/xdp-app-info.c
+@@ -47,6 +47,9 @@
+ #include "xdp-app-info-snap-private.h"
+ #include "xdp-app-info-host-private.h"
+ #include "xdp-app-info-test-private.h"
++#ifdef HAVE_SOLNIX_APPS
++#include "xdp-app-info-solnix-private.h"
++#endif
+ #include "xdp-enum-types.h"
+ #include "xdp-utils.h"
+ 
+@@ -997,6 +1000,23 @@
+     }
+   g_clear_error (&local_error);
+ 
++#ifdef HAVE_SOLNIX_APPS
++  if (app_info == NULL)
++    {
++      app_info = xdp_app_info_solnix_new (pid, &pidfd, &local_error);
++      if (app_info)
++        app_info_kind = "solnix";
++    }
++
++  if (!app_info && !g_error_matches (local_error, XDP_APP_INFO_ERROR,
++                                     XDP_APP_INFO_ERROR_WRONG_APP_KIND))
++    {
++      g_propagate_error (error, g_steal_pointer (&local_error));
++      return NULL;
++    }
++  g_clear_error (&local_error);
++#endif
++
+   if (app_info == NULL)
+     {
+       app_info = xdp_app_info_host_new (pid, &pidfd);
+@@ -1054,6 +1074,24 @@
+           return NULL;
+         }
+ 
++#ifdef HAVE_SOLNIX_APPS
++      {
++        g_autoptr(XdpAppInfo) solnix_app = NULL;
++        g_autoptr(GError) solnix_error = NULL;
++        int no_pidfd = -1;   /* the caller's pidfd stays for the host app */
++
++        solnix_app = xdp_app_info_solnix_new (pid, &no_pidfd, &solnix_error);
++        if (solnix_app != NULL ||
++            !g_error_matches (solnix_error, XDP_APP_INFO_ERROR,
++                              XDP_APP_INFO_ERROR_WRONG_APP_KIND))
++          {
++            g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                         "Can't manually register a solnix application");
++            return NULL;
++          }
++      }
++#endif
++
+       app_info = xdp_app_info_host_new_registered (&pidfd, app_id, error);
+       if (!app_info)
+         return NULL;
+--- /dev/null
++++ b/src/xdp-app-info-solnix.c
+@@ -0,0 +1,131 @@
++/*
++ * Copyright © 2026 The solnix authors
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * xdp-app-info-solnix.c -- the app identity of a process started by
++ * solnix-app-launch on illumos.  illumos has no cgroups and no pidfds, and
++ * a solnix app has no /.flatpak-info.  Its identity is the service FMRI of
++ * its process contract, "app:/<app-id>", which only the launcher can set
++ * (it needs contract_identity) and which every process the app starts
++ * inherits, even into a new contract of its own.
++ */
++
++#include "config.h"
++
++#include <sys/types.h>
++#include <sys/contract/process.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <libcontract.h>
++#include <procfs.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "xdp-app-info-solnix-private.h"
++
++#define SOLNIX_APP_FMRI_PREFIX "app:/"
++
++struct _XdpAppInfoSolnix
++{
++  XdpAppInfo parent;
++};
++
++G_DEFINE_FINAL_TYPE (XdpAppInfoSolnix, xdp_app_info_solnix, XDP_TYPE_APP_INFO)
++
++static void
++xdp_app_info_solnix_class_init (XdpAppInfoSolnixClass *klass)
++{
++}
++
++static void
++xdp_app_info_solnix_init (XdpAppInfoSolnix *app_info_solnix)
++{
++}
++
++/*
++ * The service FMRI of pid's process contract, or NULL with error set.  A
++ * process that has gone away is an error, not a host process.
++ */
++static char *
++contract_fmri_of_pid (int      pid,
++                      GError **error)
++{
++  g_autofree char *psinfo_path = g_strdup_printf ("/proc/%d/psinfo", pid);
++  g_autofree char *status_path = NULL;
++  g_autofd int fd = -1;
++  ct_stathdl_t st;
++  psinfo_t ps;
++  char *fmri = NULL;
++  char *res;
++  int r;
++
++  fd = open (psinfo_path, O_RDONLY | O_CLOEXEC);
++  if (fd == -1 || read (fd, &ps, sizeof (ps)) != sizeof (ps))
++    {
++      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
++                   "Can't read %s: %s", psinfo_path, g_strerror (errno));
++      return NULL;
++    }
++  g_clear_fd (&fd, NULL);
++
++  status_path = g_strdup_printf ("/system/contract/process/%d/status",
++                                 (int) ps.pr_contract);
++  fd = open (status_path, O_RDONLY | O_CLOEXEC);
++  if (fd == -1)
++    {
++      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
++                   "Can't read %s: %s", status_path, g_strerror (errno));
++      return NULL;
++    }
++  r = ct_status_read (fd, CTD_ALL, &st);
++  if (r != 0)
++    {
++      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (r),
++                   "Can't read contract %d: %s", (int) ps.pr_contract,
++                   g_strerror (r));
++      return NULL;
++    }
++  if (ct_pr_status_get_svc_fmri (st, &fmri) != 0 || fmri == NULL)
++    fmri = "";
++  res = g_strdup (fmri);
++  ct_status_free (st);
++  return res;
++}
++
++XdpAppInfo *
++xdp_app_info_solnix_new (int      pid,
++                         int     *pidfd,
++                         GError **error)
++{
++  g_autofree char *fmri = NULL;
++  const char *app_id;
++
++  fmri = contract_fmri_of_pid (pid, error);
++  if (fmri == NULL)
++    return NULL;
++
++  if (!g_str_has_prefix (fmri, SOLNIX_APP_FMRI_PREFIX))
++    {
++      g_set_error (error, XDP_APP_INFO_ERROR, XDP_APP_INFO_ERROR_WRONG_APP_KIND,
++                   "Not a solnix app (contract FMRI '%s')", fmri);
++      return NULL;
++    }
++
++  /* The launcher accepts only valid ids; refuse anything else all the same. */
++  app_id = fmri + strlen (SOLNIX_APP_FMRI_PREFIX);
++  if (!xdp_is_valid_app_id (app_id))
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                   "Invalid solnix app id '%s'", app_id);
++      return NULL;
++    }
++
++  return g_initable_new (XDP_TYPE_APP_INFO_SOLNIX,
++                         NULL,
++                         error,
++                         "engine", "io.solnix.app",
++                         "id", app_id,
++                         "pidfd", g_steal_fd (pidfd),
++                         NULL);
++}
+--- /dev/null
++++ b/src/xdp-app-info-solnix-private.h
+@@ -0,0 +1,24 @@
++/*
++ * Copyright © 2026 The solnix authors
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#pragma once
++
++#include "xdp-app-info-private.h"
++
++struct _XdpAppInfoSolnixClass
++{
++  XdpAppInfoClass parent_class;
++};
++
++#define XDP_TYPE_APP_INFO_SOLNIX (xdp_app_info_solnix_get_type())
++G_DECLARE_FINAL_TYPE (XdpAppInfoSolnix,
++                      xdp_app_info_solnix,
++                      XDP, APP_INFO_SOLNIX,
++                      XdpAppInfo)
++
++XdpAppInfo * xdp_app_info_solnix_new (int      pid,
++                                      int     *pidfd,
++                                      GError **error);

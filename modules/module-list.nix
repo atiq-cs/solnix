@@ -37,6 +37,7 @@
   ./config/solnix-netd.nix
   ./config/solnix-nm.nix
   ./config/solnix-power.nix
+  ./config/solnix-apps.nix
   ./config/solnix-accounts.nix
   ./config/solnix-timedate.nix
   ./config/solnix-memguard.nix

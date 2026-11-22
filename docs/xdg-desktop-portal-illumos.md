@@ -10,7 +10,7 @@ broker, security flags and resource limits.
 | Linux | solnix | state |
 |---|---|---|
 | bubblewrap around the validators | `solnix-sandbox-exec`: an empty privilege set, only the input fd | done (phase 1) |
-| app identity (cgroups, `/.flatpak-info`, pidfd) | D-Bus peer credentials plus a per-app project or process contract | planned (phase 2) |
+| app identity (cgroups, `/.flatpak-info`, pidfd) | D-Bus peer credentials plus the app's process contract | done (phase 2) |
 | document portal (FUSE) | FUSE-compatible library on a localhost NFS server, or an out-of-tree FUSE module | planned (phase 3) |
 | app sandbox (namespaces, seccomp) | private root of the app's closure, lofs read-only, reduced privileges; later a zone | planned (phase 4) |
 
@@ -20,7 +20,7 @@ The portal checks every icon and sound an app hands it (notifications, dynamic l
 `xdg-desktop-portal-validate-icon --sandbox --ruleset R --fd 3` with the data on fd 3.  With `--sandbox` the
 validator runs itself again under bubblewrap, with no network, no IPC and a read-only `/usr`, so a decoder bug
 can't reach the user's files.  On solnix the patch
-`pkgs/illumos/desktop/portal/xdg-desktop-portal-1.20.4-solnix-sandbox-exec.patch` adds a meson option,
+`pkgs/illumos/desktop/portal/xdg-desktop-portal-1.20.4-solnix.patch` adds a meson option,
 `-Dsolnix-sandbox-exec=<path>`, and with it the validators run themselves again under `solnix-sandbox-exec`
 (the attr `solnix-sandbox`, source `src/solnix-sandbox/`) instead.
 
@@ -74,3 +74,53 @@ can't create sockets to the network (no `net_access`), can't fork or exec, and c
 processes (no `proc_info`, `proc_session`, its own session).  What it still has: any descriptor it was handed, the
 system calls that need no privilege (illumos has no syscall filter; Linux's validator gets none either, as
 bubblewrap applies no seccomp filter of its own here), and memory up to the default limits.
+
+## App identity: the app's process contract
+
+The portal decides what a caller may do by its app id: which documents it sees, which permissions it was granted.
+On Linux the id comes from the caller's `/.flatpak-info` (inside the Flatpak's mount namespace) or its cgroup
+(snap, systemd units), found through the bus's peer credentials and a pidfd.  On solnix it comes from the caller's
+process contract.
+
+`solnix-app-launch <app-id> <program>` (in the solnix-sandbox attr) starts the app in a new process contract whose
+service FMRI is `app:/<app-id>`.  Three properties of illumos contracts make that FMRI an identity, all measured on
+the EC2 host as an ordinary user:
+
+- setting a contract's FMRI needs the `contract_identity` privilege (without it, `ct_pr_tmpl_set_svc_fmri()`
+  fails with EPERM);
+- a contract made by a process inside an app contract inherits the FMRI, so the app can't shed it (`ctrun` from
+  inside app A starts a process that is still A);
+- every process the app forks and execs stays in the contract.
+
+The launcher gets `contract_identity` alone, for every user, from an RBAC entry in the "Basic Solaris User" profile,
+which the `solnix.apps.enable` module writes into `/etc/security/exec_attr` (pfexecd reads that file, and ignores
+`exec_attr.d/`: measured).  It is run as `pfexec solnix-app-launch ...`, and it drops the privilege and the pfexec
+flag before it execs the app.  An app can't get the privilege back: the kernel refuses an exec that would grant a
+privilege outside the caller's limit set, so app A's `pfexec solnix-app-launch org.example.B ...` fails with EACCES.
+A forced-privilege entry on a setuid-root launcher would also work, but it runs the launcher with every privilege
+(measured: E=all), so the profile entry is the narrower grant.
+
+The user who starts an app does choose its id, as on Linux, where `flatpak run` starts whichever app the user
+names.  The id protects one app from another, not an app from its user.  The user-list of an illumos project could
+carry the id too, but any project an ordinary user may join with `newtask -p` is one every such user may join, so a
+project can't tell two apps of the same user apart; a project stays useful for an app's resource controls.
+
+On the portal side, `xdp-app-info-solnix.c` (in the same patch, enabled by `-Dsolnix-apps=enabled`) is a fourth kind next to flatpak, snap and host:
+for a caller whose contract FMRI starts `app:/` it makes an app info with engine `io.solnix.app` and that id, and
+any other caller falls through to the host kind.  The bus gives the caller's pid (illumos's dbus-daemon reports
+`ProcessID` and `UnixUserID`, no `ProcessFD`), and the portal reads `/proc/<pid>/psinfo` for the contract id and
+`/system/contract/process/<id>/status` for the FMRI.  A pid can be reused after its process exits, which is the
+race pidfds close on Linux.  Here the window is short (the pid is read from the bus and resolved at once) and the
+reused pid would have to belong to a process of another app; it is a known gap.  The host Register call refuses a
+solnix app, as it refuses Flatpak and snap apps.
+
+### Measured
+
+On the EC2 host booted into a BE with `solnix.apps.enable = true`, as nobody, three runs with identical output:
+a host process reports no app id; apps started as org.example.A and org.example.B report their own ids, and so
+do their child shells and a `ctrun` from inside them; app A's attempt to start itself as org.example.B is refused
+(EACCES), as is the launcher run without pfexec (EPERM) and an invalid id; app A holds no `contract_identity`.
+Over a session bus (`dbus-run-session`), the portal's lookup (`GetNameOwner`, then `GetConnectionCredentials`,
+then the pid's contract) names A, B and the host process right.  The portal's `xdp-app-info-solnix.c`, compiled
+against a stand-in for the rest of the portal, yields `io.solnix.app org.example.A` for app A, "wrong app kind"
+for a host process, and an error for a pid that is gone.  With the module off, `exec_attr` carries no grant.

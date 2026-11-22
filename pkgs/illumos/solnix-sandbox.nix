@@ -4,6 +4,8 @@
 # lib/solnix-sandbox-drop.so the object it preloads into the child to drop after ld.so.1 has mapped the program.
 # The build runs selftest.sh, including its negative control (a launcher whose drop object doesn't drop must refuse
 # to run the child), and fails on any miss.  Built like solnix-cputemp: the solnix-dev gcc, store tools only.
+# bin/solnix-app-launch starts an app in a process contract that records its app id (src/solnix-sandbox/app-id.h),
+# and bin/solnix-app-id prints a process's app id; modules/config/solnix-apps.nix grants the launcher its privilege.
 { solnixDev, libc, world, coreutils, findutils }:
 let
   tp = builtins.concatStringsSep ":" (map (t: "${t}/bin") [ coreutils findutils world ]);
@@ -27,6 +29,8 @@ derivation {
     gcc $F -fPIC -shared -o "$out/lib/solnix-sandbox-drop.so" "$src/sandbox-drop.c" -lsocket
     gcc $F -DDROPLIB="\"$out/lib/solnix-sandbox-drop.so\"" -o "$out/bin/solnix-sandbox-exec" "$src/sandbox-exec.c" \
       $W -lcontract -lsocket
+    gcc $F -o "$out/bin/solnix-app-launch" "$src/app-launch.c" "$src/app-id.c" $W -lcontract
+    gcc $F -o "$out/bin/solnix-app-id" "$src/app-id-main.c" "$src/app-id.c" $W -lcontract
     # The self-test's probe and its negative control, which never reach $out.
     gcc $F -o "$T/sandbox-probe" "$src/sandbox-probe.c"
     gcc $F -fPIC -shared -o "$T/sandbox-drop-noop.so" "$src/sandbox-drop-noop.c"
@@ -34,7 +38,13 @@ derivation {
     cp "$T/sandbox-probe" "$out/libexec/solnix-sandbox/sandbox-probe"
     TMPDIR=$T /usr/bin/bash "$src/selftest.sh" "$out/bin" "$T/sandbox-exec-noop" "$out/libexec/solnix-sandbox/sandbox-probe"
     cp "$src/selftest.sh" "$out/libexec/solnix-sandbox/selftest.sh"
-    for f in "$out/bin/solnix-sandbox-exec" "$out/lib/solnix-sandbox-drop.so"; do
+    # The privilege checks need an ordinary user and the RBAC grant, so they run on a host (the module's test);
+    # here, the builder is a host process and an invalid id is refused.
+    [ "$("$out/bin/solnix-app-id")" = "(host)" ] || { echo "FATAL: solnix-app-id in the build" >&2; exit 1; }
+    if "$out/bin/solnix-app-launch" 1bad /usr/bin/true 2>/dev/null; then
+      echo "FATAL: solnix-app-launch took an invalid id" >&2; exit 1
+    fi
+    for f in "$out"/bin/* "$out/lib/solnix-sandbox-drop.so"; do
       bad=$(ldd "$f" | grep '=>' | grep -v '=>[[:space:]]*/nix/store/' || true)
       [ -z "$bad" ] || { echo "FATAL: $f resolves outside the store: $bad" >&2; exit 1; }
     done
