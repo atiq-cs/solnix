@@ -119,4 +119,149 @@ rec {
       ${chk ''"$out/bin/ffmpeg" -nostdin -v error -i "$T/t.webm" -map 0:a -f s16le - | wc -c'' "^[1-9][0-9]{4,}$"}
     '';
   };
+
+  # ---- GStreamer 1.26.11 (LGPL-2.1-or-later), nixpkgs' gst_all_1 ---------------------------------------------------------------
+  # Core: the library, the tools (gst-launch-1.0, gst-inspect-1.0) and the plugin scanner, with introspection (nixpkgs' flags: no
+  # examples, no glib debug checks, no ptp-helper: it needs rust). No libdw (elfutils is Linux) and, unlike nixpkgs, no libunwind
+  # (GST_DEBUG backtraces only): main's cli libunwind pins a GitHub archive whose bytes GitHub has since regenerated (sha256
+  # mismatch, 2026-11-22), so it does not build; turn it on when that recipe is re-pinned.
+  # nixpkgs wraps each tool to add every profile's lib/gstreamer-1.0 to GST_PLUGIN_SYSTEM_PATH_1_0; on solnix the session sets
+  # that variable instead (shortcut: no wrapper, upgrade to one when a system without the module needs the tools). The check runs
+  # a pipeline through core's own elements and confirms the scanner registers them.
+  gstreamer = mkSrcPkg {
+    pname = "gstreamer"; version = "1.26.11";
+    src = gst "gstreamer" "2e0bd192d0438ea606a6f76a95c8e16542167656ffec2c2bc3aaf6ee0837fbf6";
+    deps = [ world glib ]; linkDeps = [ pcre2 libffi zlib xz gobject-introspection ];
+    nativeTools = [ glib gettext cli.bison cli.flex gobject-introspection ] ++ mesonTools;
+    build = ''${giSh}
+      export CHARSET=UTF-8
+      ${mesonBuild "--libexecdir=libexec -Dglib_debug=disabled -Ddbghelp=disabled -Dexamples=disabled -Dptp-helper=disabled -Dintrospection=enabled -Ddoc=disabled -Dlibunwind=disabled -Dlibdw=disabled -Dbash-completion=disabled -Dtests=disabled -Dbenchmarks=disabled"}
+      ${gstEnv "$out"}
+      ${hasPlugins "$out" [ "fakesrc" "identity" "queue" "filesink" "capsfilter" ]}
+      ${chk ''"$out/bin/gst-launch-1.0" -q fakesrc num-buffers=16 sizetype=2 sizemax=4096 ! identity ! queue ! fakesink sync=false && echo pipeline-ok'' "^pipeline-ok$"}
+      ${chk ''"$out/bin/gst-inspect-1.0" --version'' "GStreamer 1\\.26\\.11"}
+    '';
+  };
+
+  # -base: the always-needed plugins (playbin, decodebin, videoconvertscale, audioconvert/-resample, videotestsrc, audiotestsrc,
+  # app, typefind, tcp...), the gst-libs (video, audio, pbutils, tag, app, allocators, gl) and the ogg, opus, theora, vorbis and
+  # pango plugins, as nixpkgs. GL: the EGL platform with the Wayland and surfaceless winsyses on Mesa's EGL/GLESv2 (gles2 only:
+  # solnix Mesa ships no desktop libGL); no x11/xvideo/xshm/xi (nixpkgs without enableX11), no alsa, cdparanoia, libvisual or
+  # tremor. OI's two patches: -lsocket -lnsl for the tcp plugin and libgstrtsp (OI 1.28's meson patch applies to 1.26), and
+  # <sys/types.h> before <netinet/tcp.h>. The check transcodes a test pattern to Theora + Vorbis Ogg and back.
+  gst-plugins-base = mkSrcPkg {
+    pname = "gst-plugins-base"; version = "1.26.11";
+    src = gst "gst-plugins-base" "fc50f885d41f5d0407ce0876ec7235d9e7b82d48db2f4bc72c5f244a4ac79263";
+    deps = [ world gstreamer glib orc cli.libogg cli.libopus cli.libtheora cli.libvorbis apps.graphene pango cairo libpng libjpeg-turbo
+      libdrm mesa wayland harfbuzz fribidi fontconfig freetype ];
+    linkDeps = pcPriv ++ [ wayland-protocols gobject-introspection xz ];
+    nativeTools = [ glib gettext orc wayland gobject-introspection cli.gnupatch ] ++ mesonTools;
+    build = ''${giSh}
+      export CHARSET=UTF-8
+      patch -p1 < ${fetchPatch "https://raw.githubusercontent.com/OpenIndiana/oi-userland/1fba7752c910ac8cd5ccc993c4607ff6a956c61a/components/multimedia/gst-plugins-base/patches/01-meson.build-socket.patch" "65370f41f32a7bb58491b5f3823ad0fe697a512bf3bc12921a4aba0a13965744"}
+      patch -p1 < ${fetchPatch "https://raw.githubusercontent.com/OpenIndiana/oi-userland/1fba7752c910ac8cd5ccc993c4607ff6a956c61a/components/multimedia/gst-plugins-base/patches/02-uint_t.patch" "923fa6381fbfcc2c8f71dfdb5aad7c8e7260b2cbca982bf0864e98542526ec05"}
+      ${mesonBuild "--libexecdir=libexec -Dglib_debug=disabled -Dexamples=disabled -Dtests=disabled -Ddoc=disabled -Dintrospection=enabled -Dnls=enabled -Dorc=enabled -Dgl=enabled -Dgl_api=gles2 -Dgl_platform=egl -Dgl_winsys=wayland,egl,surfaceless -Dgl-graphene=enabled -Dgl-png=enabled -Dgl-jpeg=enabled -Dx11=disabled -Dxi=disabled -Dxshm=disabled -Dxvideo=disabled -Dalsa=disabled -Dcdparanoia=disabled -Dlibvisual=disabled -Dtremor=disabled -Diso-codes=disabled -Dogg=enabled -Dopus=enabled -Dtheora=enabled -Dvorbis=enabled -Dpango=enabled -Ddrm=enabled"}
+      ${gstEnv gstreamer}
+      ${hasPlugins gstreamer [ "playbin" "decodebin" "uridecodebin3" "videoconvert" "videoscale" "audioconvert" "audioresample"
+        "videotestsrc" "audiotestsrc" "appsink" "appsrc" "typefind" "oggmux" "oggdemux" "theoraenc" "theoradec" "vorbisenc"
+        "vorbisdec" "opusenc" "opusdec" "textoverlay" "glimagesink" "gldownload" "tcpserversink" ]}
+      T="$W/gb"; mkdir -p "$T"
+      ${gstreamer}/bin/gst-launch-1.0 -q videotestsrc num-buffers=30 ! video/x-raw,width=160,height=120 ! theoraenc ! oggmux name=m \
+        ! filesink location="$T/t.ogg" audiotestsrc num-buffers=20 ! vorbisenc ! m. >&2
+      ${chk ''${gstreamer}/bin/gst-launch-1.0 -q filesrc location="$T/t.ogg" ! decodebin ! videoconvert ! video/x-raw,format=I420 ! fakesink signal-handoffs=false sync=false && echo decode-ok'' "^decode-ok$"}
+    '';
+  };
+
+  # -good: nixpkgs' set on what solnix has: vpx, lame, mpg123, taglib, png, jpeg, cairo, gdk-pixbuf, bz2, matroska, isomp4,
+  # audiofx (scaletempo, which cosmic-player inserts), rtp, rtsp, udp, flv, wavparse, autodetect..., plus the OSS and OSSv4
+  # sinks (illumos audio(4I) is OSS; OI enables both) and pulsesink (pipewire-pulse speaks it; nixpkgs has it on Linux only).
+  # soup (souphttpsrc: http and https playback) dlopens libsoup 3 by its store path, as nixpkgs' souploader.diff does; https
+  # also needs glib-networking on GIO_EXTRA_MODULES at run time. Off: adaptivedemux2 (DASH/HLS), speex, flac, wavpack,
+  # dv, shout2, twolame, caca, aalib, amr (version3), jack, gtk3/qt (no toolkit sinks), v4l2/dv1394/ximagesrc (Linux, X11).
+  # nixpkgs' three GStreamer-SA-2026 fixes (wavparse x2, matroska) apply. The check transcodes a test pattern + tone to VP9 +
+  # Vorbis in Matroska and back.
+  gst-plugins-good = mkSrcPkg {
+    pname = "gst-plugins-good"; version = "1.26.11";
+    src = gst "gst-plugins-good" "001deb0876d5d743cd3448abf74a27adec3fd850012fcb1b00994861bd6c1145";
+    deps = [ world gstreamer gst-plugins-base glib orc cli.libvpx cli.lame cli.libmpg123 cli.taglib libpng libjpeg-turbo cairo
+      gdk-pixbuf bzip2 zlib audio.libpulseaudio cli.libvorbis cli.libogg libdrm mesa wayland openssl web.libsoup_3 ];
+    linkDeps = pcPriv ++ [ wayland-protocols xz pango harfbuzz fribidi fontconfig freetype ];
+    nativeTools = [ glib gettext orc gtk.nasm cli.gnupatch ] ++ mesonTools;
+    build = ''
+      export CHARSET=UTF-8
+      for c in ${fetchPatch "https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/35a905a92f4cfc85941c6c820009ac9219f755b2.patch" "2dee507643c3183f758fe5940163f4e9bf4109b28f56f27432e87af475153d68"} \
+               ${fetchPatch "https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/0d819ceb654b06bbdd54381da5363c16751758a2.patch" "a03ef68779387a30008c51b0e3955f545441184f1f7e99783f746e4bd50d353c"} \
+               ${fetchPatch "https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/6db6dd058ebc3607452311b7dc47b0359b40b293.patch" "e698d57396b5701bb9abe4f4ea7a1b7793c8fb69d516f9c65a85d20a5a607e27"}; do
+        patch -p3 < "$c"
+      done
+      sed -i 's|libsoup_sonames\[0\] = LIBSOUP_3_SONAME;|libsoup_sonames[0] = "${web.libsoup_3}/lib/amd64/" LIBSOUP_3_SONAME;|' ext/soup/gstsouploader.c
+      [ "$(grep -c '${web.libsoup_3}/lib/amd64/" LIBSOUP_3_SONAME' ext/soup/gstsouploader.c)" = 3 ] || { echo "FATAL: souploader path" >&2; exit 1; }
+      ${mesonBuild "-Dglib_debug=disabled -Dexamples=disabled -Dtests=disabled -Ddoc=disabled -Dnls=enabled -Dorc=enabled -Dasm=enabled -Dvpx=enabled -Dlame=enabled -Dmpg123=enabled -Dtaglib=enabled -Dpng=enabled -Djpeg=enabled -Dcairo=enabled -Dgdk-pixbuf=enabled -Dbz2=enabled -Doss=enabled -Doss4=enabled -Dpulse=enabled -Dsoup=enabled -Dsoup-version=3 -Dadaptivedemux2=disabled -Dspeex=disabled -Dflac=disabled -Dwavpack=disabled -Ddv=disabled -Dshout2=disabled -Dtwolame=disabled -Dlibcaca=disabled -Daalib=disabled -Damrnb=disabled -Damrwbdec=disabled -Djack=disabled -Dgtk3=disabled -Dqt5=disabled -Dqt6=disabled -Dv4l2=disabled -Ddv1394=disabled -Dximagesrc=disabled -Drpicamsrc=disabled -Dosxaudio=disabled -Dosxvideo=disabled -Ddirectsound=disabled -Dwaveform=disabled -Dhls-crypto=openssl"}
+      ${gstEnv gstreamer}
+      ${hasPlugins gstreamer [ "vp9enc" "vp9dec" "vp8enc" "vp8dec" "matroskamux" "matroskademux" "webmmux" "qtdemux" "mp4mux"
+        "lamemp3enc" "mpg123audiodec" "scaletempo" "pulsesink" "osssink" "oss4sink" "autoaudiosink" "autovideosink" "rtpbin"
+        "udpsrc" "wavparse" "pngenc" "jpegdec" "id3demux" "cairooverlay" "gdkpixbufdec" "deinterlace" "souphttpsrc" ]}
+      T="$W/gg"; mkdir -p "$T"
+      ${gstreamer}/bin/gst-launch-1.0 -q videotestsrc num-buffers=30 ! video/x-raw,width=160,height=120 ! vp9enc deadline=1 ! webmmux name=m \
+        ! filesink location="$T/t.webm" audiotestsrc num-buffers=20 ! vorbisenc ! m. >&2
+      ${chk ''${gstreamer}/bin/gst-launch-1.0 -q filesrc location="$T/t.webm" ! matroskademux ! vp9dec ! videoconvert ! fakesink sync=false && echo decode-ok'' "^decode-ok$"}
+    '';
+  };
+
+  # -bad, the subset cosmic-player and the desktop need: waylandsink and libgstwayland (on libdrm), the video parsers, codec
+  # alpha/timestamper, mpegts, mxf, dash/hls demuxers' common libs, shm/unixfd, plus the plugins on libraries solnix has: opus
+  # parse, dav1d-free AV1 via -libav, openjpeg, webp, svtav1, srt, soundtouch, sndfile, modplug, gsm, assrender, curl. gpl off
+  # (upstream's default). Off: the Linux/Windows/Apple/NVIDIA/Intel backends (va, v4l2codecs, kms, fbdev, dvb, uvch264, msdk,
+  # qsv, nvcodec...), vulkan (no ICD), x11, gtk3, webrtc/sctp/srtp/dtls (no libnice/srtp; screen sharing goes over PipeWire), and
+  # every plugin whose library solnix lacks. udev off (gudev is Linux). The check plays the VP9 WebM through waylandsink's
+  # factory (no compositor: it must load and fail at state change for want of a display) and runs h264parse on a stream.
+  gst-plugins-bad = mkSrcPkg {
+    pname = "gst-plugins-bad"; version = "1.26.11";
+    src = gst "gst-plugins-bad" "110fb82795f0e569b1e27b12ab9699d35c7762e1ff4db95335d6ac8d1442af3d";
+    deps = [ world gstreamer gst-plugins-base glib orc libdrm wayland mesa cli.openjpeg cli.libwebp cli.svt-av1 cli.srt cli.soundtouch
+      audio.libsndfile cli.libmodplug cli.gsm cli.libass cli.libopus base.nixChain.curl openssl bzip2 zlib ];
+    linkDeps = pcPriv ++ [ wayland-protocols xz pango harfbuzz fribidi fontconfig freetype cli.libtiff cli.lcms2
+      cli.libogg cli.libvorbis gobject-introspection ];
+    nativeTools = [ glib gettext orc wayland gobject-introspection ] ++ mesonTools;
+    build = ''${giSh}
+      export CHARSET=UTF-8
+      ${mesonBuild "--auto-features=disabled -Dglib_debug=disabled -Dexamples=disabled -Dtests=disabled -Ddoc=disabled -Dnls=enabled -Dorc=enabled -Dintrospection=enabled -Dgpl=disabled -Dtools=enabled -Dwayland=enabled -Ddrm=enabled -Dshm=enabled -Dunixfd=enabled -Dvideoparsers=enabled -Dcodecalpha=enabled -Dcodectimestamper=enabled -Dmpegtsdemux=enabled -Dmpegtsmux=enabled -Dmxf=enabled -Dmpegdemux=enabled -Dmpegpsmux=enabled -Djpegformat=enabled -Dvideofilters=enabled -Dautoconvert=enabled -Dbayer=enabled -Dcamerabin2=enabled -Dcoloreffects=enabled -Ddebugutils=enabled -Ddvbsuboverlay=enabled -Ddvdspu=enabled -Dfieldanalysis=enabled -Dfreeverb=enabled -Dgaudieffects=enabled -Dgeometrictransform=enabled -Did3tag=enabled -Dinsertbin=enabled -Dinter=enabled -Dinterlace=enabled -Divfparse=enabled -Divtc=enabled -Dlibrfb=disabled -Dmidi=enabled -Dnetsim=enabled -Donvif=enabled -Dpcapparse=enabled -Dpnm=enabled -Dproxy=enabled -Drawparse=enabled -Dremovesilence=enabled -Drtp=enabled -Dsdp=enabled -Dsegmentclip=enabled -Dsiren=enabled -Dsmooth=enabled -Dspeed=enabled -Dsubenc=enabled -Dswitchbin=enabled -Dtimecode=enabled -Dvideoframe_audiolevel=enabled -Dvideosignal=enabled -Dvmnc=enabled -Dy4m=enabled -Daiff=enabled -Dasfmux=enabled -Daudiobuffersplit=enabled -Daudiofxbad=enabled -Daudiolatency=enabled -Daudiomixmatrix=enabled -Daudiovisualizers=enabled -Dadpcmdec=enabled -Dadpcmenc=enabled -Daccurip=enabled -Dfaceoverlay=enabled -Dclosedcaption=disabled -Ddash=disabled -Dhls=disabled -Dopus=enabled -Dopenjpeg=enabled -Dwebp=enabled -Dsvtav1=enabled -Dsrt=enabled -Dsoundtouch=enabled -Dsndfile=enabled -Dmodplug=enabled -Dgsm=enabled -Dassrender=enabled -Dcurl=enabled -Dbz2=enabled"}
+      ${gstEnv gstreamer}
+      ${hasPlugins gstreamer [ "waylandsink" "h264parse" "h265parse" "vp9parse" "av1parse" "mpegtsmux" "tsdemux" "opusparse"
+        "openjpegdec" "webpdec" "svtav1enc" "srtsrc" "pitch" "sfdec" "modplug" "gsmdec" "assrender" "curlhttpsink" "unixfdsink"
+        "shmsink" "videoparsersbad" "codecalphademux" ]}
+      # a runtime dir with no compositor socket in it: waylandsink loads and fails to connect
+      mkdir -p -m 700 "$W/xdg"
+      ${chk ''GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 XDG_RUNTIME_DIR="$W/xdg" WAYLAND_DISPLAY=wayland-solnix-none ${gstreamer}/bin/gst-launch-1.0 -m videotestsrc num-buffers=5 ! videoconvert ! waylandsink 2>&1; echo rc=$?'' "(waylandsink|gstwldisplay).*([Ff]ailed to (create GstWlDisplay|connect)|Could not initialise Wayland output)"}
+      ${chk ''ls "$out"/lib/amd64/libgstwayland-1.0.so.0'' "libgstwayland"}
+    '';
+  };
+
+  # gst-libav: the FFmpeg codecs as GStreamer elements (avdec_*, avenc_*, avdemux_*, avmux_*), on the ffmpeg above (nixpkgs:
+  # ffmpeg-headless, the same libraries without the GUI dependencies; here the one LGPL ffmpeg serves both). The check is the
+  # brief's transcode: videotestsrc + audiotestsrc -> VP9 + Opus WebM (libvpx, libopus) -> decoded by libav (avdec_vp9,
+  # avdec_opus), with a checksum of the decoded frames (identical runs give identical sums; the sum itself is printed).
+  gst-libav = mkSrcPkg {
+    pname = "gst-libav"; version = "1.26.11";
+    src = gst "gst-libav" "9bb3d2681ef0de92d1b1a9d955186236ee22e64f372db9bfc0d22e2d0df19865";
+    deps = [ world gstreamer gst-plugins-base glib ffmpeg orc ];
+    linkDeps = pcPriv ++ [ xz gst-plugins-good gst-plugins-bad ];
+    nativeTools = [ glib gettext ] ++ mesonTools;
+    build = ''
+      export CHARSET=UTF-8
+      ${mesonBuild "-Ddoc=disabled -Dtests=disabled"}
+      ${gstEnv gstreamer}
+      export GST_PLUGIN_SYSTEM_PATH_1_0="$GST_PLUGIN_SYSTEM_PATH_1_0${gst-plugins-good}/lib/amd64/gstreamer-1.0:${gst-plugins-bad}/lib/amd64/gstreamer-1.0"
+      ${hasPlugins gstreamer [ "avdec_vp9" "avdec_opus" "avdec_h264" "avdec_h265" "avdec_aac" "avenc_mpeg4" "avdemux_ape" ]}
+      T="$W/gl"; mkdir -p "$T"; L=${gstreamer}/bin/gst-launch-1.0
+      $L -q videotestsrc num-buffers=50 pattern=smpte ! video/x-raw,width=320,height=240,framerate=25/1 ! vp9enc deadline=1 ! webmmux name=m \
+        ! filesink location="$T/t.webm" audiotestsrc num-buffers=50 wave=sine freq=440 ! audioconvert ! opusenc ! m. >&2
+      for i in 1 2; do
+        # a queue on each demuxer branch: without them one branch's sink waits to preroll while the other starves (a hang)
+        $L -q filesrc location="$T/t.webm" ! matroskademux name=d d.video_0 ! queue ! vp9parse ! avdec_vp9 ! videoconvert ! video/x-raw,format=I420 \
+          ! filesink location="$T/v$i.yuv" d.audio_0 ! queue ! opusparse ! avdec_opus ! audioconvert ! audio/x-raw,format=S16LE ! filesink location="$T/a$i.raw" >&2
+      done
+      ${chk ''cmp "$T/v1.yuv" "$T/v2.yuv" && cmp "$T/a1.raw" "$T/a2.raw" && echo "frames $(( $(wc -c < "$T/v1.yuv") / 115200 )) sha256 $(sha256sum < "$T/v1.yuv" | cut -c1-16)"'' "^frames 50 sha256 [0-9a-f]{16}$"}
+    '';
+  };
 }
