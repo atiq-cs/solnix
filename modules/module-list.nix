@@ -33,6 +33,7 @@
   ./config/networking.nix
   ./config/crossbow.nix
   ./config/zones.nix
+  ./config/lx-apps.nix
   ./config/docker.nix
   ./config/solnix-netd.nix
   ./config/solnix-nm.nix

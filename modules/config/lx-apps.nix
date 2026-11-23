@@ -1,0 +1,185 @@
+# modules/config/lx-apps.nix -- solnix.lxApps.<name>: Linux desktop applications run in one shared lx zone and shown on the
+# host's Wayland desktop as if they were native apps.
+#   solnix.lxApps.text-editor = { flatpak = "org.gnome.TextEditor"; desktopEntry.name = "Text Editor (Linux)"; };
+#   solnix.lxApps.foot = { command = [ "foot" ]; packages = [ "foot" ]; };
+#   solnix.lxAppsZone.shareHome = [ "Documents" "Downloads" ];
+#
+# The zone. Every declared app runs in ONE lx zone, `lxapps` (solnix.zones.lxapps: the lx brand, Debian by default). The zone
+# is the sandbox boundary; see docs/lx-apps.md for what crosses it. Into the zone go, by lofs: the host's /var/run/user (the
+# session runtime dirs, so the Wayland socket, the session bus, PipeWire's and pulse's sockets, and the X11 socket dir a
+# session puts there), the read-only /nix/store every solnix zone gets, and, per user, only the home subdirectories listed in
+# shareHome. Nothing else of the host's file system is visible.
+#
+# Launching. Each app gets a desktop entry in the system profile (share/applications), so COSMIC's launcher lists it. Its
+# Exec is `solnix-lx-app <name> %U`, which runs the app in the zone as the user with the same name and uid, with the
+# session's XDG_RUNTIME_DIR, WAYLAND_DISPLAY, DISPLAY and DBUS_SESSION_BUS_ADDRESS. zlogin needs all privileges (zlogin.c
+# priv_isfullset, even with solaris.zone.login), so solnix-lx-app runs one fixed helper through pfexec: the RBAC profile
+# "solnix LX Apps" grants that helper alone euid 0 and all privileges (euid, not uid, so the real uid still names the
+# caller), plus solaris.zone.manage/lxapps, which zlogin checks against the real user for a non-interactive login.
+# lxAppsZone.users lists who holds the profile.
+#
+# NixOS: there is no NixOS counterpart (NixOS runs Linux apps natively); the shape follows containers.<name> (zones.nix)
+# for the zone and xdg.desktopEntries-style entries for the launcher.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.solnix.lxApps;
+  zcfg = config.solnix.lxAppsZone;
+  t = lib.types;
+  on = cfg != { };
+  zoneName = "lxapps";
+
+  appOpts = { name, ... }: {
+    options = {
+      command = lib.mkOption { type = t.listOf t.str; default = [ ];
+        example = [ "gnome-text-editor" ];
+        description = "The program and its arguments, run in the zone (resolved on the zone's PATH). Empty: `flatpak` must be set."; };
+      flatpak = lib.mkOption { type = t.nullOr t.str; default = null; example = "org.gnome.TextEditor";
+        description = ''
+          A Flathub application id, installed in the zone on first launch and run WITHOUT bubblewrap (the lx brand has
+          no user or mount namespaces): solnix-lx-app lays out the runtime at /usr and the app at /app and chroots, so
+          the zone is the app's sandbox and the Flatpak permission model ([Context] in its metadata) is not enforced.
+        ''; };
+      packages = lib.mkOption { type = t.listOf t.str; default = [ ];
+        description = "Debian packages the app needs, apt-installed in the zone on its first launch (`command` apps)."; };
+      env = lib.mkOption { type = t.attrsOf t.str; default = { GSK_RENDERER = "cairo"; };
+        description = "Extra environment for the app. The default keeps GTK 4 on its CPU renderer (no GPU in an lx zone)."; };
+      desktopEntry = {
+        name = lib.mkOption { type = t.str; default = name; description = "The launcher's name for the app."; };
+        comment = lib.mkOption { type = t.str; default = "Linux application (lx zone)"; description = "Its tooltip."; };
+        icon = lib.mkOption { type = t.str; default = "application-x-executable";
+          description = "An icon name from the host's icon theme, or an absolute path."; };
+        categories = lib.mkOption { type = t.listOf t.str; default = [ "Utility" ]; description = "freedesktop Categories."; };
+        mimeTypes = lib.mkOption { type = t.listOf t.str; default = [ ]; description = "MimeType entries."; };
+      };
+    };
+  };
+
+  # The helper zlogin runs as root, through pfexec. Its arguments come from an unprivileged caller, so it trusts none of
+  # them beyond an app name it looks up in the generation's app table; the user is the caller's own (pfexec keeps the
+  # real uid), and the environment it passes in is rebuilt from that user's runtime dir.
+  appTable = pkgs.writeText "solnix-lx-apps.tsv" (lib.concatStrings (lib.mapAttrsToList (n: a:
+    "${n}\t${if a.flatpak != null then "flatpak" else "cmd"}\t${if a.flatpak != null then a.flatpak else lib.escapeShellArgs a.command}\t${
+      lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\n") cfg));
+  helper = pkgs.writeScript "solnix-lx-app-helper" ''
+    #!/usr/bin/ksh93
+    exec /usr/bin/ksh93 ${./lx-app-helper.sh} ${appTable} ${zoneName} ${./lx-flatpak-run.sh} "$@"
+  '';
+  launcher = pkgs.writeTextFile { name = "solnix-lx-app"; executable = true; destination = "/bin/solnix-lx-app"; text = ''
+    #!/usr/bin/ksh93
+    # solnix-lx-app <name> [file|uri ...]: run the declared Linux app <name> in the lx zone (solnix.lxApps)
+    exec /usr/bin/pfexec ${helper} "$@"
+  ''; };
+  desktopItems = pkgs.runCommand "solnix-lx-apps-desktop" { } (''
+    mkdir -p $out/share/applications
+  '' + lib.concatStrings (lib.mapAttrsToList (n: a: ''
+    cat > $out/share/applications/solnix-lx-${n}.desktop <<'EOF'
+    [Desktop Entry]
+    Type=Application
+    Name=${a.desktopEntry.name}
+    Comment=${a.desktopEntry.comment}
+    Exec=${launcher}/bin/solnix-lx-app ${n} %U
+    Icon=${a.desktopEntry.icon}
+    Categories=${lib.concatMapStrings (c: c + ";") a.desktopEntry.categories}
+    ${lib.optionalString (a.desktopEntry.mimeTypes != [ ]) "MimeType=${lib.concatMapStrings (m: m + ";") a.desktopEntry.mimeTypes}\n"}Terminal=false
+    X-solnix-Generated=solnix.lxApps
+    EOF
+  '') cfg));
+  profile = "solnix LX Apps";
+  # The default image: Debian's official trixie amd64 root file system (the debian:trixie-20261104 image's one layer,
+  # fetched by digest from Google's public Docker Hub mirror), gunzipped in a FOD as zones.nix does Alpine's.
+  debianRootfs = derivation {
+    name = "debian-trixie-20261104-amd64-rootfs.tar";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "${pkgs.solnix.gzip}/bin:/usr/bin";
+    src = import <nix/fetchurl.nix> {
+      url = "https://mirror.gcr.io/v2/library/debian/blobs/sha256:a6dd1c05fbba4f9028078a11f143cbb625d2408921eb8207bfa1dd1ad301276f";
+      sha256 = "a6dd1c05fbba4f9028078a11f143cbb625d2408921eb8207bfa1dd1ad301276f";
+      name = "debian-trixie-20261104-amd64-rootfs.tar.gz";
+    };
+    outputHashMode = "flat";
+    outputHashAlgo = "sha256";
+    outputHash = "f487d0da9ce0cd3b17ddb89deff39644274b08f2ff71e321a9e0e476ec2d46fe";
+    args = [ "-c" "gzip -dc < $src > $out" ];
+  };
+in
+{
+  options.solnix.lxApps = lib.mkOption {
+    type = t.attrsOf (t.submodule appOpts);
+    default = { };
+    description = "Linux desktop applications run in the shared lx zone `lxapps`, by name (see modules/config/lx-apps.nix).";
+  };
+  options.solnix.lxAppsZone = {
+    image = lib.mkOption { type = t.package; default = debianRootfs;
+      defaultText = "Debian 13 (trixie) amd64 root file system, debian:trixie-20261104";
+      description = "The zone's Linux root file system (an uncompressed tar, as solnix.zones.<n>.lxRootfs)."; };
+    address = lib.mkOption { type = t.str; default = "10.231.0.250/24";
+      description = "The zone's address on the zones etherstub (apt and Flathub downloads go out through the host's NAT)."; };
+    users = lib.mkOption { type = t.listOf t.str; default = [ ];
+      description = "Host users who may launch lx apps (they get the RBAC profile `${profile}`). Each needs a uid."; };
+    shareHome = lib.mkOption { type = t.listOf t.str; default = [ ]; example = [ "Documents" "Downloads" ];
+      description = ''
+        Subdirectories of each listed user's host home shared read-write into the zone, at the same path under the
+        zone user's home. Nothing else of the host home is visible in the zone.
+      ''; };
+  };
+
+  config = lib.mkIf on {
+    assertions = [
+      { assertion = lib.all (a: (a.command != [ ]) != (a.flatpak != null)) (lib.attrValues cfg);
+        message = "solnix.lxApps.<name>: set exactly one of `command` and `flatpak`."; }
+      { assertion = lib.all (n: builtins.match "[a-z0-9][a-z0-9_.-]*" n != null) (lib.attrNames cfg);
+        message = "solnix.lxApps.<name>: a name is [a-z0-9][a-z0-9_.-]* (it names a desktop file and a table key)."; }
+      { assertion = lib.all (u: config.users.users ? ${u} && config.users.users.${u}.uid != null) zcfg.users;
+        message = "solnix.lxAppsZone.users: every user must be declared in users.users with a uid."; }
+      { assertion = lib.all (d: builtins.match "[A-Za-z0-9][A-Za-z0-9 _.-]*" d != null) zcfg.shareHome;
+        message = "solnix.lxAppsZone.shareHome: plain directory names under the home, no `/` or `..`."; }
+    ];
+    solnix.enableZones = true;
+    solnix.zones.${zoneName} = {
+      brand = "lx";
+      lxRootfs = zcfg.image;
+      lxKernelVersion = "5.10.0";
+      inherit (zcfg) address;
+      bindMounts = {
+        "/run/user" = { hostPath = "/var/run/user"; isReadOnly = false; };
+      } // lib.listToAttrs (lib.concatMap (u: let h = config.users.users.${u}.home; in map (d:
+        lib.nameValuePair "/home/${u}/${d}" { hostPath = "${h}/${d}"; isReadOnly = false; }) zcfg.shareHome) zcfg.users);
+    };
+    environment.systemPackages = [ launcher desktopItems ];
+    environment.pathsToLink = [ "/share/applications" ];
+    # zoneadm verifies every lofs source before it installs or boots the zone, so the runtime-dir root (a tmpfs, empty
+    # at boot) and each shared home subdirectory must exist first: made here, before site/solnix-zones.
+    smf.services.solnix-lx-apps-dirs = {
+      enable = true;
+      category = "site";
+      description = "solnix lx apps: the host directories the lx apps zone mounts (/var/run/user, shared home dirs)";
+      model = "transient";
+      requires = [ "svc:/system/filesystem/local:default" ] ++ lib.optional (zcfg.users != [ ]) "svc:/site/solnix-create-homes:default";
+      dependents = [ "svc:/site/solnix-zones:default" ];
+      start.exec = "/usr/bin/ksh93 -c ${lib.escapeShellArg (''
+        /usr/bin/mkdir -p -m 0755 /var/run/user
+      '' + lib.concatMapStrings (u: let uu = config.users.users.${u}; in lib.concatMapStrings (d: ''
+        [[ -d ${lib.escapeShellArg "${uu.home}/${d}"} ]] || { /usr/bin/mkdir -m 0700 ${lib.escapeShellArg "${uu.home}/${d}"} && /usr/bin/chown ${u}:${uu.group} ${lib.escapeShellArg "${uu.home}/${d}"}; }
+      '') zcfg.shareHome) zcfg.users)}";
+      stop.exec = ":true";
+    };
+    # The RBAC profile: the helper alone, as euid 0 with all privileges. i.rbac (svc:/system/rbac) merges a fragment only when it is newer than
+    # the target file, and store files are dated 1970, so solnix-lx-apps-rbac copies them in with a fresh mtime.
+    smf.services.solnix-lx-apps-rbac = {
+      enable = true;
+      category = "site";
+      description = "solnix lx apps: the RBAC profile that lets the launcher's helper zlogin into the lx apps zone";
+      model = "transient";
+      requires = [ "svc:/system/rbac:default" ];
+      start.exec = "/usr/bin/ksh93 -c ${lib.escapeShellArg ''
+        printf '%s\n' ${lib.escapeShellArg "${profile}:solaris:cmd:::${helper}:euid=0;privs=all"} > /etc/security/exec_attr.d/solnix-lx-apps
+        printf '%s\n' ${lib.escapeShellArg "${profile}:::Run solnix.lxApps applications in the lx apps zone:auths=solaris.zone.manage/${zoneName}"} > /etc/security/prof_attr.d/solnix-lx-apps
+        /usr/sbin/svcadm refresh svc:/system/rbac:default
+      ''}";
+      stop.exec = ":true";
+    };
+    users.users = lib.genAttrs zcfg.users (_: { profiles = [ profile ]; });
+  };
+}

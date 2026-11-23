@@ -1,0 +1,69 @@
+#!/usr/bin/ksh93
+# lx-app-helper.sh <app-table> <zone> <flatpak-runner> <name> [file|uri ...]   (modules/config/lx-apps.nix)
+# Runs the declared Linux app <name> in the lx apps zone as the calling user. It runs as root through pfexec (the RBAC
+# profile "solnix LX Apps"), because zlogin needs every privilege; the caller is the real uid, which pfexec keeps.
+# NB: everything from the caller is untrusted. The app is looked up by name in the generation's table (a store file), the
+# user is getuid()'s, the environment handed to the zone is rebuilt here from that user's runtime dir, and the extra
+# arguments reach the app only as quoted arguments.
+# Zone-side setup it does once per zone boot: /dev/shm as tmpfs (lxinit runs no Linux init, so the zone's fstab is never
+# applied, and GTK 4's shm_open fallback for the missing memfd_create needs it), and a zone user with the caller's name and
+# uid. Per app, on its first launch: apt-get install of its `packages`, or flatpak install of its Flathub id.
+set -o pipefail
+export PATH=/usr/bin:/usr/sbin:/sbin
+TABLE=${1:?} ZONE=${2:?} FPRUN=${3:?} NAME=${4:?usage: solnix-lx-app <name> [args]}
+shift 4
+die() { print -u2 "solnix-lx-app: $*"; exit 1; }
+
+# 1. Who: the real uid (pfexec sets only the effective uid), its name, and its session runtime dir.
+uid=$(/usr/xpg4/bin/id -ru) || die "id"
+[[ $uid == +([0-9]) && $uid != 0 ]] || die "run it as a desktop user, not root"
+user=$(getent passwd "$uid" | cut -d: -f1)
+[[ $user == [a-z_]*([a-z0-9_-]) ]] || die "no passwd name for uid $uid"
+rt=/var/run/user/$uid
+# shellcheck disable=SC2012  # one known path; ls -n is the portable owner query on illumos
+[[ -d $rt && ! -L $rt && $(ls -nd "$rt" | awk '{print $3}') == "$uid" ]] || die "no runtime dir $rt owned by $user"
+
+# 2. What: the app's row in this generation's table.
+row=$(awk -F'\t' -v n="$NAME" '$1 == n' "$TABLE")
+[[ -n $row ]] || die "no lx app named '$NAME' (solnix.lxApps)"
+kind=$(print -r -- "$row" | cut -f2) what=$(print -r -- "$row" | cut -f3)
+pkgs=$(print -r -- "$row" | cut -f4 | tr ',' ' ') envs=$(print -r -- "$row" | cut -f5)
+
+# 3. The zone: running, /dev/shm mounted, the user present with the same uid.
+[[ $(zoneadm -z "$ZONE" list -p 2> /dev/null | cut -d: -f3) == running ]] || die "zone $ZONE is not running (svcs site/solnix-zones)"
+zl() { zlogin "$ZONE" "$@"; }
+zl /bin/sh -c 'mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777 tmpfs /dev/shm' || die "mounting /dev/shm in $ZONE"
+zl /bin/sh -c "getent passwd $user > /dev/null || useradd -u $uid -m -s /bin/bash $user" || die "adding $user in $ZONE"
+[[ $(zl /usr/bin/id -u "$user") == "$uid" ]] || die "zone user $user does not have uid $uid"
+
+# 4. First launch: install what the app needs (as root in the zone).
+if [[ $kind == flatpak ]]; then
+	zl /bin/sh -c "command -v flatpak > /dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends flatpak ca-certificates; }" ||
+		die "installing flatpak in $ZONE"
+	zl /bin/sh -c "flatpak info $what > /dev/null 2>&1 || { flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install -y --noninteractive flathub $what; }" ||
+		die "installing $what from Flathub"
+	zl /bin/sh -c "cat > /usr/local/sbin/lx-flatpak-run && chmod 0755 /usr/local/sbin/lx-flatpak-run" < "$FPRUN" || die "lx-flatpak-run"
+elif [[ -n $pkgs ]]; then
+	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
+		die "installing $pkgs in $ZONE"
+fi
+
+# 5. Run it as the user, with the session's sockets (all under /run/user/<uid>, the zone's view of $rt). zlogin joins its
+# arguments into one line that the zone's shell parses again, so every caller-supplied value is checked against a plain
+# pattern first and each app argument is shell-quoted.
+lang=${LANG:-C.UTF-8}; [[ $lang == +([A-Za-z0-9_.@-]) ]] || lang=C.UTF-8
+wd=${WAYLAND_DISPLAY:-wayland-1}; [[ $wd == +([A-Za-z0-9_.-]) ]] || die "bad WAYLAND_DISPLAY"
+x=/run/user/$uid
+sess="XDG_RUNTIME_DIR=$x HOME=/home/$user USER=$user LANG=$lang $envs"
+[[ -S $rt/$wd ]] && sess+=" WAYLAND_DISPLAY=$wd"
+[[ -S $rt/bus ]] && sess+=" DBUS_SESSION_BUS_ADDRESS=unix:path=$x/bus"
+[[ -S $rt/pulse/native ]] && sess+=" PULSE_SERVER=unix:$x/pulse/native"
+[[ -n ${DISPLAY:-} && $DISPLAY == :+([0-9]) ]] && sess+=" DISPLAY=$DISPLAY"
+args=""; for a in "$@"; do args+=" $(printf '%q' "$a")"; done
+# shellcheck disable=SC2086  # $sess and $what are word lists by design (checked or from the store table); zlogin rejoins them
+if [[ $kind == flatpak ]]; then
+	# lx-flatpak-run chroots, so it runs as zone root and drops to the user itself
+	exec zlogin "$ZONE" /usr/bin/env $sess LXFP_USER=$user /usr/local/sbin/lx-flatpak-run "$what"$args
+fi
+# shellcheck disable=SC2086  # as above
+exec zlogin -l "$user" "$ZONE" /usr/bin/env $sess $what$args

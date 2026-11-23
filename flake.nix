@@ -195,6 +195,13 @@
           modules = [ ./configurations/lx4-test.nix ];
         };
 
+        # lx apps test system (cloud-ec2 + the lx apps zone with two Linux apps). Test-only: no image builds it.
+        lx-apps-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/lx-apps-test.nix ];
+        };
+
         # The PostgreSQL build-farm animal + dev host role (base + pgfarm).
         # This is what an installer selects for that machine.
         pgfarm = solnixSystem {
