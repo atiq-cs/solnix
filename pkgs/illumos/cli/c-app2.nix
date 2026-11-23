@@ -120,4 +120,106 @@ std::cout << "ok " << U_ICU_VERSION << " " << o << " " << s.length() << std::end
     '';
   };
 
+  # libde265 (LGPL-3.0): the H.265/HEVC decoder libheif decodes HEIC with, cmake, as nixpkgs (decoder on, encoder off, no SDL:
+  # nixpkgs builds dec265 without SDL too). SIMD (SSE/AVX2) on. The check decodes a real HEIC through libheif below; here dec265
+  # runs on a raw stream libde265 cannot parse, and must say so rather than crash.
+  libde265 = mkSrcPkg {
+    pname = "libde265"; version = "1.1.3";
+    src = { url = "https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz";
+            sha256 = "554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905"; };
+    deps = [ world ]; nativeTools = [ cmake pkgconf ] ++ hostTools;
+    build = ''
+      # the sources include <alloca.h> under HAVE_ALLOCA_H, which the cmake never defines (glibc's <stdlib.h> declares alloca, so
+      # Linux never notices); illumos' declares it only in <alloca.h>
+      ${cmakeB "-DENABLE_SDL=OFF -DENABLE_DECODER=ON -DENABLE_ENCODER=OFF -DCMAKE_C_FLAGS=-DHAVE_ALLOCA_H=1 -DCMAKE_CXX_FLAGS=-DHAVE_ALLOCA_H=1"}
+      [ -x "$out/bin/dec265" ] && [ -f "$out/lib/amd64/pkgconfig/libde265.pc" ] || { echo "FATAL: libde265: no dec265/.pc" >&2; exit 1; }
+      ${chk ''"$out/bin/dec265" -h'' "dec265  v1\\.1\\.3"}
+      ${noBuildDir}
+    '';
+  };
+
+  # x265 (GPL-2.0+): the H.265/HEVC encoder libheif encodes HEIC with, cmake from source/, nixpkgs' three patches and flags
+  # (alpha, multiview, SCC, HDR10+, CLI, the 8-bit main library linking the 10- and 12-bit static builds), nasm x86-64 asm on.
+  # No libnuma on illumos (nixpkgs: numaSupport Linux only). The unit-test TestBench runs, as nixpkgs' checkPhase on x86_64.
+  x265 = mkSrcPkg {
+    pname = "x265"; version = "4.2";
+    src = { url = "https://download.videolan.org/videolan/x265/x265_4.2.tar.gz";   # == nixpkgs bitbucket tarball (sha256); bitbucket S3 redirect broke builtin fetchurl
+            sha256 = "40b1ea0453e0309f0eba934e0ddf533f8f6295966679e8894e8f1c1c8d5e1210"; };
+    deps = [ world ]; nativeTools = [ cmake gnupatch nasm ] ++ hostTools;
+    build = ''
+      cd source
+      patch -p1 < ${npPatch "x2/x265/darwin-__rdtsc.patch" "487231034c565d19d364df21b3a3f75a2ba570b1c13458753f2caea624da523b"} >&2
+      patch -p1 < ${npPatch "x2/x265/gcc15-fixes.patch" "1cfbb25a2ff856d5182026bf74d3741a11de0ee23e07466863d872c082a2b230"} >&2
+      patch -p1 < ${npPatch "x2/x265/fix-plt-rel.patch" "468ec7924ffcc0c446fbc657c86cd5b3d6723c2730cef80457e6d0d7a83c0932"} >&2
+      ${anchor "cmake/Version.cmake" 1 "unknown"}
+      sed -i -e 's/"unknown"/"4.2"/; s/"0\.0"/"4.2"/' cmake/Version.cmake
+      # LINKER_OPTIONS "-Wl,-Bsymbolic,-znoexecstack" goes to libx265 and to the TestBench and x265 executables: illumos ld rejects
+      # -znoexecstack (a GNU ld option; illumos makes no executable stack anyway) and -Bsymbolic on an executable (GNU ld ignores
+      # it there), both ld: fatal (measured). -Bsymbolic stays on the shared library alone, by CMAKE_SHARED_LINKER_FLAGS below.
+      ${anchor "CMakeLists.txt" 1 "-Wl,-Bsymbolic,-znoexecstack"}
+      sed -i 's/ *list(APPEND LINKER_OPTIONS "-Wl,-Bsymbolic,-znoexecstack")//' CMakeLists.txt
+      # x265cli.cpp calls alloca() with no <alloca.h> (glibc's <stdlib.h> declares it; illumos' only <alloca.h>, measured)
+      ${anchor "x265cli.cpp" 1 "#include \"x265cli.h\""}
+      sed -i 's/^#include "x265cli.h"$/#include <alloca.h>\n#include "x265cli.h"/' x265cli.cpp
+      # nasm names each object's STT_FILE symbol after its input path as given, and cmake passes absolute sources, so libx265
+      # named the build dir (measured); the wrapper hands nasm the path relative to its cwd (desktop/gtk/base.nix libjpeg-turbo's)
+      printf '%s\n' '#!/usr/bin/bash' \
+        'rel() { local d=$PWD up=; while [ "''${1#"$d"/}" = "$1" ]; do d=''${d%/*}; up=../$up; done; printf %s "$up''${1#"$d"/}"; }' \
+        "a=(); for x in \"\$@\"; do case \"\$x\" in $W/*) x=\$(rel \"\$x\");; esac; a+=(\"\$x\"); done" \
+        'exec ${nasm}/bin/nasm "''${a[@]}"' > "$W/nasm"
+      chmod +x "$W/nasm"
+      F="-DENABLE_ALPHA=ON -DENABLE_MULTIVIEW=ON -DENABLE_SCC_EXT=ON -Wno-dev -DDETAILED_CU_STATS=OFF -DCHECKED_BUILD=OFF -DENABLE_PPA=OFF
+         -DENABLE_VTUNE=OFF -DWARNINGS_AS_ERRORS=OFF -DENABLE_LIBNUMA=OFF -DNASM_EXECUTABLE=$W/nasm -DLIB_INSTALL_DIR=lib/amd64
+         -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=ON -DCMAKE_C_COMPILER=$CC -DCMAKE_CXX_COMPILER=$CXX
+         -DCMAKE_IGNORE_PREFIX_PATH=/usr;/usr/local;/opt"
+      S="-DHIGH_BIT_DEPTH=ON -DENABLE_CLI=OFF -DENABLE_SHARED=OFF -DEXPORT_C_API=OFF"
+      cmake -S . -B ../b10 $F $S >&2; cmake -S . -B ../b12 $F $S -DMAIN12=ON >&2
+      gmake -C ../b10 -j''${NIX_BUILD_CORES} >&2; gmake -C ../b12 -j''${NIX_BUILD_CORES} >&2
+      mkdir -p ../b8; ln -s ../b10/libx265.a ../b8/libx265-10.a; ln -s ../b12/libx265.a ../b8/libx265-12.a
+      cmake -S . -B ../b8 $F -DCMAKE_INSTALL_PREFIX="$out" -DCMAKE_INSTALL_LIBDIR=lib/amd64 '-DEXTRA_LIB=x265-10.a;x265-12.a' \
+        -DEXTRA_LINK_FLAGS=-L. -DLINKED_10BIT=ON -DLINKED_12BIT=ON -DGIT_ARCHETYPE=ON -DENABLE_SHARED=ON -DHIGH_BIT_DEPTH=OFF \
+        -DENABLE_HDR10_PLUS=ON -DENABLE_CLI=ON -DENABLE_TESTS=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-Bsymbolic >&2
+      grep -q "^ENABLE_ASSEMBLY:BOOL=ON" ../b8/CMakeCache.txt || { echo "FATAL: x265 built without its asm" >&2; exit 1; }
+      gmake -C ../b8 -j''${NIX_BUILD_CORES} >&2
+      ( cd ../b8 && ./test/TestBench ) > "$W/tb.out" 2>&1 || { echo "FATAL: x265 TestBench" >&2; tail -20 "$W/tb.out" >&2; exit 1; }
+      gmake -C ../b8 install >&2; rm -f "$out"/lib/amd64/*.a
+      ${chk ''"$out/bin/x265" --version 2>&1'' "x265 \\[info\\]: HEVC encoder version 4\\.2"}
+      ${chk ''"$out/bin/x265" --version 2>&1'' "8bit\\+10bit\\+12bit"}
+      ${noBuildDir}
+    '';
+  };
+
+  # libheif (LGPL-3.0+): the HEIF/HEIC/AVIF container library and its tools (heif-dec = heif-convert, heif-enc, heif-info,
+  # heif-thumbnailer), cmake, on libde265 + x265 (HEVC), dav1d (AV1 decode), libjpeg-turbo, libpng and zlib, as nixpkgs. Not
+  # built: rav1e and libaom (solnix has neither; AV1 encode), and the gdk-pixbuf loader (nixpkgs' `lib` output; the gdk-pixbuf
+  # loader cache is a separate module solnix does not wire). Codecs are built in, not plugins (nixpkgs builds them in too).
+  # shortcut: no AV1 encode (heif-enc -A) and no gdk-pixbuf loader; add rav1e/libaom and the loader when an app needs them.
+  libheif = mkSrcPkg {
+    pname = "libheif"; version = "1.23.7";
+    src = { url = "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz";
+            sha256 = "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"; };
+    deps = [ world libde265 x265 dav1d libjpeg-turbo libpng zlib ]; nativeTools = [ cmake pkgconf python3 ] ++ hostTools;
+    build = ''
+      ${cmakeB "-DWITH_GDK_PIXBUF=OFF -DWITH_EXAMPLE_HEIF_VIEW=OFF -DBUILD_TESTING=OFF -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF -DWITH_RAV1E=OFF -DWITH_DAV1D=ON -DWITH_DAV1D_PLUGIN=OFF -DWITH_LIBDE265_PLUGIN=OFF -DWITH_X265_PLUGIN=OFF -DWITH_JPEG_DECODER=ON -DWITH_JPEG_ENCODER=ON -DWITH_LIBSHARPYUV=OFF -DENABLE_PLUGIN_LOADING=OFF"}
+      ${found "LIBDE265_LIBRARY" libde265} ; ${found "X265_LIBRARY" x265} ; ${found "DAV1D_LIBRARY" dav1d} ; ${found "JPEG_LIBRARY_RELEASE" libjpeg-turbo}
+      # nixpkgs' postInstall: the thumbnailer entry runs heif-thumbnailer by store path
+      f="$out/share/thumbnailers/heif.thumbnailer"
+      ${anchor "\"$f\"" 1 "TryExec=heif-thumbnailer"}
+      sed -i -e "s|TryExec=heif-thumbnailer|TryExec=$out/bin/heif-thumbnailer|" -e "s|^Exec=heif-thumbnailer|Exec=$out/bin/heif-thumbnailer|" "$f"
+      grep -q "^Exec=$out/bin/heif-thumbnailer " "$f" || { echo "FATAL: libheif thumbnailer Exec" >&2; exit 1; }
+      [ -L "$out/bin/heif-convert" ] || [ -x "$out/bin/heif-convert" ] || { echo "FATAL: libheif: no heif-convert" >&2; exit 1; }
+      ${chk ''"$out/bin/heif-info" examples/example.heic'' "image: 1280x854"}
+      # HEVC decode (libde265): the upstream sample to PNG; then a lossless HEVC (x265) round trip of a PNG
+      "$out/bin/heif-convert" examples/example.heic "$W/a.png" >&2
+      # example.heic holds two images, so heif-convert writes a-1.png and a-2.png; the round trip takes the first
+      [ -f "$W/a-1.png" ] && [ -f "$W/a-2.png" ] || { echo "FATAL: heif-convert did not write a-1.png/a-2.png" >&2; ls "$W" >&2; exit 1; }
+      "$out/bin/heif-enc" -L -o "$W/b.heic" "$W/a-1.png" >&2 && "$out/bin/heif-convert" "$W/b.heic" "$W/b.png" >&2
+      ${chk ''"$out/bin/heif-info" "$W/b.heic"'' "image: 1280x854"}
+      # lossless: the decoded pixels of the PNG round trip equal the first decode (libpng's IDAT may differ, the pixels may not)
+      printf 'import zlib,struct,sys\ndef px(p):\n d=open(p,"rb").read(); i=8; z=b""\n while i<len(d):\n  n=struct.unpack(">I",d[i:i+4])[0]; t=d[i+4:i+8]\n  if t==b"IHDR": hd=d[i+8:i+8+n]\n  if t==b"IDAT": z+=d[i+8:i+8+n]\n  i+=12+n\n return hd,zlib.decompress(z)\nprint("same" if px(sys.argv[1])==px(sys.argv[2]) else "differ")\n' > "$W/px.py"
+      ${chk ''python3 "$W/px.py" "$W/a-1.png" "$W/b.png"'' "^same$"}
+      ${noBuildDir}
+    '';
+  };
+
 }

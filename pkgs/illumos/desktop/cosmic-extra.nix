@@ -11,11 +11,11 @@
 # Not here, and why:
 #   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
 #     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
-#   cosmic-reader links MuPDF (mupdf-sys), cosmic-viewer libheif and libjpeg-turbo through cmake -sys crates.
+#   cosmic-reader links MuPDF (mupdf-sys).
 #   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
 #   cosmic-monitor builds, but its sysinfo (jackpot51's redox-0.39 branch) has no illumos backend: it takes the
 #     unknown/ arm (IS_SUPPORTED_SYSTEM = false), so every CPU, memory and process list would be empty.
-{ base, openssl, libqalculate, world }:
+{ base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
   # the source tarball, unpacked by Nix as cosmic.nix's unpack does (builtin:unpack-channel)
@@ -114,6 +114,53 @@ in {
       # bin/ is the builder's env wrapper; the program is libexec/
       grep -q "${libqalculate}/bin/qalc" "$out/libexec/cosmic-ext-calculator" || { echo "FATAL: calculator does not name the store qalc" >&2; exit 1; }
       [ "$(${libqalculate}/bin/qalc -t 2+2)" = 4 ] || { echo "FATAL: the store qalc" >&2; exit 1; }
+    '';
+  };
+  # System76's image viewer. nixpkgs builds libheif-sys with its embedded libheif and turbojpeg-sys with its bundled
+  # libjpeg-turbo (cmake + nasm in nativeBuildInputs); here both link the store libraries through pkg-config instead, the way
+  # NixOS links every other -sys crate: the workspace's libheif-rs takes no embedded-libheif (system-deps then probes libheif
+  # >= 1.17 by pkg-config) and TURBOJPEG_SOURCE=pkg-config. One copy of each library, and no cmake run inside cargo. The
+  # wallpaper action runs cosmic-randr: by store path. Dropped: wgpu (the binary's default feature; wayland stays).
+  cosmic-viewer = mk {
+    pname = "cosmic-viewer"; version = "1.11.0"; url = epoch "cosmic-viewer";
+    sha256 = "9143d8fa1f5e88144b9ab44ebb2f9fee73498fece4a68dda7492866a2cecd691";
+    vendorHash = "sha256-9JAQjMS4J05BBI9KAtp5xrHExHJuP+uR8e89mnBMLH8=";
+    # libheif.pc's Requires.private (libde265, x265, dav1d), which pkg-config resolves even for a shared link: libheif's deps
+    libDirs = "${libheif} ${libheif.drvAttrs.depsArg} ${a0.libDirs}"; bins = "cosmic-viewer";
+    features = "wayland"; cargoArgs = "-p cosmic-viewer";
+    VERGEN_GIT_SHA = "epoch-1.11.0"; TURBOJPEG_SOURCE = "pkg-config"; TURBOJPEG_DYNAMIC = "1";
+    prep = tomlEdit [ [ "  \"embedded-libheif\",\n" "" ] ] + ''
+      f=cosmic-viewer/src/app.rs
+      [ "$(grep -c 'Command::new("cosmic-randr")' $f)" = 1 ] || { echo "FATAL: viewer cosmic-randr anchor" >&2; exit 1; }
+      sed -i 's|Command::new("cosmic-randr")|Command::new("${cosmic-randr}/bin/cosmic-randr")|' $f
+      ! grep -rn 'Command::new("[a-z]' --include=*.rs . --exclude-dir=vendor || { echo "FATAL: viewer: a bare-name exec is left" >&2; exit 1; }
+      # rfd (the file dialog) gates its xdg-desktop-portal backend on the Linux and BSD target_os list, so on illumos it had no
+      # backend at all (E0277, measured). The portal is the same D-Bus API here: openbsd's gates become openbsd or illumos, in
+      # src/ and Cargo.toml (ashpd is already in Cargo.lock), and the checksums of the edited files are re-stamped.
+      python3 - vendor/rfd <<'EOF'
+      import hashlib, json, os, sys
+      d = sys.argv[1]; old = 'target_os = "openbsd"'; new = 'target_os = "openbsd", target_os = "illumos"'
+      j = json.load(open(os.path.join(d, ".cargo-checksum.json"))); n = 0
+      for rel in ["Cargo.toml"] + [os.path.join("src", f) for f in os.listdir(os.path.join(d, "src")) if f.endswith(".rs")]:
+          p = os.path.join(d, rel); s = open(p).read()
+          if old not in s: continue
+          s = s.replace(old, new); open(p, "w").write(s); n += 1
+          j["files"][rel] = hashlib.sha256(s.encode()).hexdigest()
+      if n < 2: sys.exit("FATAL: rfd illumos widen touched %d files" % n)
+      json.dump(j, open(os.path.join(d, ".cargo-checksum.json"), "w"), separators=(",", ":"))
+      EOF
+    '';
+    install = ''
+      install -Dm0644 res/com.system76.CosmicViewer.desktop "$out/share/applications/com.system76.CosmicViewer.desktop"
+      install -Dm0644 res/com.system76.CosmicViewer.metainfo.xml "$out/share/metainfo/com.system76.CosmicViewer.metainfo.xml"
+      for d in res/icons/hicolor/*/; do s=$(basename $d)
+        install -Dm0644 "$d/apps/com.system76.CosmicViewer.svg" "$out/share/icons/hicolor/$s/apps/com.system76.CosmicViewer.svg"; done
+    '';
+    check = ''
+      runok cosmic-viewer --help
+      for l in libheif.so.1 libturbojpeg.so.0; do
+        elfdump -d "$out/libexec/cosmic-viewer" | grep -q "NEEDED.*$l" || { echo "FATAL: viewer does not link the store $l" >&2; exit 1; }
+      done
     '';
   };
   # cosmic-utils' tweaks (themes, panel/dock layouts, snapshots). openssl: reqwest's native-tls (theme downloads),
