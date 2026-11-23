@@ -222,4 +222,124 @@ std::cout << "ok " << U_ICU_VERSION << " " << o << " " << s.length() << std::end
     '';
   };
 
+  # jbig2dec (AGPL-3.0): the JBIG2 decoder MuPDF links, autotools, nixpkgs' CVE-2026-38076 fix. nixpkgs runs ./autogen.sh on the
+  # tag archive; the release tarball (the same code, with the configure upstream's autogen.sh generates) is used here, so no
+  # autotools run. The check runs upstream's C unit tests (gmake check minus the python driver, which reads test files the
+  # tarball does not ship) and decodes the bundled Annex H stream, the JBIG2 spec's own sample page.
+  jbig2dec = mkSrcPkg {
+    pname = "jbig2dec"; version = "0.20";
+    src = { url = "https://github.com/ArtifexSoftware/jbig2dec/releases/download/0.20/jbig2dec-0.20.tar.gz";
+            sha256 = "7b63ff6470289547e7a3a0f145cb8ea6c2afffdd65645b7d87d3b7febc96fb3a"; };
+    deps = [ world libpng ]; nativeTools = [ gnupatch pkgconf ] ++ hostTools;
+    build = ''
+      patch -p1 < ${fetch "https://github.com/ArtifexSoftware/jbig2dec/commit/cc37d0931aa71582f7128736a068c92cd8712d9b.patch" "17db3ccd56a1849356f0084028dc81d88653617824621d9568766130674e1068"} >&2
+      ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static >&2
+      gmake -j''${NIX_BUILD_CORES} >&2
+      gmake check TESTS="test_sha1 test_huffman test_arith" >&2
+      gmake install >&2
+      "$out/bin/jbig2dec" -t pbm -o "$W/h.pbm" annex-h.jbig2 >&2
+      ${chk ''head -2 "$W/h.pbm" | tr '\n' ' ' '' "^P4 64 56 $"}
+      ${chk ''"$out/bin/jbig2dec" --version'' "jbig2dec 0\\.20"}
+      ${noBuildDir}
+    '';
+  };
+
+  # gumbo (Apache-2.0): the HTML5 parser MuPDF's HTML/EPUB reader links, 0.14.1 from Codeberg (the gumbo-parser fork nixpkgs
+  # follows), autotools from the tag (autoreconf), as nixpkgs. No gtest unit tests (nixpkgs runs none); the check parses a
+  # document through the installed library.
+  gumbo = mkSrcPkg {
+    pname = "gumbo"; version = "0.14.1";
+    src = { url = "https://codeberg.org/gumbo-parser/gumbo-parser/archive/0.14.1.tar.gz";
+            sha256 = "ba5d13b9b508ec693613b3b61518163aced38f8e885f7e28dc047348a4e61365"; };
+    deps = [ world ]; nativeTools = autoreconfTools ++ [ pkgconf ] ++ hostTools;
+    build = ''
+      ${autoreconf}
+      ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-examples >&2
+      gmake -j''${NIX_BUILD_CORES} >&2; gmake install >&2
+      ${tprog ''#include <gumbo.h>
+#include <stdio.h>
+int main(void){ GumboOutput *o = gumbo_parse("<p class=x>solnix<b>gumbo");
+GumboNode *body = o->root->v.element.children.data[1]; GumboNode *p = body->v.element.children.data[0];
+GumboNode *t = p->v.element.children.data[0];
+printf("ok %s %s %d\n", gumbo_normalized_tagname(p->v.element.tag), t->v.text.text, p->v.element.children.length);
+gumbo_destroy_output(&kGumboDefaultOptions, o); return 0; }'' "-lgumbo"}
+      ${chk ''"$W/t"'' "^ok p solnix 2$"}
+      ${noBuildDir}
+    '';
+  };
+
+  # mupdf (AGPL-3.0): the PDF/XPS/EPUB/CBZ renderer, libmupdf + mutool, shared, nixpkgs' USE_SYSTEM_LIBS=yes (freetype,
+  # harfbuzz, openjpeg, jbig2dec, libjpeg-turbo, gumbo and zlib from the store; lcms2mt, mujs and extract stay bundled, as in
+  # nixpkgs: they are MuPDF's own forks) and its mupdf.pc. Departures, each one of nixpkgs' own switches: no X11 and no GL
+  # viewer (enableX11/enableGL false: COSMIC is Wayland, and the mupdf-x11/mupdf-gl viewers would only pull libX11 and freeglut),
+  # no curl (enableCurl false: that is mupdf-x11's progressive HTTP loading), brotli bundled (solnix's brotli is the nix chain's,
+  # not a public attr). The check draws a page with mutool and checks its pixels, and a C program opens the PDF through libmupdf.
+  mupdf = mkSrcPkg {
+    pname = "mupdf"; version = "1.28.5";
+    src = { url = "https://mupdf.com/downloads/archive/mupdf-1.28.5-source.tar.gz";
+            sha256 = "98a5c10cda20c3992cdf76ff6b2a1149c32bd79cc796d3f703230b1185b7e934"; };
+    # glib, pcre2 and freetype's private set: harfbuzz.pc's and freetype2.pc's Requires(.private), which pkg-config resolves
+    deps = [ world freetype harfbuzz openjpeg jbig2dec libjpeg-turbo gumbo zlib ]; linkDeps = [ glib pcre2 ] ++ ftPriv;
+    nativeTools = [ pkgconf python3 ] ++ hostTools;
+    build = ''
+      # nixpkgs' preConfigure, plus the two bundled copies its buildInputs replace too (gumbo; freeglut, with no GL)
+      for d in curl freetype glfw harfbuzz jbig2dec libjpeg openjpeg zlib gumbo-parser freeglut; do
+        [ -e thirdparty/$d ] && find thirdparty/$d -depth -delete; done
+      # OS=SunOS takes Makerules' generic Unix arm. Three of its GNU-toolchain assumptions are illumos-wrong (each measured):
+      # USE_ARGUMENT_FILE (GNU make >= 4) hands ar an @file, which illumos ar does not read; LDREMOVEUNREACH is
+      # -Wl,--gc-sections, which illumos ld rejects (left empty: no section GC, a larger library); and the non-Linux LIB_LDFLAGS sets
+      # no soname, so the library is named as Linux names it ($(notdir $@), libmupdf.so.28.5), by -h.
+      M=(prefix="$out" libdir="$out/lib/amd64" shared=yes USE_SYSTEM_LIBS=yes USE_SYSTEM_BROTLI=no HAVE_X11=no HAVE_GLUT=no
+         HAVE_CURL=no build=release verbose=yes CC="$CC" CXX="$CXX" OS=SunOS USE_ARGUMENT_FILE=no
+         LDREMOVEUNREACH= 'LIB_LDFLAGS=-shared -Wl,-h,$(notdir $@)')
+      gmake -j''${NIX_BUILD_CORES} "''${M[@]}" >&2
+      gmake "''${M[@]}" install-libs install-apps install-docs >&2
+      elfdump -d "$out/lib/amd64/libmupdf.so.28.5" | grep -q "SONAME.*libmupdf\.so\.28\.5" || { echo "FATAL: libmupdf soname" >&2; exit 1; }
+      find "$out/share/doc" -depth -delete
+      # nixpkgs' postInstall: a pkg-config file (upstream installs none)
+      mkdir -p "$out/lib/amd64/pkgconfig"
+      cat > "$out/lib/amd64/pkgconfig/mupdf.pc" <<EOF
+prefix=$out
+libdir=$out/lib/amd64
+includedir=$out/include
+
+Name: mupdf
+Description: Library for rendering PDF documents
+Version: 1.28.5
+Libs: -L$out/lib/amd64 -lmupdf
+Cflags: -I$out/include
+EOF
+      # the store libraries, not bundled copies: libmupdf NEEDs each one
+      for l in libfreetype libharfbuzz libopenjp2 libjbig2dec libjpeg libgumbo libz; do
+        elfdump -d "$out/lib/amd64/libmupdf.so.28.5" | grep -q "NEEDED.*$l\." || { echo "FATAL: libmupdf does not link $l" >&2; exit 1; }
+      done
+      ${chk ''"$out/bin/mutool" -v 2>&1'' "mutool version 1\\.28\\.5"}
+      # a one-page PDF, with a real xref table: a red square, x 10..60 and y 40..90 in PDF space (top-down rows 10..60), on a
+      # 100x100 page, drawn at 72 dpi
+      printf '%s\n' 'import sys' 'c = b"1 0 0 rg 10 40 50 50 re f"' \
+        'objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",' \
+        '        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R>>",' \
+        '        b"<</Length %d>>stream\n" % len(c) + c + b"\nendstream"]' \
+        'out = b"%PDF-1.4\n"; offs = []' \
+        'for n, o in enumerate(objs, 1): offs.append(len(out)); out += b"%d 0 obj\n" % n + o + b"\nendobj\n"' \
+        'x = len(out); out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)' \
+        'out += b"".join(b"%010d 00000 n \n" % o for o in offs)' \
+        'out += b"trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)' \
+        'open(sys.argv[1], "wb").write(out)' > "$W/mkpdf.py"
+      python3 "$W/mkpdf.py" "$W/t.pdf"
+      "$out/bin/mutool" draw -q -c rgb -r 72 -o "$W/t.pnm" "$W/t.pdf" 1 >&2
+      # P6 header, then 3 bytes a pixel: (30,30) red, (90,90) white
+      printf '%s\n' 'import sys' 'd = open(sys.argv[1], "rb").read().split(b"\n", 3)' 'px = d[3]' \
+        'print(d[0].decode(), d[1].decode(), px[(30*100+30)*3:(30*100+30)*3+3].hex(), px[(90*100+90)*3:(90*100+90)*3+3].hex())' > "$W/px.py"
+      ${chk ''python3 "$W/px.py" "$W/t.pnm"'' "^P6 100 100 ff0000 ffffff$"}
+      ${chk ''"$out/bin/mutool" info "$W/t.pdf"'' "Pages: 1"}
+      ${tprog ''#include <mupdf/fitz.h>
+#include <stdio.h>
+int main(int c, char **v){ fz_context *x = fz_new_context(NULL, NULL, FZ_STORE_UNLIMITED); fz_register_document_handlers(x);
+fz_document *d = fz_open_document(x, v[1]); fz_page *p = fz_load_page(x, d, 0); fz_rect r = fz_bound_page(x, p);
+printf("ok %s %d %g %g\n", FZ_VERSION, fz_count_pages(x, d), r.x1, r.y1); fz_drop_page(x, p); fz_drop_document(x, d); fz_drop_context(x); return 0; }'' "-lmupdf"}
+      ${chk ''"$W/t" "$W/t.pdf"'' "^ok 1\\.28\\.5 1 100 100$"}
+      ${noBuildDir}
+    '';
+  };
 }

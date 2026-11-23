@@ -11,11 +11,10 @@
 # Not here, and why:
 #   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
 #     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
-#   cosmic-reader links MuPDF (mupdf-sys).
 #   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
 #   cosmic-monitor builds, but its sysinfo (jackpot51's redox-0.39 branch) has no illumos backend: it takes the
 #     unknown/ arm (IS_SUPPORTED_SYSTEM = false), so every CPU, memory and process list would be empty.
-{ base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr }:
+{ base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr, mupdfDeps, libclang }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
   # the source tarball, unpacked by Nix as cosmic.nix's unpack does (builtin:unpack-channel)
@@ -161,6 +160,56 @@ in {
       for l in libheif.so.1 libturbojpeg.so.0; do
         elfdump -d "$out/libexec/cosmic-viewer" | grep -q "NEEDED.*$l" || { echo "FATAL: viewer does not link the store $l" >&2; exit 1; }
       done
+    '';
+  };
+  # System76's document reader (PDF, EPUB, XPS, CBZ), at nixpkgs' pin. The mupdf crate builds MuPDF itself (mupdf-sys runs
+  # MuPDF's make libs, then bindgen on its headers, as nixpkgs: rustPlatform.bindgenHook); its default sys-lib feature links
+  # freetype, harfbuzz, openjpeg, jbig2dec, libjpeg-turbo, gumbo, zlib and brotli from the store through pkg-config, as nixpkgs'
+  # buildInputs. No OCR: the mupdf crate's default features minus tesseract (sys-lib would want a system leptonica and
+  # tesseract, which solnix lacks; nixpkgs' own mupdf builds without OCR too, enableOcr = false), and minus docx-output (DOCX/ODT
+  # writing, which the reader never does; its template step runs unzip by name). mupdf-sys sets OS to a non-empty dummy, so MuPDF takes its generic Unix arm; MAKEFLAGS gives it the two
+  # illumos fixes the store mupdf recipe (cli/c-app2.nix) needs: no --gc-sections and no ar @file. The thumbnailer entry runs
+  # the reader by store path (nixpkgs' postInstall). Dropped: wgpu.
+  cosmic-reader = mk {
+    pname = "cosmic-reader"; version = "0-unstable-2026-10-20";
+    url = "https://codeload.github.com/pop-os/cosmic-reader/tar.gz/208c76f08199c19629efed630ca78aea2149a6e9";
+    sha256 = "b8bfac11cd5454d3a6864135532f0660f5b9caa0e1ee6e2aff58782733bcd335";
+    vendorHash = "sha256-xgsINr9rLavTnuuhySYeeL87iEYA883g8I65oxCakyw=";
+    libDirs = "${builtins.concatStringsSep " " (map toString mupdfDeps)} ${a0.libDirs}"; bins = "cosmic-reader";
+    features = "mupdf,sys-lib,xdg-portal"; inherit libclang;
+    VERGEN_GIT_SHA = "208c76f08199c19629efed630ca78aea2149a6e9";
+    MAKEFLAGS = "LDREMOVEUNREACH= USE_ARGUMENT_FILE=no";
+    # mupdf-sys compiles C++ too (cc-rs, its wrapper glue): the builder's C wrapper ($CC) with g++ in place of gcc, so C++
+    # objects get the same store RUNPATH and -L set
+    prep = ''
+      sed 's|/bin/gcc -m64|/bin/g++ -m64|g' "$CC" > "$W/w/c++"; chmod +x "$W/w/c++"
+      [ "$(grep -c '/bin/g++ -m64' "$W/w/c++")" -ge 1 ] || { echo "FATAL: reader c++ wrapper" >&2; exit 1; }
+      export CXX="$W/w/c++" CXX_x86_64_unknown_illumos="$W/w/c++"
+      # mupdf-sys walks wrapper/ in fs::read_dir order, which is the directory's own order (ZFS: per build dir), both for the
+      # cc-rs object list and for bindgen's input, so the linked layout differed between builds (nix-store --check DIFFERS in
+      # .text, measured). Both walks sorted by path, and the file's checksum re-stamped.
+      python3 - vendor/mupdf-sys <<'EOF'
+      import hashlib, json, os, sys
+      d = sys.argv[1]; p = os.path.join(d, "build.rs"); s = open(p).read()
+      old = '    for entry in fs::read_dir("wrapper")? {\n        let entry = entry?;\n        let path = entry.path();\n'
+      new = ('    let mut paths = fs::read_dir("wrapper")?.map(|e| e.map(|e| e.path())).collect::<std::result::Result<Vec<_>, _>>()?;\n'
+             '    paths.sort();\n    for path in paths {\n')
+      if s.count(old) != 2: sys.exit("FATAL: mupdf-sys wrapper read_dir anchors x%d (want 2)" % s.count(old))
+      s = s.replace(old, new); open(p, "w").write(s)
+      c = os.path.join(d, ".cargo-checksum.json"); j = json.load(open(c))
+      j["files"]["build.rs"] = hashlib.sha256(s.encode()).hexdigest(); json.dump(j, open(c, "w"), separators=(",", ":"))
+      EOF
+    '' + tomlEdit [ [ "[dependencies.mupdf]\nversion = \"0.7\"\noptional = true\n"
+      "[dependencies.mupdf]\nversion = \"0.7\"\noptional = true\ndefault-features = false\nfeatures = [\"js\", \"xps\", \"svg\", \"cbz\", \"img\", \"html\", \"epub\", \"system-fonts\", \"brotli\"]\n" ] ];
+    install = ''
+      install -Dm0644 res/com.system76.CosmicReader.desktop "$out/share/applications/com.system76.CosmicReader.desktop"
+      install -Dm0644 res/com.system76.CosmicReader.thumbnailer "$out/share/thumbnailers/com.system76.CosmicReader.thumbnailer"
+      sed -i -e "s|^TryExec=cosmic-reader$|TryExec=$out/bin/cosmic-reader|" -e "s|^Exec=cosmic-reader |Exec=$out/bin/cosmic-reader |" \
+        "$out/share/thumbnailers/com.system76.CosmicReader.thumbnailer"
+      [ "$(grep -c "=$out/bin/cosmic-reader" "$out/share/thumbnailers/com.system76.CosmicReader.thumbnailer")" = 2 ] \
+        || { echo "FATAL: reader thumbnailer Exec" >&2; exit 1; }
+      for d in res/icons/hicolor/*/; do s=$(basename $d)
+        install -Dm0644 "$d/apps/com.system76.CosmicReader.svg" "$out/share/icons/hicolor/$s/apps/com.system76.CosmicReader.svg"; done
     '';
   };
   # cosmic-utils' tweaks (themes, panel/dock layouts, snapshots). openssl: reqwest's native-tls (theme downloads),

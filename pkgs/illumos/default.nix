@@ -1847,8 +1847,11 @@ in
       inherit world;
       inherit (cli) libheif;
       inherit (gtk) libjpeg-turbo;
-      inherit (cosmic) cosmic-randr; })
-    cosmic-osk cosmic-ext-calendar cosmic-ext-tweaks cosmic-ext-calculator cosmic-viewer;
+      inherit (cosmic) cosmic-randr;
+      libclang = llvmPackages.clang;
+      mupdfDeps = with cli; [ gtk.freetype gtk.harfbuzz openjpeg jbig2dec gtk.libjpeg-turbo gumbo srcPkgs.zlib
+      srcPkgs.nixChain.brotli gtk.libpng gtk.glib gtk.pcre2 graphics.expat gtk.fontconfig ]; })
+    cosmic-osk cosmic-ext-calendar cosmic-ext-tweaks cosmic-ext-calculator cosmic-viewer cosmic-reader;
   inherit (cosmic) cosmic-comp cosmic-session cosmic-panel cosmic-applets cosmic-launcher
     cosmic-app-library cosmic-notifications cosmic-osd cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
     cosmic-settings cosmic-files cosmic-edit cosmic-store cosmic-screenshot cosmic-greeter greetd;
