@@ -1,0 +1,2042 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 020a80e..886a9c7 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -4,8 +4,7 @@ members = [
+     "crates/cosmonaut-installer",
+     "crates/cosmonaut-installer-daemon",
+     "crates/cosmonaut-installer-cli",
+-    "crates/cosmonaut-engine",
+-    "vendor/cosmic-settings-network-manager-subscription",
++    "crates/solnix-engine",
+ ]
+ 
+ [workspace.package]
+@@ -16,7 +15,7 @@ repository = "https://github.com/RazorfinOS-org/cosmonaut-installer"
+ rust-version = "1.80"
+ 
+ [workspace.dependencies]
+-cosmonaut-engine = { path = "crates/cosmonaut-engine" }
++cosmonaut-engine = { path = "crates/solnix-engine", package = "solnix-engine" }
+ 
+ # libcosmic pinned to the same commit cosmic-build-meta vendors for
+ # cosmic-settings et al. Sharing the rev means cargo2 in the BST sandbox
+diff --git a/crates/cosmonaut-installer-cli/src/main.rs b/crates/cosmonaut-installer-cli/src/main.rs
+index dd83ad5..6b13e96 100644
+--- a/crates/cosmonaut-installer-cli/src/main.rs
++++ b/crates/cosmonaut-installer-cli/src/main.rs
+@@ -1,14 +1,14 @@
+ //! cosmonaut-installer-cli — headless driver for the cosmonaut DBus
+-//! daemon. Builds a `cosmonaut_engine::InstallSpec` from CLI args and
++//! daemon. Reads a `cosmonaut_engine::InstallSpec` from a JSON file and
+ //! calls `InstallJson()` on the system bus, streaming `StepChanged`
+ //! and `LogLine` signals to stdout.
+ //!
+ //! Powers the QEMU-based PR gate — same install path as the GUI but
+ //! scriptable.
+ 
+-use anyhow::{bail, Context, Result};
++use anyhow::{Context, Result};
+ use clap::Parser;
+-use cosmonaut_engine::{Encryption, InstallSpec, PartitionPlan};
++use cosmonaut_engine::InstallSpec;
+ use futures_util::StreamExt;
+ use std::path::PathBuf;
+ use tracing_subscriber::EnvFilter;
+@@ -17,36 +17,10 @@ use zbus::proxy;
+ #[derive(Parser, Debug)]
+ #[command(version, about = "Drive cosmonaut-installer-daemon over DBus")]
+ struct Args {
+-    /// OCI image reference to install (e.g. ngcr.io/razorfinos/cosmic:nightly).
++    /// The install spec as a JSON file (`solnix_engine::InstallSpec`).  A
++    /// file, not arguments, so the passwords in it never reach argv.
+     #[arg(long)]
+-    image: String,
+-
+-    /// Whole-disk device (e.g. /dev/vdb).
+-    #[arg(long)]
+-    disk: String,
+-
+-    /// Hostname for the deployed system. Defaults to "cosmic"; first-boot
+-    /// setup wizard lets the user rename.
+-    #[arg(long, default_value = "cosmic")]
+-    hostname: String,
+-
+-    /// LUKS passphrase. If supplied, encryption type is `luks-passphrase`.
+-    #[arg(long, conflicts_with_all = ["tpm2_luks", "tpm2_luks_passphrase"])]
+-    luks_passphrase: Option<String>,
+-
+-    /// TPM2-only LUKS (no recovery passphrase). Mutually exclusive.
+-    #[arg(long, conflicts_with_all = ["luks_passphrase", "tpm2_luks_passphrase"])]
+-    tpm2_luks: bool,
+-
+-    /// TPM2 LUKS with a recovery passphrase. Mutually exclusive.
+-    #[arg(long, conflicts_with_all = ["luks_passphrase", "tpm2_luks"])]
+-    tpm2_luks_passphrase: Option<String>,
+-
+-    /// Partition plan as JSON (serde form of `PartitionPlan`), e.g.
+-    /// `{"mode":"free-space","gap_start_bytes":...,"gap_size_bytes":...}`.
+-    /// Defaults to erase-disk.
+-    #[arg(long)]
+-    plan_json: Option<String>,
++    spec: PathBuf,
+ }
+ 
+ #[proxy(
+@@ -88,18 +62,9 @@ async fn main() -> Result<()> {
+         .init();
+ 
+     let args = Args::parse();
+-    let encryption = derive_encryption(&args)?;
+-    let plan: PartitionPlan = match &args.plan_json {
+-        Some(json) => serde_json::from_str(json).context("parsing --plan-json")?,
+-        None => PartitionPlan::EraseDisk,
+-    };
+-    let spec = InstallSpec {
+-        disk: PathBuf::from(&args.disk),
+-        image: args.image.clone(),
+-        hostname: args.hostname.clone(),
+-        encryption,
+-        plan,
+-    };
++    let text = std::fs::read_to_string(&args.spec)
++        .with_context(|| format!("reading {}", args.spec.display()))?;
++    let spec: InstallSpec = serde_json::from_str(&text).context("parsing the spec")?;
+     let spec_json = serde_json::to_string(&spec).context("serializing spec")?;
+ 
+     let conn = zbus::Connection::system()
+@@ -176,26 +141,3 @@ async fn main() -> Result<()> {
+         }
+     }
+ }
+-
+-fn derive_encryption(args: &Args) -> Result<Encryption> {
+-    if let Some(p) = &args.luks_passphrase {
+-        if p.is_empty() {
+-            bail!("--luks-passphrase must be non-empty");
+-        }
+-        return Ok(Encryption::LuksPassphrase {
+-            passphrase: p.clone(),
+-        });
+-    }
+-    if args.tpm2_luks {
+-        return Ok(Encryption::Tpm2Luks);
+-    }
+-    if let Some(p) = &args.tpm2_luks_passphrase {
+-        if p.is_empty() {
+-            bail!("--tpm2-luks-passphrase must be non-empty");
+-        }
+-        return Ok(Encryption::Tpm2LuksPassphrase {
+-            passphrase: p.clone(),
+-        });
+-    }
+-    Ok(Encryption::None)
+-}
+diff --git a/crates/cosmonaut-installer-daemon/src/main.rs b/crates/cosmonaut-installer-daemon/src/main.rs
+index 4a5a4d9..12f11f6 100644
+--- a/crates/cosmonaut-installer-daemon/src/main.rs
++++ b/crates/cosmonaut-installer-daemon/src/main.rs
+@@ -1,26 +1,18 @@
+ //! cosmonaut-installer-daemon — system DBus service hosting the install
+ //! engine. Runs as root, registers `dev.cosmonaut.Installer1` on the
+ //! system bus, exposes a single typed `Install` method and a few signals
+-//! for progress.
+-
+-use std::time::Duration;
++//! for progress. On solnix an SMF service starts it (no D-Bus activation)
++//! and owns its lifetime, so it runs until stopped.
+ 
+ use anyhow::{Context, Result};
+ use tokio::signal::unix::{signal, SignalKind};
+ use tracing_subscriber::EnvFilter;
+ 
+-mod probe;
+ mod service;
+-mod wifi;
+ 
+ const BUS_NAME: &str = "dev.cosmonaut.Installer1";
+ const OBJECT_PATH: &str = "/dev/cosmonaut/Installer1";
+ 
+-/// Idle window after `Completed` before we exit (matches a one-shot DBus
+-/// service like PackageKit). The systemd unit is DBus-activated, so a
+-/// fresh install reactivates us cleanly.
+-const IDLE_EXIT_AFTER: Duration = Duration::from_secs(30);
+-
+ #[tokio::main]
+ async fn main() -> Result<()> {
+     tracing_subscriber::fmt()
+@@ -33,7 +25,6 @@ async fn main() -> Result<()> {
+     tracing::info!(bus = BUS_NAME, "starting cosmonaut-installer-daemon");
+ 
+     let installer = service::Installer::new();
+-    let idle = installer.idle_signal();
+ 
+     let conn = zbus::connection::Builder::system()
+         .context("connecting to system bus")?
+@@ -51,9 +42,6 @@ async fn main() -> Result<()> {
+     let mut sigint = signal(SignalKind::interrupt()).context("installing SIGINT handler")?;
+ 
+     tokio::select! {
+-        _ = idle_exit(idle) => {
+-            tracing::info!("idle window elapsed — exiting cleanly");
+-        }
+         _ = sigterm.recv() => {
+             tracing::info!("SIGTERM — exiting");
+         }
+@@ -65,30 +53,3 @@ async fn main() -> Result<()> {
+     drop(conn);
+     Ok(())
+ }
+-
+-/// Wait for the engine to signal idleness, then debounce by [`IDLE_EXIT_AFTER`].
+-/// If a new install starts during the debounce window, the rx fires again
+-/// and we reset.
+-async fn idle_exit(mut idle_rx: tokio::sync::watch::Receiver<bool>) {
+-    // Initial state may be `idle = true` if no install is in flight at startup.
+-    loop {
+-        // Wait for an idle transition.
+-        if !*idle_rx.borrow_and_update() {
+-            // Currently busy — wait for it to flip to idle.
+-            if idle_rx.changed().await.is_err() {
+-                return; // sender dropped
+-            }
+-            continue;
+-        }
+-        // Idle — debounce.
+-        tokio::select! {
+-            _ = tokio::time::sleep(IDLE_EXIT_AFTER) => return,
+-            r = idle_rx.changed() => {
+-                if r.is_err() {
+-                    return;
+-                }
+-                // Transitioned (probably back to busy); loop and re-evaluate.
+-            }
+-        }
+-    }
+-}
+diff --git a/crates/cosmonaut-installer-daemon/src/service.rs b/crates/cosmonaut-installer-daemon/src/service.rs
+index b6990d6..3c85bcb 100644
+--- a/crates/cosmonaut-installer-daemon/src/service.rs
++++ b/crates/cosmonaut-installer-daemon/src/service.rs
+@@ -10,8 +10,6 @@ use tokio_util::sync::CancellationToken;
+ use zbus::object_server::SignalEmitter;
+ use zbus::{fdo, interface};
+ 
+-use crate::wifi;
+-
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum RunState {
+     Idle,
+@@ -41,12 +39,11 @@ struct Inner {
+ 
+ pub struct Installer {
+     inner: Arc<Mutex<Inner>>,
+-    idle_rx: watch::Receiver<bool>,
+ }
+ 
+ impl Installer {
+     pub fn new() -> Self {
+-        let (idle_tx, idle_rx) = watch::channel(true);
++        let (idle_tx, _) = watch::channel(true);
+         Self {
+             inner: Arc::new(Mutex::new(Inner {
+                 state: RunState::Idle,
+@@ -54,15 +51,8 @@ impl Installer {
+                 cancel: None,
+                 idle_tx,
+             })),
+-            idle_rx,
+         }
+     }
+-
+-    /// Channel the daemon main loop watches to know when we're idle.
+-    /// Initial value: true (idle).
+-    pub fn idle_signal(&self) -> watch::Receiver<bool> {
+-        self.idle_rx.clone()
+-    }
+ }
+ 
+ #[interface(name = "dev.cosmonaut.Installer1")]
+@@ -129,7 +119,7 @@ impl Installer {
+                 }
+                 Event::Log { stream, line } => {
+                     // Mirror every subprocess line into the daemon's own log
+-                    // (journald via the unit's Standard{Output,Error}=journal),
++                    // (the SMF service log),
+                     // so failure context survives after the GUI goes away.
+                     tracing::info!(target: "engine", stream = stream.as_str(), "{line}");
+                     let _ = Self::log_line(&emitter, stream.as_str(), &line).await;
+@@ -202,69 +192,32 @@ impl Installer {
+             .to_owned()
+     }
+ 
+-    /// Probe all whole disks: partitions, free-space gaps, and detected
+-    /// operating systems (root-only: OS detection ro-mounts candidate
+-    /// filesystems). Returns JSON `Vec<cosmonaut_engine::probe::DiskInfo>`.
+-    /// Refused while an install is running — the probe mounts things.
++    /// The disks an install may target (`solnix-install --list-disks`).
++    /// Returns JSON `Vec<solnix_engine::probe::DiskInfo>`.
+     async fn probe_disks(&self) -> fdo::Result<String> {
+-        {
+-            let inner = self.inner.lock().await;
+-            if inner.state == RunState::Running {
+-                return Err(fdo::Error::Failed(
+-                    "install in progress; probe refused".into(),
+-                ));
+-            }
+-        }
+-        let disks = crate::probe::probe_disks_with_os()
++        let disks = cosmonaut_engine::probe::probe_disks()
+             .await
+             .map_err(|e| fdo::Error::Failed(format!("probe: {e}")))?;
+         serde_json::to_string(&disks).map_err(|e| fdo::Error::Failed(format!("serialize: {e}")))
+     }
+ 
+-    /// Detect a default IPv4 route so the wizard can auto-skip the
+-    /// wifi page on already-online systems (typical wired live env).
+-    async fn is_online(&self) -> fdo::Result<bool> {
+-        wifi::is_online()
+-            .await
+-            .map_err(|e| fdo::Error::Failed(e.to_string()))
+-    }
+-
+-    /// Detect a TPM2 device on the host. The GUI uses this to gray
+-    /// out the TPM2-LUKS radio options when no TPM is present (e.g.
+-    /// QEMU without -tpmdev).
+-    async fn is_tpm2_available(&self) -> fdo::Result<bool> {
+-        Ok(wifi::is_tpm2_available())
+-    }
+-
+-    /// Scan for visible wireless networks via iwd. Returns
+-    /// `[(ssid, security, signal, connected), ...]` ordered as iwd
+-    /// returned them. Errors with `Failed` if no wireless device is
+-    /// present or iwctl is not installed.
+-    async fn scan_wifi(&self) -> fdo::Result<Vec<(String, String, u32, bool)>> {
+-        let device = wifi::first_wireless_device()
+-            .await
+-            .map_err(|e| fdo::Error::Failed(e.to_string()))?
+-            .ok_or_else(|| fdo::Error::Failed("no wireless device available".into()))?;
+-        let nets = wifi::scan(&device)
+-            .await
+-            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+-        Ok(nets
+-            .into_iter()
+-            .map(|n| (n.ssid, n.security, u32::from(n.signal), n.connected))
+-            .collect())
++    /// The live media brings up wired networking itself (solnix-install's
++    /// network step), so the wizard has no network page to skip.
++    async fn is_online(&self) -> bool {
++        true
+     }
+ 
+-    /// Connect to `ssid` with `passphrase`. Blocks until iwd reports
+-    /// success or failure. Polkit-gated (not enforced in the live env's
+-    /// allow-rule for cosmic-live).
+-    async fn connect_wifi(&self, ssid: String, passphrase: String) -> fdo::Result<()> {
+-        let device = wifi::first_wireless_device()
+-            .await
+-            .map_err(|e| fdo::Error::Failed(e.to_string()))?
+-            .ok_or_else(|| fdo::Error::Failed("no wireless device available".into()))?;
+-        wifi::connect(&device, &ssid, &passphrase)
++    /// Reboot into the installed system.  Refused while an install runs.
++    /// No logind on illumos: the engine runs reboot(8) through pfexec.
++    async fn reboot(&self) -> fdo::Result<()> {
++        if self.inner.lock().await.state == RunState::Running {
++            return Err(fdo::Error::Failed(
++                "install in progress; reboot refused".into(),
++            ));
++        }
++        cosmonaut_engine::reboot()
+             .await
+-            .map_err(|e| fdo::Error::Failed(e.to_string()))
++            .map_err(|e| fdo::Error::Failed(format!("reboot: {e}")))
+     }
+ 
+     #[zbus(signal)]
+diff --git a/crates/cosmonaut-installer/Cargo.toml b/crates/cosmonaut-installer/Cargo.toml
+index 556a2fc..5f872bc 100644
+--- a/crates/cosmonaut-installer/Cargo.toml
++++ b/crates/cosmonaut-installer/Cargo.toml
+@@ -5,7 +5,7 @@ edition.workspace = true
+ license.workspace = true
+ repository.workspace = true
+ rust-version.workspace = true
+-description = "libcosmic GUI for installing COSMIC bootc images"
++description = "libcosmic GUI for installing solnix"
+ 
+ [dependencies]
+ cosmonaut-engine = { workspace = true }
+@@ -20,11 +20,3 @@ futures = "0.3"
+ futures-util = { workspace = true }
+ tracing = { workspace = true }
+ tracing-subscriber = { workspace = true }
+-
+-# Wifi page (ported from cosmic-initial-setup, talks to NetworkManager).
+-# We vendor the subscription crate under `vendor/` so we can pin its
+-# iced_futures dep to the same libcosmic rev the rest of our workspace
+-# uses (see vendor/.../Cargo.toml for the rationale).
+-cosmic-settings-network-manager-subscription = { path = "../../vendor/cosmic-settings-network-manager-subscription" }
+-secure-string = "0.3"
+-eyre = "0.6"
+diff --git a/crates/cosmonaut-installer/src/app.rs b/crates/cosmonaut-installer/src/app.rs
+index 7613010..734f0a0 100644
+--- a/crates/cosmonaut-installer/src/app.rs
++++ b/crates/cosmonaut-installer/src/app.rs
+@@ -1,22 +1,19 @@
+ use cosmic::app::{Core, Task};
+-use cosmic::iced::Subscription;
+ use cosmic::{Application, ApplicationExt, Element};
+ use futures_util::StreamExt;
+ use tokio::sync::oneshot;
+ use tokio_stream::wrappers::UnboundedReceiverStream;
+ 
+-use cosmonaut_engine::{Encryption, InstallSpec, PartitionPlan};
++use cosmonaut_engine::{Admin, Encryption, InstallSpec};
+ 
+ use crate::branding::Branding;
+ use crate::daemon::{self, DaemonEvent};
+ use crate::disks::Disk;
+-use crate::images_json::{self, Catalog, ImageOption};
+-use crate::pages::layout::{LayoutMsg, LayoutUiState};
+-use crate::pages::{self, wifi as wifi_page, Page};
+-use crate::spec::{EncryptionChoice, PartitionModeChoice};
++use crate::pages::user::Field;
++use crate::pages::{self, Page};
++use crate::spec::{EncryptionChoice, UserAnswers};
+ 
+ pub const APP_ID: &str = "dev.cosmonaut.Installer";
+-const DEFAULT_HOSTNAME: &str = "cosmic";
+ const REBOOT_COUNTDOWN_SECS: u8 = 30;
+ const LOG_BUFFER_BYTES: usize = 32 * 1024;
+ 
+@@ -31,40 +28,18 @@ pub struct App {
+     /// [`crate::branding`] for the search order.
+     branding: Branding,
+ 
+-    images: Vec<ImageOption>,
+-    image_idx: Option<usize>,
+-    catalog_loaded: bool,
+-
+     disks: Vec<Disk>,
+     disk_idx: Option<usize>,
+-    /// Partitioning mode for the selected disk. Non-erase modes are
+-    /// gated behind `COSMONAUT_EXPERIMENTAL_LAYOUT=1` until the
+-    /// loopback matrix proves them out on real tables.
+-    partition_mode: PartitionModeChoice,
+-    experimental_layout: bool,
+-    /// Custom-layout page state (only meaningful in Custom mode).
+-    layout: LayoutUiState,
++    /// Second disk of a ZFS mirror, if chosen.
++    mirror_idx: Option<usize>,
+ 
+     encryption_choice: EncryptionChoice,
+     passphrase: String,
+ 
+-    hostname: String,
+-
+-    /// All wifi-page state, lifted into its own struct (port of CIS's
+-    /// `page::wifi::Page`). Lives independently of `wifi_online` below,
+-    /// which is the wired-network probe used for auto-skip.
+-    wifi: wifi_page::WifiUiState,
+-    /// Result of the daemon's is_online probe at startup.
+-    /// `None` = not probed yet (default to showing the page),
+-    /// `Some(true)` = wired/online (auto-skip the page),
+-    /// `Some(false)` = offline (show the page).
+-    wifi_online: Option<bool>,
+-
+-    /// Result of the daemon's is_tpm2_available probe.
+-    /// `None` = not probed yet (encryption page assumes available
+-    /// optimistically), `Some(false)` = TPM2 radios shown but with a
+-    /// "no TPM detected" hint, `Some(true)` = no special UI.
+-    tpm2_available: Option<bool>,
++    user: UserAnswers,
++    /// Whether the installed system gets the COSMIC desktop: only when this
++    /// machine has a DRM device (COSMIC on solnix needs i915 at boot).
++    desktop: bool,
+ 
+     // Progress page state
+     install_step: Option<String>,
+@@ -97,29 +72,15 @@ pub enum Message {
+     Back,
+ 
+     // Async loaders
+-    CatalogLoaded(Result<Option<Catalog>, String>),
+     DisksLoaded(Result<Vec<Disk>, String>),
+     RefreshDisks,
+ 
+     // Page selections
+-    ImageSelected(usize),
+     DiskSelected(usize),
+-    PartitionModeSelected(PartitionModeChoice),
+-    /// Custom-layout page interactions (see `pages::layout::LayoutMsg`).
+-    Layout(LayoutMsg),
++    MirrorSelected(Option<usize>),
+     EncryptionSelected(EncryptionChoice),
+     PassphraseChanged(String),
+-
+-    // Hardware probes
+-    Tpm2Probed(Result<bool, String>),
+-
+-    // Wifi page
+-    WifiOnlineProbed(Result<bool, String>),
+-    WifiSkip,
+-    /// All wifi-page interactions are namespaced under this variant so
+-    /// `App::update`'s match stays manageable. Defined in
+-    /// `pages::wifi::WifiMsg`.
+-    Wifi(wifi_page::WifiMsg),
++    UserChanged(Field, String),
+ 
+     // Confirm action
+     StartInstall,
+@@ -165,18 +126,13 @@ impl Application for App {
+             core,
+             page: Page::Welcome,
+             branding,
+-            images: Vec::new(),
+-            image_idx: None,
+-            catalog_loaded: false,
+             disks: Vec::new(),
+             disk_idx: None,
+-            partition_mode: PartitionModeChoice::EraseDisk,
+-            experimental_layout: std::env::var("COSMONAUT_EXPERIMENTAL_LAYOUT")
+-                .is_ok_and(|v| v == "1"),
+-            layout: LayoutUiState::default(),
++            mirror_idx: None,
+             encryption_choice: EncryptionChoice::None,
+             passphrase: String::new(),
+-            hostname: DEFAULT_HOSTNAME.to_owned(),
++            user: UserAnswers::new(),
++            desktop: std::path::Path::new("/dev/dri/card0").exists(),
+             install_step: None,
+             install_step_detail: String::new(),
+             install_log: String::new(),
+@@ -191,44 +147,14 @@ impl Application for App {
+             failed_step: None,
+             last_spec: None,
+             logs_saved: None,
+-            wifi: wifi_page::WifiUiState::default(),
+-            wifi_online: None,
+-            tpm2_available: None,
+         };
+         let title_task = app.set_window_title(title);
+ 
+-        // Kick off async loads in parallel: image catalog + disk list +
+-        // is_online probe (so we can auto-skip the wifi page if wired
+-        // is already up).
+-        let load_catalog = Task::perform(
+-            async {
+-                tokio::task::spawn_blocking(images_json::load)
+-                    .await
+-                    .map_err(|e| e.to_string())
+-                    .and_then(|r| r.map_err(|e| e.to_string()))
+-            },
+-            |r| cosmic::Action::App(Message::CatalogLoaded(r)),
+-        );
+-        let load_disks = Task::perform(crate::disks::probe_with_fallback(), |r| {
++        let load_disks = Task::perform(crate::disks::probe(), |r| {
+             cosmic::Action::App(Message::DisksLoaded(r))
+         });
+-        let probe_online = Task::perform(daemon::is_online(), |r| {
+-            cosmic::Action::App(Message::WifiOnlineProbed(r))
+-        });
+-        let probe_tpm2 = Task::perform(daemon::is_tpm2_available(), |r| {
+-            cosmic::Action::App(Message::Tpm2Probed(r))
+-        });
+ 
+-        (
+-            app,
+-            Task::batch([
+-                title_task,
+-                load_catalog,
+-                load_disks,
+-                probe_online,
+-                probe_tpm2,
+-            ]),
+-        )
++        (app, Task::batch([title_task, load_disks]))
+     }
+ 
+     fn update(&mut self, message: Self::Message) -> Task<Self::Message> {
+@@ -243,63 +169,31 @@ impl Application for App {
+                 Task::none()
+             }
+ 
+-            Message::CatalogLoaded(Ok(Some(catalog))) => {
+-                self.images = catalog.leaves();
+-                if self.images.len() == 1 {
+-                    self.image_idx = Some(0);
+-                } else if let Some(default) = catalog.default_image {
+-                    self.image_idx = self.images.iter().position(|i| i.imgref == default);
+-                }
+-                self.catalog_loaded = true;
+-                Task::none()
+-            }
+-            Message::CatalogLoaded(Ok(None)) => {
+-                tracing::warn!("no images.json catalog found; image picker will show empty");
+-                self.catalog_loaded = true;
+-                Task::none()
+-            }
+-            Message::CatalogLoaded(Err(e)) => {
+-                tracing::error!(error = %e, "loading images.json failed");
+-                self.catalog_loaded = true;
+-                Task::none()
+-            }
+-
+             Message::DisksLoaded(Ok(disks)) => {
+                 self.disks = disks;
+-                if self.disks.len() == 1 {
+-                    self.disk_idx = Some(0);
+-                }
+-                // Geometry may have changed; the layout snapshot is stale.
+-                self.layout = LayoutUiState::default();
++                self.disk_idx = (self.disks.len() == 1).then_some(0);
++                self.mirror_idx = None;
+                 self.apply_dev_page();
+                 Task::none()
+             }
+             Message::DisksLoaded(Err(e)) => {
+-                tracing::error!(error = %e, "lsblk failed");
++                tracing::error!(error = %e, "disk probe failed");
++                self.apply_dev_page();
+                 Task::none()
+             }
+-            Message::RefreshDisks => Task::perform(crate::disks::probe_with_fallback(), |r| {
++            Message::RefreshDisks => Task::perform(crate::disks::probe(), |r| {
+                 cosmic::Action::App(Message::DisksLoaded(r))
+             }),
+ 
+-            Message::ImageSelected(i) => {
+-                self.image_idx = Some(i);
+-                Task::none()
+-            }
+             Message::DiskSelected(i) => {
+-                if self.disk_idx != Some(i) {
+-                    // Layout state is per-disk; invalidate on change.
+-                    self.layout = LayoutUiState::default();
+-                }
+                 self.disk_idx = Some(i);
++                if self.mirror_idx == Some(i) {
++                    self.mirror_idx = None;
++                }
+                 Task::none()
+             }
+-            Message::PartitionModeSelected(mode) => {
+-                self.partition_mode = mode;
+-                Task::none()
+-            }
+-            Message::Layout(msg) => {
+-                self.layout.update(msg);
++            Message::MirrorSelected(m) => {
++                self.mirror_idx = m;
+                 Task::none()
+             }
+             Message::EncryptionSelected(c) => {
+@@ -313,32 +207,10 @@ impl Application for App {
+                 self.passphrase = p;
+                 Task::none()
+             }
+-
+-            Message::WifiOnlineProbed(Ok(is_online)) => {
+-                self.wifi_online = Some(is_online);
+-                tracing::info!(is_online, "wifi online probe complete");
+-                Task::none()
+-            }
+-            Message::WifiOnlineProbed(Err(e)) => {
+-                tracing::warn!(error = %e, "is_online probe failed; assuming offline");
+-                self.wifi_online = Some(false);
+-                Task::none()
+-            }
+-            Message::Tpm2Probed(Ok(available)) => {
+-                self.tpm2_available = Some(available);
+-                tracing::info!(tpm2_available = available, "tpm2 probe complete");
+-                Task::none()
+-            }
+-            Message::Tpm2Probed(Err(e)) => {
+-                tracing::warn!(error = %e, "tpm2 probe failed; assuming unavailable");
+-                self.tpm2_available = Some(false);
++            Message::UserChanged(field, value) => {
++                self.user.set(field, value);
+                 Task::none()
+             }
+-            Message::WifiSkip => {
+-                self.page = page_after_wifi();
+-                Task::none()
+-            }
+-            Message::Wifi(msg) => self.wifi.update(msg),
+ 
+             Message::StartInstall => {
+                 let Some(spec) = self.build_install_spec() else {
+@@ -476,32 +348,16 @@ impl Application for App {
+     fn view(&self) -> Element<'_, Self::Message> {
+         match self.page {
+             Page::Welcome => pages::welcome::view(&self.branding),
+-            Page::Image => pages::image::view(&self.branding, &self.images, self.image_idx),
+-            Page::Wifi => pages::wifi::view(&self.wifi, Message::WifiSkip, Message::Back),
+-            Page::Disk => pages::disk::view(
+-                &self.disks,
+-                self.disk_idx,
+-                self.partition_mode,
+-                self.experimental_layout,
+-            ),
+-            Page::CustomLayout => pages::layout::view(&self.layout),
+-            Page::Encryption => pages::encryption::view(
++            Page::Disk => pages::disk::view(&self.disks, self.disk_idx, self.mirror_idx),
++            Page::Encryption => pages::encryption::view(&self.encryption_choice, &self.passphrase),
++            Page::User => pages::user::view(&self.user),
++            Page::Confirm => pages::confirm::view(
++                self.disk_idx.and_then(|i| self.disks.get(i)),
++                self.mirror_idx.and_then(|i| self.disks.get(i)),
+                 &self.encryption_choice,
+-                &self.passphrase,
+-                self.tpm2_available,
++                &self.user,
++                self.desktop,
+             ),
+-            Page::Confirm => {
+-                let image = self.image_idx.and_then(|i| self.images.get(i));
+-                let disk = self.disk_idx.and_then(|i| self.disks.get(i));
+-                pages::confirm::view(
+-                    image,
+-                    disk,
+-                    self.partition_mode,
+-                    &self.layout,
+-                    &self.encryption_choice,
+-                    &self.hostname,
+-                )
+-            }
+             Page::Progress => pages::progress::view(
+                 self.install_step.as_deref(),
+                 &self.install_step_detail,
+@@ -522,24 +378,6 @@ impl Application for App {
+             ),
+         }
+     }
+-
+-    /// Surface the wifi page's auth/forget dialogs (port of CIS's
+-    /// per-page `dialog()` method). Other pages don't have dialogs yet,
+-    /// so this fans out only when we're actually on the Wifi page.
+-    fn dialog(&self) -> Option<Element<'_, Self::Message>> {
+-        match self.page {
+-            Page::Wifi => pages::wifi::dialog(&self.wifi),
+-            _ => None,
+-        }
+-    }
+-
+-    /// Keep the NetworkManager stream running for the whole app lifetime
+-    /// so the wifi page's state is already warm by the time the user
+-    /// reaches it (and so wired→online flips show up even if the page is
+-    /// auto-skipped).
+-    fn subscription(&self) -> Subscription<Self::Message> {
+-        pages::wifi::subscription()
+-    }
+ }
+ 
+ impl App {
+@@ -552,35 +390,24 @@ impl App {
+         let Ok(page) = std::env::var("COSMONAUT_DEV_PAGE") else {
+             return;
+         };
+-        if self.image_idx.is_none() && !self.images.is_empty() {
+-            self.image_idx = Some(0);
+-        }
+         if self.disk_idx.is_none() && !self.disks.is_empty() {
+             self.disk_idx = Some(0);
+         }
+         match page.as_str() {
+-            "image" => self.page = Page::Image,
+             "disk" => self.page = Page::Disk,
+-            "layout" => {
+-                self.partition_mode = PartitionModeChoice::Custom;
+-                if let Some(disk) = self.disk_idx.and_then(|i| self.disks.get(i)) {
+-                    self.layout.reset_for(disk);
+-                }
+-                self.page = Page::CustomLayout;
+-            }
++            "user" => self.page = Page::User,
+             "encryption" => self.page = Page::Encryption,
+             "confirm" => self.page = Page::Confirm,
+             "progress" => {
+-                self.install_step = Some("bootc".into());
+-                self.install_step_detail =
+-                    "installing oci:/usr/lib/bootc/install-source/main".into();
++                self.install_step = Some("install".into());
++                self.install_step_detail = "building the system toplevel (the long step)".into();
+                 self.install_percent = Some(47);
+                 self.install_in_flight = true;
+                 for i in 1..=14 {
+                     push_log(
+                         &mut self.install_log,
+                         "stdout",
+-                        &format!("Copying blob sha256:{i:064x}"),
++                        &format!("copying path '/nix/store/{i:032x}-solnix'"),
+                     );
+                 }
+                 self.page = Page::Progress;
+@@ -592,14 +419,14 @@ impl App {
+             }
+             "done-fail" => {
+                 self.install_success = false;
+-                self.failed_step = Some("bootc".into());
++                self.failed_step = Some("install".into());
+                 self.install_error =
+-                    "bootc: skopeo copy: writing blob: no space left on device".into();
++                    "install: solnix-install exited with status 1: no internet access".into();
+                 for i in 1..=10 {
+                     push_log(
+                         &mut self.install_log,
+                         if i % 3 == 0 { "stderr" } else { "stdout" },
+-                        &format!("Copying blob sha256:{i:064x}"),
++                        &format!("=== [{i}/9] step {i} ==="),
+                     );
+                 }
+                 self.page = Page::Done;
+@@ -615,25 +442,7 @@ impl App {
+     /// the access-point list is already populated by the time we get
+     /// here.
+     fn on_page_entered(&mut self, _from: Page) -> Task<Message> {
+-        match self.page {
+-            Page::Wifi => self.wifi.on_first_enter(),
+-            Page::CustomLayout => {
+-                // (Re)build layout state for the selected disk when absent
+-                // or built for a different disk.
+-                if let Some(disk) = self.disk_idx.and_then(|i| self.disks.get(i)) {
+-                    let stale = self
+-                        .layout
+-                        .disk
+-                        .as_ref()
+-                        .is_none_or(|d| d.path != disk.path);
+-                    if stale {
+-                        self.layout.reset_for(disk);
+-                    }
+-                }
+-                Task::none()
+-            }
+-            _ => Task::none(),
+-        }
++        Task::none()
+     }
+ 
+     /// Kick off an install of `spec` and switch to the Progress page.
+@@ -674,9 +483,8 @@ impl App {
+     /// and the retained log buffer tail.
+     fn failure_report(&self) -> String {
+         let mut report = String::new();
+-        report.push_str("cosmonaut-installer failure report\n");
++        report.push_str("solnix graphical installer failure report\n");
+         if let Some(spec) = &self.last_spec {
+-            report.push_str(&format!("image: {}\n", spec.image));
+             report.push_str(&format!("disk: {}\n", spec.disk.display()));
+             report.push_str(&format!("hostname: {}\n", spec.hostname));
+         }
+@@ -691,120 +499,62 @@ impl App {
+         report
+     }
+ 
+-    /// Cancel button is active until we hit the bootc step (which is past
+-    /// the point of clean rollback). Once `install_step` is "bootc",
+-    /// disable cancel.
++    /// Cancel works until solnix-install starts writing the disk; the
++    /// engine refuses it from then on.
+     fn cancellable_now(&self) -> bool {
+-        match self.install_step.as_deref() {
+-            Some("bootc") | Some("hostname") | Some("bls") | Some("finalize") => false,
+-            _ => true,
+-        }
+-    }
+-
+-    /// The engine plan the current wizard state describes, or None when
+-    /// the mode needs input that isn't there (no gap, invalid layout).
+-    fn build_plan(&self) -> Option<PartitionPlan> {
+-        match self.partition_mode {
+-            PartitionModeChoice::EraseDisk => Some(PartitionPlan::EraseDisk),
+-            PartitionModeChoice::FreeSpace => {
+-                let disk = self.disks.get(self.disk_idx?)?;
+-                let gap = disk.largest_gap()?;
+-                Some(PartitionPlan::FreeSpace {
+-                    gap_start_bytes: gap.start_bytes,
+-                    gap_size_bytes: gap.size_bytes,
+-                })
+-            }
+-            PartitionModeChoice::Custom => {
+-                self.layout.validate().ok()?;
+-                Some(PartitionPlan::Custom {
+-                    actions: self.layout.to_actions(),
+-                })
+-            }
+-        }
++        self.install_step.as_deref() != Some("install")
+     }
+ 
+     fn build_install_spec(&self) -> Option<InstallSpec> {
+-        let image = self.images.get(self.image_idx?)?.imgref.clone();
+         let disk = self.disks.get(self.disk_idx?)?.path.clone();
+-        let encryption = match &self.encryption_choice {
++        let mirror = self
++            .mirror_idx
++            .and_then(|i| self.disks.get(i))
++            .map(|d| d.path.clone());
++        let encryption = match self.encryption_choice {
+             EncryptionChoice::None => Encryption::None,
+-            EncryptionChoice::LuksPassphrase => Encryption::LuksPassphrase {
+-                passphrase: self.passphrase.clone(),
+-            },
+-            EncryptionChoice::Tpm2Luks => Encryption::Tpm2Luks,
+-            EncryptionChoice::Tpm2LuksPassphrase => Encryption::Tpm2LuksPassphrase {
++            EncryptionChoice::ZfsPassphrase => Encryption::ZfsPassphrase {
+                 passphrase: self.passphrase.clone(),
+             },
+         };
++        let u = &self.user;
+         Some(InstallSpec {
+-            image,
+             disk,
+-            hostname: self.hostname.clone(),
++            mirror,
++            hostname: u.hostname.clone(),
++            timezone: u.timezone.clone(),
+             encryption,
+-            plan: self.build_plan()?,
++            root_password: (!u.root_password.is_empty()).then(|| u.root_password.clone()),
++            admin: Some(Admin {
++                name: u.admin_name.clone(),
++                password: u.admin_password.clone(),
++            }),
++            desktop: self.desktop,
+         })
+     }
+ }
+ 
+-fn next_page(current: Page, app: &App) -> Page {
++fn next_page(current: Page, _app: &App) -> Page {
+     match current {
+-        Page::Welcome => {
+-            // Auto-skip Image page when the catalog has exactly one leaf.
+-            let after_image = if app.wifi_online == Some(true) {
+-                page_after_wifi()
+-            } else {
+-                Page::Wifi
+-            };
+-            if app.images.len() <= 1 {
+-                after_image
+-            } else {
+-                Page::Image
+-            }
+-        }
+-        Page::Image => {
+-            if app.wifi_online == Some(true) {
+-                page_after_wifi()
+-            } else {
+-                Page::Wifi
+-            }
+-        }
+-        Page::Wifi => page_after_wifi(),
+-        Page::Disk => {
+-            if app.partition_mode == PartitionModeChoice::Custom {
+-                Page::CustomLayout
+-            } else {
+-                Page::Encryption
+-            }
+-        }
+-        Page::CustomLayout => Page::Encryption,
+-        Page::Encryption => Page::Confirm,
++        Page::Welcome => Page::Disk,
++        Page::Disk => Page::Encryption,
++        Page::Encryption => Page::User,
++        Page::User => Page::Confirm,
+         Page::Confirm => Page::Progress, // routed via StartInstall
+         Page::Progress | Page::Done => current,
+     }
+ }
+ 
+-fn back_page(current: Page, app: &App) -> Page {
++fn back_page(current: Page, _app: &App) -> Page {
+     match current {
+         Page::Welcome | Page::Progress | Page::Done => current,
+-        Page::Image => Page::Welcome,
+-        Page::Wifi => Page::Image, // (or Welcome if Image was auto-skipped — harmless)
+-        Page::Disk => Page::Wifi,
+-        Page::CustomLayout => Page::Disk,
+-        Page::Encryption => {
+-            if app.partition_mode == PartitionModeChoice::Custom {
+-                Page::CustomLayout
+-            } else {
+-                Page::Disk
+-            }
+-        }
+-        Page::Confirm => Page::Encryption,
++        Page::Disk => Page::Welcome,
++        Page::Encryption => Page::Disk,
++        Page::User => Page::Encryption,
++        Page::Confirm => Page::User,
+     }
+ }
+ 
+-fn page_after_wifi() -> Page {
+-    Page::Disk
+-}
+-
+ fn push_log(log: &mut String, stream: &str, line: &str) {
+     log.push('[');
+     log.push_str(stream);
+diff --git a/crates/cosmonaut-installer/src/branding.rs b/crates/cosmonaut-installer/src/branding.rs
+index 99be4cf..8be46aa 100644
+--- a/crates/cosmonaut-installer/src/branding.rs
++++ b/crates/cosmonaut-installer/src/branding.rs
+@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
+ const PRIMARY_PATH: &str = "/etc/cosmonaut-installer/branding.json";
+ const VENDOR_PATH: &str = "/usr/share/cosmonaut-installer/branding.json";
+ const ENV_OVERRIDE: &str = "COSMONAUT_BRANDING_JSON";
+-const DEFAULT_NAME: &str = "COSMIC";
++const DEFAULT_NAME: &str = "solnix";
+ 
+ /// Raw on-disk schema for `branding.json`. Kept private; views work
+ /// against [`Branding`] which has the derived strings pre-computed so
+@@ -68,7 +68,6 @@ pub struct Branding {
+     pub installer_title: String,
+     pub welcome_title: String,
+     pub welcome_body: String,
+-    pub image_description: String,
+     pub done_success_body: String,
+     pub slides: Vec<Slide>,
+ }
+@@ -93,7 +92,6 @@ impl Branding {
+                 "This installer will set up {name} on the disk you choose. \
+                  Existing data on that disk will be erased."
+             ),
+-            image_description: format!("Pick which {name} image to install on the target disk."),
+             done_success_body: format!("{name} is installed. The system will reboot shortly."),
+             slides,
+         }
+diff --git a/crates/cosmonaut-installer/src/daemon.rs b/crates/cosmonaut-installer/src/daemon.rs
+index 8af39f4..111c0ce 100644
+--- a/crates/cosmonaut-installer/src/daemon.rs
++++ b/crates/cosmonaut-installer/src/daemon.rs
+@@ -19,13 +19,7 @@ trait Installer {
+ 
+     async fn probe_disks(&self) -> zbus::Result<String>;
+ 
+-    async fn is_online(&self) -> zbus::Result<bool>;
+-
+-    async fn is_tpm2_available(&self) -> zbus::Result<bool>;
+-
+-    async fn scan_wifi(&self) -> zbus::Result<Vec<(String, String, u32, bool)>>;
+-
+-    async fn connect_wifi(&self, ssid: &str, passphrase: &str) -> zbus::Result<()>;
++    async fn reboot(&self) -> zbus::Result<()>;
+ 
+     #[zbus(signal)]
+     fn step_changed(&self, step: &str, detail: &str) -> zbus::Result<()>;
+@@ -40,33 +34,7 @@ trait Installer {
+     fn completed(&self, success: bool, error: &str) -> zbus::Result<()>;
+ }
+ 
+-#[derive(Debug, Clone)]
+-pub struct WifiNetwork {
+-    pub ssid: String,
+-    pub security: String,
+-    pub signal: u8,
+-    pub connected: bool,
+-}
+-
+-/// Async helper used by App's startup probe — queries the daemon for
+-/// `is_online()`. Returns `Ok(true)` if a default IPv4 route exists,
+-/// `Ok(false)` if not, `Err` on DBus failure.
+-pub async fn is_online() -> Result<bool, String> {
+-    let conn = zbus::Connection::system()
+-        .await
+-        .map_err(|e| format!("system bus: {e}"))?;
+-    let proxy = InstallerProxy::new(&conn)
+-        .await
+-        .map_err(|e| format!("proxy: {e}"))?;
+-    proxy
+-        .is_online()
+-        .await
+-        .map_err(|e| format!("is_online: {e}"))
+-}
+-
+-/// Root-side disk probe: partitions + gaps + detected OSes. Errors
+-/// (daemon unreachable, e.g. host-side dev runs) make the caller fall
+-/// back to the local unprivileged probe.
++/// The disks an install may target, as the daemon (root) sees them.
+ pub async fn probe_disks() -> Result<Vec<cosmonaut_engine::probe::DiskInfo>, String> {
+     let conn = zbus::Connection::system()
+         .await
+@@ -81,60 +49,6 @@ pub async fn probe_disks() -> Result<Vec<cosmonaut_engine::probe::DiskInfo>, Str
+     serde_json::from_str(&json).map_err(|e| format!("probe_disks parse: {e}"))
+ }
+ 
+-/// Probe whether the host has a TPM2 device. Errors (DBus unreachable,
+-/// daemon not present) are treated as "not available" by the caller.
+-pub async fn is_tpm2_available() -> Result<bool, String> {
+-    let conn = zbus::Connection::system()
+-        .await
+-        .map_err(|e| format!("system bus: {e}"))?;
+-    let proxy = InstallerProxy::new(&conn)
+-        .await
+-        .map_err(|e| format!("proxy: {e}"))?;
+-    proxy
+-        .is_tpm2_available()
+-        .await
+-        .map_err(|e| format!("is_tpm2_available: {e}"))
+-}
+-
+-/// Trigger an iwd scan via the daemon and return the network list.
+-pub async fn scan_wifi() -> Result<Vec<WifiNetwork>, String> {
+-    let conn = zbus::Connection::system()
+-        .await
+-        .map_err(|e| format!("system bus: {e}"))?;
+-    let proxy = InstallerProxy::new(&conn)
+-        .await
+-        .map_err(|e| format!("proxy: {e}"))?;
+-    let raw = proxy
+-        .scan_wifi()
+-        .await
+-        .map_err(|e| format!("scan_wifi: {e}"))?;
+-    Ok(raw
+-        .into_iter()
+-        .map(|(ssid, security, signal, connected)| WifiNetwork {
+-            ssid,
+-            security,
+-            signal: signal.min(u32::from(u8::MAX)) as u8,
+-            connected,
+-        })
+-        .collect())
+-}
+-
+-/// Connect to `ssid` with `passphrase`. Blocks until iwd reports
+-/// success/failure.
+-pub async fn connect_wifi(ssid: String, passphrase: String) -> Result<(), String> {
+-    let conn = zbus::Connection::system()
+-        .await
+-        .map_err(|e| format!("system bus: {e}"))?;
+-    let proxy = InstallerProxy::new(&conn)
+-        .await
+-        .map_err(|e| format!("proxy: {e}"))?;
+-    proxy
+-        .connect_wifi(&ssid, &passphrase)
+-        .await
+-        .map_err(|e| format!("connect_wifi: {e}"))
+-}
+-
+-/// Events forwarded from DBus signals to the GUI's `update()` loop.
+ #[derive(Debug, Clone)]
+ pub enum DaemonEvent {
+     Step {
+@@ -294,28 +208,17 @@ pub fn spawn_install(
+     });
+ }
+ 
+-/// Best-effort reboot via logind. Spawned by the Done page's auto-reboot
+-/// timer.
++/// Reboot through the daemon (no logind on illumos: it runs reboot(8)
++/// with the RBAC grant the install itself uses).
+ pub fn spawn_reboot() {
+     tokio::spawn(async move {
+-        let conn = match zbus::Connection::system().await {
+-            Ok(c) => c,
+-            Err(e) => {
+-                tracing::error!(?e, "logind connection failed");
+-                return;
+-            }
+-        };
+-        let r = conn
+-            .call_method(
+-                Some("org.freedesktop.login1"),
+-                "/org/freedesktop/login1",
+-                Some("org.freedesktop.login1.Manager"),
+-                "Reboot",
+-                &(false,),
+-            )
+-            .await;
+-        if let Err(e) = r {
+-            tracing::error!(?e, "logind Reboot failed");
++        let result = async {
++            let conn = zbus::Connection::system().await?;
++            InstallerProxy::new(&conn).await?.reboot().await
++        }
++        .await;
++        if let Err(e) = result {
++            tracing::error!(?e, "Reboot failed");
+         }
+     });
+ }
+diff --git a/crates/cosmonaut-installer/src/disks.rs b/crates/cosmonaut-installer/src/disks.rs
+index 66f74e4..65a8192 100644
+--- a/crates/cosmonaut-installer/src/disks.rs
++++ b/crates/cosmonaut-installer/src/disks.rs
+@@ -1,13 +1,7 @@
+-//! Disk enumeration for the wizard, built on `cosmonaut_engine::probe`
+-//! (lsblk JSON + sfdisk sector layout).
+-//!
+-//! Running unprivileged (host-side dev runs), sfdisk can't read raw
+-//! devices, so partition starts/gaps may be missing — the probe
+-//! degrades gracefully. In the live env the GUI runs as the live user
+-//! which can read block devices; Phase 3 moves probing into the root
+-//! daemon (adding OS detection) with this as the fallback.
++//! Disk list for the wizard, from the daemon's `ProbeDisks`
++//! (`solnix-install --list-disks`, which needs root to read disk labels).
+ 
+-use cosmonaut_engine::probe::{self, human_size};
++use cosmonaut_engine::probe::human_size;
+ 
+ pub use cosmonaut_engine::probe::DiskInfo as Disk;
+ 
+@@ -19,31 +13,25 @@ pub trait DiskExt {
+ 
+ impl DiskExt for Disk {
+     fn label(&self) -> String {
+-        let size = human_size(self.size_bytes);
++        let name = self
++            .path
++            .file_name()
++            .map(|n| n.to_string_lossy())
++            .unwrap_or_default();
++        let size = if self.size_bytes == 0 {
++            "size unknown".into()
++        } else {
++            human_size(self.size_bytes)
++        };
++        let removable = if self.removable { ", removable" } else { "" };
+         if self.model.is_empty() {
+-            format!("{}  ({size})", self.path.display())
++            format!("{name}  ({size}{removable})")
+         } else {
+-            format!("{}  ({size}, {})", self.path.display(), self.model)
++            format!("{name}  ({size}, {}{removable})", self.model)
+         }
+     }
+ }
+ 
+-/// Probe all whole disks. Blocking — call from `spawn_blocking`.
+-pub fn list_blocking() -> anyhow::Result<Vec<Disk>> {
+-    probe::probe_disks_blocking()
+-}
+-
+-/// Daemon probe (root: gap math + OS detection) with a local
+-/// unprivileged fallback for host-side dev runs without the daemon.
+-pub async fn probe_with_fallback() -> Result<Vec<Disk>, String> {
+-    match crate::daemon::probe_disks().await {
+-        Ok(disks) => Ok(disks),
+-        Err(e) => {
+-            tracing::warn!(error = %e, "daemon probe unavailable; falling back to local lsblk");
+-            tokio::task::spawn_blocking(list_blocking)
+-                .await
+-                .map_err(|e| e.to_string())
+-                .and_then(|r| r.map_err(|e| e.to_string()))
+-        }
+-    }
++pub async fn probe() -> Result<Vec<Disk>, String> {
++    crate::daemon::probe_disks().await
+ }
+diff --git a/crates/cosmonaut-installer/src/main.rs b/crates/cosmonaut-installer/src/main.rs
+index 3219952..9b65d57 100644
+--- a/crates/cosmonaut-installer/src/main.rs
++++ b/crates/cosmonaut-installer/src/main.rs
+@@ -4,10 +4,8 @@ mod app;
+ mod branding;
+ mod daemon;
+ mod disks;
+-mod images_json;
+ mod pages;
+ mod spec;
+-mod widgets;
+ 
+ fn main() -> cosmic::iced::Result {
+     tracing_subscriber::fmt()
+diff --git a/crates/cosmonaut-installer/src/pages/confirm.rs b/crates/cosmonaut-installer/src/pages/confirm.rs
+index 978e81d..960d6f4 100644
+--- a/crates/cosmonaut-installer/src/pages/confirm.rs
++++ b/crates/cosmonaut-installer/src/pages/confirm.rs
+@@ -4,90 +4,49 @@ use cosmic::Element;
+ 
+ use crate::app::Message;
+ use crate::disks::{Disk, DiskExt};
+-use crate::images_json::ImageOption;
+-use crate::pages::layout::LayoutUiState;
+ use crate::pages::{wizard_frame, Page};
+-use crate::spec::{EncryptionChoice, PartitionModeChoice};
+-use crate::widgets::disk_bar::{self, BarSegment, SegRole};
++use crate::spec::{EncryptionChoice, UserAnswers};
+ 
+ pub fn view<'a>(
+-    image: Option<&'a ImageOption>,
+     disk: Option<&'a Disk>,
+-    mode: PartitionModeChoice,
+-    layout: &'a LayoutUiState,
++    mirror: Option<&'a Disk>,
+     encryption: &EncryptionChoice,
+-    hostname: &'a str,
++    user: &'a UserAnswers,
++    desktop: bool,
+ ) -> Element<'a, Message> {
+     let disk_label = disk.map(DiskExt::label).unwrap_or_else(|| "?".into());
+-    let image_label = image.map(|i| i.name.as_str()).unwrap_or("?").to_owned();
++    let mirror_label = mirror.map(DiskExt::label).unwrap_or_else(|| "none".into());
++    let root = if user.root_password.is_empty() {
++        "locked"
++    } else {
++        "set"
++    };
++    let desktop_label = if desktop {
++        "COSMIC"
++    } else {
++        "none (text console)"
++    };
+ 
+     let summary = settings::section()
+         .title("Summary")
+-        .add(settings::item::builder("Image").control(text::body(image_label)))
+         .add(settings::item::builder("Disk").control(text::body(disk_label)))
+-        .add(settings::item::builder("Mode").control(text::body(mode.label().to_owned())))
++        .add(settings::item::builder("Mirror").control(text::body(mirror_label)))
+         .add(
+             settings::item::builder("Encryption")
+                 .control(text::body(encryption.label().to_owned())),
+         )
+-        .add(settings::item::builder("Hostname").control(text::body(hostname.to_owned())));
+-
+-    let mut body = column::with_capacity(4).spacing(24).push(summary);
+-
+-    // Before/after layout preview derived from the actual plan.
+-    if let Some(d) = disk {
+-        let current = disk_bar::segments_current(d);
+-        if !current.is_empty() {
+-            body = body.push(disk_bar::view("Current contents", &current, d.size_bytes));
+-        }
+-        let planned = match mode {
+-            PartitionModeChoice::EraseDisk => disk_bar::segments_erase(d),
+-            PartitionModeChoice::FreeSpace => segments_free_space(d),
+-            PartitionModeChoice::Custom => layout.planned_segments(),
+-        };
+-        if !planned.is_empty() {
+-            body = body.push(disk_bar::view("After install", &planned, d.size_bytes));
+-        }
+-    }
++        .add(settings::item::builder("Computer name").control(text::body(user.hostname.as_str())))
++        .add(settings::item::builder("Time zone").control(text::body(user.timezone.as_str())))
++        .add(settings::item::builder("Administrator").control(text::body(user.admin_name.as_str())))
++        .add(settings::item::builder("Root account").control(text::body(root)))
++        .add(settings::item::builder("Desktop").control(text::body(desktop_label)));
+ 
+-    let description = match mode {
+-        PartitionModeChoice::EraseDisk => {
+-            // Name what's being destroyed when we know it.
+-            let destroyed: Vec<String> = disk
+-                .map(|d| {
+-                    d.partitions
+-                        .iter()
+-                        .filter_map(|p| p.detected_os.as_ref())
+-                        .map(|os| os.pretty_name.clone())
+-                        .collect()
+-                })
+-                .unwrap_or_default();
+-            if destroyed.is_empty() {
+-                "Clicking Install will erase the chosen disk and write the chosen image. \
+-                 This cannot be undone."
+-                    .to_owned()
+-            } else {
+-                format!(
+-                    "Clicking Install will erase the chosen disk — including {} — and \
+-                     write the chosen image. This cannot be undone.",
+-                    destroyed.join(", ")
+-                )
+-            }
+-        }
+-        PartitionModeChoice::FreeSpace => {
+-            "Only the shown free space will be used; existing partitions are not modified."
+-                .to_owned()
+-        }
+-        PartitionModeChoice::Custom => {
+-            "Partitions will be modified as shown. Deleted and formatted partitions \
+-             cannot be recovered."
+-                .to_owned()
+-        }
+-    };
+-
+-    // The warning line is owned (it may name detected OSes), so it goes
+-    // into the body rather than wizard_frame's borrowed description.
+-    body = body.push(text::body(description));
++    let body = column::with_capacity(2)
++        .spacing(24)
++        .push(summary)
++        .push(text::body(
++            "Clicking Install erases the chosen disks and installs solnix. This cannot be undone.",
++        ));
+ 
+     let nav = row::with_capacity(2)
+         .spacing(12)
+@@ -105,80 +64,3 @@ pub fn view<'a>(
+         Page::Confirm,
+     )
+ }
+-
+-/// Planned segments for free-space mode: existing partitions kept,
+-/// largest gap becomes (ESP-if-needed +) root.
+-fn segments_free_space(disk: &Disk) -> Vec<BarSegment> {
+-    use cosmonaut_engine::{ESP_BYTES, ROOT_MIN_BYTES};
+-
+-    let Some(gap) = disk
+-        .largest_gap()
+-        .filter(|g| g.size_bytes >= ROOT_MIN_BYTES)
+-    else {
+-        return Vec::new();
+-    };
+-    const GPT_ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+-    let has_esp = disk
+-        .partitions
+-        .iter()
+-        .any(|p| p.part_type.as_deref() == Some(GPT_ESP));
+-
+-    let mut segments = Vec::new();
+-    for p in &disk.partitions {
+-        let name = p
+-            .label
+-            .clone()
+-            .or_else(|| p.fstype.clone())
+-            .unwrap_or_else(|| format!("partition {}", p.number));
+-        let role = if p.part_type.as_deref() == Some(GPT_ESP) {
+-            SegRole::Esp
+-        } else {
+-            SegRole::Existing
+-        };
+-        segments.push((
+-            p.start_bytes,
+-            BarSegment {
+-                label: name,
+-                size_bytes: p.size_bytes,
+-                role,
+-            },
+-        ));
+-    }
+-    let mut start = gap.start_bytes;
+-    let mut remaining = gap.size_bytes;
+-    if !has_esp {
+-        segments.push((
+-            start,
+-            BarSegment {
+-                label: "EFI".into(),
+-                size_bytes: ESP_BYTES,
+-                role: SegRole::Esp,
+-            },
+-        ));
+-        start += ESP_BYTES;
+-        remaining -= ESP_BYTES;
+-    }
+-    segments.push((
+-        start,
+-        BarSegment {
+-            label: "root".into(),
+-            size_bytes: remaining,
+-            role: SegRole::Root,
+-        },
+-    ));
+-    // Other gaps stay free.
+-    for g in &disk.gaps {
+-        if g.start_bytes != gap.start_bytes {
+-            segments.push((
+-                g.start_bytes,
+-                BarSegment {
+-                    label: "free space".into(),
+-                    size_bytes: g.size_bytes,
+-                    role: SegRole::Free,
+-                },
+-            ));
+-        }
+-    }
+-    segments.sort_by_key(|(s, _)| *s);
+-    segments.into_iter().map(|(_, s)| s).collect()
+-}
+diff --git a/crates/cosmonaut-installer/src/pages/disk.rs b/crates/cosmonaut-installer/src/pages/disk.rs
+index 2b96fac..22de23c 100644
+--- a/crates/cosmonaut-installer/src/pages/disk.rs
++++ b/crates/cosmonaut-installer/src/pages/disk.rs
+@@ -2,20 +2,17 @@ use cosmic::iced::Length;
+ use cosmic::widget::{self, button, radio, row, scrollable, settings, text};
+ use cosmic::Element;
+ 
+-use cosmonaut_engine::probe::human_size;
+-use cosmonaut_engine::ROOT_MIN_BYTES;
+-
+ use crate::app::Message;
+ use crate::disks::{Disk, DiskExt};
+ use crate::pages::{wizard_frame, Page};
+-use crate::spec::PartitionModeChoice;
+-use crate::widgets::disk_bar;
+ 
++/// The target disk, and optionally a second disk for a ZFS mirror (either
++/// disk then boots alone).  solnix installs on whole disks: ZFS has no
++/// partition layout to choose.
+ pub fn view<'a>(
+     disks: &'a [Disk],
+     selected: Option<usize>,
+-    mode: PartitionModeChoice,
+-    experimental_layout: bool,
++    mirror: Option<usize>,
+ ) -> Element<'a, Message> {
+     if disks.is_empty() {
+         let nav = row::with_capacity(2)
+@@ -25,8 +22,8 @@ pub fn view<'a>(
+         return wizard_frame(
+             "Choose a disk",
+             Some(
+-                "No whole-disk block devices were found. Connect a target \
+-                 and click Refresh.",
++                "No disk the system can install on was found (the disk the \
++                 installer runs from is never offered). Connect one and click Refresh.",
+             ),
+             widget::column::with_capacity(0).into(),
+             nav.into(),
+@@ -34,110 +31,37 @@ pub fn view<'a>(
+         );
+     }
+ 
+-    let mut body = widget::column::with_capacity(4).spacing(20);
+-
+-    let mut section = settings::section().title("Detected disks");
++    let mut section = settings::section().title("Install onto");
+     for (idx, d) in disks.iter().enumerate() {
+-        let detail = if d.partitions.is_empty() {
+-            "blank disk".to_owned()
+-        } else {
+-            // Detected OSes are the most useful identifiers; fall back
+-            // to labels/filesystems.
+-            let named: Vec<String> = d
+-                .partitions
+-                .iter()
+-                .filter_map(|p| {
+-                    p.detected_os
+-                        .as_ref()
+-                        .map(|os| os.pretty_name.clone())
+-                        .or_else(|| p.label.clone())
+-                        .or_else(|| p.fstype.clone())
+-                })
+-                .take(4)
+-                .collect();
+-            let mut s = format!("{} partition(s)", d.partitions.len());
+-            if !named.is_empty() {
+-                s.push_str(&format!(": {}", named.join(", ")));
+-            }
+-            if let Some(g) = d.largest_gap() {
+-                s.push_str(&format!(" — {} free", human_size(g.size_bytes)));
+-            }
+-            s
+-        };
+-        let icon_name = if d.removable {
+-            "drive-removable-media-symbolic"
+-        } else {
+-            "drive-harddisk-system-symbolic"
+-        };
+-        section = section.add(
+-            widget::column::with_capacity(2)
+-                .spacing(2)
+-                .push(radio(
+-                    row::with_capacity(2)
+-                        .spacing(10)
+-                        .align_y(cosmic::iced::Alignment::Center)
+-                        .push(widget::icon::from_name(icon_name).size(20))
+-                        .push(text::body(d.label())),
+-                    idx,
+-                    selected,
+-                    Message::DiskSelected,
+-                ))
+-                .push(text::caption(detail)),
+-        );
+-    }
+-    body = body.push(section);
+-
+-    // Current contents of the selected disk.
+-    let selected_disk = selected.and_then(|i| disks.get(i));
+-    if let Some(d) = selected_disk {
+-        let segments = disk_bar::segments_current(d);
+-        if !segments.is_empty() {
+-            body = body.push(disk_bar::view("Current contents", &segments, d.size_bytes));
+-        }
++        section = section.add(radio(
++            text::body(d.label()),
++            idx,
++            selected,
++            Message::DiskSelected,
++        ));
+     }
++    let mut body = widget::column::with_capacity(2).spacing(20).push(section);
+ 
+-    // Partitioning-mode selection (experimental modes env-gated).
+-    if experimental_layout {
+-        let mut mode_section = settings::section().title("Installation mode");
+-        mode_section = mode_section.add(radio(
+-            text::body(PartitionModeChoice::EraseDisk.label()),
+-            PartitionModeChoice::EraseDisk,
+-            Some(mode),
+-            Message::PartitionModeSelected,
++    if disks.len() > 1 {
++        let mut m = settings::section().title("Mirror onto a second disk (optional)");
++        m = m.add(radio(
++            text::body("No mirror"),
++            usize::MAX,
++            Some(mirror.unwrap_or(usize::MAX)),
++            |_| Message::MirrorSelected(None),
+         ));
+-        let free_ok = selected_disk
+-            .and_then(|d| d.largest_gap())
+-            .is_some_and(|g| g.size_bytes >= ROOT_MIN_BYTES);
+-        if free_ok {
+-            mode_section = mode_section.add(radio(
+-                text::body(PartitionModeChoice::FreeSpace.label()),
+-                PartitionModeChoice::FreeSpace,
+-                Some(mode),
+-                Message::PartitionModeSelected,
+-            ));
+-        } else {
+-            mode_section = mode_section.add(text::caption(format!(
+-                "Install into free space: unavailable (needs a {}+ gap)",
+-                human_size(ROOT_MIN_BYTES)
+-            )));
++        for (idx, d) in disks
++            .iter()
++            .enumerate()
++            .filter(|(i, _)| Some(*i) != selected)
++        {
++            m = m.add(radio(text::body(d.label()), idx, mirror, |i| {
++                Message::MirrorSelected(Some(i))
++            }));
+         }
+-        mode_section = mode_section.add(radio(
+-            text::body(PartitionModeChoice::Custom.label()),
+-            PartitionModeChoice::Custom,
+-            Some(mode),
+-            Message::PartitionModeSelected,
+-        ));
+-        body = body.push(mode_section);
++        body = body.push(m);
+     }
+ 
+-    let description = match mode {
+-        PartitionModeChoice::EraseDisk => "All data on the chosen disk will be erased.",
+-        PartitionModeChoice::FreeSpace => {
+-            "The system installs into unallocated space; existing partitions are kept."
+-        }
+-        PartitionModeChoice::Custom => "Choose per-partition roles on the next page.",
+-    };
+-
+     let nav = row::with_capacity(3)
+         .spacing(12)
+         .push(button::standard("Back").on_press(Message::Back))
+@@ -146,7 +70,7 @@ pub fn view<'a>(
+ 
+     wizard_frame(
+         "Choose a disk",
+-        Some(description),
++        Some("Everything on the chosen disks will be erased."),
+         scrollable(body)
+             .height(Length::Fill)
+             .width(Length::Fill)
+diff --git a/crates/cosmonaut-installer/src/pages/encryption.rs b/crates/cosmonaut-installer/src/pages/encryption.rs
+index 292e05a..1fcb4a8 100644
+--- a/crates/cosmonaut-installer/src/pages/encryption.rs
++++ b/crates/cosmonaut-installer/src/pages/encryption.rs
+@@ -6,17 +6,8 @@ use crate::app::Message;
+ use crate::pages::{wizard_frame, Page};
+ use crate::spec::EncryptionChoice;
+ 
+-pub fn view<'a>(
+-    choice: &EncryptionChoice,
+-    passphrase: &'a str,
+-    tpm2_available: Option<bool>,
+-) -> Element<'a, Message> {
+-    let options = [
+-        EncryptionChoice::None,
+-        EncryptionChoice::LuksPassphrase,
+-        EncryptionChoice::Tpm2Luks,
+-        EncryptionChoice::Tpm2LuksPassphrase,
+-    ];
++pub fn view<'a>(choice: &EncryptionChoice, passphrase: &'a str) -> Element<'a, Message> {
++    let options = [EncryptionChoice::None, EncryptionChoice::ZfsPassphrase];
+ 
+     let mut choices = settings::section().title("Encryption mode");
+     for opt in options {
+@@ -28,20 +19,11 @@ pub fn view<'a>(
+         ));
+     }
+ 
+-    let mut body_column = widget::column::with_capacity(3).spacing(16).push(choices);
+-
+-    if tpm2_available == Some(false) {
+-        body_column = body_column.push(
+-            widget::container(text::caption(
+-                "No TPM2 device detected; the TPM2 options will fail at install time.",
+-            ))
+-            .padding([0, 4]),
+-        );
+-    }
++    let mut body_column = widget::column::with_capacity(2).spacing(16).push(choices);
+ 
+     if choice.needs_passphrase() {
+         let pass_section = settings::section().title("Passphrase").add(
+-            settings::item::builder("LUKS passphrase").control(
++            settings::item::builder("Passphrase (asked at every boot)").control(
+                 text_input("Passphrase", passphrase)
+                     .password()
+                     .on_input(Message::PassphraseChanged),
+@@ -50,7 +32,7 @@ pub fn view<'a>(
+         body_column = body_column.push(pass_section);
+     }
+ 
+-    let valid = !choice.needs_passphrase() || !passphrase.is_empty();
++    let valid = !choice.needs_passphrase() || passphrase.chars().count() >= 8;
+ 
+     let nav = row::with_capacity(2)
+         .spacing(12)
+@@ -63,7 +45,10 @@ pub fn view<'a>(
+ 
+     wizard_frame(
+         "Encryption",
+-        Some("Pick how the target disk should be encrypted."),
++        Some(
++            "ZFS encrypts the home directories with a passphrase of at least 8 characters; \
++             the system itself stays readable so the computer can boot it.",
++        ),
+         body.into(),
+         nav.into(),
+         Page::Encryption,
+diff --git a/crates/cosmonaut-installer/src/pages/mod.rs b/crates/cosmonaut-installer/src/pages/mod.rs
+index c8546bd..b0843b6 100644
+--- a/crates/cosmonaut-installer/src/pages/mod.rs
++++ b/crates/cosmonaut-installer/src/pages/mod.rs
+@@ -13,24 +13,20 @@ pub mod confirm;
+ pub mod disk;
+ pub mod done;
+ pub mod encryption;
+-pub mod image;
+-pub mod layout;
+ pub mod progress;
++pub mod user;
+ pub mod welcome;
+-pub mod wifi;
+ 
+-/// The wizard's decision sequence, as shown on the step rail. The
+-/// custom-layout page is a sub-step of Disk.
+-pub const RAIL_STEPS: [&str; 5] = ["Image", "Network", "Disk", "Encryption", "Confirm"];
++/// The wizard's decision sequence, as shown on the step rail.
++pub const RAIL_STEPS: [&str; 4] = ["Disk", "Encryption", "You", "Confirm"];
+ 
+ /// Rail index for a page, when it sits on the rail.
+ fn rail_index(page: Page) -> Option<usize> {
+     match page {
+-        Page::Image => Some(0),
+-        Page::Wifi => Some(1),
+-        Page::Disk | Page::CustomLayout => Some(2),
+-        Page::Encryption => Some(3),
+-        Page::Confirm => Some(4),
++        Page::Disk => Some(0),
++        Page::Encryption => Some(1),
++        Page::User => Some(2),
++        Page::Confirm => Some(3),
+         _ => None,
+     }
+ }
+@@ -150,11 +146,9 @@ pub fn wizard_frame<'a>(
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Page {
+     Welcome,
+-    Image,
+-    Wifi,
+     Disk,
+-    CustomLayout,
+     Encryption,
++    User,
+     Confirm,
+     Progress,
+     Done,
+@@ -165,11 +159,9 @@ impl Page {
+     pub fn label(self) -> &'static str {
+         match self {
+             Self::Welcome => "Welcome",
+-            Self::Image => "Image",
+-            Self::Wifi => "Wifi",
+             Self::Disk => "Disk",
+-            Self::CustomLayout => "Custom layout",
+             Self::Encryption => "Encryption",
++            Self::User => "You",
+             Self::Confirm => "Confirm",
+             Self::Progress => "Installing",
+             Self::Done => "Done",
+diff --git a/crates/cosmonaut-installer/src/pages/user.rs b/crates/cosmonaut-installer/src/pages/user.rs
+new file mode 100644
+index 0000000..a502e04
+--- /dev/null
++++ b/crates/cosmonaut-installer/src/pages/user.rs
+@@ -0,0 +1,105 @@
++//! The user page: computer name, the administrator, an optional root
++//! password, and the time zone.  The solnix counterpart of the questions
++//! NixOS's Calamares asks on its users and locale pages.
++
++use cosmic::iced::Length;
++use cosmic::widget::{self, button, row, scrollable, settings, text, text_input};
++use cosmic::Element;
++
++use crate::app::Message;
++use crate::pages::{wizard_frame, Page};
++use crate::spec::UserAnswers;
++
++/// Which answer a keystroke changed.
++#[derive(Debug, Clone, Copy)]
++pub enum Field {
++    Hostname,
++    Timezone,
++    AdminName,
++    AdminPassword,
++    AdminConfirm,
++    RootPassword,
++}
++
++impl UserAnswers {
++    pub fn set(&mut self, field: Field, value: String) {
++        match field {
++            Field::Hostname => self.hostname = value,
++            Field::Timezone => self.timezone = value,
++            Field::AdminName => self.admin_name = value,
++            Field::AdminPassword => self.admin_password = value,
++            Field::AdminConfirm => self.admin_confirm = value,
++            Field::RootPassword => self.root_password = value,
++        }
++    }
++}
++
++fn entry<'a>(label: &'a str, value: &'a str, field: Field, secret: bool) -> Element<'a, Message> {
++    let mut input = text_input(label, value).on_input(move |v| Message::UserChanged(field, v));
++    if secret {
++        input = input.password();
++    }
++    settings::item::builder(label).control(input).into()
++}
++
++pub fn view(u: &UserAnswers) -> Element<'_, Message> {
++    let system = settings::section()
++        .title("This computer")
++        .add(entry("Computer name", &u.hostname, Field::Hostname, false))
++        .add(entry("Time zone", &u.timezone, Field::Timezone, false));
++    let admin = settings::section()
++        .title("Your account (an administrator: pfexec, the illumos sudo)")
++        .add(entry("User name", &u.admin_name, Field::AdminName, false))
++        .add(entry(
++            "Password",
++            &u.admin_password,
++            Field::AdminPassword,
++            true,
++        ))
++        .add(entry(
++            "Confirm password",
++            &u.admin_confirm,
++            Field::AdminConfirm,
++            true,
++        ));
++    let root = settings::section()
++        .title("Root password (optional)")
++        .add(entry(
++            "Root password",
++            &u.root_password,
++            Field::RootPassword,
++            true,
++        ))
++        .add(text::caption(
++            "Leave it empty to lock the root account; your account can still use pfexec.",
++        ));
++
++    let problem = u.problem();
++    let mut body = widget::column::with_capacity(4)
++        .spacing(20)
++        .push(system)
++        .push(admin)
++        .push(root);
++    if let Some(p) = problem {
++        body = body.push(text::caption(p));
++    }
++
++    let nav = row::with_capacity(2)
++        .spacing(12)
++        .push(button::standard("Back").on_press(Message::Back))
++        .push(
++            button::suggested("Continue")
++                .on_press_maybe(problem.is_none().then_some(Message::Next)),
++        );
++
++    wizard_frame(
++        "Who will use it",
++        Some("The account you create here is the computer's administrator."),
++        scrollable(body)
++            .height(Length::Fill)
++            .width(Length::Fill)
++            .into(),
++        nav.into(),
++        Page::User,
++    )
++}
+diff --git a/crates/cosmonaut-installer/src/pages/welcome.rs b/crates/cosmonaut-installer/src/pages/welcome.rs
+index 3d79369..3a76aab 100644
+--- a/crates/cosmonaut-installer/src/pages/welcome.rs
++++ b/crates/cosmonaut-installer/src/pages/welcome.rs
+@@ -10,11 +10,10 @@ use crate::app::Message;
+ use crate::branding::Branding;
+ use crate::pages::RAIL_STEPS;
+ 
+-const STEP_BLURBS: [&str; 5] = [
+-    "Pick the system image",
+-    "Get online (or skip)",
++const STEP_BLURBS: [&str; 4] = [
+     "Choose where it lives",
+     "Encrypt it, or don't",
++    "Name it and make your account",
+     "Review and install",
+ ];
+ 
+@@ -65,7 +64,7 @@ pub fn view<'a>(branding: &'a Branding) -> Element<'a, Message> {
+                 .spacing(12)
+                 .align_y(Alignment::Center)
+                 .push(button::suggested("Get started").on_press(Message::Next))
+-                .push(text::caption("About 10 minutes, one reboot.")),
++                .push(text::caption("Needs a wired network. One reboot.")),
+         );
+ 
+     container(hero)
+diff --git a/crates/cosmonaut-installer/src/spec.rs b/crates/cosmonaut-installer/src/spec.rs
+index 5b4eb0d..a8f6611 100644
+--- a/crates/cosmonaut-installer/src/spec.rs
++++ b/crates/cosmonaut-installer/src/spec.rs
+@@ -7,46 +7,112 @@
+ pub enum EncryptionChoice {
+     #[default]
+     None,
+-    LuksPassphrase,
+-    Tpm2Luks,
+-    Tpm2LuksPassphrase,
++    ZfsPassphrase,
+ }
+ 
+ impl EncryptionChoice {
+     pub fn label(&self) -> &'static str {
+         match self {
+             Self::None => "No encryption",
+-            Self::LuksPassphrase => "LUKS — passphrase",
+-            Self::Tpm2Luks => "LUKS — TPM2 only",
+-            Self::Tpm2LuksPassphrase => "LUKS — TPM2 + passphrase",
++            Self::ZfsPassphrase => "Encrypt home directories (ZFS passphrase)",
+         }
+     }
+ 
+     pub fn needs_passphrase(&self) -> bool {
+-        matches!(self, Self::LuksPassphrase | Self::Tpm2LuksPassphrase)
++        matches!(self, Self::ZfsPassphrase)
+     }
+ }
+ 
+-/// Which partitioning mode the disk page has selected. Maps onto
+-/// `cosmonaut_engine::PartitionPlan` once the concrete gap/actions are
+-/// known.
+-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+-pub enum PartitionModeChoice {
+-    /// Erase the whole disk (default, always available).
+-    #[default]
+-    EraseDisk,
+-    /// Install into the largest free-space gap.
+-    FreeSpace,
+-    /// Per-partition role assignment on a dedicated page.
+-    Custom,
++/// The answers on the user page.  Checked as a whole by [`UserAnswers::problem`]
++/// before Continue is offered; the engine checks them again.
++#[derive(Debug, Clone, Default)]
++pub struct UserAnswers {
++    pub hostname: String,
++    pub timezone: String,
++    pub admin_name: String,
++    pub admin_password: String,
++    pub admin_confirm: String,
++    /// Empty: lock root (the administrator uses pfexec).
++    pub root_password: String,
+ }
+ 
+-impl PartitionModeChoice {
+-    pub fn label(&self) -> &'static str {
+-        match self {
+-            Self::EraseDisk => "Erase entire disk",
+-            Self::FreeSpace => "Install into free space",
+-            Self::Custom => "Custom layout",
++impl UserAnswers {
++    pub fn new() -> Self {
++        Self {
++            hostname: "solnix".into(),
++            timezone: "UTC".into(),
++            ..Self::default()
++        }
++    }
++
++    /// The first thing wrong with the answers, in words for the page; None when
++    /// they can be installed.
++    pub fn problem(&self) -> Option<&'static str> {
++        let h = &self.hostname;
++        if h.is_empty() || h.len() > 63 || !h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
++        {
++            return Some("The computer name takes letters, digits and '-'.");
++        }
++        let n = &self.admin_name;
++        let first_ok = n
++            .chars()
++            .next()
++            .is_some_and(|c| c.is_ascii_lowercase() || c == '_');
++        let rest_ok = n
++            .chars()
++            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c));
++        if !first_ok || !rest_ok || n.len() > 32 {
++            return Some("The user name starts with a lowercase letter: a-z, 0-9, '-' and '_'.");
++        }
++        if self.admin_password.chars().count() < 6 {
++            return Some("The password needs at least 6 characters.");
++        }
++        if self.admin_password != self.admin_confirm {
++            return Some("The passwords do not match.");
+         }
++        if !self.root_password.is_empty() && self.root_password.chars().count() < 6 {
++            return Some("A root password needs at least 6 characters (or leave it empty).");
++        }
++        if self.timezone.is_empty()
++            || self.timezone.contains("..")
++            || self.timezone.starts_with('/')
++        {
++            return Some("The time zone is an IANA name, e.g. Europe/Berlin.");
++        }
++        None
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::UserAnswers;
++
++    fn good() -> UserAnswers {
++        UserAnswers {
++            admin_name: "alice".into(),
++            admin_password: "secret1".into(),
++            admin_confirm: "secret1".into(),
++            ..UserAnswers::new()
++        }
++    }
++
++    #[test]
++    fn user_page_checks() {
++        assert_eq!(good().problem(), None);
++        let bad = |f: fn(&mut UserAnswers)| {
++            let mut u = good();
++            f(&mut u);
++            u.problem().is_some()
++        };
++        assert!(bad(|u| u.hostname = "my host".into()));
++        assert!(bad(|u| u.admin_name = "Alice".into()));
++        assert!(bad(|u| u.admin_confirm = "other".into()));
++        assert!(bad(|u| u.admin_password = "short".into()));
++        assert!(bad(|u| u.root_password = "abc".into()));
++        assert!(bad(|u| u.timezone = "../etc".into()));
++        assert!(
++            UserAnswers::new().problem().is_some(),
++            "no admin must not pass"
++        );
+     }
+ }

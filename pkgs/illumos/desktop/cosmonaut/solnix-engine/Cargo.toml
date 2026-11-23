@@ -1,0 +1,19 @@
+[package]
+name = "solnix-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "solnix install engine for cosmonaut-installer: solnix-generate-config, then solnix-install"
+
+# Only crates already in cosmonaut-installer's Cargo.lock: the package's vendor
+# directory is fixed by upstream's lock, and the build is offline.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+anyhow = { workspace = true }
