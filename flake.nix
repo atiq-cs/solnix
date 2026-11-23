@@ -248,6 +248,18 @@
           pkgs = mkPkgs { };
           modules = [ ./configurations/installer.nix ./configurations/installer-wired.nix ];
         };
+        # The graphical installer media: installer-gui = the media store side (COSMIC + cosmonaut-installer),
+        # installer-live-gui = the ramdisk (installer-live + solnix-gui-start + the installer's daemon).
+        installer-gui = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer-gui.nix ];
+        };
+        installer-live-gui = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer-live-gui.nix ];
+        };
         installer-live-wired = solnixSystem {
           system = "x86_64-solaris";
           pkgs = mkPkgs { };
@@ -342,6 +354,8 @@
         installerX1ediagToplevel = self.solnixConfigurations.installer-x1ediag.config.system.build.toplevel;
         installerWiredToplevel = self.solnixConfigurations.installer-wired.config.system.build.toplevel;
         installerLiveWiredToplevel = self.solnixConfigurations.installer-live-wired.config.system.build.toplevel;
+        installerGuiToplevel = self.solnixConfigurations.installer-gui.config.system.build.toplevel;
+        installerLiveGuiToplevel = self.solnixConfigurations.installer-live-gui.config.system.build.toplevel;
 
         # The pgfarm role's generated artifacts ALONE (build-farm.conf, the
         # run_build.pl driver, the setup oneshot). These are plain text/script

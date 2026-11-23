@@ -1,0 +1,91 @@
+#!/sbin/sh
+# solnix-gui-start -- EXPERIMENTAL: attach i915 at run time on the live media and start a COSMIC session as root, with
+# the graphical installer (cosmonaut-installer, solnix.installer.gui) started in it. "Try solnix": close the installer,
+# the desktop stays. Any failure before the session starts leaves the console
+# and the text installer as they were. Never tried on real hardware: docs/x1e-gpu-runtime-bind.md has load-only on media
+# and attach at BOOT in a boot-once BE; nothing has done `update_drv -a` for i915 on a running system before.
+#   solnix-gui-start           ask, then go
+#   solnix-gui-start --check   the preflight only (what would run; touches nothing)
+# The COSMIC packages are NOT in the ramdisk (700 MiB cap): they are realised from the stick's media store into the live
+# store (a tmpfs, half of RAM). @guiPaths@ is the list, as plain strings (no store reference from the ramdisk).
+set -u
+GUI_PATHS="@guiPaths@"
+SESSION="@startCosmic@"
+SEATD="@seatd@"
+INSTALLER="@installer@"
+ALIASES="@aliases@"
+LOG=/var/log/solnix-gui-start.log
+log() { echo "[gui] $*"; echo "$(date -u +%FT%TZ) $*" >> "$LOG"; }
+back() { log "$*"; log "back to the text installer: run solnix-install (nothing was changed on any disk)"; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+
+# 1. is there an Intel GPU this driver is for? (prtconf -v lists each device's compatible names)
+gpu=""
+for a in $ALIASES; do prtconf -v 2>/dev/null | grep -q "'$a'\|$a\$\|$a " && gpu="$a"; done
+pci=$(prtconf -pv 2>/dev/null | grep -c "vendor-id: *00008086" || true)
+[ -n "$gpu" ] || back "no Intel GPU this driver supports (wanted one of: $ALIASES) -- not attaching i915"
+[ -e /kernel/drv/amd64/i915 ] || back "the media has no /kernel/drv/amd64/i915"
+grep -qw i915 /etc/name_to_major || back "i915 is not in /etc/name_to_major on this media"
+log "found $gpu; i915 module $(digest -a sha256 /kernel/drv/amd64/i915 2>/dev/null | cut -c1-16)"
+[ "${1:-}" = --check ] && { log "preflight only: would attach i915 to $gpu and start COSMIC"; exit 0; }
+
+cat <<'EOT'
+
+  ###########################################################################
+  ##  EXPERIMENTAL. Attaching the Intel GPU driver on a running system has  ##
+  ##  never been tried on this machine. It may HANG the machine or leave    ##
+  ##  the screen BLACK. Recover by holding the power button. The disks are  ##
+  ##  not touched by this step.                                             ##
+  ###########################################################################
+EOT
+printf 'Type "yes" to try it, anything else to stay in the text installer: '
+read -r ok || ok=""
+[ "$ok" = yes ] || back "not started (answer was not yes)"
+
+# 2. evidence first: the deadman (a hard hang panics instead of wedging) and a dump device on the stick's scratch pool
+echo 'deadman_enabled/W 1' | mdb -kw >/dev/null 2>&1 && log "deadman armed (deadman_enabled=$(echo 'deadman_enabled/D' | mdb -k 2>/dev/null | awk 'NF>1{print $2}'))" \
+  || log "WARNING: could not arm the deadman"
+unset SOLNIX_SCRATCH_DISK   # only the stick's own scratch partition, never another disk
+prep=$(solnix-install --prepare-media 2>>"$LOG")
+if echo "$prep" | grep -q '^scratch solnixscratch$'; then
+  zfs list solnixscratch/dump >/dev/null 2>&1 || zfs create -V 2g -b 128k solnixscratch/dump 2>>"$LOG"
+  mkdir -p /var/tmp/solnix-scratch/crash
+  dumpadm -d /dev/zvol/dsk/solnixscratch/dump -s /var/tmp/solnix-scratch/crash -y >/dev/null 2>>"$LOG" \
+    && log "dump device: solnixscratch/dump on the stick (after a panic: boot the stick, zpool import solnixscratch, savecore -d)" \
+    || log "WARNING: dumpadm on solnixscratch/dump failed: a panic leaves no dump"
+else
+  log "WARNING: no scratch pool on the stick (it is not seen as a disk?): a panic leaves no dump"
+fi
+
+# 3. the COSMIC packages, from the stick's media store into the live store (no network needed)
+ms=$(echo "$prep" | sed -n 's/^media-store //p')
+[ -n "$ms" ] && [ -f "$ms/nix-cache-info" ] || back "the stick's media store is not mounted (no /solnix-store.iso found)"
+log "copying the desktop from the stick's media store (several minutes)"
+nix-store --realise --option substituters "file://$ms" --option require-sigs true $GUI_PATHS >> "$LOG" 2>&1 || back "could not realise the desktop packages from the media store (see $LOG)"
+
+# 4. the attach. Everything before this point is undoable; from here a failure may need the power button.
+sync
+log "update_drv -a i915 for $gpu (watch the panel; if it stays black for a minute, hold power)"
+update_drv -a -i "\"$gpu\"" i915 >> "$LOG" 2>&1; rc=$?
+devfsadm -i i915 >> "$LOG" 2>&1
+card=$(ls /dev/dri/card* 2>/dev/null | head -1)
+[ $rc = 0 ] && [ -n "$card" ] || {
+  update_drv -d -i "\"$gpu\"" i915 >> "$LOG" 2>&1
+  back "i915 did not attach (update_drv rc=$rc, card node: ${card:-none}); alias removed again"; }
+log "i915 attached: $card $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
+
+# 5. the session: seatd + COSMIC as root on this VT. Leaving the session (log out) returns here.
+mkdir -p -m 0700 /tmp/solnix-gui-run
+"$SEATD" -g root >> "$LOG" 2>&1 &
+sleep 2
+# the installer: its daemon (disabled at boot: its package was not on the ramdisk) and an autostart entry for the session
+svcadm enable -s svc:/application/cosmonaut-installer:default >> "$LOG" 2>&1 || log "WARNING: the installer daemon did not start"
+mkdir -p /tmp/solnix-gui-run/xdg/autostart
+printf '[Desktop Entry]\nType=Application\nName=Install solnix\nExec=%s/bin/cosmonaut-installer\n' "$INSTALLER" \
+  > /tmp/solnix-gui-run/xdg/autostart/solnix-install.desktop
+log "starting COSMIC with the installer (log out to return to the console)"
+env XDG_CONFIG_DIRS=/tmp/solnix-gui-run/xdg:/etc/xdg XDG_RUNTIME_DIR=/tmp/solnix-gui-run XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=COSMIC COSMIC_RENDER_DEVICE="$card" \
+  INTEL_DEBUG=noccs "$SESSION" >> "$LOG" 2>&1
+log "COSMIC session ended (rc=$?)"
+kill %1 2>/dev/null
+back "session over"
