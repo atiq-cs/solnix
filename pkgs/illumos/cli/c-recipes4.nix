@@ -4222,7 +4222,7 @@ void *q = mi_malloc(64); if (!q) return 2; mi_free(q); printf("ok %d %d\n", mi_v
   libunwind = mkSrcPkg {
     pname = "libunwind"; version = "1.8.3";
     src = { url = "https://github.com/libunwind/libunwind/archive/refs/tags/v1.8.3.tar.gz";
-            sha256 = "21b26bc75cd37b548d7952f2794cde711efa6c6151c4147cc3c52cfedbf11df4"; };
+            sha256 = "4dcbdba4e25544d3753dbbcd5cc4cd36d3eb6e6d2f23d8ab61c0ee1ca6da54e3"; };
     deps = [ world base.nixChain.xz ]; nativeTools = autoreconfTools ++ [ gnupatch base.pkgconf ] ++ hostTools;
     build = ''
       patch -p1 < ${fetch "https://github.com/libunwind/libunwind/commit/9992e487cf4cbbfb9eed59c7f1d66d6f719c9251.patch?full_index=1" "d3c81e7e4b86ebb46d882f235052e9397419da75109a83362b0349918de900f2"}

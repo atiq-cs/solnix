@@ -123,8 +123,8 @@ rec {
   # ---- GStreamer 1.26.11 (LGPL-2.1-or-later), nixpkgs' gst_all_1 ---------------------------------------------------------------
   # Core: the library, the tools (gst-launch-1.0, gst-inspect-1.0) and the plugin scanner, with introspection (nixpkgs' flags: no
   # examples, no glib debug checks, no ptp-helper: it needs rust). No libdw (elfutils is Linux) and, unlike nixpkgs, no libunwind
-  # (GST_DEBUG backtraces only): main's cli libunwind pins a GitHub archive whose bytes GitHub has since regenerated (sha256
-  # mismatch, 2026-11-22), so it does not build; turn it on when that recipe is re-pinned.
+  # (GST_DEBUG backtraces only): cli's libunwind was re-pinned after GitHub regenerated its archive (2026-11-22) and is not
+  # served yet; turn it on once it is.
   # nixpkgs wraps each tool to add every profile's lib/gstreamer-1.0 to GST_PLUGIN_SYSTEM_PATH_1_0; on solnix the session sets
   # that variable instead (shortcut: no wrapper, upgrade to one when a system without the module needs the tools). The check runs
   # a pipeline through core's own elements and confirms the scanner registers them.
