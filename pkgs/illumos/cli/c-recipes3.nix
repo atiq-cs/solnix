@@ -304,8 +304,10 @@ poptContext x=poptGetContext(NULL,c,v,o,0); while(poptGetNextOpt(x)>0); printf("
     src = { url = "https://dist.schmorp.de/libev/Attic/libev-4.33.tar.gz";
             sha256 = "507eb7b8d1015fbec5b935f34ebed15bf346bed04a11ab82b8eee848c4205aea"; };
     deps = [ world ]; nativeTools = hostTools;
+    # ac_cv_header_sys_inotify_h=no: the world ships sys/inotify.h (the lx brand's libc API), and libev's inotify
+    # backend assumes Linux statfs (2 arguments, f_type).  pkgsrc devel/libev disables it on SunOS the same way.
     build = ''
-      ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static
+      ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static ac_cv_header_sys_inotify_h=no
       gmake -j8; gmake install
       # its ev.h is also the name of libevent's compat header: nixpkgs ships it as is (no event.h shim conflict here: none installed)
       ${tprog ''#include <ev.h>
