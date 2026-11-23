@@ -55,6 +55,11 @@ A64GLIBS_KEYS = {"builder", "gate", "libc", "name", "out", "roots", "system", "z
 SV9GCC_KEYS = {"PATH", "SOURCE_DATE_EPOCH", "buildKey", "builder", "gate", "gccSrc", "gmpSrc", "ldBin", "lib", "libcDir", "mpcSrc", "mpfrSrc",
                "name", "out", "outputs", "stage0", "system", "tsErrnoPatch", "version", "zeroChecksum"}
 
+def _pname_key(env):
+    """{"pname"} when env's pname is its name: 0871ebc3 gave every plain x86 derivation() a pname, which the exact-key markers
+    (pslice, libcx) must not count as an extra key. A pname that differs from the name is an extra key as before."""
+    return {"pname"} if env.get("pname") == env.get("name") else set()
+
 def _marker(m, d, clo):
     """The markers of bootstrap-exempt.tsv. They agree with wave6's pkgs/illumos/path-gate.sh --exempt-check, except pslice, a64seed,
     a64glibs and sv9gccseed, which path-gate.sh lacks until the next drv-moving change (see the shortcut at pslice below)."""
@@ -70,7 +75,7 @@ def _marker(m, d, clo):
     # function) is authoritative.
     if m == "pslice":   # mk-proto-slice (wave6v; its env keys measured on illumos-early/-zfs/-smf): exact keys, exact PATH, and every
         # input drv is the gate proto's, a slice/pslice, or an output named in depsArg (zlib/libxml2: judged as themselves)
-        if set(env) != PSLICE_KEYS or d["builder"] != "/usr/bin/bash" or env.get("PATH") != PSLICE_PATH: return False
+        if set(env) - _pname_key(env) != PSLICE_KEYS or d["builder"] != "/usr/bin/bash" or env.get("PATH") != PSLICE_PATH: return False
         deps = set(env.get("depsArg", "").split())
         for i in d["inputDrvs"]:
             if i not in clo: return False
@@ -79,7 +84,7 @@ def _marker(m, d, clo):
             if not any(o["path"] in deps for o in x["outputs"].values()): return False
         return True
     if m == "world": return "gate" in env and "dirsArg" in env and "sharedLibsArg" in env
-    if m == "libcx": return set(env) == {"builder", "gate", "libc", "name", "out", "system"}
+    if m == "libcx": return set(env) - _pname_key(env) == {"builder", "gate", "libc", "name", "out", "system"}
     # the frozen aarch64 seed's mk-src-pkg drvs: the seed shape (btPath "", stage0 /usr/gcc/14) on aarch64 only, with its exact keys
     if m == "a64seed":
         return (set(env) == A64SEED_KEYS and d["system"] == env["system"] == "aarch64-solaris" and d["builder"] == "/usr/bin/bash"
@@ -1561,6 +1566,8 @@ def selftest():
         ("NOT exempt: libc without the slice marker", D("slc2", name="libc", env={"PATH": "/usr/gnu/bin:/usr/bin"}), False, "A1-path"),
         ("exempt: libc-extra (libcx: exactly gate + libc)", fake_drv("lcx", ["-c", "set -eu; export PATH=/usr/gnu/bin:/usr/bin; cp $gate/lib/x $out"], {"gate": STORE + "c" * 32 + "-illumos-gate-proto", "libc": STORE + "d" * 32 + "-libc"}, name="illumos-libc-extra"), True, "EXEMPT"),
         ("NOT exempt: libc-extra with one more env key", fake_drv("lcx2", ["-c", "set -eu; export PATH=/usr/gnu/bin:/usr/bin"], {"gate": STORE + "c" * 32 + "-illumos-gate-proto", "libc": STORE + "d" * 32 + "-libc", "tool": "/usr/bin/x"}, name="illumos-libc-extra"), False, "A1-path"),
+        ("exempt: libc-extra with pname = its name (0871ebc3)", fake_drv("lcx3", ["-c", "set -eu; export PATH=/usr/gnu/bin:/usr/bin"], {"gate": STORE + "c" * 32 + "-illumos-gate-proto", "libc": STORE + "d" * 32 + "-libc", "pname": "illumos-libc-extra"}, name="illumos-libc-extra"), True, "EXEMPT"),
+        ("NOT exempt: libc-extra with a pname other than its name", fake_drv("lcx4", ["-c", "set -eu; export PATH=/usr/gnu/bin:/usr/bin"], {"gate": STORE + "c" * 32 + "-illumos-gate-proto", "libc": STORE + "d" * 32 + "-libc", "pname": "other"}, name="illumos-libc-extra"), False, "A1-path"),
         ("exempt: seed farm linking only a seed out (seedenv)", D("farm", name="solnix-seed-build-tools", idrvs=[tools, sdz], env={"PATH": "/usr/bin", "paths": sdz_out}), True, "EXEMPT"),
         ("NOT exempt: seed farm linking a non-seed out", D("farm2", name="solnix-seed-build-tools", env={"PATH": "/usr/bin", "paths": T}), False, "A1-path"),
         ("NOT exempt: same name with store build tools", D("sysz", name="zlib-1.3.2", env={"PATH": "/usr/gnu/bin:/usr/bin", "btPath": T + "/bin", "stage0": "/usr/gcc/14"}), False, "A1-path"),
@@ -1569,6 +1576,7 @@ def selftest():
         # pslice (mk-proto-slice): the env of the real illumos-early drv (shfz5jh1), inputs = the gate proto's drv + a slice (libc)
         ("exempt: pslice illumos-early (real env keys, gate proto + slice inputs)", PS("ps1"), True, "EXEMPT"),
         ("NOT exempt: pslice with one extra env key (CC)", PS("ps2", extra={"CC": "gcc"}), False, "A1-path"),
+        ("exempt: pslice with pname = its name (0871ebc3)", PS("ps6", extra={"pname": "illumos-early"}), True, "EXEMPT"),
         ("NOT exempt: pslice name with a store-tools PATH but a host /usr/bin entry", PS("ps3", path=T + "/bin:/usr/bin"), False, "A1-path"),
         ("NOT exempt: pslice with a non-gate, non-slice, non-depsArg input drv", PS("ps4", more=[D("psx", env={"PATH": T + "/bin"})]), False, "A1-path"),
         ("exempt: pslice with a depsArg input (zlib, judged as itself: store-only)", PS("ps5", more=[psz], deps=psz_out), True, "EXEMPT"),
