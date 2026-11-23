@@ -21,7 +21,7 @@ for a regular file, so chmod 4755, 0755 and 0777 dump to the same NAR, and nix-s
 can never reach the cache in a NAR; on the host they mean the store path is not in Nix's canonical form (or was
 tampered with after registration), which is what `store` checks before the host exports it.
 """
-import base64, hashlib, io, json, lzma, os, re, stat, subprocess, sys, time, zlib
+import base64, functools, hashlib, io, json, lzma, os, re, stat, subprocess, sys, time, zlib
 
 STORE = "/nix/store/"
 HASH = r"[0-9a-df-np-sv-z]{32}"
@@ -968,7 +968,7 @@ def check_nar(out, src=None):
             r.append(("FAIL", "B16-compressed", f"{rel}: a compressed section that cannot be decompressed (corrupt)"))
         if ts.over: r.append(("FAIL", "B16-compressed", f"{rel}: {ts.over}"))
         if ts.zbad: r.append(("FAIL", "B16-compressed", f"{rel}: {ts.zbad}"))
-        r.extend(server_checks(rel, data=data, ts=ts))
+        r.extend(server_checks(rel, data=data, ts=ts, out=out))
         r.extend(config_record_findings(rel, data))
         # B18: real private-key / secret material. SECRET_BODY matches only actual material (an openssh/PEM key BODY, an age
         # secret, an inline sops ciphertext), never a bare header, so it is checked in EVERY file regardless of extension: a
@@ -1074,7 +1074,8 @@ def check_nar(out, src=None):
 # Enforced for tier 1, log-only for tier 2. Ours is at least as strict, so nothing we submit is rejected there.
 #  S1 every DT_RUNPATH / DT_RPATH entry is under /nix/store/ or starts with $ORIGIN
 #  S2 PT_INTERP is under /nix/store/, or {/lib,/usr/lib}/{,64/,amd64/,sparcv9/,aarch64/}ld.so.1, $ORIGIN/..., empty, or
-#     /.SUNWnative/usr/lib/... (the sn1 brand)
+#     /.SUNWnative/usr/lib/... (the sn1 brand).  One exception (infra 200500 item 2): illumos-userland's `lx` output may
+#     name the store libc's loader through /native/nix/store (LX_INTERP), in its two lx_brand.so.1 files only
 #  S3 build-host strings in any file or symlink target, case-insensitive: *.compute.internal, *.ec2.internal,
 #     solnix-builder-build
 #  S4 host names, case-sensitive, not inside a longer word: dixi dixa dixr lixi floki, in a host context only (gl1 2026-11-13: goLorem's
@@ -1083,6 +1084,19 @@ def check_nar(out, src=None):
 #     a digit and a blank (a hosts line); or before .label :port NUL -x or a quote; or the whole text (`dixi\n`). A bare word in
 #     prose or a word list is not a host. Bytes >= 0x80 are word bytes: no UTF-8 word is cut into a host name.
 INTERP_OK = re.compile(r"^(/nix/store/.*|(/lib|/usr/lib)/(64/|amd64/|sparcv9/|aarch64/)?ld\.so\.1|\$ORIGIN.*|/\.SUNWnative/usr/lib/.*|)$")
+# The lx brand library runs inside an lx zone, where platform.xml lofs-mounts the global /nix/store at /native/nix/store,
+# so its loader is /native/nix/store/<libc>/lib{,/64}/ld.so.1: the 32-bit file takes lib/, the amd64 one lib/64/.  Only
+# these two files of only the `lx` output qualify; the same string anywhere else is an S2 FAIL.
+LX_OUT = "illumos-userland-lx"
+LX_INTERP = {rel: re.compile(r"^/native/nix/store/" + HASH + r"-[A-Za-z0-9+._?=-]+/lib/" + sub + r"ld\.so\.1$")
+             for rel, sub in (("usr/lib/lx_brand.so.1", ""), ("usr/lib/amd64/lx_brand.so.1", "64/"))}
+
+def interp_ok(out, rel, interp):
+    """True if PT_INTERP interp is allowed for the file rel of the out named out (a store path, or None)."""
+    if INTERP_OK.match(interp): return True
+    lx = LX_INTERP.get(rel)
+    return lx is not None and out is not None and os.path.basename(out)[33:] == LX_OUT and bool(lx.match(interp))
+
 # DNS label boundaries: no letter, digit or - on either side of the domain, so `rec2.internalFuncName`, a JavaScript
 # property access in V8's tick processor (inside node's bin/node), is not a host (node6 2026-11-12).
 BUILDHOST_RE = re.compile(rb"(?<![A-Za-z0-9-])(?:compute|ec2)\.internal(?![A-Za-z0-9-])|solnix-builder-build", re.I)
@@ -1131,8 +1145,9 @@ def elf_dynamic(data):
     except (struct.error, IndexError, ValueError):
         return None
 
-def server_checks(rel, data=None, target=None, ts=None):
-    """-> [(level, check, why)] for one NAR entry: a regular file (data) or a symlink (target). ts: its TextScan."""
+def server_checks(rel, data=None, target=None, ts=None, out=None):
+    """-> [(level, check, why)] for one NAR entry: a regular file (data) or a symlink (target). ts: its TextScan.
+    out: the store path the entry belongs to (S2's lx exception keys on its name)."""
     r = []
     if target is not None:
         if BUILDHOST_RE.search(target.encode(errors="surrogateescape")):
@@ -1148,7 +1163,7 @@ def server_checks(rel, data=None, target=None, ts=None):
                 for e in v.split(":"):
                     if not (e.startswith(STORE) or e.startswith("$ORIGIN")):
                         r.append(("FAIL", "S1-runpath", f"{rel}: {tag} entry {e!r} is not under /nix/store or $ORIGIN"))
-            if interp is not None and not INTERP_OK.match(interp):
+            if interp is not None and not interp_ok(out, rel, interp):
                 r.append(("FAIL", "S2-interp", f"{rel}: PT_INTERP {interp} is not the store or the illumos ld.so.1"))
     # S3/S4 read the real text: an ELF's compressed sections decompressed, never the zlib bytes (wave6t, orchestrator 2026-11-03)
     ts = ts or text_scan(rel, data, DzBudget())
@@ -2165,6 +2180,22 @@ def selftest_out():
             bad += not ok
             print(f"{'ok ' if ok else 'BAD'} nar  {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
         os.environ["GATE_B18_ALLOWLIST"] = empty   # the cases below: no network, nothing exempt
+        # S2's lx exception: /native/nix/store/<libc>/lib{,/64}/ld.so.1 passes in the lx output's two lx_brand.so.1 only
+        NI = lambda sub: (b"/native/nix/store/" + b"8" * 32 + b"-illumos-libc/lib/" + sub + b"ld.so.1")
+        at = lambda rel, data: functools.reduce(lambda node, x: Dd(**{x: node}), reversed(rel.split("/")), R(data))
+        lxc = [("S2 lx: usr/lib/lx_brand.so.1 -> /native/nix/store/.../lib/ld.so.1 passes", LX_OUT, "usr/lib/lx_brand.so.1", NI(b""), True),
+               ("S2 lx: usr/lib/amd64/lx_brand.so.1 -> .../lib/64/ld.so.1 passes", LX_OUT, "usr/lib/amd64/lx_brand.so.1", NI(b"64/"), True),
+               ("S2 lx: the amd64 file naming the 32-bit loader FAILs", LX_OUT, "usr/lib/amd64/lx_brand.so.1", NI(b""), False),
+               ("S2 lx: the old /native/lib/ld.so.1 FAILs", LX_OUT, "usr/lib/lx_brand.so.1", b"/native/lib/ld.so.1", False),
+               ("S2 lx: the same string in another file of lx FAILs", LX_OUT, "usr/lib/amd64/lx_other.so.1", NI(b"64/"), False),
+               ("S2 lx: ... and in usr/lib/lx_brand.so.1 of the world's out FAILs", "illumos-userland", "usr/lib/lx_brand.so.1", NI(b""), False),
+               ("S2 lx: ... and in another out with the same file FAILs", "lx-brand-libs", "usr/lib/amd64/lx_brand.so.1", NI(b"64/"), False)]
+        for label, name, rel, interp, want_pass in lxc:
+            f = os.path.join(td, "lx.nar"); open(f, "wb").write(nar_bytes(at(rel, mkelf_interp(interp)))); lines = []
+            rc = run_out("nar", [STORE + "6" * 32 + "-" + name, f], out=lines.append)
+            ok = (rc == 0) == want_pass and (want_pass or any(l.startswith("FAIL S2-interp ") for l in lines))
+            bad += not ok
+            print(f"{'ok ' if ok else 'BAD'} nar  {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
         for label, tree, want_pass, must in cases:
             f = os.path.join(td, "x.nar")
             open(f, "wb").write(nar_bytes(good)[:100] if tree is None else nar_bytes(tree))   # None: a truncated NAR
