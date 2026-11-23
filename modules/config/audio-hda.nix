@@ -28,7 +28,7 @@
       topology from pkgs.solnix.sof-firmware, and audiohd.conf with sof-enable=1. audiohd then boots the DSP
       and adds the microphones as a second, capture-only audio device. Needs hardware.audio.hdaIds to bind
       audiohd to the controller. It has not recorded on hardware yet: keep it to a boot-once BE
-      (docs/hardware/lixi-x1e-gen5/sof-dmic-test.md).
+      (sof-dmic-test.md under docs/hardware/, X1 Extreme Gen 5).
     '';
   };
   # The driver DB and kernel tree are rendered with the wifi/GPU/touchpad drivers in ./wireless-iwx.nix.
