@@ -56,6 +56,7 @@
   ./config/speechd.nix
   ./config/dbus.nix
   ./config/xdg-portal.nix
+  ./config/gnome-keyring.nix
   ./config/shell-environment.nix
   ./config/nix.nix
   ./config/community/options.nix

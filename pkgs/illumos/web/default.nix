@@ -38,5 +38,5 @@ TPROG
   h = { inherit base world graphics cli gtk apps mkSrcPkg hostTools pkgconf chk anchor tprog mesonTools mesonBuild giNative giSh
     fetch fetchFile; };
 in
-let net = import ./net.nix h; libs = import ./libs.nix h; in
-net // libs
+let net = import ./net.nix h; libs = import ./libs.nix h; keyring = import ./keyring.nix (h // net); in
+net // libs // keyring
