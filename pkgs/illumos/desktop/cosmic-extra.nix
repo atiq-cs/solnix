@@ -7,11 +7,8 @@
 # which every COSMIC app takes as its fixups input (fixups = ./.), so adding one here moves no existing COSMIC out.
 # The builder (graphics/cosmic-build.sh) runs the vendor fixups, widens libcosmic's linux gates to illumos, links with
 # a store RUNPATH, gates the closure, and runs the check (by default `<bin> --help` with every symbol bound).
-#
-# Not here, and why:
-#   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
-#     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
-{ base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr, mupdfDeps, libclang }:
+{ base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr, mupdfDeps, libclang, media, glib-networking, pipewire,
+  glib, mesa, libDeps }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
   # the source tarball, unpacked by Nix as cosmic.nix's unpack does (builtin:unpack-channel)
@@ -292,6 +289,109 @@ in {
     install = ''
       install -Dm0644 res/app.desktop "$out/share/applications/dev.edfloreshz.CosmicTweaks.desktop"
       icon res/icons/hicolor/scalable/apps/icon.svg dev.edfloreshz.CosmicTweaks.svg
+    '';
+  };
+
+  # The XDG desktop portal backend (NixOS: xdg.portal.extraPortals for COSMIC): the file chooser (cosmic-files' dialog),
+  # screenshot, screencast and remote desktop over PipeWire, settings, access. GStreamer is only a dev-dependency (its tests); the
+  # binary links PipeWire (pipewire-rs, bindgen on libclang as cosmic-settings-daemon), gbm (Mesa) and glib/gio (cosmic-files'
+  # gvfs feature). Dropped: wgpu (libcosmic's, as every app here) and the systemd feature (tracing-journald: no journald; the
+  # non-systemd log path is upstream's). The D-Bus service file names the store binary; the systemd user unit is not installed.
+  xdg-desktop-portal-cosmic = mk {
+    pname = "xdg-desktop-portal-cosmic"; version = "1.11.0"; url = epoch "xdg-desktop-portal-cosmic";
+    sha256 = "5befa4beda6ee231ebaa553b3db53d794500b5646de385fd1f576a7406242f16";
+    vendorHash = "sha256-OOQkRbQP5mZulrgOiRTAFfKQdbf9vLfn5fjwn4Yzvdw=";
+    libDirs = builtins.concatStringsSep " " (map toString ([ pipewire glib mesa ] ++ libDeps)) + " ${a0.libDirs}";
+    bins = "xdg-desktop-portal-cosmic"; cargoArgs = "--bin xdg-desktop-portal-cosmic";
+    libclang = libclang;
+    prep = tomlEdit [ [ "    \"wayland\",\n    \"wgpu\",\n    \"winit\",\n" "    \"wayland\",\n    \"winit\",\n" ]
+                      [ "default = [\"systemd\"]\n" "default = []\n" ]
+                      [ "rustix = { version = \"1.1\", features = [\"fs\", \"time\"] }" "rustix = { version = \"1.1\", features = [\"fs\", \"time\", \"shm\"] }" ] ] + ''
+      # illumos has no memfd_create(2): the screencast and screenshot buffers become an anonymous POSIX shm fd (shm_open, then
+      # shm_unlink), as graphics/cosmic-apps-src-fixup.py does for the applets; upstream's own TODO names shm_open for BSD.
+      f=src/buffer.rs; o='    let fd = rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(); // XXX'
+      [ "$(grep -cxF "$o" $f)" = 1 ] || { echo "FATAL: portal memfd anchor" >&2; exit 1; }
+      python3 - $f "$o" <<'PY'
+import sys
+p, o = sys.argv[1], sys.argv[2]
+n = ('    let _ = name; let n = format!("/pipewire-screencopy-{}-{}", std::process::id(), std::time::SystemTime::now()'
+     '.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));\n'
+     '    let fd = rustix::shm::open(n.as_str(), rustix::shm::OFlags::CREATE | rustix::shm::OFlags::EXCL | rustix::shm::OFlags::RDWR,'
+     ' rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).unwrap(); // XXX\n'
+     '    rustix::shm::unlink(n.as_str()).unwrap();')
+s = open(p).read(); open(p, "w").write(s.replace(o, n))
+PY
+      grep -q 'rustix::shm::open' $f || { echo "FATAL: portal memfd edit" >&2; exit 1; }
+    '';
+    install = ''
+      # the builder put the binary in libexec/ and its env wrapper (ICED_BACKEND, UMEM_OPTIONS) in bin/; the D-Bus
+      # service starts the wrapper, as upstream's libexec path names the program the bus runs
+      sed "s|@libexecdir@/xdg-desktop-portal-cosmic|$out/bin/xdg-desktop-portal-cosmic|" data/dbus-1/org.freedesktop.impl.portal.desktop.cosmic.service.in \
+        | install -Dm0644 /dev/stdin "$out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.cosmic.service"
+      install -Dm0644 data/cosmic.portal "$out/share/xdg-desktop-portal/portals/cosmic.portal"
+      install -Dm0644 data/cosmic-portals.conf "$out/share/xdg-desktop-portal/cosmic-portals.conf"
+      tree data/icons share/icons/hicolor
+    '';
+    # the binary is a bus-activated service with no --help: the run check starts it with no session bus
+    # (DBUS_SESSION_BUS_ADDRESS unset), so it must reach main with every symbol bound and exit on the missing bus.
+    check = ''grep -qx "Exec=$out/bin/xdg-desktop-portal-cosmic" "$out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.cosmic.service" \
+        || { echo "FATAL: portal service Exec" >&2; exit 1; }
+      [ "$(od -An -tx1 -N4 "$out/libexec/xdg-desktop-portal-cosmic" | tr -d " \n")" = 7f454c46 ] || { echo "FATAL: libexec is not the ELF" >&2; exit 1; }
+      runok xdg-desktop-portal-cosmic'';
+  };
+  # COSMIC's media player (iced_video_player on GStreamer's playbin; NixOS's cosmic-player). It needs GStreamer core, -base,
+  # -good and -bad at run time (playbin, the decoders, scaletempo) plus gst-libav for FFmpeg's decoders, found through
+  # GST_PLUGIN_SYSTEM_PATH_1_0, which the wrapper sets to this closure's plugin dirs (nixpkgs' preFixup does the same), and
+  # glib-networking on GIO_EXTRA_MODULES for souphttpsrc's https (NixOS: wrapGAppsHook). Dropped:
+  # wgpu (iced_video_player/wgpu and libcosmic's: no illumos backend), so the video goes through tiny-skia. Kept: mpris-server,
+  # xdg-portal (ashpd: the file chooser), wayland.
+  cosmic-player = mk {
+    pname = "cosmic-player"; version = "1.11.0"; url = epoch "cosmic-player";
+    sha256 = "25a9edfdaaa0b6b46a03315d1cae0b7590e2827e4172801688db4b7a2ff96f1f";
+    vendorHash = "sha256-hcGKqFpHYHpKh6OEVSYrGe9dbKB5426uW2Ydv5gY4jU=";
+    # orc and libdrm: gstreamer-video/-audio .pc Requires.private (pkg-config fails the -sys build scripts without them)
+    libDirs = builtins.concatStringsSep " " (map toString ([ media.gstreamer media.gst-plugins-base media.gst-plugins-bad glib mesa
+      media.orc ] ++ libDeps)) + " ${a0.libDirs}";
+    bins = "cosmic-player"; features = "mpris-server,xdg-portal,wayland";
+    VERGEN_GIT_SHA = "epoch-1.11.0";
+    # iced_video_player's non-wgpu path (its CPU frame upload, which the illumos build takes) still calls the old
+    # six-argument draw_image(handle, filter, bounds, rotation, opacity, radius); libcosmic's iced takes an Image struct and
+    # a clip rectangle, as iced_widget's own image widget calls it. Rewritten here, the crate checksum re-stamped.
+    prep = ''
+      f=vendor/iced_video_player/src/video_player.rs
+      python3 - $f <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = ("                renderer.draw_image(\n                    handle.clone(),\n                    advanced::image::FilterMethod::Nearest,\n"
+       "                    drawing_bounds,\n                    Radians(0.),\n                    1.0,\n                    [0.0; 4],\n                );\n")
+new = ("                renderer.draw_image(\n                    advanced::image::Image {\n                        handle: handle.clone(),\n"
+       "                        filter_method: advanced::image::FilterMethod::Nearest,\n                        rotation: Radians(0.),\n"
+       "                        border_radius: [0.0; 4].into(),\n                        opacity: 1.0,\n                        snap: true,\n"
+       "                    },\n                    drawing_bounds,\n                    drawing_bounds,\n                );\n")
+if s.count(old) != 1: sys.exit("FATAL: iced_video_player draw_image anchor x%d" % s.count(old))
+open(p, "w").write(s.replace(old, new))
+PY
+      sed -i "s|\"src/video_player.rs\":\"[0-9a-f]\{64\}\"|\"src/video_player.rs\":\"$(sha256sum $f | cut -d' ' -f1)\"|" vendor/iced_video_player/.cargo-checksum.json
+      grep -q "$(sha256sum $f | cut -d' ' -f1)" vendor/iced_video_player/.cargo-checksum.json || { echo "FATAL: iced_video_player checksum" >&2; exit 1; }
+      # build.rs writes the metainfo through xdgen's xmltree, whose attributes sit in a HashMap unless a feature picks
+      # another map: their order differed between two builds (nix-store --check). Its attribute-sorted feature (a
+      # BTreeMap) becomes a default feature, and the file's checksum is re-stamped.
+      f=vendor/xmltree/Cargo.toml; o='default = []'
+      [ "$(grep -cxF "$o" $f)" = 1 ] || { echo "FATAL: xmltree features anchor" >&2; exit 1; }
+      sed -i 's|^default = \[\]$|default = ["attribute-sorted"]|' $f
+      grep -qx 'default = \["attribute-sorted"\]' $f || { echo "FATAL: xmltree edit" >&2; exit 1; }
+      sed -i "s|\"Cargo.toml\":\"[0-9a-f]\{64\}\"|\"Cargo.toml\":\"$(sha256sum $f | cut -d' ' -f1)\"|" vendor/xmltree/.cargo-checksum.json
+      grep -q "$(sha256sum $f | cut -d' ' -f1)" vendor/xmltree/.cargo-checksum.json || { echo "FATAL: xmltree checksum" >&2; exit 1; }
+    '';
+    wrap = a0.wrap + " GST_PLUGIN_SYSTEM_PATH_1_0=" + builtins.concatStringsSep ":" (map (p: "${p}/lib/amd64/gstreamer-1.0")
+      [ media.gstreamer media.gst-plugins-base media.gst-plugins-good media.gst-plugins-bad media.gst-libav ])
+      + " GIO_EXTRA_MODULES=${glib-networking}/lib/amd64/gio/modules";
+    install = ''
+      app target/xdgen/com.system76.CosmicPlayer.desktop; meta target/xdgen/com.system76.CosmicPlayer.metainfo.xml
+      tree res/icons/hicolor share/icons/hicolor
+      sed -e "s|^TryExec=cosmic-player$|TryExec=$out/bin/cosmic-player|" -e "s|^Exec=cosmic-player |Exec=$out/bin/cosmic-player |" \
+        res/com.system76.CosmicPlayer.thumbnailer | install -Dm0644 /dev/stdin "$out/share/thumbnailers/com.system76.CosmicPlayer.thumbnailer"
+      grep -q "^Exec=$out/bin/cosmic-player " "$out/share/thumbnailers/com.system76.CosmicPlayer.thumbnailer" || { echo "FATAL: thumbnailer" >&2; exit 1; }
     '';
   };
 }
