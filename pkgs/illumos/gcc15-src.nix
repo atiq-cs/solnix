@@ -115,13 +115,13 @@ let
     # MAKEINFO=true: chef2 has /usr/bin/makeinfo, a solnix host none; the release tarball's prebuilt .info files are installed either way.
     export CC="$stage0/bin/gcc" CXX="$stage0/bin/g++" CONFIG_SHELL="$bash/bin/bash" MAKEINFO=true
     # the host-state configure answers pinned, as every store-only mk-src-pkg build (./config.site): libstdc++'s "checking for working
-    # iconv" RUNS a conversion through the BUILD HOST's /usr/lib/iconv modules, so chef said yes and a build host (201 modules) no, and
+    # iconv" RUNS a conversion through the BUILD HOST's /usr/lib/iconv modules, so the OI build host said yes and a build host (201 modules) no, and
     # libstdc++.so's std::format locale path differed (wave6t step41: a build host --check DIFFERS on gcc-15.3.0-lib). Pinned to yes: the
     # iconv functions are the store libc's, the same on every host.
     export CONFIG_SITE=${./config.site}
     # ... but gcc's top-level Makefile runs every TARGET library's configure (libstdc++-v3, libquadmath, ...) with
     # CONFIG_SITE=no-such-file (Makefile.in, each configure-target-*), so the site file reached only the host-side configures:
-    # libstdc++ still RAN its iconv probe (chef "yes", the X1 Extreme Gen 5 "no": gcc-15.3.0 and -lib DIFFER; gate L4 FAILs the log; wave6u).
+    # libstdc++ still RAN its iconv probe (the OI build host "yes", the X1 Extreme Gen 5 "no": gcc-15.3.0 and -lib DIFFER; gate L4 FAILs the log; wave6u).
     # The same answers as environment variables reach every configure: autoconf reports a set cache variable "(cached)".
     set -a; . ${./config.site}; set +a
     # NM: binutils' gnm (configure took OI's /usr/bin/nm -p before). gettext tools: none (--disable-nls; configure still looked).

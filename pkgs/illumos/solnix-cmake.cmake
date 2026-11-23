@@ -6,7 +6,7 @@ set(CMAKE_FIND_USE_CMAKE_SYSTEM_PATH OFF)        # no /usr, /usr/local, /opt, /s
 set(CMAKE_SYSTEM_IGNORE_PREFIX_PATH "/usr;/usr/local;/usr/gnu;/opt;/usr/sfw;/sw;/opt/local")
 set(CMAKE_SYSTEM_PREFIX_PATH "")
 # The store's 64-bit libs are in <dep>/lib/amd64 (the illumos layout). Without this, find_library takes <dep>/lib, the 32-bit one, for a
-# 64-bit build (measured on chef, cmake 4.1.2: find_package(ZLIB) -> zlib-1.3.2/lib/libz.so, ELF 32-bit). ABI is mk-src-pkg's.
+# 64-bit build (measured on the OI build host, cmake 4.1.2: find_package(ZLIB) -> zlib-1.3.2/lib/libz.so, ELF 32-bit). ABI is mk-src-pkg's.
 if("$ENV{ABI}" STREQUAL "64")
   set(CMAKE_LIBRARY_ARCHITECTURE amd64)
 endif()

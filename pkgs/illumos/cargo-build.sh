@@ -29,7 +29,7 @@ export RUSTFLAGS="--remap-path-prefix=$W=/build --remap-path-prefix=$rust=/build
 # debug info kept for $debug (NixOS separateDebugInfo for Rust: -g -C strip=none). Since Rust 1.77 the release profile strips
 # debuginfo when debug is off, so both are set; cargo's env profile overrides beat Cargo.toml's [profile.release].
 export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none
-# as NixOS stdenv: build.rs crates (shadow-rs, built, vergen) and C deps stamp the clock otherwise (gping build_time, measured chef vs a build host)
+# as NixOS stdenv: build.rs crates (shadow-rs, built, vergen) and C deps stamp the clock otherwise (gping build_time, measured the OI build host vs a build host)
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-315532800}
 export CC=$W/w/cc CXX=$W/w/c++ CC_x86_64_unknown_illumos=$W/w/cc CXX_x86_64_unknown_illumos=$W/w/c++
 export CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER=$W/w/cc
