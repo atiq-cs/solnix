@@ -1,7 +1,7 @@
 # LICENSE AUDIT — nvidia-oss
 
-Audit of the vendored NVIDIA open-kernel-module illumos port (pin `8da2326`,
-NVIDIA 615.71.09), run with `src/drm-port/license-audit.sh`. The question for
+Audit of the vendored NVIDIA open-kernel-module illumos port (pin `822ece7`,
+NVIDIA 615.71.09; re-run 2026-11-23 for the 822ece7 update), run with `src/drm-port/license-audit.sh`. The question for
 solnix: does the **illumos glue** carry any copyleft that would keep it out of
 the tree, and what license does the compiled module redistribute under.
 
@@ -15,14 +15,21 @@ no foreign/third-party or CDDL copyleft, and every built module is MIT.
 
 ## license-audit.sh output
 
-    nvidia-oss/kernel-illumos  total=149  PERM=83  PD=0  DUAL=0  GPL=0  NONE=66
+    nvidia-oss/kernel-illumos  total=157  PERM=90  PD=0  DUAL=0  GPL=0  NONE=67
+    nvidia-oss/kernel-open     total=439  PERM=423 PD=0  DUAL=0  GPL=0  NONE=16
 
-- **PERM=83** — MIT (NVIDIA/MNX headers + glue) or BSD. The 51 glue `.c` and
+At 8da2326 kernel-illumos read total=149 PERM=83 NONE=66.  Since then solnix added uvm_common_mit.c and the
+negative-control source negctl-unresolved.c (NONE: a 1-function test input, solnix's own), and 822ece7 added
+three MIT files (nv-console-range.h, tests/console/scanout_range_test.c, tests/console/vis_user_ioctl_test.c,
+each `SPDX-License-Identifier: MIT`); his tests/console/Makefile and the two tests/pci/*.py files carry no
+licence line and are not .c/.h, so the audit does not count them.  None of them is built into a module.
+
+- **PERM=90** — MIT (NVIDIA/MNX headers + glue) or BSD. The 51 glue `.c` and
   their headers.
 - **GPL=0, CDDL=0, DUAL=0** — no copyleft and no CDDL anywhere in the illumos
   interface layer. `grep -riI "GNU General Public License\|CDDL" kernel-illumos`
   returns **nothing**.
-- **NONE=66** — all 66 are **one-line** `lkpi/linux/*.h` shadow headers, each
+- **NONE=67** — negctl-unresolved.c (solnix's test input) and 66 **one-line** `lkpi/linux/*.h` shadow headers, each
   the single line `#include "uvm_illumos_kpi.h"` (verified: every NONE file is
   1 line). They are MNX's linux-KPI shim redirects, not Linux source; `NONE`
   here means "no SPDX/grant line", not "unknown origin". They inherit the MIT

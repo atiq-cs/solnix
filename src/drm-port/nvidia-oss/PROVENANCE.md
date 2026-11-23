@@ -23,15 +23,15 @@ replaces it (see "License posture" below).
 | --- | --- |
 | upstream URL | https://github.com/nwilkens/open-gpu-kernel-modules |
 | branch | `illumos` |
-| commit (pin) | `8da2326c626cdd08130538f0f5f9a1f985054f4a` (short `8da2326`) |
-| commit subject | "Charge UVM page tables to the VA space owner" |
-| commit date | 2026-09-24 13:08:46 -0400 |
+| commit (pin) | `822ece714e0a118e1861bdbdacae81dcbeac4f2a` (short `822ece7`) |
+| commit subject | "Merge pull request #2 from nwilkens/illumos-console" (tip of `illumos`, merging `illumos-console` 886521c) |
+| commit date | 2026-10-26 22:05:27 -0400 (the 10 commits since the previous pin 8da2326 date from 2026-10-22 to 2026-10-26) |
 | author | Nick Wilkens &lt;nick.wilkens@mnxsolutions.com&gt; (MNX Solutions) |
 | NVIDIA driver version | **615.71.09** (`version.mk`: `NVIDIA_VERSION = 615.71.09`) |
 | license | **MIT** (see `COPYING`; "Except where noted otherwise, the individual files within this package are licensed as MIT") |
-| clone date | 2026-10-11 |
-| vendored by | `git archive --format=tar 8da2326 | tar -x` (clean export, no `.git`, no working-tree edits) |
-| file count | 4164 files at the pin, verbatim, less `kernel-open/nvidia-uvm/uvm_common.c` (removed; GPL-2.0-only); integrity confirmed by sha256 spot-check against `git show 8da2326:<path>` |
+| clone date | 2026-11-23 (previous pin 8da2326, cloned 2026-10-11) |
+| vendored by | `git archive --format=tar 822ece7 | tar -x` (clean export, no `.git`, no working-tree edits) |
+| file count | 4170 files at the pin (8da2326 had 4164; +6: nv-console-range.h, tests/console/{Makefile,scanout_range_test.c,vis_user_ioctl_test.c}, tests/pci/{check_handle_cache.py,test_check_handle_cache.py}), verbatim, less `src/` (fetched, src-FETCH.md), `nouveau/nouveau_firmware_layout.ods` and `kernel-open/nvidia-uvm/uvm_common.c` (removed; GPL-2.0-only); every vendored file cmp-identical to `git archive 822ece7`, and the pre-update tree was cmp-identical to 8da2326 |
 
 Fork lineage: this is MNX Solutions' / Nick Wilkens' illumos port of NVIDIA's
 upstream `NVIDIA/open-gpu-kernel-modules` (the open-source GPU kernel modules,
@@ -80,7 +80,7 @@ source; `nv-kernel.o` is *built from* that source (not a shipped blob).
                            final .kmod link (NOT needed by the compile gate).
                            *** NOT vendored here: 107 MB, mostly generated
                            GSP-firmware-as-C; fetched as a pinned FOD at commit
-                           8da2326 — see src-FETCH.md. .gitignore excludes it so
+                           822ece7 — see src-FETCH.md. .gitignore excludes it so
                            the repo stays lean (we cut .git 79M->15M). ***
     nouveau/               (unused by the illumos build)
     nv-compiler.sh         upstream helper
@@ -88,9 +88,30 @@ source; `nv-kernel.o` is *built from* that source (not a shipped blob).
 ## Reproduce
 
     git clone https://github.com/nwilkens/open-gpu-kernel-modules /tmp/nwilkens-nv
-    cd /tmp/nwilkens-nv && git checkout 8da2326
-    git archive --format=tar 8da2326 | tar -x -C src/drm-port/nvidia-oss
+    cd /tmp/nwilkens-nv && git checkout 822ece7
+    git archive --format=tar 822ece7 | tar -x -C src/drm-port/nvidia-oss
     unlink src/drm-port/nvidia-oss/kernel-open/nvidia-uvm/uvm_common.c
+
+## Upstream delta since 8da2326, and the solnix patches on top (2026-11-23, nvu1)
+
+The 10 commits 8da2326..822ece7 (5242335, 48d8426, 024ee24, 005c059 and 9bedae1 by neirac, the rest by Nick
+Wilkens; all on his `illumos` branch), against what solnix carries:
+
+| his commit | what | against solnix |
+| --- | --- | --- |
+| 5242335 | PCI config by BDF during GPU attach (BDF-only handle via pci_cfgacc, promoted when the node attaches) | replaces the nvidia_pci.c half of our patch 0006; 0006 keeps the other two root walks |
+| 48d8426 | skip the UVM GPU procfs file when procfs is off | the same hunk as our uvm patch 0002: dropped |
+| 024ee24, 005c059, 9bedae1, 4122e09, 7566b32, 5907144 | the boot framebuffer as the illumos console (gfxp_fb VIS ioctls, scanout check, console-only open) | new; inert unless the boot framebuffer lies in this GPU's FB BAR at its base (nv_is_boot_console) |
+| 03902b1 | MIT headers on his new console files | licence only |
+| 886521c | TODO: pinned user memory also hangs process exit | documents what our 0007 fixes |
+
+solnix patches still applied (`patches/`, then `../nvidia-oss-uvm-patches/` for nvidia_uvm), none of which he
+carries: 0001 nvidia_modeset refuses to load before RM init, 0002-0005 the coarse RTD3 series (power-off on idle,
+cold attach + Resizable BAR restore, no hold-off, the rm_up kstat), 0006 no root walk in attach (now
+os_is_nvswitch_present() and the cold-attach lookup only: nvidia_os_platform.c:264 at 822ece7 still walks from
+the root under nv_global_lock, the nvf1 deadlock), 0007 revoke a user pin on unmap, and uvm 0003 (build
+uvm_common_mit.c in place of the GPL uvm_common.c).  0001-0005 and 0007 apply to 822ece7 unchanged.
+
 
 ## License posture (per module)
 

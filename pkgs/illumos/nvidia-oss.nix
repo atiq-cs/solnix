@@ -1,5 +1,5 @@
 # pkgs.solnix.nvidia-oss / nvidia-oss-cuda -- the vendored NVIDIA
-# open-kernel-module illumos port (MNX / Nick Wilkens, pin 8da2326, NVIDIA
+# open-kernel-module illumos port (MNX / Nick Wilkens, pin 822ece7, NVIDIA
 # 615.71.09), built through its OFF-HARDWARE compile gate. This is the
 # "vendor-open-kernel-module" driver-port pattern: a verbatim upstream
 # kernel-module tree + a solnix compile gate that proves the glue compiles
@@ -75,9 +75,9 @@
   # The upstream tree at the pin, which carries the RM source src/ (107 MB, not
   # vendored; src-FETCH.md). nix-prefetch-url --unpack of the archive URL.
 , rmSrc ? import ./fetch-tarball.nix {
-    url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/8da2326c626cdd08130538f0f5f9a1f985054f4a.tar.gz";
-    sha256 = "386540bc01e99bae3bc1d7a137fa04969e33f77bb3e2eb9991445947806ceb00";
-    narHash = "19r6wrm4067pq89nr63dppnbv85q5rmpwb2pp0kz85ymn69lg4lh";
+    url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/822ece714e0a118e1861bdbdacae81dcbeac4f2a.tar.gz";
+    sha256 = "a8106727a6eb774771000f10d318a077ad5ded93848a0edef93452536c05d92b";
+    narHash = "1864xfpgnz55sqvzaxsblarznv8q2ffznchib58hii8s8d0q2wcn";
   }
 , patchDir ? ../../src/drm-port/nvidia-oss/patches
 , binutils ? null            # GNU binutils slice (gld/gobjcopy). null => host g*.

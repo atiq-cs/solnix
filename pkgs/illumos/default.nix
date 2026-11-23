@@ -1055,9 +1055,9 @@ let
     PATH = "/usr/bin";
     src = ../../src/drm-port/nvidia-oss-tools/nvprobe.c;
     rm = import ./fetch-tarball.nix {
-      url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/8da2326c626cdd08130538f0f5f9a1f985054f4a.tar.gz";
-      sha256 = "386540bc01e99bae3bc1d7a137fa04969e33f77bb3e2eb9991445947806ceb00";
-      narHash = "19r6wrm4067pq89nr63dppnbv85q5rmpwb2pp0kz85ymn69lg4lh";
+      url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/822ece714e0a118e1861bdbdacae81dcbeac4f2a.tar.gz";
+      sha256 = "a8106727a6eb774771000f10d318a077ad5ded93848a0edef93452536c05d92b";
+      narHash = "1864xfpgnz55sqvzaxsblarznv8q2ffznchib58hii8s8d0q2wcn";
     };
     solnixDev = buildEnv {
       name = "solnix-dev";
