@@ -65,4 +65,46 @@ EOF2
 echo "<service_bundle/>" > "$TMP/bad.xml"
 fmri_of "$TMP/bad.xml" && fail "fmri_of of a manifest with no service must fail" || true
 
-echo "PASS: relink, _readlink, generation parse, running-BE parse, fmri_of all correct"
+# --- SELF and set_current_system(): resolved store toplevel, never a self-loop --
+# A fake toplevel under $S (standing in for /nix/store) whose bin/ script runs
+# the mirrored _canon/_self_from_argv0/set_current_system against $RUN.
+# Called via the current-system link, a profile link, and the store path, it
+# must point $RUN/current-system at the store path every time.
+S="$TMP/nix/store"; RUN="$TMP/run"; TOP="$S/aaa-solnix-system-solnix"
+mkdir -p "$TOP/bin" "$RUN" "$S/bbb-solnix-other"
+cat > "$TOP/bin/stc" <<EOF2
+_canon() { (cd -P "\$1" 2>/dev/null && pwd -P); }
+_self_from_argv0() {
+  d=\$(dirname "\$0"); case "\$d" in */bin) _canon "\$d/..";; *) echo "";; esac
+}
+require_system_toplevel() {
+  case "\$1" in
+    $S/*-solnix-system-*) [ "\$(_canon "\$1")" = "\$1" ] ;;
+    *) false ;;
+  esac || { echo "refused \$1" >&2; exit 1; }
+}
+set_current_system() {
+  require_system_toplevel "\$1"
+  rm -f "$RUN/current-system"; ln -s "\$1" "$RUN/current-system"
+}
+target=\${1:-\$(_self_from_argv0)}
+t=\$(_canon "\$target"); [ -n "\$t" ] && target=\$t
+set_current_system "\$target"
+EOF2
+S=$(cd -P "$S" && pwd -P); TOP="$S/aaa-solnix-system-solnix"   # $TMP may itself be a link
+relink "$TOP" "$RUN/current-system"
+relink "$TOP" "$PROFILES/system-3-link"; relink system-3-link "$PROFILES/system"
+for via in "$RUN/current-system" "$PROFILES/system" "$TOP"; do
+  sh "$via/bin/stc" || fail "set_current_system via $via"
+  [ "$(_readlink "$RUN/current-system")" = "$TOP" ] \
+    || fail "via $via: current-system -> '$(_readlink "$RUN/current-system")', want $TOP"
+done
+sh "$TOP/bin/stc" "$RUN/current-system" || fail "target given as the current-system link"
+[ "$(_readlink "$RUN/current-system")" = "$TOP" ] || fail "target link not resolved"
+# The guard: a non-toplevel or an unresolved link target is refused, link untouched.
+for bad in "$S/bbb-solnix-other" "$TMP/a"; do
+  sh "$TOP/bin/stc" "$bad" 2>/dev/null && fail "set_current_system accepted $bad"
+done
+[ "$(_readlink "$RUN/current-system")" = "$TOP" ] || fail "a refused target changed the link"
+
+echo "PASS: relink, _readlink, generation parse, running-BE parse, fmri_of, SELF/set_current_system all correct"

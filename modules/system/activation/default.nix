@@ -203,17 +203,29 @@ let
     # this minimal proto has NO readlink(1); derive the target from `ls -l`.
     _readlink() { [ -h "$1" ] || return 1; ls -ld "$1" 2>/dev/null | sed -n 's/.* -> //p'; }
 
+    # _canon <dir>: the physical path of <dir>, every symlink resolved; empty if
+    # <dir> is not a directory. /sbin/sh is ksh93, which has cd -P and pwd -P.
+    _canon() { (cd -P "$1" 2>/dev/null && pwd -P); }
+
     # SELF = this system's toplevel. bin/switch-to-configuration lives at
-    # <toplevel>/bin/, so the toplevel is two dirs up from $0; fall back to
-    # /run/current-system. (A derivation can't embed its own out-path, so we
-    # discover it at runtime — NixOS uses the same trick.)
+    # <toplevel>/bin/, so the toplevel is one dir up from $0's dir, resolved to
+    # its store path as NixOS does: called as /run/current-system/bin/..., the
+    # unresolved dirname is /run/current-system itself, and set_current_system
+    # would point that link at itself. Falls back to /run/current-system's
+    # target. (A derivation can't embed its own out-path.)
     _self_from_argv0() {
-      d=$(dirname "$0"); case "$d" in */bin) dirname "$d";; *) echo "";; esac
+      d=$(dirname "$0"); case "$d" in */bin) _canon "$d/..";; *) echo "";; esac
     }
     SELF="$(_self_from_argv0)"
     [ -n "$SELF" ] && [ -e "$SELF/activate" ] || SELF="$(_readlink /run/current-system 2>/dev/null || true)"
 
     action="''${1:-}"; target="''${2:-$SELF}"
+    # A target given as a link or a relative path (/run/current-system, the
+    # system profile, ./result) is resolved the same way.  Not for install-be,
+    # which reads the target through SOLNIX_STORE_ROOT.
+    if [ -z "''${SOLNIX_STORE_ROOT:-}" ] && [ -n "$target" ]; then
+      _t=$(_canon "$target"); [ -n "$_t" ] && target=$_t
+    fi
     [ -n "$action" ] || { echo "usage: switch-to-configuration switch|boot|test|list-generations [toplevel]" >&2; exit 1; }
     # list-generations needs no target; the rest do.
     case "$action" in
@@ -255,7 +267,18 @@ let
       /sbin/sh "$1/activate" "$1"
     }
 
+    # require_system_toplevel <path>: exit unless <path> is a resolved system
+    # toplevel in the store.  /run/current-system may point at nothing else:
+    # above all not at itself, which loops every lookup through it.
+    require_system_toplevel() {
+      case "$1" in
+        /nix/store/*-solnix-system-*) [ "$(_canon "$1")" = "$1" ] ;;
+        *) false ;;
+      esac || { echo "FATAL: refusing '$1' for /run/current-system: not a resolved /nix/store/*-solnix-system-* toplevel" >&2; exit 1; }
+    }
+
     set_current_system() {   # $1 = toplevel  (the running root, not a new BE)
+      require_system_toplevel "$1"
       relink "$1" /run/current-system 2>/dev/null || \
         { mkdir -p /run 2>/dev/null; relink "$1" /run/current-system; }
     }
@@ -345,6 +368,10 @@ let
       echo "== generation $gen is the boot default (BE $be). Reboot to run it. =="
       beadm list 2>&1 || true
     }
+
+    # switch and test end in set_current_system; refuse a bad target before
+    # activating it, not after.
+    case "$action" in switch|test) require_system_toplevel "$target" ;; esac
 
     case "$action" in
       switch)
