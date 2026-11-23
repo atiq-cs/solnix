@@ -3,7 +3,7 @@
 # (cosmic.nix fixups = ./.), and cli/ and desktop/gtk/ are other lanes' files. x86 only. Store-only builds (mk-src-pkg
 # nativeTools), each with an in-build check that runs the program; the X clients run against the Xvfb built here, over TCP on
 # 127.0.0.1, so no check binds a socket in the build host's /tmp/.X11-unix.
-{ base, world, graphics, cli, gtk }:
+{ base, world, graphics, cli, gtk, inputStack }:
 let
   inherit (base) mkSrcPkg hostTools pkgconf;
   # fail the build unless <cmd> prints <regex> (cli/default.nix's chk)
@@ -41,7 +41,7 @@ TPROG
   # GObject introspection (wave11): g-ir-scanner on the build PATH and the deps' GIRs on XDG_DATA_DIRS (desktop/gtk/base.nix giEnv)
   giNative = [ gtk.gobject-introspection ];
   giSh = "\n" + ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
-  h = { inherit base world graphics cli gtk mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild
+  h = { inherit base world graphics cli gtk inputStack mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild
     giNative giSh; };
 in
-import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h
+import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h // import ./weston.nix h
