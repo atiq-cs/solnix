@@ -122,6 +122,11 @@ let
     export LD_LIBRARY_PATH_64="$W/b/gcc" LD_LIBRARY_PATH_32="$W/b/gcc/32"
     gmake -j"$(psrinfo | wc -l)" >&2 || gmake -j2 >&2
     gmake install >&2
+    # install-tools (fixincl + mkheaders, re-run only by hand after a sysroot header change) bakes configure's sed,
+    # here the host /usr/gnu/bin/sed: a host path in the out (infra B13).  A store sed is no answer for this seed
+    # compiler, since the seed gnused is built by it.  nixpkgs deletes install-tools (gcc/common/builder.nix), and so
+    # does gcc15-src.nix.
+    for d in "$out"/libexec/gcc/*/*/install-tools "$out"/lib/gcc/*/*/install-tools; do [ ! -e "$d" ] || find "$d" -depth -delete; done
     unset LD_LIBRARY_PATH_64 LD_LIBRARY_PATH_32
 
     # lib output: the runtime libraries, and nothing else. lib/ = 32-bit,
