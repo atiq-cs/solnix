@@ -93,7 +93,7 @@
 derivation {
   inherit name system gate; pname = name;
   # NixOS convention: headers + link-time files in `dev`, out of the runtime closure.
-  outputs = [ "out" "dev" ];
+  outputs = [ "out" "dev" "lx" ];
   builder = "/usr/bin/bash";
   PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin";
   libc = libcSlice;
@@ -242,6 +242,16 @@ derivation {
       "$(find . -type f ! -path './lib-*' | wc -l | tr -d ' ')" "$(grep -c . .world/drop.expected | tr -d ' ')" \
       "$(wc -l < .world/setuid | tr -d ' ')" > .world/summary
     cat .world/summary >&2
+    # The lx brand's two libraries go to their own output: lx_brand.so.1 is loaded inside an lx zone, so its PT_INTERP is
+    # /native/lib{,/64}/ld.so.1, which the content gate's S2 refuses in out.  Infra's 200500 decision accepts the form
+    # /native/nix/store/<hash>-.../lib/ld.so.1 in these two files only.  Until that lands, `lx` is never published.
+    mkdir -p "$lx/usr/lib/amd64"
+    for f in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do
+      [ -f "$f" ] || { echo "FATAL: the world lacks $f (patch 0017)" >&2; exit 1; }
+      mv "$f" "$lx/$f"
+      # link_flat linked it into lib-32 or lib-64; the link would dangle in out.
+      rm -f "lib-32/lx_brand.so.1" "lib-64/lx_brand.so.1"
+    done
   '' + (if fixups then ''
     /usr/bin/bash ${./world-fixups.sh} "$out"
     /usr/bin/bash ${./world-links.sh} "$out"
