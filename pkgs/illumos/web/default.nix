@@ -4,7 +4,7 @@
 # lanes' files. x86 only. Store-only builds (mk-src-pkg nativeTools), each with an in-build check that runs the library on real
 # input. Versions, sources and flags are nixpkgs 7f81d69's (the fork's pin) unless a comment says why; tarballs pinned by
 # sha256, equal to nixpkgs' hashes (measured) where nixpkgs fetches the same file.
-{ base, world, graphics, cli, gtk, apps, media }:
+{ base, world, graphics, cli, gtk, apps, desktop, cargoPkg, media }:
 let
   inherit (base) mkSrcPkg hostTools pkgconf;
   # fail the build unless <cmd> prints <regex> (cli/default.nix's chk)
@@ -35,14 +35,17 @@ TPROG
   fetch = url: sha256: { inherit url sha256; };
   # a patch or data file, fetched once by Nix (a builtin:fetchurl FOD), by sha256
   fetchFile = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
-  h = { inherit base world graphics cli gtk apps mkSrcPkg hostTools pkgconf chk anchor tprog mesonTools mesonBuild giNative giSh
+  h = { inherit base world graphics cli gtk apps desktop cargoPkg mkSrcPkg hostTools pkgconf chk anchor tprog mesonTools mesonBuild giNative giSh
     fetch fetchFile; };
 in
 let
+  # the plugin sets a WebKit app's wrapper puts on GST_PLUGIN_SYSTEM_PATH_1_0 (NixOS: wrapGAppsHook's gst setup hook)
+  gstPlugins = with media; [ gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ];
   net = import ./net.nix h; libs = import ./libs.nix h; keyring = import ./keyring.nix (h // net); in
-net // libs // keyring // {
+net // libs // keyring // rec {
   # with GStreamer (../media) for <video>, <audio>, Web Audio and WebCodecs: core, -base (app, pbutils, video, audio, gl) and
   # -bad (mpegts, codecparsers) at build time; orc for their .pc Requires.private
   webkitgtk_6_0 = import ./webkitgtk.nix (h // net // libs // {
     media = { deps = [ media.gstreamer media.gst-plugins-base media.gst-plugins-bad media.orc ]; }; });
+  hylki = import ./hylki.nix (h // net // keyring // { webkitgtk = webkitgtk_6_0; inherit (media) gstreamer; inherit gstPlugins; });
 }
