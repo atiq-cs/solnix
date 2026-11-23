@@ -548,6 +548,8 @@ let
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
     inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
     pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; };
+  # orc, FFmpeg and GStreamer (./media): its own dir, so no graphics/, cli/, desktop/gtk/, apps/ or audio/ out moves.
+  media = import ./media { base = srcPkgs; inherit world graphics cli gtk apps audio web solnix-sandbox; };
   # speech-dispatcher + Pico (./audio/speech.nix): a new file, so no audio/ out moves.
   speech = import ./audio/speech.nix { inherit (srcPkgs) mkSrcPkg pkgconf hostTools gettext; inherit world;
     inherit (cli) python3 gnupatch dotconf popt autoconf automake libtool gnum4 perl; inherit (gtk) glib;
@@ -1897,6 +1899,7 @@ in
   firefox-nightly = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-nightly; app = "firefox-nightly";
     inherit (speech) speechd; inherit (srcPkgs) coreutils findutils gnused bash; };
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
+  inherit (media) orc ffmpeg;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
