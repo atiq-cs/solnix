@@ -421,8 +421,6 @@ def main():
     ap.add_argument("--recipes", default=RECIPES,
                     help="authority to plan against (default: the served copy). A local file is for dry runs only:"
                          " the site checks the served copy, so --submit refuses anything else")
-    ap.add_argument("--with-refs", action="store_true",
-                    help="also submit leaves that have (published) references, alone")
     ap.add_argument("--poll", type=int, default=600, help="seconds to poll status after finalize")
     ap.add_argument("--status", metavar="ID", help="poll an earlier submission's status (for --poll s) and print `result: <state>`")
     ap.add_argument("--stamps", help="pre-submit-check.sh stamp dir (required with --submit for any builder but site-team)")
@@ -495,12 +493,6 @@ def main():
             plan.append((sp, "WAIT-AUTHORITY", "not an out row of the served recipes.tsv"))
         elif unpub:
             plan.append((sp, "WAIT-DEPS", "unpublished refs: " + " ".join(os.path.basename(r) for r in unpub)))
-        elif [r for r in refs if r != sp] and not a.with_refs:
-            # The checkout's cache-promote.sh takes ONE staged narinfo as the leaf and the
-            # validator wants the leaf's whole published closure re-staged with it, so a
-            # leaf with references sent alone would be rejected. Held until the site
-            # confirms how a leaf with references is submitted (--with-refs overrides).
-            plan.append((sp, "HOLD-REFS", f"{len(refs)} refs, all published; see --with-refs"))
         else:
             plan.append((sp, "READY", f"{len(refs)} refs, all published"))
 

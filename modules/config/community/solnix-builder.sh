@@ -631,7 +631,7 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 		fbuild "$1" "$2" "$3" || { [[ -n $fst ]] && { find "$fst" -depth -delete; rm -f "$fst".*; }; return 1; }
 		slot || { find "$fst" -depth -delete; rm -f "$fst".*
 			log "$1: $fq submissions in flight, the cap (BUILDER_PUBLISH_SLOTS=$BUILDER_PUBLISH_SLOTS): $2 is submitted on a later tick"; return 1; }
-		set -- "$1" "$2" "$3" --cache-dir "$fst" --paths "$fst.paths" --pathinfo "$fst.pathinfo" --stamps "$BUILDER_STATE/stamps" --with-refs
+		set -- "$1" "$2" "$3" --cache-dir "$fst" --paths "$fst.paths" --pathinfo "$fst.pathinfo" --stamps "$BUILDER_STATE/stamps"
 		[[ -n ${EA:-} ]] && set -- "$@" --eval "$EA" "$BUILDER_SYSTEM" "$EC" "$EB" ${EN:+--flake-nar-hash "$EN"}
 		[[ $BUILDER_PUBLISH == 1 ]] && set -- "$@" --submit
 		log "$1: submitting $2 as $BUILDER_PUBLISH_ID$([[ $BUILDER_PUBLISH == dry ]] && print ' (BUILDER_PUBLISH=dry: no /begin)')"
