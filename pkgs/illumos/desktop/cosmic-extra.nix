@@ -12,8 +12,6 @@
 #   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
 #     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
 #   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
-#   cosmic-monitor builds, but its sysinfo (jackpot51's redox-0.39 branch) has no illumos backend: it takes the
-#     unknown/ arm (IS_SUPPORTED_SYSTEM = false), so every CPU, memory and process list would be empty.
 { base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr, mupdfDeps, libclang }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
@@ -160,6 +158,43 @@ in {
       for l in libheif.so.1 libturbojpeg.so.0; do
         elfdump -d "$out/libexec/cosmic-viewer" | grep -q "NEEDED.*$l" || { echo "FATAL: viewer does not link the store $l" >&2; exit 1; }
       done
+    '';
+  };
+  # System76's system monitor. Its sysinfo is jackpot51's redox-0.39 fork (0.39.2), which has no illumos backend (the unknown
+  # stub: IS_SUPPORTED_SYSTEM false, every list empty). ./sysinfo-0.39.2-illumos.patch carries the backend of sysinfo PR #1741
+  # (kstat, /proc, mnttab, ksensor), back-ported to that fork's API; the patch's header says how. The vendored crate's
+  # checksums are re-stamped for the files the patch adds or changes, as the calendar's i18n-embed-fl edit. Dropped: nvml (NVIDIA's
+  # NVML, dlopen'd by bare name: no illumos build) and wgpu.
+  cosmic-monitor = mk {
+    pname = "cosmic-monitor"; version = "1.11.0"; url = epoch "cosmic-monitor";
+    sha256 = "c63aef9814982fd6dd1a0527c83bbe29c015154dee32a1ac9ce8f84290afd52b";
+    vendorHash = "sha256-IasaYw3qI6wnHxHBTvSH3tk5aJg3CB4u2QU40MblPVA=";
+    bins = "cosmic-monitor"; features = "dbus-config,wayland";
+    # the patched backend links libsmbios (DMI product/board info), which the world keeps in usr/lib/amd64; the builder puts
+    # <dir>/lib/amd64 of each libDirs entry on the RUNPATH, so ${world}/usr is the entry for it
+    libDirs = "${world}/usr ${a0.libDirs}";
+    prep = ''
+      d=vendor/sysinfo; grep -q '^version = "0.39.2"$' $d/Cargo.toml || { echo "FATAL: cosmic-monitor's sysinfo is not 0.39.2" >&2; exit 1; }
+      ( cd $d && patch -p1 --no-backup-if-mismatch < ${./sysinfo-0.39.2-illumos.patch} ) >&2 || { echo "FATAL: sysinfo illumos patch" >&2; exit 1; }
+      grep -q 'pub const IS_SUPPORTED_SYSTEM: bool = true;' $d/src/unix/illumos/mod.rs || { echo "FATAL: sysinfo illumos backend missing" >&2; exit 1; }
+      # cargo checks every vendored file against .cargo-checksum.json: the sums of the files the patch adds or changes are re-stamped
+      python3 - $d <<'EOF'
+      import hashlib, json, os, sys
+      d = sys.argv[1]; p = os.path.join(d, ".cargo-checksum.json"); j = json.load(open(p)); n = 0
+      for root, _, files in os.walk(os.path.join(d, "src")):
+          for f in files:
+              rel = os.path.relpath(os.path.join(root, f), d)
+              h = hashlib.sha256(open(os.path.join(root, f), "rb").read()).hexdigest()
+              if j["files"].get(rel) != h: j["files"][rel] = h; n += 1
+      if n < 14: sys.exit("FATAL: sysinfo checksum re-stamp touched %d files" % n)
+      json.dump(j, open(p, "w"), separators=(",", ":"))
+      EOF
+    '';
+    install = ''
+      install -Dm0644 target/xdgen/com.system76.CosmicMonitor.desktop "$out/share/applications/com.system76.CosmicMonitor.desktop"
+      install -Dm0644 target/xdgen/com.system76.CosmicMonitor.metainfo.xml "$out/share/metainfo/com.system76.CosmicMonitor.metainfo.xml"
+      for d in res/icons/hicolor/*/; do s=$(basename $d)
+        install -Dm0644 "$d/apps/com.system76.CosmicMonitor.svg" "$out/share/icons/hicolor/$s/apps/com.system76.CosmicMonitor.svg"; done
     '';
   };
   # System76's document reader (PDF, EPUB, XPS, CBZ), at nixpkgs' pin. The mupdf crate builds MuPDF itself (mupdf-sys runs
