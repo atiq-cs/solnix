@@ -3159,7 +3159,7 @@ int main(void){ printf("ok %08x\n", crc32_gzip_refl(0, (const unsigned char *)"1
       # linker lacks it ("safe to skip (we use DLLEXPORT annotations)": the libraries are built -fvisibility=hidden). SunOS too.
       [ "$(grep -c '^if(UNIX AND NOT APPLE)$' CMakeLists.txt)" = 3 ] || { echo "FATAL: libhwy version-script anchor" >&2; exit 1; }
       sed -i 's/^if(UNIX AND NOT APPLE)$/if(UNIX AND NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "SunOS")/' CMakeLists.txt
-      # cmakeB builds at the core count: vqsort's units are ~1 GB each (woof, 16 GB, swapped 19 GB at -j16)
+      # cmakeB builds at the core count: vqsort's units are ~1 GB each (the x86 EC2 builder, 16 GB, swapped 19 GB at -j16)
       ${cmakeB "-DBUILD_SHARED_LIBS=ON -DHWY_ENABLE_TESTS=ON -DHWY_ENABLE_EXAMPLES=OFF -DBUILD_TESTING=OFF"}
       [ -e "$out/lib/amd64/libhwy_test.so" ] || { echo "FATAL: libhwy: no libhwy_test" >&2; exit 1; }
       cat > "$W/t.cc" <<'TPROG'

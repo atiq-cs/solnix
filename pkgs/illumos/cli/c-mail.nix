@@ -23,10 +23,10 @@ rec {
       CFLAGS="-O2 -D__EXTENSIONS__" ./configure --prefix="$out" --sysconfdir=/etc --with-ssl=${openssl} \
         --with-zlib --with-screen=ncursesw --enable-widec --enable-ipv6 --disable-nls --with-curses-dir=${ncurses} \
         --disable-idna --without-bzlib --without-brotli   # none is linked either way (no libidn/libbz2/libbrotlidec dep); enabled, configure
-        # searches the HOST /usr/include and /usr/lib for them and bakes what it found into cfg_defs.h (LYNXCOMPILEOPTS), so chef and a solnix
+        # searches the HOST /usr/include and /usr/lib for them and bakes what it found into cfg_defs.h (LYNXCOMPILEOPTS), so the OI build host and a solnix
         # host differed (wave4: /usr/include/idn*, find_linkage_bz2 maybe vs no). NixOS builds lynx without them too.
       # sysconfdir stays /etc (lynx reads /etc/lynx.cfg at run time); the INSTALL goes to $out/etc, never the host's /etc
-      # (nixpkgs lynx: configureFlags --sysconfdir=/etc, installFlags sysconfdir=$out/etc). chef wrote its /etc/lynx.cfg as root.
+      # (nixpkgs lynx: configureFlags --sysconfdir=/etc, installFlags sysconfdir=$out/etc). the OI build host wrote its /etc/lynx.cfg as root.
       gmake -j8; gmake install sysconfdir="$out/etc"
       [ -f "$out/etc/lynx.cfg" ] || { echo "FATAL: lynx.cfg not installed under \$out/etc" >&2; exit 1; }
       ${chk ''"$out/bin/lynx" -version'' "^Lynx Version 2\\.9\\.2"}
@@ -109,7 +109,7 @@ rec {
         --with-ncurses=${ncurses} --gdbm --with-gdbm=${gdbm} --zlib --with-zlib=${zlib} \
         --disable-nls --disable-doc --disable-idn2
       # sysconfdir stays /etc (neomutt reads /etc/neomuttrc), the install goes to $out/etc: install-docs wrote the host's /etc/neomuttrc
-      # (chef: root-owned, 2026-10-31 01:28 = the wave3 build; as nixbld: 'cannot remove /etc/neomuttrc'). nixpkgs: the same split.
+      # (the OI build host: root-owned, 2026-10-31 01:28 = the wave3 build; as nixbld: 'cannot remove /etc/neomuttrc'). nixpkgs: the same split.
       gmake -j8; gmake install sysconfdir="$out/etc"
       [ -f "$out/etc/neomuttrc" ] || { echo "FATAL: neomuttrc not installed under \$out/etc" >&2; exit 1; }
       # smime_keys is "#! /usr/bin/perl -w" (host perl; out-host-refs). The user's perl via env, -w as "use warnings".
