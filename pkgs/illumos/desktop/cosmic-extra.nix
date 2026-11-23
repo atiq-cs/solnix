@@ -227,6 +227,44 @@ in {
       grep -q "^Exec=$out/bin/" "$out/etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop" || { echo "FATAL: autostart Exec" >&2; exit 1; }
     '';
   };
+  # The solnix graphical installer: RazorfinOS-org/cosmonaut-installer (GPL-3.0-only, Ahmed Adan) with its Linux bootc engine
+  # replaced by solnix's (./cosmonaut: solnix-generate-config, then solnix-install --flake through pfexec; PROVENANCE.md).
+  # The vendor FOD is upstream's own lock; prep overlays the engine crate and the GUI/daemon/CLI patch AFTER the builder's
+  # lock check, and that only removes crates (an added crates.io dependency could not build offline). The patch and the
+  # deletions are each checked, so an upstream bump that moves them fails here. Dropped: wgpu.
+  # The build's src is the tree without upstream's own vendor/ (its NetworkManager crate, removed anyway): the builder copies
+  # the vendor FOD to ./vendor, and with that directory present it landed inside it. The vendor FOD keeps the whole tree.
+  cosmonaut-installer = let
+    url = "https://codeload.github.com/RazorfinOS-org/cosmonaut-installer/tar.gz/5c4b93bb205616879cb38f78809d925a75dbd713";
+    sha256 = "917377c1ae52910f1662db3a077b1a2c91f62d988388319907a2bb7804a48026";
+    tree = unpack (import <nix/fetchurl.nix> { name = "cosmonaut-installer-0.4.0-unstable-2026-07-05.tar.gz"; inherit url sha256; });
+  in mk {
+    pname = "cosmonaut-installer"; version = "0.4.0-unstable-2026-07-05"; inherit url sha256;
+    src = derivation {
+      name = "cosmonaut-installer-src"; system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = tree;
+      args = [ "-c" "set -e; ${world}/bin/mkdir $out; ${world}/bin/cp -RP $src/tree $out/tree; ${world}/bin/chmod -R u+w $out; ${world}/bin/rm -r $out/tree/vendor" ];
+    };
+    vendorHash = "sha256-y7chv03AZ9pRGDQbK5BFJmlaRw4AjaTGbQkQmKHEvnY=";
+    bins = "cosmonaut-installer cosmonaut-installer-daemon cosmonaut-installer-cli";
+    prep = tomlEdit [ [ ''features = ["winit", "tokio", "wgpu", "single-instance"]'' ''features = ["winit", "tokio", "single-instance"]'' ] ] + ''
+      patch -p1 --no-backup-if-mismatch -s < ${./cosmonaut/cosmonaut-solnix.patch} || { echo "FATAL: cosmonaut-solnix.patch" >&2; exit 1; }
+      for d in crates/cosmonaut-engine crates/cosmonaut-installer-daemon/src/probe.rs crates/cosmonaut-installer-daemon/src/wifi.rs \
+               crates/cosmonaut-installer/src/images_json.rs crates/cosmonaut-installer/src/widgets \
+               crates/cosmonaut-installer/src/pages/image.rs crates/cosmonaut-installer/src/pages/layout.rs crates/cosmonaut-installer/src/pages/wifi.rs; do
+        [ -e "$d" ] || { echo "FATAL: cosmonaut: $d is gone upstream" >&2; exit 1; }; rm -r "$d"
+      done
+      cp -R ${./cosmonaut/solnix-engine} crates/solnix-engine; chmod -R u+w crates/solnix-engine
+      ! grep -rn 'Command::new("[a-z]' --include=*.rs crates || { echo "FATAL: cosmonaut: a bare-name exec is left" >&2; exit 1; }
+    '';
+    install = ''
+      install -Dm0644 data/dbus/dev.cosmonaut.Installer1.conf "$out/share/dbus-1/system.d/dev.cosmonaut.Installer1.conf"
+      sed "s|^Exec=cosmonaut-installer$|Exec=$out/bin/cosmonaut-installer|;s|^Name=Install COSMIC$|Name=Install solnix|;s|^Comment=.*|Comment=Install solnix to a disk|" \
+        data/autostart/dev.cosmonaut.Installer.desktop | install -Dm0644 /dev/stdin "$out/share/applications/dev.cosmonaut.Installer.desktop"
+      grep -q "^Exec=$out/bin/cosmonaut-installer$" "$out/share/applications/dev.cosmonaut.Installer.desktop" || { echo "FATAL: desktop Exec" >&2; exit 1; }
+    '';
+    # the daemon and the CLI need the system bus, which the build has not: each must start and fail on it, not on a link.
+    check = "runok cosmonaut-installer --help; runok cosmonaut-installer-cli --help; runok cosmonaut-installer-daemon";
+  };
   # System76's document reader (PDF, EPUB, XPS, CBZ), at nixpkgs' pin. The mupdf crate builds MuPDF itself (mupdf-sys runs
   # MuPDF's make libs, then bindgen on its headers, as nixpkgs: rustPlatform.bindgenHook); its default sys-lib feature links
   # freetype, harfbuzz, openjpeg, jbig2dec, libjpeg-turbo, gumbo, zlib and brotli from the store through pkg-config, as nixpkgs'

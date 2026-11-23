@@ -1872,7 +1872,7 @@ in
       inherit (graphics) mesa;
       libDeps = [ gtk.pcre2 graphics.libffi srcPkgs.zlib graphics.libdrm ]; })
     cosmic-osk cosmic-ext-calendar cosmic-ext-tweaks cosmic-ext-calculator cosmic-viewer cosmic-reader cosmic-monitor cosmic-initial-setup
-    cosmic-player xdg-desktop-portal-cosmic;
+    cosmic-player xdg-desktop-portal-cosmic cosmonaut-installer;
   inherit (cosmic) cosmic-comp cosmic-session cosmic-panel cosmic-applets cosmic-launcher
     cosmic-app-library cosmic-notifications cosmic-osd cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
     cosmic-settings cosmic-files cosmic-edit cosmic-store cosmic-screenshot cosmic-greeter greetd;
