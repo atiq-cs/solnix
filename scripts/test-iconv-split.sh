@@ -87,4 +87,15 @@ BE=$W/be-brand; mkdir -p "$BE/usr/lib"; ln -s "$R$OLDW/usr/lib/brand" "$BE/usr/l
 [ -d "$BE/usr/lib/brand" ] && [ ! -h "$BE/usr/lib/brand" ] && [ "$(rl "$BE/usr/lib/brand/lx")" = /nix/store/bbbb-brand-lx ] \
   && ok "brand: a real dir with the generation's lx brand" || bad "brand: $(ls -ld "$BE/usr/lib/brand" | sed 's/.* -> //')"
 
+# 5. lx_brand.so.1 from the world's `lx` output (install-be's block after the farms): linked when the toplevel has
+# lx-brand-libs, removed when a cloned BE kept the links but the new generation has no lx zones.
+awk '/^LX=\$\(rl /,/^done$/' "$IBE" > "$W/lx.sh"; grep -q lx-brand-libs "$W/lx.sh" || bad "lx: no lx-brand-libs block in install-be"
+XL=/nix/store/llll-illumos-userland-lx; mkdir -p "$R$XL/usr/lib/amd64"; elf "$R$XL/usr/lib/lx_brand.so.1"; elf "$R$XL/usr/lib/amd64/lx_brand.so.1"
+TOP=/nix/store/tttt-lx; mkdir -p "$R$TOP"; ln -s "$XL" "$R$TOP/lx-brand-libs"
+BE=$W/be-lx; mkdir -p "$BE/usr/lib/amd64"; ( cd "$BE" && . "$W/fn.sh" && . "$W/lx.sh" ) > /dev/null 2>&1
+[ "$(rl "$BE/usr/lib/lx_brand.so.1")" = "$XL/usr/lib/lx_brand.so.1" ] && [ "$(rl "$BE/usr/lib/amd64/lx_brand.so.1")" = "$XL/usr/lib/amd64/lx_brand.so.1" ] \
+  && ok "lx: both lx_brand.so.1 link to the lx output" || bad "lx: $(ls -l "$BE/usr/lib/lx_brand.so.1" 2>&1 | sed 's/.* -> //')"
+rm -f "$R$TOP/lx-brand-libs"; ( cd "$BE" && . "$W/fn.sh" && . "$W/lx.sh" ) > /dev/null 2>&1
+[ ! -e "$BE/usr/lib/lx_brand.so.1" ] && [ ! -h "$BE/usr/lib/amd64/lx_brand.so.1" ] && ok "lx: no lx zones, the old links are gone" || bad "lx: stale links left"
+
 [ -z "$FAILED" ] && echo "ALL ICONV-SPLIT CHECKS PASS" || { echo "ICONV-SPLIT CHECKS FAILED"; exit 1; }

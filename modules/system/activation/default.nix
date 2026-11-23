@@ -654,6 +654,7 @@ let
     ${concatStringsSep "\n    " (mapAttrsToList (n: d: "ln -s ${d} $out/brand/${n}") config.system.zoneBrands)}
     ${lib.optionalString config.solnix.perl5Mediator.enable "ln -s ${pkgs.solnix.perl}/bin $out/perl5-bin"}
     ${lib.optionalString config.i18n.iconv.extra "ln -s ${pkgs.solnix.world.iconv} $out/iconv-extra"}
+    ${lib.optionalString (config.system.zoneBrands ? lx) "ln -s ${pkgs.solnix.world.lx} $out/lx-brand-libs"}
     ${lib.optionalString (config.boot.loader.brand == "solnix") "ln -s ${bootBrand} $out/boot-brand"}
     # sw: the composed userland profile (environment.systemPackages via buildEnv)
     # -> /run/current-system/sw. SEPARATE from systemPath so a broken package set

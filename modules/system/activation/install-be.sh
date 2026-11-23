@@ -224,6 +224,13 @@ farm() {   # $1 = dir relative to /, mirrors $WORLD/$1
   done
 }
 farm lib; farm usr/lib; farm sbin
+# lx_brand.so.1 (both ABIs): the world's `lx` output, not its `out` (its PT_INTERP is the zone's /native ld.so.1, which the
+# content gate refuses in out).  The kernel execs /native/usr/lib/amd64/lx_brand.so.1, so a generation with lx zones links
+# them here (the toplevel's lx-brand-libs); without them, a link a cloned BE kept from an older world is removed.
+LX=$(rl "$R$TOP/lx-brand-libs")
+for l in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do
+  if [ -n "$LX" ]; then relink "$LX/$l" "$l"; elif [ -h "$l" ]; then rm -f "$l"; fi
+done
 # the world's root-relative links (usr/mail -> ../var/mail, usr/lib/fs/ufs/mount -> ../../../../etc/fs/ufs/mount, usr/lib/cron ...):
 # they dangle inside a store path, so the system world records them in .world/rootlinks instead (pkgs/illumos/world-links.sh) and
 # they are made here, in the BE. A parent that is itself a link into the store (usr/share/lib) is skipped: the link would land in
