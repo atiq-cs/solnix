@@ -1899,7 +1899,7 @@ in
   firefox-nightly = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-nightly; app = "firefox-nightly";
     inherit (speech) speechd; inherit (srcPkgs) coreutils findutils gnused bash; };
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
-  inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav;
+  inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).

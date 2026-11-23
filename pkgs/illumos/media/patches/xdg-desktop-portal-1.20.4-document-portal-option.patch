@@ -1,0 +1,42 @@
+diff -ruN a/document-portal/meson.build b/document-portal/meson.build
+--- a/document-portal/meson.build
++++ b/document-portal/meson.build
+@@ -37,6 +37,7 @@
+   install_dir: systemd_userunit_dir,
+ )
+ 
++if fuse3_dep.found()
+ document_portal_built_sources = gnome.gdbus_codegen(
+   'document-portal-dbus',
+   sources: [
+@@ -85,6 +86,7 @@
+   install: true,
+   install_dir: dbus_service_dir,
+ )
++endif
+ 
+ permission_portal_service_file_sources = files('org.freedesktop.impl.portal.PermissionStore.service.in')
+ permission_portal_service_file = configure_file(
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -118,7 +118,7 @@
+ gio_dep = dependency('gio-2.0')
+ gio_unix_dep = dependency('gio-unix-2.0')
+ json_glib_dep = dependency('json-glib-1.0')
+-fuse3_dep = dependency('fuse3', version: '>= 3.10.0')
++fuse3_dep = dependency('fuse3', version: '>= 3.10.0', required: get_option('document-portal'))
+ gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
+ gst_pbutils_dep = dependency('gstreamer-pbutils-1.0')
+ geoclue_dep = dependency(
+diff -ruN a/meson_options.txt b/meson_options.txt
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -62,3 +62,7 @@
+        type: 'feature',
+        value: 'disabled',
+        description: 'Identify solnix apps (illumos) by the process contract solnix-app-launch starts them in')
++option('document-portal',
++       type: 'feature',
++       value: 'enabled',
++       description: 'Build the document portal (xdg-document-portal), which needs FUSE')

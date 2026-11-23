@@ -264,4 +264,54 @@ rec {
       ${chk ''cmp "$T/v1.yuv" "$T/v2.yuv" && cmp "$T/a1.raw" "$T/a2.raw" && echo "frames $(( $(wc -c < "$T/v1.yuv") / 115200 )) sha256 $(sha256sum < "$T/v1.yuv" | cut -c1-16)"'' "^frames 50 sha256 [0-9a-f]{16}$"}
     '';
   };
+
+  # json-glib 1.10.8 (LGPL-2.1-or-later): GLib's JSON parser, xdg-desktop-portal's (the portal reads app info and permissions as
+  # JSON). meson as nixpkgs, introspection on; no docs, man pages or installed tests. The check pretty-prints a document.
+  json-glib = mkSrcPkg {
+    pname = "json-glib"; version = "1.10.8";
+    src = fetch "https://download.gnome.org/sources/json-glib/1.10/json-glib-1.10.8.tar.xz" "55c5c141a564245b8f8fbe7698663c87a45a7333c2a2c56f06f811ab73b212dd";
+    deps = [ world glib ]; linkDeps = [ pcre2 libffi zlib gobject-introspection ];
+    nativeTools = [ glib gettext gobject-introspection ] ++ mesonTools;
+    build = ''${giSh}
+      export CHARSET=UTF-8
+      ${mesonBuild "-Dintrospection=enabled -Ddocumentation=disabled -Dgtk_doc=disabled -Dman=false -Dtests=false -Dinstalled_tests=false -Dconformance=false"}
+      printf '{"a":[1,2],"b":"solnix"}' > "$W/t.json"
+      ${chk ''"$out/bin/json-glib-format" --prettify "$W/t.json" | tr -d ' \n' '' "^\\{\"a\":\\[1,2\\],\"b\":\"solnix\"\\}$"}
+    '';
+  };
+
+  # xdg-desktop-portal 1.20.4 (LGPL-2.1-or-later): the portal frontend apps call (org.freedesktop.portal.Desktop: file chooser,
+  # screenshot, screencast, settings, open-uri, notifications...), which hands each call to a backend (xdg-desktop-portal-cosmic
+  # here). nixpkgs' flags and its nix-pkgdatadir-env.patch (NIX_XDG_DESKTOP_PORTAL_DIR, which xdg.portal sets) without the
+  # Linux-only parts: systemd and geoclue off, no bubblewrap, and no FUSE document portal: 1.20.4 always builds it, so
+  # ./patches/xdg-desktop-portal-1.20.4-document-portal-option.patch adds a document-portal feature option (upstream-shaped;
+  # the permission store in the same directory is still built), off here until libfuse-solnix lands. In bubblewrap's
+  # place, sbx1's ../desktop/portal/xdg-desktop-portal-1.20.4-solnix.patch: the icon and sound validators run under
+  # solnix-sandbox-exec (privileges(7)), and callers are identified by solnix-app-launch's process contract
+  # (-Dsolnix-apps); docs/xdg-desktop-portal-illumos.md has the design and what is still missing against Linux. ./xdg-desktop-
+  # portal-illumos.py ports the bundled libglnx (its Linux syscall numbers, statx, xattrs) and the statfs checks; libglnx is the
+  # commit 1.20.4's subprojects/libglnx.wrap names, as nixpkgs pins it. The check starts the frontend on a private session
+  # bus and reads its version property.
+  xdg-desktop-portal = mkSrcPkg {
+    pname = "xdg-desktop-portal"; version = "1.20.4";
+    src = fetch "https://codeload.github.com/flatpak/xdg-desktop-portal/tar.gz/refs/tags/1.20.4" "c4e6eb52134cd87001eed333a9d4b1aa4334e5d7b32971a641068cd9b96bbdac";
+    deps = [ world glib json-glib gdk-pixbuf gstreamer gst-plugins-base audio.pipewire ];
+    linkDeps = pcPriv ++ [ apps.gsettings-desktop-schemas xz cli.libtiff orc libdrm ];   # -base .pc Requires.private
+    nativeTools = [ glib gettext cli.gnupatch dbus ] ++ mesonTools;
+    build = ''
+      export CHARSET=UTF-8
+      mkdir -p subprojects/libglnx; tar xf ${import <nix/fetchurl.nix> { url = "https://gitlab.gnome.org/GNOME/libglnx/-/archive/ccea836b799256420788c463a638ded0636b1632/libglnx-ccea836b799256420788c463a638ded0636b1632.tar.gz"; sha256 = "93c3faf43e1952b95a8e3fbd3228de6f8b690749e16e6bfb80410b39196cffe5"; }} --strip-components=1 -C subprojects/libglnx
+      patch -p1 < ${../desktop/portal/xdg-desktop-portal-1.20.4-solnix.patch}
+      patch -p1 < ${./patches/xdg-desktop-portal-1.20.4-document-portal-option.patch}
+      patch -p1 < ${./patches/xdg-desktop-portal-nix-pkgdatadir-env.patch}
+      python3 ${./xdg-desktop-portal-illumos.py} "$PWD" ${./xdp-sealed-fd-illumos.c} >&2
+      ${mesonBuild "--sysconfdir=/etc --libexecdir=libexec -Dsystemd=disabled -Dgeoclue=disabled -Dgudev=disabled -Dflatpak-interfaces=disabled -Ddocument-portal=disabled -Ddocumentation=disabled -Dman-pages=disabled -Dtests=disabled -Dinstalled-tests=false -Dsandboxed-image-validation=enabled -Dsandboxed-sound-validation=enabled -Dsolnix-sandbox-exec=${solnix-sandbox}/bin/solnix-sandbox-exec -Dsolnix-apps=enabled"}
+      grep -q '^#define HAVE_SOLNIX_APPS 1' _b/config.h || { echo "FATAL: built without the solnix app-info kind" >&2; exit 1; }
+      [ ! -e "$out/libexec/xdg-document-portal" ] || { echo "FATAL: the FUSE document portal was built" >&2; exit 1; }
+      grep -qxF "Exec=$out/libexec/xdg-desktop-portal" "$out/share/dbus-1/services/org.freedesktop.portal.Desktop.service" \
+        || { echo "FATAL: portal service Exec" >&2; exit 1; }
+      # the frontend on a private session bus, no backend: Trash is implemented in the frontend itself, so its version answers
+      ${chk ''dbus-run-session -- sh -c "$out/libexec/xdg-desktop-portal --replace & sleep 3; gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Trash version; kill %1" 2>&1 | grep uint32'' "^\\(<uint32 [0-9]+>,\\)$"}
+    '';
+  };
 }
