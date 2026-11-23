@@ -10,7 +10,7 @@
 #   * PAM is illumos libpam: both services fall to the stock pam.conf "other" stack.
 #   * /dev/dri as NixOS: renderD* 0666 for everyone (minor_perm, modules/config/wireless-iwx.nix drmPerms);
 #     card* 0600 root, opened for the compositor by seatd (root) through libseat, as logind does on NixOS.
-#   * no xdg-desktop-portal-cosmic (it needs GStreamer). Sound is PipeWire + WirePlumber + pipewire-pulse
+#   * Sound is PipeWire + WirePlumber + pipewire-pulse
 #     (services.pipewire, ./pipewire.nix), on by default as NixOS's graphical-desktop.nix does, over the
 #     illumos audio(4I) OSS backend; cosmic-settings-daemon's audio server is its client.
 #   * the session does not start the cosmic-greeter screen locker (no logind Lock signal; cosmic-apps-src-fixup.py).

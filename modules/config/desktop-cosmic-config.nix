@@ -53,6 +53,13 @@ in
   solnix.defaults.mdns = lib.mkDefault true;
   # NixOS graphical-desktop.nix: services.pipewire with pulse (alsa has no illumos arm: audio(4I) is the OSS backend)
   services.pipewire = { enable = lib.mkDefault true; pulse.enable = lib.mkDefault true; };
+  # NixOS cosmic.nix: xdg.portal with the cosmic backend, and cosmic-portals.conf from configPackages prefers it.
+  # Not xdg-desktop-portal-gtk (NixOS's second backend): solnix has no package for it.
+  xdg.portal = {
+    enable = true;
+    extraPortals = [ s.xdg-desktop-portal-cosmic ];
+    configPackages = lib.mkDefault [ s.xdg-desktop-portal-cosmic ];
+  };
   # NixOS cosmic.nix: fira, noto-fonts, open-sans; graphical-desktop.nix: fonts.enableDefaultPackages. Plus the CJK
   # Noto pair (noto-fonts has no CJK), which this list carried before fonts.nix. fontdb (cosmic-text) reads
   # /etc/fonts/fonts.conf and its includes itself, so COSMIC and fontconfig programs see the same fonts.
