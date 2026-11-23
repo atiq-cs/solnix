@@ -155,6 +155,11 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
   # tools need a display; the positive test is gtk4-demo in the COSMIC session). PYTHONHASHSEED=0, as nixpkgs' python setup hook:
   # demos/gtk-demo/geninclude.py writes each demo's keywords from a Python set, so gtk4-demo's .data changed from one build to the
   # next (--check DIFFERS, 268 bytes in .data, measured).
+  # gdk/loaders/gdkpng.c guards libpng with sigsetjmp (png_jmpbuf (png), 1), but png_jmpbuf is a jmp_buf: on glibc the two are
+  # one type, on illumos sigjmp_buf is 1024 bytes and jmp_buf 64, so sigsetjmp wrote over the png struct past it (its read
+  # callback) and every PNG load crashed, the Wayland cursor first: any GTK 4 window segfaulted on the first pointer event
+  # (measured: a bare GtkWindow under weston, and a 10-line libpng program). Plain setjmp, libpng's documented use; the error
+  # callback already longjmps. The checks load a PNG through GDK and run the 10-line libpng program both ways.
   gtk4 = mkSrcPkg {
     pname = "gtk4"; version = "4.22.4";
     src = gnome "gtk/4.22/gtk-4.22.4.tar.xz" "51bd9f60c7d23a665a556c7364c21fb2e4e282566b3e7e092455e8f910330893";
@@ -164,6 +169,8 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
     build = ''${giSh}
       export CHARSET=UTF-8 PYTHONHASHSEED=0
       mkdir -p "$W/inc/linux"; cp ${evdev}/input.h ${evdev}/input-event-codes.h "$W/inc/linux/"
+      [ "$(grep -c 'sigsetjmp (png_jmpbuf (png), 1)' gdk/loaders/gdkpng.c)" = 2 ] || { echo "FATAL: gdkpng sigsetjmp anchor" >&2; exit 1; }
+      sed -i 's/sigsetjmp (png_jmpbuf (png), 1)/setjmp (png_jmpbuf (png))/' gdk/loaders/gdkpng.c
       ${mesonBuild "-Dx11-backend=false -Dwayland-backend=true -Dbroadway-backend=false -Dmedia-gstreamer=disabled -Dprint-cups=disabled -Dprint-cpdb=disabled -Dvulkan=disabled -Dcloudproviders=disabled -Dsysprof=disabled -Dtracker=disabled -Dcolord=disabled -Daccesskit=disabled -Dintrospection=enabled -Ddocumentation=false -Dscreenshots=false -Dman-pages=false -Dbuild-demos=true -Dbuild-testsuite=false -Dbuild-examples=false -Dbuild-tests=false \"-Dc_args=-I$W/inc -D__EXTENSIONS__\" '-Dc_link_args=-lsocket -lnsl'"}
       grep -q '^#define GDK_WINDOWING_WAYLAND' "$out/include/gtk-4.0/gdk/gdkconfig.h" || { echo "FATAL: no Wayland backend" >&2; exit 1; }
       ! grep -q '^#define GDK_WINDOWING_X11' "$out/include/gtk-4.0/gdk/gdkconfig.h" || { echo "FATAL: X11 backend built" >&2; exit 1; }
@@ -176,6 +183,33 @@ graphene_matrix_init_scale(&m, 3, 4, 1); graphene_matrix_transform_point(&m, &p,
 int main(void){ printf("ok %u.%u.%u %d\n", gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version(), gtk_init_check()); return 0; }''
         "$(PKG_CONFIG_PATH=$out/lib/amd64/pkgconfig pkg-config --cflags --libs gtk4)"}
       ${chk ''env -i PATH="$PATH" CHARSET=UTF-8 XDG_RUNTIME_DIR="$W" WAYLAND_DISPLAY=none FONTCONFIG_FILE="$FONTCONFIG_FILE" "$W/t"'' "^ok 4\\.22\\.4 0$"}
+      # a PNG through GDK's own loader (gdk_texture_new_from_filename -> gdk_load_png), no display needed
+      ${tprog ''#include <gtk/gtk.h>
+#include <stdio.h>
+int main(int c, char **v){ GError *e = NULL; GdkTexture *t = gdk_texture_new_from_filename(v[1], &e);
+if (!t) { printf("err %s\n", e->message); return 1; } printf("png %dx%d\n", gdk_texture_get_width(t), gdk_texture_get_height(t)); return 0; }''
+        "$(PKG_CONFIG_PATH=$out/lib/amd64/pkgconfig pkg-config --cflags --libs gtk4)"}
+      python3 -c 'import struct,zlib,sys; c=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)); sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n"+c(b"IHDR",struct.pack(">IIBBBBB",3,2,8,2,0,0,0))+c(b"IDAT",zlib.compress(b"\0"+b"\xff\0\0"*3+b"\0"+b"\0\0\xff"*3))+c(b"IEND",b""))' > "$W/t.png"
+      ${chk ''"$W/t" "$W/t.png"'' "^png 3x2$"}
+      # the bug class, against the store libpng (a 10-line reader, gdkpng.c's shape): setjmp on png_jmpbuf reads the PNG;
+      # sigsetjmp on it must still crash here (the NEG: if it stops crashing, illumos' sigjmp_buf changed and this comment
+      # with it)
+      cat > "$W/pj.c" <<'PJ'
+#include <png.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+static void rd(png_structp p, png_bytep d, size_t n) { if (fread(d, 1, n, png_get_io_ptr(p)) != n) png_error(p, "short"); }
+int main(int c, char **v) { FILE *f = fopen(v[1], "rb"); png_structp p = png_create_read_struct(PNG_LIBPNG_VER_STRING, 0, 0, 0);
+  png_infop i = png_create_info_struct(p); png_set_read_fn(p, f, rd);
+  if (strcmp(v[2], "sig") == 0) { if (sigsetjmp(png_jmpbuf(p), 1)) return 1; } else { if (setjmp(png_jmpbuf(p))) return 1; }
+  png_read_info(p, i); printf("%s %ux%u\n", v[2], png_get_image_width(p, i), png_get_image_height(p, i)); return 0; }
+PJ
+      "$CC" "$W/pj.c" -o "$W/pj" -I${libpng}/include -L${libpng}/lib/amd64 -lpng16 -Wl,-R,${libpng}/lib/amd64
+      ${chk ''"$W/pj" "$W/t.png" plain'' "^plain 3x2$"}
+      rc=0; (ulimit -c 0; "$W/pj" "$W/t.png" sig) > /dev/null 2>&1 || rc=$?
+      [ $rc -ge 128 ] || { echo "FATAL: sigsetjmp on png_jmpbuf did not crash (rc=$rc): the NEG no longer holds" >&2; exit 1; }
+      echo "CHECK-OK: sigsetjmp on png_jmpbuf crashes (rc=$rc), setjmp reads" >&2
       mkdir -p "$W/ic/hicolor/16x16/apps"; cp "$out/share/icons/hicolor/scalable/apps/org.gtk.Demo4.svg" "$W/ic/hicolor/16x16/apps/" 2>/dev/null \
         || printf '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>\n' > "$W/ic/hicolor/16x16/apps/t.svg"
       printf '[Icon Theme]\nName=t\nDirectories=16x16/apps\n[16x16/apps]\nSize=16\n' > "$W/ic/hicolor/index.theme"
