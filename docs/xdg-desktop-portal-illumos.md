@@ -11,7 +11,7 @@ broker, security flags and resource limits.
 |---|---|---|
 | bubblewrap around the validators | `solnix-sandbox-exec`: an empty privilege set, only the input fd | done (phase 1) |
 | app identity (cgroups, `/.flatpak-info`, pidfd) | D-Bus peer credentials plus the app's process contract | done (phase 2) |
-| document portal (FUSE) | FUSE-compatible library on a localhost NFS server, or an out-of-tree FUSE module | planned (phase 3) |
+| document portal (FUSE) | libfuse-solnix: the FUSE 3 low-level API on a loopback NFSv3 server | library done; portal planned (phase 3) |
 | app sandbox (namespaces, seccomp) | private root of the app's closure, lofs read-only, reduced privileges; later a zone | planned (phase 4) |
 
 ## The validators: solnix-sandbox-exec
@@ -124,3 +124,44 @@ Over a session bus (`dbus-run-session`), the portal's lookup (`GetNameOwner`, th
 then the pid's contract) names A, B and the host process right.  The portal's `xdp-app-info-solnix.c`, compiled
 against a stand-in for the rest of the portal, yields `io.solnix.app org.example.A` for app A, "wrong app kind"
 for a host process, and an error for a pid that is gone.  With the module off, `exec_attr` carries no grant.
+
+## The document portal's file system: libfuse-solnix
+
+xdg-document-portal serves each app's view of the files it was granted as a FUSE file system on
+`$XDG_RUNTIME_DIR/doc`.  illumos has no FUSE kernel module, and adding one is a kernel change, so solnix serves the
+same API from user space instead: `libfuse-solnix` (pkg-config `fuse3`, version 3.10.0, `src/libfuse-solnix/`) runs
+an NFSv3 server inside the file system's process on 127.0.0.1, and the kernel's NFS client mounts it.  macOS's
+FUSE-T works the same way; its server is closed source, and no open FUSE-over-NFS library exists, so this one is
+written from the FUSE 3 header interface and RFC 1813.  `src/libfuse-solnix/README.md` lists what NFS can't carry
+(forget, xattrs, locks, interrupts).
+
+Mounting NFS takes `sys_mount` and `net_privaddr`.  On NixOS the setuid `fusermount3` wrapper does the mount
+(`programs.fuse`); here `solnix.sandbox.documentPortal.enable` grants those two privileges to `solnix-fuse-mount`
+alone, through the "Basic Solaris User" profile, and the library runs it under `pfexec`.  The helper mounts only
+the caller's own loopback server (`getpeerucred()` names the listener's owner) on the caller's own
+`$XDG_RUNTIME_DIR/doc`, with `$XDG_RUNTIME_DIR` closed to others, and unmounts only such a mount.  The server
+answers only the owner's uid over AUTH_SYS, from a reserved port or a process of the owner, so another user, root
+included, gets EACCES.
+
+### Measured
+
+On the EC2 host with the module's `exec_attr`, `scripts/test-libfuse-solnix.sh` (`FUSE_RUN=1`) passed three runs of
+23 checks: a test file system (`grantfs`) shows a granted file, hides an ungranted one, shows a new grant and hides
+a revoked one at the next lookup, and unmounts on SIGTERM; another user and root can't list or read the mount,
+another user's own NFS call is refused, and the helper refuses another user's port, directory or mount, a
+non-loopback server, a host name, another mount point, a `../` escape, an `XDG_RUNTIME_DIR` open to others, and a
+run without pfexec.  Without the grant the mount fails ("insufficient privileges").
+
+The mount uses `noac`, so a revoked grant disappears at the next lookup rather than when the attribute cache
+expires.  Measured with a `stat()` loop on the EC2 host (m5.4xlarge, 5 s, three runs, spread under 1%):
+
+| target | stat() of an existing file | stat() of a missing name |
+|---|---|---|
+| ZFS | 603,000/s (1.7 us) | 570,000/s (1.8 us) |
+| libfuse-solnix, `noac` (shipped) | 7,800/s (128 us) | 13,400/s (74 us) |
+| libfuse-solnix, attribute cache on (test only) | 385,000/s (2.6 us) | 25,000/s (40 us) |
+
+So `noac` costs about 50 times the attribute-cached rate on a hit, and each lookup is a loopback round trip.  With
+the cache on, `open()` of a revoked file still fails at once (close-to-open revalidation), but `stat()` keeps
+reporting it for about 4 s.  The document portal's working set is the handful of files a user picked, so the
+lookup rate matters less than a revocation that holds; `noac` stays.

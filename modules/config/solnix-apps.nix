@@ -8,13 +8,24 @@
 # `pfexec solnix-app-launch <app-id> <program>`.  The launcher drops the privilege before it execs the app, and the
 # kernel refuses an app's own pfexec of the launcher, since the grant would exceed the app's limit set.
 #
-# pfexecd reads /etc/security/exec_attr itself and not exec_attr.d/ (measured), so the generation owns that file:
-# the gate's stock one (./exec_attr.stock, sha256 c68c66b4..., the same file as exec_attr.d/SUNWcs) plus one line.
+# pfexecd reads /etc/security/exec_attr itself and not exec_attr.d/ (measured), so the generation owns that file
+# whenever any module adds a line to solnix.execAttr (solnix-document-portal.nix does too): the gate's stock one
+# (./exec_attr.stock, sha256 c68c66b4..., the same file as exec_attr.d/SUNWcs) plus those lines.
 let
   cfg = config.solnix.apps;
   launcher = "${cfg.package}/bin/solnix-app-launch";
 in
 {
+  options.solnix.execAttr = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    internal = true;
+    default = [ ];
+    description = ''
+      exec_attr(5) lines appended to the stock /etc/security/exec_attr.  Every module that grants a program a
+      privilege through pfexec adds its line here, since only one module can own the file.
+    '';
+  };
+
   options.solnix.apps = {
     enable = lib.mkEnableOption "app identity for sandboxed apps: pfexec solnix-app-launch <app-id> <program>";
     package = lib.mkOption {
@@ -25,9 +36,14 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ];
-    environment.generatedEtc."security/exec_attr" = builtins.readFile ./exec_attr.stock
-      + "Basic Solaris User:suser:cmd:::${launcher}:privs=contract_identity\n";
-  };
+  config = lib.mkMerge [
+    (lib.mkIf cfg.enable {
+      environment.systemPackages = [ cfg.package ];
+      solnix.execAttr = [ "Basic Solaris User:suser:cmd:::${launcher}:privs=contract_identity" ];
+    })
+    (lib.mkIf (config.solnix.execAttr != [ ]) {
+      environment.generatedEtc."security/exec_attr" = builtins.readFile ./exec_attr.stock
+        + lib.concatMapStrings (l: l + "\n") config.solnix.execAttr;
+    })
+  ];
 }

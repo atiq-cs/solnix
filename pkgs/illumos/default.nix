@@ -933,6 +933,16 @@ let
     '' ];
   };
 
+  # libfuse-solnix -- the FUSE 3 low-level API over a loopback NFSv3 server (no FUSE kernel module on illumos).
+  libfuse-solnix = import ./libfuse-solnix.nix {
+    inherit libc world; inherit (srcPkgs) coreutils findutils gnugrep;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # solnix-sandbox -- the privileges(7) launcher xdg-desktop-portal's validators run under in place of bubblewrap.
   solnix-sandbox = import ./solnix-sandbox.nix {
     inherit libc world; inherit (srcPkgs) coreutils findutils;
@@ -1785,7 +1795,8 @@ in
   # helpers wireless-iwx.nix uses to render an iwm-aware driver DB and kernel
   # tree when hardware.wirelessIwm.attachAtBoot. mkIwmKernel/iwmFirmware take
   # the unfree opt-in so the blob stays out of any non-opted closure.
-  inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp solnix-sandbox;
+  inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp solnix-sandbox
+    libfuse-solnix;
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
   inherit ibtFirmware sof-firmware;
   inherit (bluetooth) btintelfw hcitest;
