@@ -132,6 +132,7 @@ let
   cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
     inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });
   ti = import ./texinfo.nix (h // { inherit (c1) gnum4; inherit (c4) perl; }) // cqa // capp2;   # cqa, capp2: on this line, so the `in` line other lanes edit stays main's
-  # app2: the libraries under the COSMIC desktop apps (a new file, so no served drv moves); x86 only, as c11
-  capp2 = if gtkMeson == null then { } else import ./c-app2.nix (h // { inherit (c5) python3; });
+  # app2: the libraries under the COSMIC desktop apps (icu4c, libqalculate, libheif, MuPDF; a new file, so no served drv moves); x86 only, as c11
+  capp2 = if gtkMeson == null then { } else import ./c-app2.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl;
+    inherit (c7) gmp6 mpfr; inherit (c1) readline; inherit (c10) dav1d; inherit (cqd) lcms2 openjpeg; inherit gtkMeson; });
 in c1 // c2 // c3 // c4 // c5 // c6 // c7 // c8 // c9 // c10 // data // ti // (if cargoPkg == null then { } else rust) // (if goChain == null then { } else gotools)

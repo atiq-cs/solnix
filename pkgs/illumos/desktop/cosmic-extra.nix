@@ -12,11 +12,10 @@
 #   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
 #     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
 #   cosmic-reader links MuPDF (mupdf-sys), cosmic-viewer libheif and libjpeg-turbo through cmake -sys crates.
-#   cosmic-ext-calculator runs qalc (libqalculate) for every result; solnix has no libqalculate.
 #   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
 #   cosmic-monitor builds, but its sysinfo (jackpot51's redox-0.39 branch) has no illumos backend: it takes the
 #     unknown/ arm (IS_SUPPORTED_SYSTEM = false), so every CPU, memory and process list would be empty.
-{ base, openssl }:
+{ base, openssl, libqalculate, world }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
   # the source tarball, unpacked by Nix as cosmic.nix's unpack does (builtin:unpack-channel)
@@ -84,6 +83,37 @@ in {
       install -Dm0644 resources/app.desktop "$out/share/applications/dev.edfloreshz.Calendar.desktop"
       install -Dm0644 resources/app.metainfo.xml "$out/share/metainfo/dev.edfloreshz.Calendar.metainfo.xml"
       icon resources/icons/hicolor/scalable/apps/icon.svg dev.edfloreshz.Calendar.svg
+    '';
+  };
+  # cosmic-utils' calculator: each result is a run of qalc (libqalculate), and the decimal separator a run of locale(1). Both
+  # by store path (nixpkgs puts libqalculate on the wrapper's PATH; a store path needs no wrapper and no PATH). Its Cargo.toml
+  # names no wgpu and keeps libcosmic's defaults off, so no tomlEdit. Run check: --help reaches main (no display here), and
+  # the store qalc it names evaluates 2+2.
+  cosmic-ext-calculator = mk {
+    pname = "cosmic-ext-calculator"; version = "0.2.1";
+    url = "https://codeload.github.com/cosmic-utils/cosmic-ext-calculator/tar.gz/refs/tags/0.2.1";
+    sha256 = "3e9adc69fb0226b55a37231437ba8f73258f55bf55605edba67b5f84f014af47";
+    vendorHash = "sha256-9J78EQO5ZeIoniiNJvVLGUxRzGByzffHDLlI54XuqUM=";
+    bins = "cosmic-ext-calculator";
+    prep = ''
+      for f in src/app.rs src/app/operations.rs; do
+        [ "$(grep -c 'Command::new("qalc")' $f)" = 1 ] || { echo "FATAL: calculator qalc anchor in $f" >&2; exit 1; }
+        sed -i 's|Command::new("qalc")|Command::new("${libqalculate}/bin/qalc")|' $f
+      done
+      [ "$(grep -c 'Command::new("locale")' src/app/operations.rs)" = 1 ] || { echo "FATAL: calculator locale anchor" >&2; exit 1; }
+      sed -i 's|Command::new("locale")|Command::new("${world}/usr/bin/locale")|' src/app/operations.rs
+      ! grep -rn 'Command::new("[a-z]' src || { echo "FATAL: calculator: a bare-name exec is left" >&2; exit 1; }
+    '';
+    install = ''
+      install -Dm0644 res/app.desktop "$out/share/applications/dev.edfloreshz.Calculator.desktop"
+      install -Dm0644 res/metainfo.xml "$out/share/metainfo/dev.edfloreshz.Calculator.metainfo.xml"
+      icon res/icons/hicolor/scalable/apps/dev.edfloreshz.Calculator.svg
+    '';
+    check = ''
+      runok cosmic-ext-calculator --help
+      # bin/ is the builder's env wrapper; the program is libexec/
+      grep -q "${libqalculate}/bin/qalc" "$out/libexec/cosmic-ext-calculator" || { echo "FATAL: calculator does not name the store qalc" >&2; exit 1; }
+      [ "$(${libqalculate}/bin/qalc -t 2+2)" = 4 ] || { echo "FATAL: the store qalc" >&2; exit 1; }
     '';
   };
   # cosmic-utils' tweaks (themes, panel/dock layouts, snapshots). openssl: reqwest's native-tls (theme downloads),
