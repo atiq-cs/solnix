@@ -538,6 +538,8 @@ let
   # The desktop applications from the maintainer's nix-config (./apps): Xwayland and the X/Wayland utilities. Its own dir, so no
   # graphics/, cli/ or desktop/gtk/ out moves.
   apps = import ./apps { base = srcPkgs; inherit world graphics cli gtk; };
+  # WebKitGTK 6.0 and the network, image and text libraries under it (./web): its own dir, so no other out moves.
+  web = import ./web { base = srcPkgs; inherit world graphics cli gtk apps; };
   # The ungoogled-chromium port, stage 1 (./desktop/chromium): gn and the pinned sources. Its own dir, so nothing else moves.
   chromium = import ./desktop/chromium { inherit (gtk) ninja; inherit (cli) python3 cmake gnupatch;
     clang-wrapper = llvmPackages_23.clang-wrapper;
@@ -1936,4 +1938,4 @@ in
   # the CORE-OS slices, each with a computed DT_NEEDED closure (./slices.nix).
   inherit slices;
   inherit (slices) core-utils oamuser halt smf zfs kernel;
-} // cli // apps
+} // cli // apps // web
