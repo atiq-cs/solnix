@@ -11,7 +11,6 @@
 # Not here, and why:
 #   cosmic-player and xdg-desktop-portal-cosmic link GStreamer (the portal unconditionally, for screencast) and the
 #     portal links PipeWire's client; solnix has no GStreamer or ffmpeg.
-#   cosmic-initial-setup is the first-login wizard (NixOS runs it from cosmic-greeter's first boot).
 { base, openssl, libqalculate, world, libheif, libjpeg-turbo, cosmic-randr, mupdfDeps, libclang }:
 let
   a0 = removeAttrs base.drvAttrs [ "buildKey" ];
@@ -195,6 +194,40 @@ in {
       install -Dm0644 target/xdgen/com.system76.CosmicMonitor.metainfo.xml "$out/share/metainfo/com.system76.CosmicMonitor.metainfo.xml"
       for d in res/icons/hicolor/*/; do s=$(basename $d)
         install -Dm0644 "$d/apps/com.system76.CosmicMonitor.svg" "$out/share/icons/hicolor/$s/apps/com.system76.CosmicMonitor.svg"; done
+    '';
+  };
+  # System76's first-login wizard (NixOS installs it with the COSMIC module and its autostart entry starts it on first login).
+  # nixpkgs' "nixos" feature: it kills .cosmic-panel-wrapped, the wrapper name NixOS gives the panel; solnix's panel is not
+  # wrapped, so the plain build. Every exec by store path. illumos killall(1M) kills EVERY process (it is the shutdown tool), so
+  # `killall <panel>` becomes `pkill -x <panel>`, which is what the Linux psmisc killall does. loginctl (OEM-mode logout),
+  # timedatectl (timezone) and nm-connection-editor (Wi-Fi) have no solnix counterpart: each runs the world's false(1), so the
+  # step reports failure, as it would on a Linux without them.
+  # shortcut: the timezone page cannot set the zone (no timedated); wire it to solnix's own zone setting when there is one.
+  cosmic-initial-setup = mk {
+    pname = "cosmic-initial-setup"; version = "1.11.0"; url = epoch "cosmic-initial-setup";
+    sha256 = "4075b2199e634794bea201a12a8732f3dc9355e585191a7fd0be666fe63fe2e5";
+    vendorHash = "sha256-EXCTW6ARq0asLloyNe/iJehuGgG4DlCZ7OYC8CWJ4IA=";
+    bins = "cosmic-initial-setup"; features = "a11y,wayland"; VERGEN_GIT_SHA = "epoch-1.11.0";
+    libDirs = "${openssl} ${a0.libDirs}";
+    prep = ''
+      e() { [ "$(grep -c "$2" "$1")" = 1 ] || { echo "FATAL: initial-setup anchor $2 in $1" >&2; exit 1; }; sed -i "s|$2|$3|" "$1"; }
+      e src/page/layout.rs 'Command::new("killall")' 'Command::new("${world}/usr/bin/pkill").arg("-x")'
+      e src/page/language.rs 'Command::new("locale")' 'Command::new("${world}/usr/bin/locale")'
+      e src/page/a11y.rs 'Command::new("cosmic-randr")' 'Command::new("${cosmic-randr}/bin/cosmic-randr")'
+      e src/main.rs 'Command::new("loginctl")' 'Command::new("${world}/usr/bin/false")'
+      e src/page/location.rs 'Command::new("timedatectl")' 'Command::new("${world}/usr/bin/false")'
+      e src/page/wifi/mod.rs 'Command::new("nm-connection-editor")' 'Command::new("${world}/usr/bin/false")'
+      ! grep -rn 'Command::new("[a-z]' --include=*.rs src || { echo "FATAL: initial-setup: a bare-name exec is left" >&2; exit 1; }
+    '';
+    install = ''
+      install -Dm0644 res/icon.svg "$out/share/icons/hicolor/scalable/apps/com.system76.CosmicInitialSetup.svg"
+      install -Dm0644 res/com.system76.CosmicInitialSetup.desktop "$out/share/applications/com.system76.CosmicInitialSetup.desktop"
+      install -Dm0644 res/com.system76.CosmicInitialSetup.Autostart.desktop "$out/etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop"
+      install -Dm0644 res/20-cosmic-initial-setup.rules "$out/share/polkit-1/rules.d/20-cosmic-initial-setup.rules"
+      (cd res/layouts && find . -type f | while read -r f; do install -Dm0644 "$f" "$out/share/cosmic-layouts/$f"; done)
+      for f in res/themes/*; do install -Dm0644 "$f" "$out/share/cosmic-themes/$(basename "$f")"; done
+      sed -i "s|^Exec=cosmic-initial-setup$|Exec=$out/bin/cosmic-initial-setup|" "$out/etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop"
+      grep -q "^Exec=$out/bin/" "$out/etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop" || { echo "FATAL: autostart Exec" >&2; exit 1; }
     '';
   };
   # System76's document reader (PDF, EPUB, XPS, CBZ), at nixpkgs' pin. The mupdf crate builds MuPDF itself (mupdf-sys runs
