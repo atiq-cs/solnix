@@ -1,0 +1,52 @@
+# web/webkitgtk-oi-patches.nix -- OI oi-userland d87ae8ac684d components/library/webkitgtk/patches (webkitgtk 2.54.3, GTK 3), in sorted
+# (= OI's Makefile glob) order; all 47 apply to 2.54.3 (measured). webkitgtk.nix leaves out the ones that are GTK 3 / X11 only.
+# sha256 measured on the dev host.
+{ oi }: {
+  "01-solaris-madvise.patch" = oi "01-solaris-madvise.patch" "c5ff3ad94b3521fb525e24d041c44f9a0d1e3d74081f21d6feb1495f899929b5";
+  "02-ld-mapfile.patch" = oi "02-ld-mapfile.patch" "4385b99c95d25eae5b4c015be2a4af4fed5e96b8fa83bcb8e46a181ca0520f93";
+  "03-inline-asm.patch" = oi "03-inline-asm.patch" "7d4e29f7a56572e132bed998a99cce84fb4a6797627545c1b39ae60cd221f1f1";
+  "04-bmalloc-libpas.patch" = oi "04-bmalloc-libpas.patch" "e851ee9c6917a756c6e3f0f790528f85890b5e751853d0a8c9d2316b2919140e";
+  "05-bmalloc-libpas-quiet.patch" = oi "05-bmalloc-libpas-quiet.patch" "eb07901fda240813f096dd00c32c4383b045037955af4f861fa5dcb3970e0761";
+  "06-wasm-section-parser.patch" = oi "06-wasm-section-parser.patch" "843cb5c0c7bf355dee834da8852a71d36c976d5eafb1ecb9655cd7719a543ffc";
+  "07-overload.patch" = oi "07-overload.patch" "673106ac788fa10e731a404e0ad460e8a5f23e9fc351047ba8e638945c1ffb1f";
+  "08-bytecode-version.patch" = oi "08-bytecode-version.patch" "5c2693a6461eacd7f16311bf7d4a6a8663d03b56b1bcd5720b8cfbe5a40c9cd9";
+  "09-user-agent-quirks.patch" = oi "09-user-agent-quirks.patch" "3bc71489f680cd6d3f1bbfdb0c547cef3235af2ee63dfb6bb0fd4a54afdb8ff8";
+  "10-regression-RendererBufferFormat.patch" = oi "10-regression-RendererBufferFormat.patch" "a62b34f6ef394a6b6937882df83254898929895ae34879b4f51ccf58e9011d69";
+  "11-xgettext.patch" = oi "11-xgettext.patch" "157b9138678334c26eecfb2cca3e647ce00d82ebdbbcf8309ecff911f54064c9";
+  "12-filelock.patch" = oi "12-filelock.patch" "cb0f22f62f62f90899b3cd62fc938bb6fb019f3c6268a9b23ce22f7558709ff5";
+  "13-solaris-support.patch" = oi "13-solaris-support.patch" "4444d9db944a315d510b463be30c322cc24d7331bb728f11a8a1f26c0c75125a";
+  "14-build-fixes.patch" = oi "14-build-fixes.patch" "bf6a28a67c02d17b82b57c39fe3c8baf7e34576b481fd96b31fba946485590f7";
+  "15-libexec-runtime-patch.patch" = oi "15-libexec-runtime-patch.patch" "b83c31d9dbf43eaa270b21ecdb983fd523d1792dd35fd5115ff05c77362760ee";
+  "16-cast.patch" = oi "16-cast.patch" "bebd109abaedfa9f2d9bc6a2b067e2de23e26b4c6e9977dd9068cfd94aa57b43";
+  "17-bug-265460.patch" = oi "17-bug-265460.patch" "0b99fd4e43d0fdcc312f9c829e03925e8f18af0f673fe790294bdc531a9542a6";
+  "18-missing-undef.patch" = oi "18-missing-undef.patch" "89f71bdd3972f2bebc12cf0dd58752abfa29c1087c598efe4b06395d2391340d";
+  "19-dtoi.patch" = oi "19-dtoi.patch" "34319a9c499a26a16f5e8378cbda420b67805947e6adf528bfe921bcf33c5639";
+  "20-canfit.patch" = oi "20-canfit.patch" "73428ccc4de46627fc5d1ee54713a684a65d81184a832045aa5ae423b33ae7b9";
+  "21-endian.patch" = oi "21-endian.patch" "b519b6f89c0c51c7c94cb3f423b38307ce06e50bc69821d641c24603a7222db0";
+  "22-wtf-neon-alignof.patch" = oi "22-wtf-neon-alignof.patch" "8293086730caadda99c44d64570ca48cf450f842c314582dd6d06c2635117369";
+  "23-wtf-neon-generic.patch" = oi "23-wtf-neon-generic.patch" "52cdd82ced6f986bc83e00c454809dbc48b97d7028a1a7481fa3fe107b29fca9";
+  "24-wtf-file-system-glib.patch" = oi "24-wtf-file-system-glib.patch" "09514ae3c2665bafbb5e17f7f85496afe270a58cc821c289bf9c265acbc12fc8";
+  "25-disable-dmabuf.patch" = oi "25-disable-dmabuf.patch" "389ae3b08f8d65cdccc48d3b3522b73acc03ccd33354315c46d778d9aa0e05ea";
+  "26-no-futex-on-solaris.patch" = oi "26-no-futex-on-solaris.patch" "d644bcac9b623e1f211dedbcd93c139dd0c951bec7c665cb3c817c010636f5fc";
+  "27-skia.patch" = oi "27-skia.patch" "01730796da0f5af242c4db97e68e50d73a3c070d9cbfab7afb4fb60553223470";
+  "28-nt-gnu-build-id.patch" = oi "28-nt-gnu-build-id.patch" "75a81552dc79cc536d302edd8eac2f685d5021ec1e713bfa6f3c1a1676334a11";
+  "29-mapfile.patch" = oi "29-mapfile.patch" "84a913b7ff07fef2e2e9f33c9f5adfe141de8ad871d2867c74e39b7b1b94ae34";
+  "30-increase-max-errors.patch" = oi "30-increase-max-errors.patch" "33a1541423bd36f5313eb6f3e78d837a9a9705f8a5ae0720d5bb8af5c88125df";
+  "31-beep.patch" = oi "31-beep.patch" "3dc9be458a8d005e17178bfa7e82b14df917664656e6a80c12f605ff54cc4479";
+  "32-fonts.patch" = oi "32-fonts.patch" "53b81a0ebd1547d8a48f59b5045b72c216106f3bd0951edd7f72fedcfa9c7a44";
+  "33-webprocess-suspend.patch" = oi "33-webprocess-suspend.patch" "1b207cfab0afbfa87ecabfb8648247b0b47ec830b37b74a0e5bb555eeb3ddfdc";
+  "34-popup-placement.patch" = oi "34-popup-placement.patch" "91317d85f8a1488b6b8265ab0aa4100be0c9824e71ff582487a92ccd842a5f93";
+  "35-drm-gir.patch" = oi "35-drm-gir.patch" "97a06eb49bf9cacc3d21fcaba6bf529ba6dc1da18a0c47c34d9289286ccec6f6";
+  "36-sysprof.patch" = oi "36-sysprof.patch" "51299e0d843756618255b0df2f7fa55eed0eb9d83663bbf4a0e6d7e4eb291f71";
+  "37-add-solaris-footprint.patch" = oi "37-add-solaris-footprint.patch" "e3cd697508a833e4f4ed3181a5d1bd4f25dc47a0531ec66ee7f09e0519f70a14";
+  "38-missing-libdrm-guard.patch" = oi "38-missing-libdrm-guard.patch" "8cbe39de591576f1f68efe895bd5e8f8bad2d781e3c1e4ff64cc70da002e546c";
+  "39-x11-use-Region.patch" = oi "39-x11-use-Region.patch" "bbf39bc8a4145a8ea0f666a1548f446ab984df08fd187180346524c1a8a3895d";
+  "40-disable-DAMAGE_TRACKING.patch" = oi "40-disable-DAMAGE_TRACKING.patch" "994ec3d640bf84a6aa508ee9a8017353eb48ac84e77ac5496b076e344134c515";
+  "41-undef-TRUE-FALSE.patch" = oi "41-undef-TRUE-FALSE.patch" "db7f15c40407bfcb36252e48c5f6605b44f4e04e8ba8418ad251b6469ce3accc";
+  "42-undef-Status.patch" = oi "42-undef-Status.patch" "72a4b95bb874567cb74a0818e565d99c8a2f122bf8836dfcea174679a44707c0";
+  "43-busted-createEGLImage.patch" = oi "43-busted-createEGLImage.patch" "dca00e90e7809edfff9ecb216af629eae9a820b010a64dfa09febc4a959b064f";
+  "44-old-gtk4-buggy-cursor-scale.patch" = oi "44-old-gtk4-buggy-cursor-scale.patch" "ec680b7e53350cb3d47f5d8be9ae1ad328961bcbc1c455fbb98b6826e40362c8";
+  "45-skstrikeref-link-fail.patch" = oi "45-skstrikeref-link-fail.patch" "5878c5f779161a21daa030ff712b5dc24b2925a9e33d59c33ca6810a2b77984e";
+  "46-disable-mpegts.patch" = oi "46-disable-mpegts.patch" "c84f3e558d1a700b53fd5fc2db42ba5c7fa7f7ce0cd329687701a007becc7056";
+  "47-disable-prewarming.patch" = oi "47-disable-prewarming.patch" "79618d77885dd16849f620689abc968baebf7e219916f81617a15a3e2f9889e6";
+}

@@ -539,7 +539,7 @@ let
   # graphics/, cli/ or desktop/gtk/ out moves.
   apps = import ./apps { base = srcPkgs; inherit world graphics cli gtk inputStack; };
   # WebKitGTK 6.0 and the network, image and text libraries under it (./web): its own dir, so no other out moves.
-  web = import ./web { base = srcPkgs; inherit world graphics cli gtk apps; };
+  web = import ./web { base = srcPkgs; inherit world graphics cli gtk apps media; };
   # The ungoogled-chromium port, stage 1 (./desktop/chromium): gn and the pinned sources. Its own dir, so nothing else moves.
   chromium = import ./desktop/chromium { inherit (gtk) ninja; inherit (cli) python3 cmake gnupatch;
     clang-wrapper = llvmPackages_23.clang-wrapper;
