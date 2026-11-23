@@ -39,6 +39,7 @@
   ./config/solnix-nm.nix
   ./config/solnix-power.nix
   ./config/solnix-apps.nix
+  ./config/installer-gui.nix
   ./config/solnix-document-portal.nix
   ./config/solnix-accounts.nix
   ./config/solnix-timedate.nix

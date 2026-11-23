@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# test-installer-gui-eval.sh -- solnix.installer.gui at EVAL time (run on floki or werk): the RBAC grant names exactly
+# solnix-install's store path and reboot(8), nothing else; the daemon runs as its own user; the bus policy lets only the
+# listed users call it; and fromMediaStore keeps the package out of the system closure with the daemon disabled.
+set -u
+F=${1:-$(cd "$(dirname "$0")/.." && pwd)}; bad=0
+ev() { nix eval --json --impure --expr "let f = builtins.getFlake \"git+file://$F\";
+  c = (f.lib.solnixSystem { system = \"x86_64-solaris\"; pkgs = f.lib.mkPkgs { };
+    modules = [ $F/configurations/base.nix ($2) ]; }).config; in $1" 2>&1 | tail -1; }
+chk() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1: got $2"; bad=1; fi; }
+ON='{ solnix.installer.gui.enable = true; }'
+LIVE='{ solnix.installer.gui = { enable = true; fromMediaStore = true; }; }'
+grant='builtins.filter (l: builtins.substring 0 16 l == "solnix Installer") c.solnix.execAttr'
+got=$(ev "map (l: builtins.elemAt (builtins.split \":\" l) 10) ($grant)" "$ON")
+chk "the grant names solnix-install and reboot only" "$got" '["/nix/store/'"$(ev 'builtins.substring 11 32 "${c.system.build.solnixInstall}"' "$ON" | tr -d '"')"'-solnix-install","/usr/sbin/reboot"]'
+chk "the grant is uid=0;gid=0" "$(ev "map (l: builtins.elemAt (builtins.split \":\" l) 12) ($grant)" "$ON")" '["uid=0;gid=0","uid=0;gid=0"]'
+chk "the daemon runs as cosmonaut" "$(ev '[ c.smf.services.cosmonaut-installer.user c.smf.services.cosmonaut-installer.enable ]' "$ON")" '["cosmonaut",true]'
+chk "only cosmonaut holds the profile" "$(ev 'builtins.attrNames (builtins.removeAttrs c.users.users (builtins.filter (n: !(builtins.elem "solnix Installer" c.users.users.${n}.profiles)) (builtins.attrNames c.users.users)))' "$ON")" '["cosmonaut"]'
+pol=$(ev '(builtins.head (builtins.filter (p: p.name == "cosmonaut-installer-dbus-policy") c.services.dbus.packages)).text' "$ON")
+case "$pol" in *'policy user=\"cosmonaut\"'*'allow own='*'policy user=\"root\"'*'allow send_destination='*) echo "ok: bus policy: cosmonaut owns, root sends";; *) echo "FAIL: bus policy: $pol"; bad=1;; esac
+case "$pol" in *context=*) echo "FAIL: bus policy has a default context (anyone could call)"; bad=1;; *) echo "ok: no default-context allow";; esac
+chk "live: package not in systemPackages" "$(ev 'builtins.any (p: (p.pname or "") == "cosmonaut-installer") c.environment.systemPackages' "$LIVE")" false
+chk "live: daemon disabled at boot" "$(ev 'c.smf.services.cosmonaut-installer.enable' "$LIVE")" false
+chk "off by default" "$(ev 'builtins.hasAttr "cosmonaut-installer" c.smf.services && c.smf.services.cosmonaut-installer.enable' '{ }')" false
+[ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad
