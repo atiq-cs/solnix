@@ -22,9 +22,6 @@ let
 
   cfg = config.system;
 
-  # target milestone the activation script drives to (Phase-1 gate).
-  targetMilestone = "svc:/milestone/multi-user-server:default";
-
   enabledServices = filterAttrs (_: s: s.enable) config.smf.services;
 
   # SMF site profile enabling our services + the disable/enable deltas the boot
@@ -96,21 +93,46 @@ let
   # The SMF activation script (design-smf-init §3.1). Runs ON-TARGET (svc.startd/
   # configd are already up). Idempotent: svccfg import is create-or-update.
   # `svcadm enable` per enabled service (import sets initial state; enforce so a
-  # config flip takes effect). Removal-on-switch deferred to P2.1 (generation
-  # diff) — a stale enabled service does not block the milestone gate.
+  # config flip takes effect). As NixOS's switch-to-configuration, it then
+  # restarts only the services whose manifest changed from the running generation
+  # (/run/current-system, still the old one here) and stops the ones the new
+  # generation dropped. It never changes the milestone: `svcadm milestone X`
+  # temporarily disables every service outside X's dependency tree (svcadm(8)),
+  # which took sshd, pfexec and nix-daemon down on a live `test`. Only
+  # switch-to-configuration test/switch run it; a new BE activates through
+  # manifest-import and the site profile at its first boot.
   activate = pkgs.writeScript "solnix-activate" ''
     #!/sbin/sh
     # solnix activation — switch-to-configuration analog (design-smf-init §3.1).
     set -u
     SYS="''${1:-@toplevel@}"    # the toplevel store path (this system)
+    # the generation running now; empty when there is none to compare with
+    OLD=$(ls -ld /run/current-system 2>/dev/null | sed -n 's/.* -> //p')
+    OLDM="$OLD/manifest/solnix"
+    [ -n "$OLD" ] && [ -d "$OLDM" ] || OLDM=""
 
-    # 1. Apply the solnix site profile (enable/disable deltas).
-    /usr/sbin/svccfg apply ${siteProfile} 2>&1 || true
+    # The FMRI of a manifest lib/smf/xml.nix generated: one service, one instance.
+    fmri_of() {
+      _s=$(sed -n "s/.*<service name='\([^']*\)'.*/\1/p" "$1" | head -1)
+      _i=$(sed -n "s/.*<instance name='\([^']*\)'.*/\1/p" "$1" | head -1)
+      [ -n "$_s" ] && [ -n "$_i" ] && echo "svc:/$_s:$_i"
+    }
 
-    # 2. Import / reconcile our generated manifests (idempotent).
+    # 1. Apply the solnix site profile (enable/disable deltas), unless the running generation applied the same one:
+    #    applying it refreshes the services it names, and their dependents restart (ipfilter, ndp, nscd, dns/client).
+    if [ -z "$OLD" ] || ! cmp -s "$OLD/site-profile.xml" ${siteProfile}; then
+      /usr/sbin/svccfg apply ${siteProfile} 2>&1 || true
+    fi
+
+    # 2. Import our generated manifests that are new or differ from the running generation's (an import refreshes
+    #    the service). A changed one names a service to restart in step 4.
+    changed=""
     for m in "$SYS/manifest/solnix"/*.xml; do
       [ -e "$m" ] || continue
+      o="$OLDM/$(basename "$m")"
+      if [ -n "$OLDM" ] && [ -e "$o" ] && cmp -s "$o" "$m"; then continue; fi
       /usr/sbin/svccfg import "$m" 2>&1 || true
+      if [ -n "$OLDM" ] && [ -e "$o" ]; then changed="$changed $(fmri_of "$m")"; fi
     done
 
     # 2b. The declared state wins over what the repository kept (smf-declared.sh): an earlier svcadm disable/enable
@@ -123,10 +145,23 @@ let
       "/usr/sbin/svcadm ${if svc.enable then "enable" else "disable"} ${svc.fmri} 2>/dev/null || true")
       config.smf.services)}
 
-    # 4. Bring the system to the target milestone (idempotent).
-    /usr/sbin/svcadm milestone '${targetMilestone}' 2>&1 || true
+    # 4. Restart the changed services that are running, so they run the new start method and properties.
+    for f in $changed; do
+      case "$(/usr/bin/svcs -H -o state "$f" 2>/dev/null)" in
+        online|degraded) echo "restarting $f (manifest changed)"; /usr/sbin/svcadm restart "$f" 2>&1 || true ;;
+      esac
+    done
 
-    echo "solnix activation complete (milestone ${targetMilestone})"
+    # 5. Stop the services the running generation declared and this one does not.
+    if [ -n "$OLDM" ]; then
+      for o in "$OLDM"/*.xml; do
+        [ -e "$o" ] && [ ! -e "$SYS/manifest/solnix/$(basename "$o")" ] || continue
+        f=$(fmri_of "$o") || continue
+        echo "disabling $f (not in this generation)"; /usr/sbin/svcadm disable "$f" 2>&1 || true
+      done
+    fi
+
+    echo "solnix activation complete"
   '';
 
   # THE SWITCH-TO-CONFIGURATION SCRIPT (T2.5) — NixOS's switch-to-configuration
@@ -170,13 +205,13 @@ let
 
     # SELF = this system's toplevel. bin/switch-to-configuration lives at
     # <toplevel>/bin/, so the toplevel is two dirs up from $0; fall back to
-    # /run-current-system. (A derivation can't embed its own out-path, so we
+    # /run/current-system. (A derivation can't embed its own out-path, so we
     # discover it at runtime — NixOS uses the same trick.)
     _self_from_argv0() {
       d=$(dirname "$0"); case "$d" in */bin) dirname "$d";; *) echo "";; esac
     }
     SELF="$(_self_from_argv0)"
-    [ -n "$SELF" ] && [ -e "$SELF/activate" ] || SELF="$(_readlink /run-current-system 2>/dev/null || true)"
+    [ -n "$SELF" ] && [ -e "$SELF/activate" ] || SELF="$(_readlink /run/current-system 2>/dev/null || true)"
 
     action="''${1:-}"; target="''${2:-$SELF}"
     [ -n "$action" ] || { echo "usage: switch-to-configuration switch|boot|test|list-generations [toplevel]" >&2; exit 1; }
@@ -221,8 +256,8 @@ let
     }
 
     set_current_system() {   # $1 = toplevel  (the running root, not a new BE)
-      relink "$1" /run-current-system 2>/dev/null || \
-        { mkdir -p /run 2>/dev/null; relink "$1" /run-current-system; }
+      relink "$1" /run/current-system 2>/dev/null || \
+        { mkdir -p /run 2>/dev/null; relink "$1" /run/current-system; }
     }
 
     # --- boot: new BE per generation (steering pillar 5) ---------------------
@@ -371,13 +406,13 @@ let
       echo "usage: $me switch|boot|test|build|dry-build [--flake <ref>[#<host>]] [toplevel]" >&2
       echo "       $me switch|boot --rollback | rollback | list-generations" >&2
     }
-    # default toplevel: the highest registered generation, else run-current-system.
+    # default toplevel: the highest registered generation, else /run/current-system.
     # illumos has no readlink(1); derive the target via ls -l.
     _readlink() { [ -h "$1" ] || return 1; ls -ld "$1" 2>/dev/null | sed -n 's/.* -> //p'; }
     default_top() {
       s=$(_readlink "$PROFILES/system" 2>/dev/null)
       [ -n "$s" ] && _readlink "$PROFILES/$s" 2>/dev/null && return
-      _readlink /run-current-system 2>/dev/null
+      _readlink /run/current-system 2>/dev/null
     }
     need_root() { [ "$(id -u)" = 0 ] || { echo "$me $action: run as root (sudo or pfexec)" >&2; exit 1; }; }
 
@@ -530,7 +565,7 @@ let
   #   $out/systemPath      -> composed illumos world (kernel + rtld + libc + ld
   #                           + base-tools + externalLibs), the current-system sw.
   #   $out/manifest/solnix -> DTD-validated generated SMF manifests (smf.nix).
-  #   $out/activate        -> the SMF activation script (svccfg import + milestone).
+  #   $out/activate        -> the SMF activation script (svccfg import + svcadm).
   #   $out/site-profile.xml-> the enable/disable site profile.
   #   $out/etc             -> solnix-owned /etc overlay.
   #   $out/kernel, $out/platform -> symlinks into systemPath so a make-be /
@@ -623,7 +658,6 @@ let
     # a manifest of what this system is (for `nix-store -q --tree` legibility).
     cat > $out/system-manifest <<EOF
     hostName=${config.networking.hostName}
-    milestone=${targetMilestone}
     world=${pkgs.solnix.world}
     smfManifests=${config.system.build.smfManifests}
     EOF
@@ -743,7 +777,7 @@ in
     };
     activate = mkOption {
       type = types.package;
-      description = "The SMF activation script (svccfg import + svcadm milestone).";
+      description = "The SMF activation script (svccfg import + svcadm).";
     };
     etc = mkOption {
       type = types.package;

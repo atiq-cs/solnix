@@ -47,4 +47,22 @@ solnix-2;;N;;;"
 running_be=$(beadm list -H 2>/dev/null | awk -F';' '$3 ~ /N/ {print $1}' | head -1)
 [ "$running_be" = "solnix-1" ] || fail "running_be parse: got $running_be"
 
-echo "PASS: relink, _readlink, generation parse, running-BE parse all correct"
+# --- fmri_of(): the FMRI of a generated manifest (activate's changed/removed lists) --
+fmri_of() {
+  _s=$(sed -n "s/.*<service name='\([^']*\)'.*/\1/p" "$1" | head -1)
+  _i=$(sed -n "s/.*<instance name='\([^']*\)'.*/\1/p" "$1" | head -1)
+  [ -n "$_s" ] && [ -n "$_i" ] && echo "svc:/$_s:$_i"
+}
+cat > "$TMP/m.xml" <<'EOF2'
+<service_bundle type='manifest' name='solnix:sshd'>
+  <service name='network/sshd' type='service' version='1'>
+    <dependency name='net' grouping='require_all' restart_on='none' type='service'>
+      <service_fmri value='svc:/milestone/network:default'/>
+    </dependency>
+    <instance name='default' enabled='true'>
+EOF2
+[ "$(fmri_of "$TMP/m.xml")" = svc:/network/sshd:default ] || fail "fmri_of, got '$(fmri_of "$TMP/m.xml")'"
+echo "<service_bundle/>" > "$TMP/bad.xml"
+fmri_of "$TMP/bad.xml" && fail "fmri_of of a manifest with no service must fail" || true
+
+echo "PASS: relink, _readlink, generation parse, running-BE parse, fmri_of all correct"
