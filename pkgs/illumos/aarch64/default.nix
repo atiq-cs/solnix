@@ -407,6 +407,25 @@ let
       # arch1: vim's sample csh scripts (tools/vim132) get their #! from the world's csh on x86; aarch64 has no world csh, so the
       # #!/bin/csh stayed (publish-gate B9, the aarch64 host): non-executable data, as the recipe treats the other missing shells.
       vim = { build = rep1 "vim" "\"#!/bin/dash\"*|" "\"#!/bin/csh\"*|\"#!/bin/dash\"*|" args.build; };
+      # arch2: the recipe checks SYS_BASHRC with strings(1), which the store-only PATH lacks ("strings: command not found", the aarch64
+      # host): the same line match on the binary's NUL-split strings, with coreutils' tr.
+      bashNonInteractive = { build = rep1 "bashNonInteractive" ''strings -a "$out/bin/bash" | grep -qx /etc/bashrc''
+        ''tr '\000' '\n' < "$out/bin/bash" | grep -qx /etc/bashrc'' args.build; };
+      # arch2: solx_devfs.c picks the PCI tool's byte order for __sparc and __x86 only (#error otherwise): aarch64 illumos is little-
+      # endian, as x86. Its pci.ids is the x86 world's; aarch64 has no world, so the proto's own copy, in a slice of its own.
+      # It links libdevinfo (-> libnvpair, libsec, libgen, ...), which the aarch64 world lacks (closure gate): its own gate-lib set.
+      libpciaccess = { deps = args.deps ++ [ pciIds pciWorld ]; build = ''
+        f=src/solx_devfs.c; [ "$(grep -cx '#elif defined(__x86)' $f)" = 1 ] || { echo "FATAL: arch2 libpciaccess endian anchor" >&2; exit 1; }
+        sed -i 's/^#elif defined(__x86)$/#elif defined(__x86) || defined(__aarch64__)/' $f
+      '' + rep1 "libpciaccess" "-Dpci-ids=${homePkgs.world}/usr/share/hwdata" "-Dpci-ids=${pciIds}/usr/share/hwdata" args.build; };
+      # arch2: meson 1.10 names illumos aarch64's cpu family "arm" (the aarch64 host: "Host machine cpu family: arm"; a native file
+      # does not override it), so dav1d assembled its 32-bit src/arm sources (gas: unknown pseudo-op .syntax). Its two meson.build files
+      # ask cpu_family() 42 + 9 times: each answers aarch64, so the NEON asm builds; config.h must then say ARCH_AARCH64.
+      dav1d = { build = ''
+        [ "$(grep -c 'host_machine.cpu_family()' meson.build) $(grep -c 'host_machine.cpu_family()' src/meson.build)" = "42 9" ] \
+          || { echo "FATAL: arch2 dav1d cpu_family anchor" >&2; exit 1; }
+        sed -i "s/host_machine\.cpu_family()/'aarch64'/g" meson.build src/meson.build
+      '' + args.build + "\ngrep -qx '#define ARCH_AARCH64 1' _b/config.h || { echo 'FATAL: arch2 dav1d is not an aarch64 build' >&2; exit 1; }\n"; };
       # a64w11: doxygen's Release build sets CMAKE_INTERPROCEDURAL_OPTIMIZATION (gcc -flto -ffat-lto-objects); the aarch64 gcc has no
       # LTO linker plugin for illumos ld ("supported only with linker plugin", the aarch64 host): no IPO. Plus cmakePP's export.
       doxygen = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + ''
@@ -464,6 +483,10 @@ let
   redirWorld = srcPkgs.mkGateLibs "illumos-gate-libs-redir" "libwrap.so.1 libsocket.so.1 libnsl.so.1";
   # arch1: lsof's libkvm and libctf (-> libdwarf, libavl), which the aarch64 world lacks, so it bound the host's (closure gate).
   lsofWorld = srcPkgs.mkGateLibs "illumos-gate-libs-lsof" "libkvm.so.1 libctf.so.1";
+  pciWorld = srcPkgs.mkGateLibs "illumos-gate-libs-pciaccess" "libdevinfo.so.1";   # arch2: libpciaccess' (perPkg)
+  # arch2: the proto's PCI ID database (x86 libpciaccess reads the world's), for libpciaccess' -Dpci-ids (perPkg)
+  pciIds = derivation (a64.plain { name = "illumos-gate-hwdata"; inherit system; gate = gate'; builder = "/usr/bin/bash";
+    args = [ "-c" "set -eu; mkdir -p $out/usr/share/hwdata; cp $gate/usr/share/hwdata/pci.ids $out/usr/share/hwdata/" ]; });
   # one ncurses/readline/libiconv/less/sqlite per set, as NixOS has (the seed keeps its served duplicates): base-src's and cli's
   # copies are srcPkgs', and nixChain links the set's sqlite 3.50.4 (homePkgs.sqlite) instead of its own 3.46.1.
   shared = if stage == "seed" then { } else { inherit (srcPkgs) ncurses readline libiconv less; };
@@ -502,7 +525,7 @@ homePkgs // (if stage == "seed" then { } else final // {
   illumos-build-tools = a64.illumosTools; cc-store-names = a64.ccNames; sh-store = a64.shAlias; solnix-a64-build-tools = a64.buildToolsFarm;
   illumos-libc-extra = nssLibcExtra;   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
   illumos-gate-libs-fastfetch = fastfetchWorld; illumos-gate-libs-iperf3 = iperfWorld; illumos-gate-libs-redir = redirWorld;
-  illumos-gate-libs-lsof = lsofWorld; }   # a64w11, arch1
+  illumos-gate-libs-lsof = lsofWorld; illumos-gate-hwdata = pciIds; illumos-gate-libs-pciaccess = pciWorld; }   # a64w11, arch1, arch2
   # x86-served recipes on the store-only aarch64 set (a64r): the same recipe files (./a64r-pkgs.nix)
   // import ./a64r-pkgs.nix { inherit srcPkgs homePkgs a64 final system sshWorld screenWorld; }) // {
   gate = gate';

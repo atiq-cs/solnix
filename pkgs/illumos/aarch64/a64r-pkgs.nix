@@ -44,7 +44,11 @@ let
   # for too) on gtk's meson/gperf/libpng and graphics' samurai. No nasm (c-qalias.nix stays cli's); gtkTools is x86's GNU binutils farm,
   # which aarch64 has none of (no aarch64 binutils upstream): sh, already on every a64h PATH. zipHeaders (tnt, jama): this system, the
   # set's gcc wrapper and a64.plain (store-only builder and PATH, as hunspell-dict-en-us).
-  cliQ = homePkgs.cliWith { inherit (gtkTools) meson gperf; inherit (gtools) samurai; inherit (gtkBase) libpng; nasm = null; gtkTools = a64.shAlias;
+  cliQ = homePkgs.cliWith cliQArgs;
+  # arch2: cliQ with gtk's nasm, for the recipes that name one (c-qalias.nix's libjpeg/libjpeg8, c-recipes4.nix's dav1d). Its own
+  # instance, so no cliQ drv moves; only those attrs are taken from it.
+  cliQN = homePkgs.cliWith (cliQArgs // { inherit (gtkTools) nasm; });
+  cliQArgs = { inherit (gtkTools) meson gperf; inherit (gtools) samurai; inherit (gtkBase) libpng; nasm = null; gtkTools = a64.shAlias;
     inherit system; inherit (srcPkgs) gccWrapper; zipDrv = a: derivation (a64.plain a);
     # a64x: c-recipes4.nix's font/text recipes (libxft, woff2, libass, ...) on gtk/base.nix's set (freetype 2.14.3 + fontconfig 2.18.1, the
     # served aarch64 rows) and the .zip noto-sans; c-qnew7.nix's libjpeg-turbo users on gtk/base.nix's (served)
@@ -66,8 +70,18 @@ let
   # retargeted as cosmicData' (the store tools and the aarch64 python3's zipfile). terminus_font is not here: its Makefile build
   # takes bdftopcf/mkfontscale through a PATH suffix this retarget does not rewrite.
   fontsData = import ../desktop/fonts.nix { tools = a64.buildToolsFarm; world = null; python3 = null; bdftopcf = null; mkfontscale = null; };
+  fontsA = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; })) { inherit (fontsData) noto-fonts; };   # arch2
   fonts' = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; }))
     { inherit (fontsData) fira-go source-serif work-sans ubuntu-classic font-awesome iosevka-bin; inherit (cosmicData) freefont-ttf noto-fonts-cjk-sans; };
+  # arch2: the aarch64 queue's apps/ and web/libs.nix leaves (gsettings-desktop-schemas, shared-mime-info, libsass, sassc, alacritty-
+  # theme, libyaml), from those files as x86 builds them, on the aarch64 sets cliQ uses: gtk/base.nix's glib and gtk's meson (served),
+  # graphics' samurai, and the shell alias for x86's GNU binutils farm (as cliQ). mkCores: the host's cores = 0 (gmake -j0, above).
+  gtkA = gtkBase // { meson_1_10 = gtkTools.meson; gtkTools = a64.shAlias; inherit (gtkTools) gperf; };
+  graphicsA = glibs // { inherit (gtools) samurai; };
+  appsA = import ../apps { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; inherit cli; graphics = graphicsA; gtk = gtkA;
+    inputStack = null; };
+  webA = import ../web { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; inherit cli; graphics = graphicsA; gtk = gtkA;
+    apps = appsA; desktop = null; cargoPkg = null; media = null; };
   # .tar.bz2: x86 decompresses through the store python3's bz2 module; aarch64 uses bzip2-bin (b1's rows were built so, before python3)
   pyBz2 = ''"$python3/bin/python3" -c 'import bz2, shutil, sys; shutil.copyfileobj(bz2.open(sys.argv[1]), sys.stdout.buffer)' "$src" | tar xf -'';
   retarget = d: retarget' d (removeAttrs d.drvAttrs [ "world" "python3" ]);
@@ -171,6 +185,12 @@ in
   inherit (cliQ) fastfetch iperf3 optipng redir;
   # arch1: the maintainer's lsof (its own gate-lib set, ./default.nix perPkg) and the queue's vim
   inherit (cliQ) lsof vim;
+  # arch2 (A4): aarch64 queue leaves at x86's versions, with their aarch64 fixes (./default.nix perPkg) where they need one
+  inherit (cliQ) bashNonInteractive libpciaccess;
+  inherit (cliQN) libjpeg libjpeg8 dav1d;
+  inherit (appsA) alacritty-theme gsettings-desktop-schemas shared-mime-info libsass sassc;
+  inherit (webA) libyaml;
+  inherit (fontsA) noto-fonts;
   # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
   inherit (cliQ)
     banner bar bgpq4 c-ares catdoc ccd2iso cfv cksfv clzip cpputest csv2latex csv2odf diction docbook-xsl-nons dpic dvd-vr
