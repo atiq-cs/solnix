@@ -1984,7 +1984,7 @@ in
   firefox-unwrapped = gtk.firefox; firefox-esr-unwrapped = gtk.firefox-esr;
   firefox = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox; inherit (speech) speechd;
     inherit (srcPkgs) coreutils findutils gnused bash; };
-  firefox-esr = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-esr; inherit (speech) speechd;
+  firefox-esr = import ./desktop/gtk/firefox-wrapper.nix { browser = gtk.firefox-esr; launcher = "firefox-esr"; inherit (speech) speechd;
     inherit (srcPkgs) coreutils findutils gnused bash; };
   # Nightly installs as its own app (bin/firefox-nightly), beside Release.
   firefox-nightly-unwrapped = gtk.firefox-nightly;
