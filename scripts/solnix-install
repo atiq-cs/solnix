@@ -838,6 +838,12 @@ setup_media_store() {
   [ -n "${SOLNIX_NO_MEDIA_STORE:-}" ] && return 0
   command -v lofiadm >/dev/null 2>&1 || return 0
   _msrc=""
+  # Already mounted by an earlier run (solnix-gui-start's --prepare-media, before the graphical installer runs this).
+  if [ -f /var/tmp/solnix-media-store/nix-cache-info ]; then
+    MEDIA_STORE_MNT=/var/tmp/solnix-media-store
+    log "media store: reusing the mounted $MEDIA_STORE_MNT"
+    return 0
+  fi
   # Operator override: a path to an already-mounted store dir or a store image.
   if [ -n "${SOLNIX_MEDIA_STORE:-}" ]; then
     if [ -f "${SOLNIX_MEDIA_STORE}/nix-cache-info" ]; then
@@ -847,16 +853,20 @@ setup_media_store() {
     fi
     [ -f "$SOLNIX_MEDIA_STORE" ] && _msrc="$SOLNIX_MEDIA_STORE"
   fi
-  # Find /solnix-store.iso on the boot medium. Mount each cNtNdNp0 ro as hsfs and
-  # look for the store image. Keep the medium mounted (it is read-only; the live
-  # method mounts/umounts it transiently, our own ro mount is independent) and
+  # Find /solnix-store.iso on the boot medium. Mount each disk's s0 (the ISO's GPT
+  # partition), then each p0, ro as hsfs and look for the store image. s0 first: the
+  # scratch grow relabels a USB stick (_grow_scratch_tail), and after that every
+  # open of p0 fails with EIO, including reads through a mount made before it
+  # (measured in KVM); a mount of s0 keeps working. Keep the medium mounted (it is
+  # read-only; the live method mounts/umounts it transiently, our own ro mount is
+  # independent) and
   # lofi-map the inner image IN PLACE -- no 1.3 GB copy into scratch. This is the
   # same content-keyed identification the live method uses, not a device-name guess.
   _medium_mnt=""
   if [ -z "$_msrc" ]; then
     _mm=/var/tmp/solnix-media-root
     mkdir -p "$_mm" 2>/dev/null
-    for _p0 in /dev/dsk/c*p0; do
+    for _p0 in /dev/dsk/c*s0 /dev/dsk/c*p0; do
       [ -e "$_p0" ] || continue
       if mount -F hsfs -o ro "$_p0" "$_mm" 2>/dev/null; then
         if [ -f "$_mm/solnix-store.iso" ]; then
@@ -1418,8 +1428,9 @@ fi
 # media store mounted at /var/tmp/solnix-media-store. No network, no install target, no other disk.
 if [ "${DO_PREPARE_MEDIA:-0}" = 1 ]; then
   TARGET=""
-  setup_scratch
+  # The media store first: setup_scratch relabels the stick, and the store is looked for by mounting it.
   setup_media_store
+  setup_scratch
   [ -n "${MEDIA_STORE_MNT:-}" ] && echo "media-store $MEDIA_STORE_MNT"
   zpool list -H -o name solnixscratch >/dev/null 2>&1 && echo "scratch solnixscratch"
   exit 0
@@ -1474,8 +1485,8 @@ if [ -n "$GIT_URL" ] || [ -n "$FLAKE_REF" ]; then
     # set (it builds scratch on the chosen target's free space when no USB stick
     # is a disk). detect_target is idempotent + a no-op when --disk was given.
     detect_target
-    setup_scratch
     setup_media_store
+    setup_scratch
     network_step
     [ "${SOLNIX_NET:-}" = skip ] && die "--flake/--git need the network, and SOLNIX_NET=skip was given"
     check_internet || die "no internet access -- see above. NOTHING has been written to any disk."
