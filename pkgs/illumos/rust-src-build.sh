@@ -114,6 +114,9 @@ export CC=$W/w/cc CXX=$W/w/c++ CC_x86_64_unknown_illumos=$W/w/cc \
 tar xf "build/dist/rustc-dev-$version-x86_64-unknown-illumos.tar.xz"
 cp -R "rustc-dev-$version-x86_64-unknown-illumos/rustc-dev/lib/." "$out/lib/"
 ls "$out"/lib/rustlib/x86_64-unknown-illumos/lib/librustc_middle-*.rmeta > /dev/null
+# rustc-dev also unpacks the compiler's sources (rustc-src, 2.9k files, #!/bin/bash scripts the publish
+# gate refuses); tools that link rustc_driver need only the .rmeta and .so files, so drop them.
+find "$out/lib/rustlib/rustc-src" -depth -delete
 # the installer's log names the build dir 54x, and uninstall.sh makes no sense in a store path (nixpkgs rustc.nix).
 rm -f "$out/lib/rustlib/install.log" "$out/lib/rustlib/uninstall.sh"
 cd "$W"
