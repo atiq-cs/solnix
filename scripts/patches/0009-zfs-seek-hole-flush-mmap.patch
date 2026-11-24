@@ -16,28 +16,343 @@ MECHANISM (reproduced: holetest.c, 5/5 on the build host, 3/3 on the X1 Extreme 
   a 32 MiB mmap-written file copied right after close came out 100% different; the same copy 6 s later (txg synced)
   was identical.
 - OpenZFS fixed this in zfs_holey_common: "Flush any mmap()'d data to disk" (de198f2d9, 2021), made synchronous in
-  102b468b5 (2024, "Fix corruption caused by mmap flushing problems"). illumos never took it.
-
 THE CHANGE (zfs_vnops.c zfs_holey): if the vnode has cached pages, VOP_PUTPAGE(vp, 0, 0, 0 /* sync */) before
 dmu_offset_next. The pushed pages become dirty dbufs, and dmu_object_wait_synced then waits for their txg, as it
 already does for write(2) data. zfs_fsync uses the same VOP_PUTPAGE call. ZFS_ENTER nests (z_teardown_lock is an
-rrm read lock).
+rrm read lock). Then the search runs under the whole-file rangelock as a reader, with z_size taken again under it,
+as OpenZFS's zfs_holey_common does, so a writer can't extend the file between the sample and the search (the DEBUG
+ASSERT(hole) panic patch set 2 hit under seek_race). The flush takes that lock as a writer, so it stays outside.
 
-diff -ru a/usr/src/uts/common/fs/zfs/zfs_vnops.c b/usr/src/uts/common/fs/zfs/zfs_vnops.c
---- a/usr/src/uts/common/fs/zfs/zfs_vnops.c	2026-10-27 20:01:52.580630826 -0400
-+++ b/usr/src/uts/common/fs/zfs/zfs_vnops.c	2026-10-27 20:01:52.600089198 -0400
-@@ -282,6 +282,22 @@
+SOURCE: illumos 18752, https://code.illumos.org/c/illumos-gate/+/5298 patch set 3 (commit 51f754835fb9), unchanged:
+the zfs_vnops.c hunk plus OpenZFS's mmap_seek test (mmap_seek.c, mmap_seek_001_pos.ksh at bd949b10be; recordsize
+4K-128K, compression on, a punched hole), which replaces our own test at Matthew Ahrens's request. Measured on
+OpenIndiana f0c8390bf3, non-DEBUG, recordsize 4K..128K, compression=on, 3 runs each: mmap_seek rc 0 at all 6 sizes
+with this patch, rc 2 at all 6 on the stock kernel. It makes a sync VOP_PUTPAGE reachable from lseek(2) on a
+snapshot file, which panics in zil_commit (z_log is NULL there); 0023 (illumos 18802) fixes that and must ship with it.
+
+diff --git a/usr/src/pkg/manifests/system-test-zfstest.p5m b/usr/src/pkg/manifests/system-test-zfstest.p5m
+index 219723078b..cb68bcfff1 100644
+--- a/usr/src/pkg/manifests/system-test-zfstest.p5m
++++ b/usr/src/pkg/manifests/system-test-zfstest.p5m
+@@ -47,6 +47,7 @@ file path=opt/zfs-tests/bin/mkfiles mode=0555
+ file path=opt/zfs-tests/bin/mkholes mode=0555
+ file path=opt/zfs-tests/bin/mktree mode=0555
+ file path=opt/zfs-tests/bin/mmapwrite mode=0555
++file path=opt/zfs-tests/bin/mmap_seek mode=0555
+ file path=opt/zfs-tests/bin/randfree_file mode=0555
+ file path=opt/zfs-tests/bin/randwritecomp mode=0555
+ file path=opt/zfs-tests/bin/readmmap mode=0555
+@@ -2636,6 +2637,7 @@ file path=opt/zfs-tests/tests/functional/migration/setup mode=0555
+ dir  path=opt/zfs-tests/tests/functional/mmap
+ file path=opt/zfs-tests/tests/functional/mmap/cleanup mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/mmap_read_001_pos mode=0555
++file path=opt/zfs-tests/tests/functional/mmap/mmap_seek_001_pos mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/mmap_write_001_pos mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/setup mode=0555
+ dir  path=opt/zfs-tests/tests/functional/mmp
+diff --git a/usr/src/test/.gitignore b/usr/src/test/.gitignore
+index 5c8287b038..60ab4e1bd2 100644
+--- a/usr/src/test/.gitignore
++++ b/usr/src/test/.gitignore
+@@ -348,6 +348,7 @@ zfs-tests/cmd/mkfiles/mkfiles
+ zfs-tests/cmd/mkholes/mkholes
+ zfs-tests/cmd/mktree/mktree
+ zfs-tests/cmd/mmapwrite/mmapwrite
++zfs-tests/cmd/mmap_seek/mmap_seek
+ zfs-tests/cmd/randfree_file/randfree_file
+ zfs-tests/cmd/randwritecomp/randwritecomp
+ zfs-tests/cmd/readmmap/readmmap
+diff --git a/usr/src/test/zfs-tests/cmd/mmap_seek/Makefile b/usr/src/test/zfs-tests/cmd/mmap_seek/Makefile
+new file mode 100644
+index 0000000000..c63d925b74
+--- /dev/null
++++ b/usr/src/test/zfs-tests/cmd/mmap_seek/Makefile
+@@ -0,0 +1,19 @@
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# http://www.illumos.org/license/CDDL.
++#
++
++#
++# Copyright 2026 Greg Burd
++#
++
++PROG = mmap_seek
++
++include $(SRC)/cmd/Makefile.cmd
++include ../Makefile.subdirs
+diff --git a/usr/src/test/zfs-tests/cmd/mmap_seek/mmap_seek.c b/usr/src/test/zfs-tests/cmd/mmap_seek/mmap_seek.c
+new file mode 100644
+index 0000000000..35b15be4ac
+--- /dev/null
++++ b/usr/src/test/zfs-tests/cmd/mmap_seek/mmap_seek.c
+@@ -0,0 +1,148 @@
++/*
++ * CDDL HEADER START
++ *
++ * The contents of this file are subject to the terms of the
++ * Common Development and Distribution License (the "License").
++ * You may not use this file except in compliance with the License.
++ *
++ * You can obtain a copy of the license at usr/src/OPENSOLARIS.LICENSE
++ * or https://opensource.org/licenses/CDDL-1.0.
++ * See the License for the specific language governing permissions
++ * and limitations under the License.
++ *
++ * When distributing Covered Code, include this CDDL HEADER in each
++ * file and include the License file at usr/src/OPENSOLARIS.LICENSE.
++ * If applicable, add the following below this CDDL HEADER, with the
++ * fields enclosed by brackets "[]" replaced with your own identifying
++ * information: Portions Copyright [yyyy] [name of copyright owner]
++ *
++ * CDDL HEADER END
++ */
++
++/*
++ * Copyright (c) 2021 by Lawrence Livermore National Security, LLC.
++ */
++
++#include <unistd.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/sysmacros.h>
++#include <errno.h>
++
++static void
++seek_data(int fd, off_t offset, off_t expected)
++{
++	off_t data_offset = lseek(fd, offset, SEEK_DATA);
++	if (data_offset != expected) {
++		fprintf(stderr, "lseek(fd, %d, SEEK_DATA) = %d (expected %d)\n",
++		    (int)offset, (int)data_offset, (int)expected);
++		exit(2);
++	}
++}
++
++static void
++seek_hole(int fd, off_t offset, off_t expected)
++{
++	off_t hole_offset = lseek(fd, offset, SEEK_HOLE);
++	if (hole_offset != expected) {
++		fprintf(stderr, "lseek(fd, %d, SEEK_HOLE) = %d (expected %d)\n",
++		    (int)offset, (int)hole_offset, (int)expected);
++		exit(2);
++	}
++}
++
++int
++main(int argc, char **argv)
++{
++	char *execname = argv[0];
++	char *file_path = argv[1];
++	char *buf = NULL;
++	int err;
++
++	if (argc != 4) {
++		(void) printf("usage: %s <file name> <file size> "
++		    "<block size>\n", argv[0]);
++		exit(1);
++	}
++
++	int fd = open(file_path, O_RDWR | O_CREAT, 0666);
++	if (fd == -1) {
++		(void) fprintf(stderr, "%s: %s: ", execname, file_path);
++		perror("open");
++		exit(2);
++	}
++
++	off_t file_size = atoi(argv[2]);
++	off_t block_size = atoi(argv[3]);
++
++	if (block_size * 2 > file_size) {
++		(void) fprintf(stderr, "file size must be at least "
++		    "double the block size\n");
++		exit(2);
++	}
++
++	err = ftruncate(fd, file_size);
++	if (err == -1) {
++		perror("ftruncate");
++		exit(2);
++	}
++
++	if ((buf = mmap(NULL, file_size, PROT_READ | PROT_WRITE,
++	    MAP_SHARED, fd, 0)) == MAP_FAILED) {
++		perror("mmap");
++		exit(2);
++	}
++
++	/* Verify the file is sparse and reports no data. */
++	seek_data(fd, 0, -1);
++
++	/* Verify the file is reported as a hole. */
++	seek_hole(fd, 0, 0);
++
++	/* Verify search beyond end of file is an error. */
++	seek_data(fd, 2 * file_size, -1);
++	seek_hole(fd, 2 * file_size, -1);
++
++	/* Dirty the first byte. */
++	memset(buf, 'a', 1);
++	seek_data(fd, 0, 0);
++	seek_data(fd, block_size, -1);
++	seek_hole(fd, 0, block_size);
++	seek_hole(fd, block_size, block_size);
++
++	/* Dirty the first half of the file. */
++	memset(buf, 'b', file_size / 2);
++	seek_data(fd, 0, 0);
++	seek_data(fd, block_size, block_size);
++	seek_hole(fd, 0, P2ROUNDUP(file_size / 2, block_size));
++	seek_hole(fd, block_size, P2ROUNDUP(file_size / 2, block_size));
++
++	/* Dirty the whole file. */
++	memset(buf, 'c', file_size);
++	seek_data(fd, 0, 0);
++	seek_data(fd, file_size * 3 / 4,
++	    P2ROUNDUP(file_size * 3 / 4, block_size));
++	seek_hole(fd, 0, file_size);
++	seek_hole(fd, file_size / 2, file_size);
++
++	/* Punch a hole (required compression be enabled). */
++	memset(buf + block_size, 0, block_size);
++	seek_data(fd, 0, 0);
++	seek_data(fd, block_size, 2 * block_size);
++	seek_hole(fd, 0, block_size);
++	seek_hole(fd, block_size, block_size);
++	seek_hole(fd, 2 * block_size, file_size);
++
++	err = munmap(buf, file_size);
++	if (err == -1) {
++		perror("munmap");
++		exit(2);
++	}
++
++	close(fd);
++
++	return (0);
++}
+diff --git a/usr/src/test/zfs-tests/include/commands.cfg b/usr/src/test/zfs-tests/include/commands.cfg
+index 8ec3234807..934e5d1aee 100644
+--- a/usr/src/test/zfs-tests/include/commands.cfg
++++ b/usr/src/test/zfs-tests/include/commands.cfg
+@@ -201,6 +201,7 @@ export ZFSTEST_FILES='btree_test
+     mkholes
+     mktree
+     mmapwrite
++    mmap_seek
+     randfree_file
+     randwritecomp
+     readmmap
+diff --git a/usr/src/test/zfs-tests/runfiles/common.run b/usr/src/test/zfs-tests/runfiles/common.run
+index cf922ccb63..ef635d32b7 100644
+--- a/usr/src/test/zfs-tests/runfiles/common.run
++++ b/usr/src/test/zfs-tests/runfiles/common.run
+@@ -632,7 +632,7 @@ tests = ['migration_001_pos', 'migration_002_pos', 'migration_003_pos',
+ tags = ['functional', 'migration']
+ 
+ [tests/functional/mmap]
+-tests = ['mmap_read_001_pos', 'mmap_write_001_pos']
++tests = ['mmap_read_001_pos', 'mmap_seek_001_pos', 'mmap_write_001_pos']
+ tags = ['functional', 'mmap']
+ 
+ [tests/functional/mmp]
+diff --git a/usr/src/test/zfs-tests/tests/functional/mmap/mmap_seek_001_pos.ksh b/usr/src/test/zfs-tests/tests/functional/mmap/mmap_seek_001_pos.ksh
+new file mode 100755
+index 0000000000..ee43196b7a
+--- /dev/null
++++ b/usr/src/test/zfs-tests/tests/functional/mmap/mmap_seek_001_pos.ksh
+@@ -0,0 +1,62 @@
++#!/bin/ksh -p
++#
++# CDDL HEADER START
++#
++# The contents of this file are subject to the terms of the
++# Common Development and Distribution License (the "License").
++# You may not use this file except in compliance with the License.
++#
++# You can obtain a copy of the license at usr/src/OPENSOLARIS.LICENSE
++# or http://www.opensolaris.org/os/licensing.
++# See the License for the specific language governing permissions
++# and limitations under the License.
++#
++# When distributing Covered Code, include this CDDL HEADER in each
++# file and include the License file at usr/src/OPENSOLARIS.LICENSE.
++# If applicable, add the following below this CDDL HEADER, with the
++# fields enclosed by brackets "[]" replaced with your own identifying
++# information: Portions Copyright [yyyy] [name of copyright owner]
++#
++# CDDL HEADER END
++#
++
++#
++# Copyright (c) 2021 by Lawrence Livermore National Security, LLC.
++#
++
++. $STF_SUITE/include/libtest.shlib
++
++#
++# DESCRIPTION:
++# lseek() data/holes for an mmap()'d file.
++#
++# STRATEGY:
++# 1. Enable compression (illumos's dmu_offset_next() always waits for
++#    the sync, so there is no hole-reporting tunable to set).
++# 2. Call mmap_seek binary test case for various record sizes.
++#
++
++verify_runnable "global"
++
++function cleanup
++{
++	log_must zfs set compression=off $TESTPOOL/$TESTFS
++	log_must zfs set recordsize=128k $TESTPOOL/$TESTFS
++	log_must rm -f $TESTDIR/test-mmap-file
++}
++
++log_assert "lseek() data/holes for an mmap()'d file."
++
++log_onexit cleanup
++
++# Compression must be enabled to convert zero'd blocks to holes.
++# This behavior is checked by the mmap_seek test.
++log_must zfs set compression=on $TESTPOOL/$TESTFS
++
++for bs in 4096 8192 16384 32768 65536 131072; do
++	log_must zfs set recordsize=$bs $TESTPOOL/$TESTFS
++	log_must mmap_seek $TESTDIR/test-mmap-file $((1024*1024)) $bs
++	log_must rm $TESTDIR/test-mmap-file
++done
++
++log_pass "lseek() data/holes for an mmap()'d file succeeded."
+diff --git a/usr/src/uts/common/fs/zfs/zfs_vnops.c b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+index 589e5c8ff8..935ed06276 100644
+--- a/usr/src/uts/common/fs/zfs/zfs_vnops.c
++++ b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+@@ -270,6 +270,7 @@ zfs_holey(vnode_t *vp, int cmd, offset_t *off)
+ 	znode_t	*zp = VTOZ(vp);
+ 	uint64_t noff = (uint64_t)*off; /* new offset */
+ 	uint64_t file_sz;
++	locked_range_t *lr;
+ 	int error;
+ 	boolean_t hole;
+ 
+@@ -283,7 +284,30 @@ zfs_holey(vnode_t *vp, int cmd, offset_t *off)
  	else
  		hole = B_FALSE;
  
 +	/*
-+	 * solnix: flush any mmap()'d data first, synchronously (OpenZFS
-+	 * de198f2d9 + 102b468b5, zfs_holey_common). Pages written through a
-+	 * MAP_SHARED mapping live only in the page cache until putpage turns
-+	 * them into dirty dbufs, so dmu_offset_next() -- which waits for dirty
-+	 * dbufs to sync -- saw none and reported the whole file as a hole.
-+	 * cp(1) and friends then copied zeros (measured: a linker-written Go
-+	 * binary lost whole 128K records).
++	 * Dirty MAP_SHARED pages aren't in the DMU until putpage copies them
++	 * there, so flush them before dmu_offset_next() looks at the dnode.
 +	 */
 +	if (vn_has_cached_data(vp)) {
 +		error = VOP_PUTPAGE(vp, (offset_t)0, (size_t)0, 0, kcred,
@@ -46,6 +361,19 @@ diff -ru a/usr/src/uts/common/fs/zfs/zfs_vnops.c b/usr/src/uts/common/fs/zfs/zfs
 +			return (error);
 +	}
 +
++	/*
++	 * Keep writers out while we search, and take the size again under
++	 * the lock: the file may have grown since we sampled it above.  The
++	 * flush takes this lock as a writer, so it stays outside.
++	 */
++	lr = rangelock_enter(&zp->z_rangelock, 0, UINT64_MAX, RL_READER);
++	file_sz = zp->z_size;
++	if (noff >= file_sz) {
++		rangelock_exit(lr);
++		return (SET_ERROR(ENXIO));
++	}
  	error = dmu_offset_next(zp->z_zfsvfs->z_os, zp->z_id, hole, &noff);
++	rangelock_exit(lr);
  
  	if (error == ESRCH)
+ 		return (SET_ERROR(ENXIO));
