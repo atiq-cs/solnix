@@ -228,10 +228,11 @@ in
         while the GPU is powered with no RM managing it and its reading is not
         falling; a warm reading alone does not reboot. While RM manages it (with rtd3:
         kstat nvidia:0:rtd3:rm_up, nvidia-oss patches/0005) RM throttles, as on
-        Linux, and the guard reboots only at its last-resort 90 C. The sensor
-        is the EC's GPUT (kstat dgputemp:0:ec:gput_C), the one that read
-        92-94 C before the EC cut power; it is sampled every 3 s from early
-        boot, and a reading it cannot get counts as too hot.
+        Linux; the guard stops the GPU's clients (SIGSTOP) at 88 C, resumes
+        them at 82 C, kills them at 91 C, and reboots only at its last-resort
+        93 C. The sensor is the EC's GPUT (kstat dgputemp:0:ec:gput_C), the
+        one that read 92-94 C before the EC cut power; it is sampled every
+        second from early boot, and a reading it cannot get counts as too hot.
       '';
     };
   };
