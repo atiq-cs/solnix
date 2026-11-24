@@ -1,0 +1,229 @@
+solnix: zfs -- a sync VOP_PUTPAGE on a snapshot file must not call zil_commit() (illumos 18802).
+
+PROBLEM: a snapshot is read-only and has no ZIL, so its zfsvfs has z_log == NULL. zfs_putpage() calls
+zil_commit(zfsvfs->z_log, ...) for every synchronous putpage, and zil_commit dereferences the NULL log. msync(MS_SYNC)
+of a mapped snapshot file panics this way on stock illumos, and 0009 makes the same call reachable from lseek(2)
+SEEK_DATA/SEEK_HOLE, by any user who can read a snapshot. Measured on OpenIndiana f0c8390bf3 with 0009 (patch set 3),
+non-DEBUG: mmap a snapshot file read-only, touch its pages, lseek(SEEK_DATA): BAD TRAP #pf at addr 0xa1,
+zil_commit+1e <- zfs_putpage+2af <- fop_putpage <- zfs_holey+110 <- zfs_ioctl <- lseek64.
+
+FIX: skip zil_commit() when z_log is NULL; a snapshot's pages are never dirty, so there is nothing to commit. With this
+patch the same sequence returns SEEK_DATA 0, 3 of 3 runs, and mmap_seek still passes at all 6 record sizes.
+
+SOURCE: https://code.illumos.org/c/illumos-gate/+/5347 (commit 3feb05719f4f), by Matthew Ahrens, the fix he asked 0009's
+upstream review (5298) to wait for. Its zfs_vnops.c hunk is unchanged. Its test-list hunks (the zfstest manifest,
+.gitignore, commands.cfg, common.run) are rebased onto 0009's, which add mmap_seek to the same lists; its tests
+(mmap_read_sync.c, mmap_snapshot_sync.ksh) are unchanged. 5347 sits on 5346 (18803, zfs_open skips
+zil_async_to_sync for a snapshot), which this does not carry: 5347's hunk does not depend on it.
+
+diff --git a/usr/src/pkg/manifests/system-test-zfstest.p5m b/usr/src/pkg/manifests/system-test-zfstest.p5m
+--- a/usr/src/pkg/manifests/system-test-zfstest.p5m
++++ b/usr/src/pkg/manifests/system-test-zfstest.p5m
+@@ -46,6 +46,7 @@
+ file path=opt/zfs-tests/bin/mkfiles mode=0555
+ file path=opt/zfs-tests/bin/mkholes mode=0555
+ file path=opt/zfs-tests/bin/mktree mode=0555
++file path=opt/zfs-tests/bin/mmap_read_sync mode=0555
+ file path=opt/zfs-tests/bin/mmapwrite mode=0555
+ file path=opt/zfs-tests/bin/mmap_seek mode=0555
+ file path=opt/zfs-tests/bin/randfree_file mode=0555
+@@ -2639,6 +2640,7 @@
+ file path=opt/zfs-tests/tests/functional/mmap/mmap_read_001_pos mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/mmap_seek_001_pos mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/mmap_write_001_pos mode=0555
++file path=opt/zfs-tests/tests/functional/mmap/mmap_snapshot_sync mode=0555
+ file path=opt/zfs-tests/tests/functional/mmap/setup mode=0555
+ dir  path=opt/zfs-tests/tests/functional/mmp
+ file path=opt/zfs-tests/tests/functional/mmp/cleanup mode=0555
+diff --git a/usr/src/test/.gitignore b/usr/src/test/.gitignore
+--- a/usr/src/test/.gitignore
++++ b/usr/src/test/.gitignore
+@@ -347,6 +347,7 @@
+ zfs-tests/cmd/mkfiles/mkfiles
+ zfs-tests/cmd/mkholes/mkholes
+ zfs-tests/cmd/mktree/mktree
++zfs-tests/cmd/mmap_read_sync/mmap_read_sync
+ zfs-tests/cmd/mmapwrite/mmapwrite
+ zfs-tests/cmd/mmap_seek/mmap_seek
+ zfs-tests/cmd/randfree_file/randfree_file
+diff --git a/usr/src/test/zfs-tests/cmd/mmap_read_sync/Makefile b/usr/src/test/zfs-tests/cmd/mmap_read_sync/Makefile
+--- /dev/null
++++ b/usr/src/test/zfs-tests/cmd/mmap_read_sync/Makefile
+@@ -0,0 +1,19 @@
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# http://www.illumos.org/license/CDDL.
++#
++
++#
++# Copyright 2026 Oxide Computer Company
++#
++
++PROG = mmap_read_sync
++
++include $(SRC)/cmd/Makefile.cmd
++include ../Makefile.subdirs
+diff --git a/usr/src/test/zfs-tests/cmd/mmap_read_sync/mmap_read_sync.c b/usr/src/test/zfs-tests/cmd/mmap_read_sync/mmap_read_sync.c
+--- /dev/null
++++ b/usr/src/test/zfs-tests/cmd/mmap_read_sync/mmap_read_sync.c
+@@ -0,0 +1,64 @@
++/*
++ * This file and its contents are supplied under the terms of the
++ * Common Development and Distribution License ("CDDL"), version 1.0.
++ * You may only use this file in accordance with the terms of version
++ * 1.0 of the CDDL.
++ *
++ * A full copy of the text of the CDDL should have accompanied this
++ * source.  A copy of the CDDL is also available via the Internet at
++ * http://www.illumos.org/license/CDDL.
++ */
++
++/*
++ * Copyright 2026 Oxide Computer Company
++ */
++
++/*
++ * Usage: mmap_read_sync [-s] <file>
++ *
++ * Open <file> read-only (with O_SYNC if -s is given), map its first page
++ * shared and read-only, read it, then msync(MS_SYNC) the mapping.  This
++ * works on a read-only file system, such as a snapshot.
++ */
++
++#include <stdio.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <sys/mman.h>
++
++int
++main(int argc, char **argv)
++{
++	int flags = O_RDONLY;
++	size_t len = getpagesize();
++	volatile char *map;
++	int c, fd;
++
++	while ((c = getopt(argc, argv, "s")) != -1) {
++		if (c != 's')
++			goto usage;
++		flags |= O_SYNC;
++	}
++	if (optind != argc - 1)
++		goto usage;
++
++	if ((fd = open(argv[optind], flags)) == -1) {
++		perror("open");
++		return (1);
++	}
++	map = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
++	if (map == MAP_FAILED) {
++		perror("mmap");
++		return (1);
++	}
++	(void) map[0];
++	if (msync((char *)map, len, MS_SYNC) != 0) {
++		perror("msync");
++		return (1);
++	}
++	return (0);
++
++usage:
++	(void) fprintf(stderr, "usage: %s [-s] <file>\n", argv[0]);
++	return (2);
++}
+diff --git a/usr/src/test/zfs-tests/include/commands.cfg b/usr/src/test/zfs-tests/include/commands.cfg
+--- a/usr/src/test/zfs-tests/include/commands.cfg
++++ b/usr/src/test/zfs-tests/include/commands.cfg
+@@ -200,6 +200,7 @@
+     mkfiles
+     mkholes
+     mktree
++    mmap_read_sync
+     mmapwrite
+     mmap_seek
+     randfree_file
+diff --git a/usr/src/test/zfs-tests/runfiles/common.run b/usr/src/test/zfs-tests/runfiles/common.run
+--- a/usr/src/test/zfs-tests/runfiles/common.run
++++ b/usr/src/test/zfs-tests/runfiles/common.run
+@@ -632,7 +632,8 @@
+ tags = ['functional', 'migration']
+ 
+ [tests/functional/mmap]
+-tests = ['mmap_read_001_pos', 'mmap_seek_001_pos', 'mmap_write_001_pos']
++tests = ['mmap_read_001_pos', 'mmap_seek_001_pos', 'mmap_snapshot_sync',
++    'mmap_write_001_pos']
+ tags = ['functional', 'mmap']
+ 
+ [tests/functional/mmp]
+diff --git a/usr/src/test/zfs-tests/tests/functional/mmap/mmap_snapshot_sync.ksh b/usr/src/test/zfs-tests/tests/functional/mmap/mmap_snapshot_sync.ksh
+--- /dev/null
++++ b/usr/src/test/zfs-tests/tests/functional/mmap/mmap_snapshot_sync.ksh
+@@ -0,0 +1,48 @@
++#!/bin/ksh -p
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# http://www.illumos.org/license/CDDL.
++#
++
++#
++# Copyright 2026 Oxide Computer Company
++#
++
++. $STF_SUITE/include/libtest.shlib
++
++#
++# DESCRIPTION:
++# msync(MS_SYNC) of a mapped file in a snapshot succeeds.
++#
++# STRATEGY:
++# 1. Write a file and snapshot the file system.
++# 2. Map the file in the snapshot, read a page and msync(MS_SYNC) it,
++#    once opened plain and once with O_SYNC.
++#
++
++verify_runnable "global"
++
++function cleanup
++{
++	snapexists $TESTPOOL/$TESTFS@$TESTSNAP && \
++	    destroy_snapshot $TESTPOOL/$TESTFS@$TESTSNAP
++	log_must rm -f $TESTDIR/file
++}
++
++log_assert "msync(MS_SYNC) of a mapped file in a snapshot succeeds."
++log_onexit cleanup
++
++log_must dd if=/dev/urandom of=$TESTDIR/file bs=128k count=1
++log_must zfs snapshot $TESTPOOL/$TESTFS@$TESTSNAP
++
++typeset snapfile=$TESTDIR/.zfs/snapshot/$TESTSNAP/file
++log_must mmap_read_sync $snapfile
++log_must mmap_read_sync -s $snapfile
++
++log_pass "msync(MS_SYNC) of a mapped file in a snapshot succeeds."
+diff --git a/usr/src/uts/common/fs/zfs/zfs_vnops.c b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+--- a/usr/src/uts/common/fs/zfs/zfs_vnops.c
++++ b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+@@ -4897,7 +4897,9 @@
+ 	}
+ out:
+ 	rangelock_exit(lr);
+-	if ((flags & B_ASYNC) == 0 || zfsvfs->z_os->os_sync == ZFS_SYNC_ALWAYS)
++	/* A snapshot has no ZIL, and its pages are never dirty. */
++	if (zfsvfs->z_log != NULL && ((flags & B_ASYNC) == 0 ||
++	    zfsvfs->z_os->os_sync == ZFS_SYNC_ALWAYS))
+ 		zil_commit(zfsvfs->z_log, zp->z_id);
+ 	ZFS_EXIT(zfsvfs);
+ 	return (error);
