@@ -8,9 +8,9 @@ each as in nixpkgs:
 | `firefox` | Release, the default | 159.0 |
 | `firefox-esr` | Extended Support Release | 153.6.0 |
 
-Both come from one recipe (its `edition` argument picks the version, the source and OpenIndiana's patch set for it). Both install
-as `firefox`, and their desktop entry gives them the app id `firefox`, so COSMIC's dock favourite finds either. Both
-ship bin/firefox and the same desktop entry, so install one of them in a profile.
+Both come from one recipe (its `edition` argument picks the version, the source and OpenIndiana's patch set for it). As in
+nixpkgs, Release installs as `firefox` (bin/firefox, firefox.desktop, app id `firefox`, the id COSMIC's dock favourite pins) and
+ESR as `firefox-esr` (bin/firefox-esr, firefox-esr.desktop, app id `firefox-esr`), so one profile can hold both.
 
 ## Why it isn't called Firefox
 
