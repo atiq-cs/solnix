@@ -26,5 +26,7 @@ chk "live: daemon disabled at boot" "$(ev 'c.smf.services.cosmonaut-installer.en
 chk_drv=$(ev 'c.system.build.smfManifests.drvPath' "$LIVE" | tr -d '"')
 drv=$(nix-store -q --references "$chk_drv" | grep -- '-solnix-smf-manifests\.drv$')
 chk "live: the disabled daemon still gets a manifest" "$(grep -c 'cosmonaut-installer\.xml' "$drv" 2>/dev/null)" 1
+# svc.startd chdirs to the method user's home before it runs the start method (exit 96 without it).
+chk "the daemon's home is created before it starts" "$(ev '[ c.users.users.cosmonaut.createHome (builtins.elem "svc:/site/solnix-create-homes:default" c.smf.services.cosmonaut-installer.requires) ]' "$LIVE")" '[true,true]'
 chk "off by default" "$(ev 'builtins.hasAttr "cosmonaut-installer" c.smf.services && c.smf.services.cosmonaut-installer.enable' '{ }')" false
 [ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad

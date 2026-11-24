@@ -72,7 +72,7 @@ in
     users.groups.${user}.gid = uid;
     users.users.${user} = {
       inherit uid; group = user; description = "solnix graphical installer daemon";
-      home = "/var/lib/cosmonaut"; shell = "/usr/bin/false"; hashedPassword = null;
+      home = "/var/lib/cosmonaut"; createHome = true; shell = "/usr/bin/false"; hashedPassword = null;
       profiles = [ profile ];
     };
 
@@ -103,7 +103,9 @@ in
         description = "solnix graphical installer daemon (dev.cosmonaut.Installer1)";
         inherit user;
         group = user;
-        requires = [ "svc:/system/dbus:default" "svc:/site/cosmonaut-installer-rbac:default" ];
+        # svc.startd starts the method in the user's home, so the home must exist first.
+        requires = [ "svc:/system/dbus:default" "svc:/site/cosmonaut-installer-rbac:default"
+          "svc:/site/solnix-create-homes:default" ];
         # The engine finds its programs by these paths, the ones the profile names (pfexec matches the exact path).
         environment = {
           SOLNIX_ENGINE_INSTALL = install;
