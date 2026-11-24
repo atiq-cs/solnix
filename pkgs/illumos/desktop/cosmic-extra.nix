@@ -185,6 +185,15 @@ in {
       if n < 14: sys.exit("FATAL: sysinfo checksum re-stamp touched %d files" % n)
       json.dump(j, open(p, "w"), separators=(",", ":"))
       EOF
+      # The installed metainfo is build.rs's xdgen one, written through xmltree's HashMap attributes: their order
+      # differed between builds (nix-store --check, 2 of 3). As cosmic-player: attribute-sorted (a BTreeMap) becomes
+      # xmltree's default feature, and the file's checksum is re-stamped.
+      f=vendor/xmltree/Cargo.toml; o='default = []'
+      [ "$(grep -cxF "$o" $f)" = 1 ] || { echo "FATAL: xmltree features anchor" >&2; exit 1; }
+      sed -i 's|^default = \[\]$|default = ["attribute-sorted"]|' $f
+      grep -qx 'default = \["attribute-sorted"\]' $f || { echo "FATAL: xmltree edit" >&2; exit 1; }
+      sed -i "s|\"Cargo.toml\":\"[0-9a-f]\{64\}\"|\"Cargo.toml\":\"$(sha256sum $f | cut -d' ' -f1)\"|" vendor/xmltree/.cargo-checksum.json
+      grep -q "$(sha256sum $f | cut -d' ' -f1)" vendor/xmltree/.cargo-checksum.json || { echo "FATAL: xmltree checksum" >&2; exit 1; }
     '';
     install = ''
       install -Dm0644 target/xdgen/com.system76.CosmicMonitor.desktop "$out/share/applications/com.system76.CosmicMonitor.desktop"
