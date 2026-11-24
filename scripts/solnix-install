@@ -1348,6 +1348,9 @@ eligible_disks() {
     [ -e "$_d" ] || continue
     _n=$(basename "$_d"); _n=${_n%p0}
     [ -n "$_rootdisk" ] && [ "$_n" = "$_rootdisk" ] && continue
+    # The boot stick, as solnix-live identified it: the label read below fails once the scratch grow has relabelled
+    # the stick (its p0 then gives EIO), and the stick would be listed as a target.
+    [ "$_n" = "$(cat /tmp/.solnix-media-disk 2>/dev/null)" ] && continue
     dd if="/dev/rdsk/${_n}p0" bs=2048 count=64 2>/dev/null | strings 2>/dev/null | grep -q 'SOLNIX_INSTALL' && continue
     echo "$_n"
   done

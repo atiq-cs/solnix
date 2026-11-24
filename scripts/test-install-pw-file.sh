@@ -69,7 +69,7 @@ chk "NEG a missing file refused" 'grep -q "^DIE: .*not a regular file" "$W/out.m
 # --list-disks: a fake /dev/rdsk with root disk c0t0d0, an install stick c9t0d0,
 # a removable c2t0d0 and a disk diskinfo does not report (c3t0d0).
 mkdir -p "$W/bin" "$W/dev/rdsk"
-for d in c0t0d0 c1t0d0 c2t0d0 c3t0d0 c9t0d0; do : > "$W/dev/rdsk/${d}p0"; done
+for d in c0t0d0 c1t0d0 c2t0d0 c3t0d0 c8t0d0 c9t0d0; do : > "$W/dev/rdsk/${d}p0"; done
 printf '#!/bin/sh\nprintf "\\tc0t0d0s0 ONLINE\\n"\n' > "$W/bin/zpool"
 printf '#!/bin/sh\ncase "$1" in *c9t0d0*) echo SOLNIX_INSTALL;; esac\n' > "$W/bin/dd"
 printf '#!/bin/sh\nprintf "NVME\\tc0t0d0\\tAcme\\tRoot\\t100\\tno\\tyes\\n"
@@ -77,11 +77,19 @@ printf "NVME\\tc1t0d0\\tSamsung\\tSSD 980\\t1000204886016\\tno\\tyes\\n"
 printf "UNKNOWN\\tc2t0d0\\tSanDisk\\tUltra\\t32017047552\\tyes\\tno\\n"
 printf "UNKNOWN\\tc9t0d0\\tSOLNIX\\tStick\\t8000000000\\tyes\\tno\\n"\n' > "$W/bin/diskinfo"
 chmod +x "$W/bin/"*
-# The real eligible_disks globs /dev/rdsk: rewrite the glob to the fake tree.
-sed "s#/dev/rdsk/#$W/dev/rdsk/#g" "$W/disks.sh" > "$W/disks-fake.sh"
+# c8t0d0 is the boot stick after the scratch grow relabelled it: its label cannot be read (the dd stub prints
+# nothing), and only solnix-live's record of the boot medium names it.
+echo c8t0d0 > "$W/media-disk"
+# The real eligible_disks globs /dev/rdsk and reads /tmp/.solnix-media-disk: rewrite both to the fake tree.
+sed -e "s#/dev/rdsk/#$W/dev/rdsk/#g" -e "s#/tmp/.solnix-media-disk#$W/media-disk#g" "$W/disks.sh" > "$W/disks-fake.sh"
 ( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/elig.out" 2>&1
 ( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; list_disks ) > "$W/list.out" 2>&1
 chk "eligible: root disk and install medium excluded" '[ "$(tr "\n" " " < "$W/elig.out")" = "c1t0d0 c2t0d0 c3t0d0 " ]'
+# NEG: without solnix-live's record the relabelled stick is offered as a target.
+: > "$W/media-disk"
+( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/elig2.out" 2>&1
+chk "NEG relabelled stick listed without the boot-medium record" 'grep -qx c8t0d0 "$W/elig2.out"'
+echo c8t0d0 > "$W/media-disk"
 T=$(printf '\t')
 chk "list: name, bytes, model, removable" 'grep -qx "c1t0d0${T}1000204886016${T}Samsung SSD 980${T}no" "$W/list.out"'
 chk "list: removable reported" 'grep -qx "c2t0d0${T}32017047552${T}SanDisk Ultra${T}yes" "$W/list.out"'
