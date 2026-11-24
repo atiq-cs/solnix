@@ -19,7 +19,6 @@ let
     mkEnableOption
     types
     literalExpression
-    filterAttrs
     mapAttrsToList
     concatStringsSep
     ;
@@ -318,8 +317,9 @@ in
       # 680 MB proto, and xmllint below is the from-source libxml2's, not the host's.
       dtdFile = "${pkgs.solnix.world}/usr/share/lib/xml/dtd/service_bundle.dtd.1";
 
-      # only enabled services get manifests + methods generated.
-      enabledServices = filterAttrs (_: s: s.enable) config.smf.services;
+      # Every declared service gets a manifest, a disabled one with enabled='false', as NixOS installs a unit
+      # nothing wants: something can still start it later (solnix-gui-start enables the installer daemon).
+      declaredServices = config.smf.services;
 
       # per-service manifest XML store path (design §2.4). mkManifest consumes
       # `allDependencies` (the read-only option that folds `requires`) via
@@ -334,7 +334,7 @@ in
         mkdir -p $out/manifest/solnix
         ${concatStringsSep "\n" (mapAttrsToList
           (name: svc: "cp ${manifestOf name svc} $out/manifest/solnix/${name}.xml")
-          enabledServices)}
+          declaredServices)}
       '';
 
       # build-time DTD validation gate (design §2.6): every generated manifest

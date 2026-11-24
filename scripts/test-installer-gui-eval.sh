@@ -21,5 +21,10 @@ case "$pol" in *'policy user=\"cosmonaut\"'*'allow own='*'policy user=\"root\"'*
 case "$pol" in *context=*) echo "FAIL: bus policy has a default context (anyone could call)"; bad=1;; *) echo "ok: no default-context allow";; esac
 chk "live: package not in systemPackages" "$(ev 'builtins.any (p: (p.pname or "") == "cosmonaut-installer") c.environment.systemPackages' "$LIVE")" false
 chk "live: daemon disabled at boot" "$(ev 'c.smf.services.cosmonaut-installer.enable' "$LIVE")" false
+# The disabled daemon still needs its manifest, or solnix-gui-start's svcadm enable finds no instance. The
+# manifests directory is the first input of the DTD-checked copy; its build script names every manifest.
+chk_drv=$(ev 'c.system.build.smfManifests.drvPath' "$LIVE" | tr -d '"')
+drv=$(nix-store -q --references "$chk_drv" | grep -- '-solnix-smf-manifests\.drv$')
+chk "live: the disabled daemon still gets a manifest" "$(grep -c 'cosmonaut-installer\.xml' "$drv" 2>/dev/null)" 1
 chk "off by default" "$(ev 'builtins.hasAttr "cosmonaut-installer" c.smf.services && c.smf.services.cosmonaut-installer.enable' '{ }')" false
 [ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad
