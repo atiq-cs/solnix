@@ -10,6 +10,7 @@
 # store (a tmpfs, half of RAM). @guiPaths@ is the list, as plain strings (no store reference from the ramdisk).
 set -u
 GUI_PATHS="@guiPaths@"
+FONTS_CONF="@fontsConf@"
 SESSION="@startCosmic@"
 SEATD="@seatd@"
 INSTALLER="@installer@"
@@ -85,7 +86,7 @@ printf '[Desktop Entry]\nType=Application\nName=Install solnix\nExec=%s/bin/cosm
   > /tmp/solnix-gui-run/xdg/autostart/solnix-install.desktop
 log "starting COSMIC with the installer (log out to return to the console)"
 env XDG_CONFIG_DIRS=/tmp/solnix-gui-run/xdg:/etc/xdg XDG_RUNTIME_DIR=/tmp/solnix-gui-run XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=COSMIC COSMIC_RENDER_DEVICE="$card" \
-  INTEL_DEBUG=noccs "$SESSION" >> "$LOG" 2>&1
+  FONTCONFIG_FILE="$FONTS_CONF" INTEL_DEBUG=noccs "$SESSION" >> "$LOG" 2>&1
 log "COSMIC session ended (rc=$?)"
 kill %1 2>/dev/null
 back "session over"

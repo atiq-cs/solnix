@@ -17,9 +17,9 @@ setup() {   # setup <gpu yes|no> <attach ok|fail> <media yes|no>
   [ "$3" = yes ] && : > "$W/ms/nix-cache-info"
   mk solnix-install "[ -f $W/ms/nix-cache-info ] && echo 'media-store $W/ms'; echo 'scratch solnixscratch'"
   for c in devfsadm mdb zpool zfs dumpadm nix-store sync seatd svcadm; do mk $c "echo $c \"\$@\" >> $W/calls; exit 0"; done
-  mk start-cosmic "echo start-cosmic XDG_CONFIG_DIRS=\$XDG_CONFIG_DIRS >> $W/calls; exit 0"
+  mk start-cosmic "echo start-cosmic XDG_CONFIG_DIRS=\$XDG_CONFIG_DIRS FONTCONFIG_FILE=\$FONTCONFIG_FILE >> $W/calls; exit 0"
   mk digest "echo 0123456789abcdef0123"; mk id "echo 0"
-  sed -e "s|@guiPaths@|/nix/store/aaaa-cosmic-comp|" -e "s|@startCosmic@|$W/bin/start-cosmic|" -e "s|@seatd@|$W/bin/seatd|" -e "s|@installer@|/nix/store/bbbb-cosmonaut-installer|" \
+  sed -e "s|@guiPaths@|/nix/store/aaaa-cosmic-comp|" -e "s|@fontsConf@|/nix/store/cccc-fontconfig-conf/etc/fonts/fonts.conf|" -e "s|@startCosmic@|$W/bin/start-cosmic|" -e "s|@seatd@|$W/bin/seatd|" -e "s|@installer@|/nix/store/bbbb-cosmonaut-installer|" \
       -e "s|@aliases@|pciex8086,46a6 pciex8086,3e9b|" -e "s|/kernel/drv/amd64/i915|$W/kern/i915|g" -e "s|/etc/name_to_major|$W/n2m|" \
       -e "s|/var/log/solnix-gui-start.log|$W/log|" -e "s|/tmp/solnix-gui-run|$W/run|g" -e "s|/dev/dri/card\*|$W/dri/card*|; s|ls /dev/dri |ls $W/dri |" \
       -e "s|^#!/sbin/sh|#!/usr/bin/env bash|" "$S" > "$W/gs"
@@ -41,7 +41,7 @@ setup yes fail yes; rc=$(run yes)
 grep -q '^mdb' "$W/calls" && grep -q '^dumpadm -d /dev/zvol/dsk/solnixscratch/dump' "$W/calls" && ok "deadman + stick dump device set before the attach" || bad "evidence setup: $(cat "$W/calls" | tr '\n' ';')"
 setup yes ok yes; rc=$(run yes)
 grep -q '^start-cosmic' "$W/calls" && grep -q 'i915 attached' "$W/out" && ok "attach ok (stubbed): the session starts" || bad "attach ok: rc=$rc $(grep '\[gui\]' "$W/out" | tail -2 | tr '\n' ' ')"
-grep -q '^svcadm enable -s svc:/application/cosmonaut-installer:default' "$W/calls" && grep -q "^start-cosmic XDG_CONFIG_DIRS=$W/run/xdg:/etc/xdg" "$W/calls" \
+grep -q '^svcadm enable -s svc:/application/cosmonaut-installer:default' "$W/calls" && grep -q "^start-cosmic XDG_CONFIG_DIRS=$W/run/xdg:/etc/xdg FONTCONFIG_FILE=/nix/store/cccc-fontconfig-conf/etc/fonts/fonts.conf$" "$W/calls" \
   && grep -qx 'Exec=/nix/store/bbbb-cosmonaut-installer/bin/cosmonaut-installer' "$W/run/xdg/autostart/solnix-install.desktop" \
   && ok "the installer daemon is enabled and the installer autostarts in the session" || bad "installer start: $(cat "$W/calls" | tr '\n' ';')"
 [ -z "$F" ] && echo "ALL GUI-START CHECKS PASS" || { echo "GUI-START CHECKS FAILED"; exit 1; }

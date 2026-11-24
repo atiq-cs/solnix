@@ -176,6 +176,14 @@ in
     };
   };
 
+  options.system.build.fontconfigConf = mkOption {
+    type = types.package;
+    internal = true;
+    readOnly = true;
+    default = confTree;
+    description = "The fontconfig conf tree (etc/fonts/fonts.conf); its closure holds fontconfig, the cache and the fonts.";
+  };
+
   config = lib.mkMerge [
     (mkIf cfg.enableDefaultPackages {
       fonts.packages = with s; [ dejavu-fonts freefont-ttf gyre-fonts liberation-fonts unifont noto-fonts-color-emoji ];

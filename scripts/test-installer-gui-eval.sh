@@ -39,4 +39,7 @@ chk "but not its toplevel" "$(cf 'builtins.elem (toString c.base.config.system.b
 chk "the ramdisk does not" "$(cf 'c.installer-live-gui.config.system.extraDependencies')" '[]'
 # the toplevel's own derivation names them, so they are in the closure nix copy puts on the media
 chk "the media toplevel references them" "$(cf 'builtins.elem (toString c.base.config.system.path) (map toString c.installer-gui.config.system.build.toplevel.extraDependencies)')" true
+chk "fonts: media has fontconfig, ramdisk not, same conf tree" "$(cf 'let g = c.installer-gui.config; l = c.installer-live-gui.config; in
+  [ g.fonts.fontconfig.enable l.fonts.fontconfig.enable ("${g.system.build.fontconfigConf}" == "${l.system.build.fontconfigConf}") ]')" '[true,false,true]'
+chk "fonts: the faces libcosmic names" "$(cf 'map (p: p.name) c.installer-gui.config.fonts.packages')" '["open-sans-1.11","noto-sans-2.015","noto-sans-mono-2.014","fira-4.301"]'
 [ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad
