@@ -73,6 +73,19 @@ sub(PA + "stack/stack.cc", "#if PA_BUILDFLAG(IS_BSD) || PA_BUILDFLAG(IS_SOLARIS)
 sub(PA + "stack/stack.cc", "#elif PA_BUILDFLAG(IS_FREEBSD)\n\nuintptr_t GetStackTop() {",
     "#elif PA_BUILDFLAG(IS_FREEBSD) || PA_BUILDFLAG(IS_SOLARIS)\n\nuintptr_t GetStackTop() {")
 # illumos dladdr() takes a non-const void *.
+# illumos reserves swap for every private anonymous mapping, PROT_NONE included (Linux does not): a 64 GiB PROT_NONE
+# map took 64 GiB of swap reservation (measured, kit/resv.c), so PartitionAlloc's pool reservations exhausted it once
+# a few Chromium processes ran at once, and they died at partition_address_space.cc:83.  An inaccessible mapping
+# (the pool reservation, and decommitted pages) takes MAP_NORESERVE, so swap is reserved page by page as it is
+# touched, as on Linux (measured: +0 at map, +1 MB for 1 MB committed).
+PAI = PA + "page_allocator_internals_posix.h"
+sub(PAI, "  int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;\n",
+    "  int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;\n#if PA_BUILDFLAG(IS_SOLARIS)\n"
+    "  if (accessibility.permissions == PageAccessibilityConfiguration::kInaccessible) {\n"
+    "    map_flags |= MAP_NORESERVE;\n  }\n#endif\n")
+sub(PAI, "  void* ret = mmap(ptr, length, PROT_NONE,\n                   MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, fd, 0);\n",
+    "  void* ret = mmap(ptr, length, PROT_NONE,\n                   MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE\n"
+    "#if PA_BUILDFLAG(IS_SOLARIS)\n                       | MAP_NORESERVE\n#endif\n                   , fd, 0);\n")
 sub(PA + "partition_alloc_base/debug/stack_trace_posix.cc",
     "dladdr(PA_UNSAFE_TODO(trace[i]), &dl_info)",
     "dladdr(const_cast<void*>(PA_UNSAFE_TODO(trace[i])), &dl_info)")
@@ -490,6 +503,37 @@ sub(N, "  credentials->group_id = user_cred.gid;\n  return true;\n#else\n",
     "  credentials->user_id = ucred_geteuid(cred);\n  credentials->group_id = ucred_getegid(cred);\n"
     "  ucred_free(cred);\n  return true;\n#else\n")
 
+# named_mojo_ipc_server reads the peer's pid through SO_PEERCRED; on illumos getpeerucred(3C) gives it, and
+# ConnectionInfo keeps no credentials member there (only enterprise_companion, not built, reads one).
+M = "components/named_mojo_ipc_server/named_mojo_server_endpoint_connector_linux.cc"
+sub(M, "#include <sys/types.h>\n", "#include <sys/types.h>\n#if BUILDFLAG(IS_SOLARIS)\n#include <ucred.h>\n#endif\n")
+sub(M, "  auto info = std::make_unique<ConnectionInfo>();\n  socklen_t len = sizeof(info->credentials);\n",
+    "  auto info = std::make_unique<ConnectionInfo>();\n#if BUILDFLAG(IS_SOLARIS)\n  ucred_t* cred = nullptr;\n"
+    "  if (getpeerucred(connection_fd.get(), &cred) != 0) {\n    PLOG(ERROR) << \"getpeerucred failed.\";\n"
+    "    return;\n  }\n  info->pid = ucred_getpid(cred);\n  ucred_free(cred);\n#else\n"
+    "  socklen_t len = sizeof(info->credentials);\n")
+sub(M, "#elif !BUILDFLAG(IS_OPENBSD)\n  info->pid = info->credentials.pid;\n#endif\n",
+    "#elif !BUILDFLAG(IS_OPENBSD)\n  info->pid = info->credentials.pid;\n#endif\n#endif  // BUILDFLAG(IS_SOLARIS)\n")
+
+# The audio-backend flag's description names each BSD's default; illumos's is FreeBSD's (enumerate the backends).
+sub("chrome/browser/flag_descriptions.h",
+    "#elif BUILDFLAG(IS_FREEBSD)\n    \"Select the desired audio backend to use. The default will automatically \"\n",
+    "#elif BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_SOLARIS)\n"
+    "    \"Select the desired audio backend to use. The default will automatically \"\n")
+
+# Notification icons travel to the portal as a sealed memfd; illumos has no memfd_create() or file seals, so, as on
+# OpenBSD, only the icon's file path goes.
+sub("chrome/browser/notifications/notification_platform_bridge_linux.cc",
+    "  // XXX\n#if !BUILDFLAG(IS_OPENBSD)\n  if (result.has_icon) {\n",
+    "  // XXX\n#if !BUILDFLAG(IS_OPENBSD) && !BUILDFLAG(IS_SOLARIS)\n  if (result.has_icon) {\n")
+
+# first_run_internal_linux.cc defines IsOrganicFirstRun() for every is_linux build, illumos included; the generic copy
+# must stay out as it does on the BSDs.
+sub("chrome/browser/first_run/first_run.cc",
+    "#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_BSD)\nbool IsOrganicFirstRun() {",
+    "#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_BSD) && !BUILDFLAG(IS_SOLARIS)\n"
+    "bool IsOrganicFirstRun() {")
+
 # illumos's in6_addr is a union of differently sized members, so it has no unique object representation and
 # byte_span_from_ref() refuses it; copy into its byte array instead.
 sub("net/base/ip_address_util.cc",
@@ -631,6 +675,13 @@ sub("components/policy/core/common/cloud/cloud_policy_util.cc",
     "std::string GetMachineName() {\n#if BUILDFLAG(IS_LINUX)",
     "#if BUILDFLAG(IS_SOLARIS) && !defined(HOST_NAME_MAX)\n#include <netdb.h>\n#define HOST_NAME_MAX MAXHOSTNAMELEN\n#endif\n\n"
     "std::string GetMachineName() {\n#if BUILDFLAG(IS_LINUX)")
+
+# FreeBSD's port defines HOST_NAME_MAX from MAXHOSTNAMELEN (<sys/param.h>) for FreeBSD; illumos keeps it in <netdb.h>.
+# The file includes no buildflag header, so the arm tests __sun as FreeBSD's tests __FreeBSD__.
+sub("components/sync_device_info/local_device_info_util_linux.cc",
+    "#if defined(__FreeBSD__)\n#include <sys/param.h>\n#define HOST_NAME_MAX MAXHOSTNAMELEN\n#endif\n",
+    "#if defined(__FreeBSD__)\n#include <sys/param.h>\n#define HOST_NAME_MAX MAXHOSTNAMELEN\n#endif\n"
+    "#if defined(__sun) && !defined(HOST_NAME_MAX)\n#include <netdb.h>\n#define HOST_NAME_MAX MAXHOSTNAMELEN\n#endif\n")
 
 # OS names for update queries and minidumps.
 sub("components/update_client/update_query_params.cc", "#elif defined(OS_FREEBSD)\n    \"freebsd\";\n#else\n",

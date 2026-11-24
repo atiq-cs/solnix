@@ -20,6 +20,8 @@
   drawStripes(document.getElementById("c"));
   document.getElementById("out").textContent =
       "primes=" + primes.length + " sum=" + sum + " fib30=" + fib(30) + " sha=" + checksum("solnix");
+  // The desktop gate reads the result from the browser's log (--enable-logging=stderr).
+  console.log("gate-result " + document.getElementById("out").textContent);
 </script>
 </body>
 </html>

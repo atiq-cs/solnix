@@ -20,8 +20,8 @@ it changes (desktop/gtk and graphics/ are hashed whole by some recipes).
 
 The tree is built in three layers, each reproducible from the pins:
 
-1. Pristine Chromium 157.0.8103.78-lite.
-2. FreeBSD's ports patch set for the same version (1,677 patches), rewritten by `solaris-arm.py`.  FreeBSD adds the
+1. Pristine Chromium 157.0.8103.78-lite, with ungoogled-chromium's steps (below, "The desktop browser").
+2. FreeBSD's www/ungoogled-chromium patch set for the same version (1,677 patches), rewritten by `solaris-arm.py`.  FreeBSD adds the
    BSDs beside Linux as `BUILDFLAG(IS_BSD)` (C++) and `is_bsd` (GN); nearly every such site is generic POSIX, so the
    script widens each one it *adds* to take Solaris too.  Sites that name one BSD (IS_FREEBSD, `__FreeBSD__`) use that
    kernel's API and stay as they are.  `solaris-arm.py --report` lists the widened sites per patch.
@@ -193,6 +193,39 @@ Still to do: audit what the GPU process needs from mesa.  Gaps against Linux, fo
 or network namespace, file_read kept by the GPU process, no forbidnullmap yet, and `RLIMIT_DATA`, which on illumos
 bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound PartitionAlloc.
 
+### The desktop browser
+
+The tree takes ungoogled-chromium's own steps first, in FreeBSD's www/ungoogled-chromium order: `prune_binaries.py`,
+its 110 patches, domain substitution, and then that port's own 1,677 patches (ports d4e60339; www/chromium's set
+rebased onto the ungoogled tree) through `solaris-arm.py`.  0 rejects.  The prune removes two prebuilt slots the
+build still reads: `third_party/llvm-libclang` (V8's metagen loads libclang through its Python bindings; localbase.sh
+takes `clang/bindings/python` from the store's llvm-project 23.1.4 source, the release the loaded libclang.so is) and
+`third_party/typescript/linux-amd64` (tsgo's `lib.*.d.ts` files, which localbase.sh takes from the TypeScript 7.0.2
+source with the tree's own `typescript_native_preview.patch` applied, as FreeBSD's post-patch does; the result equals
+the CIPD copy byte for byte).
+
+`args.gn` builds `chrome` for Ozone Wayland only (`ozone_platform_x11 = false`), GTK 3 for dialogs as on Linux, PulseAudio
+linked as NixOS links it (`link_pulseaudio`, so pipewire-pulse carries the sound), and ungoogled's flags.gn values for
+`enable_mdns`, `enable_service_discovery` and `safe_browsing_mode`.  fontconfig is the store's (setup.sh writes the
+unbundle file through pkg-config, as the libdrm one is, since the store's fontconfig has no global include dir).
+
+PartitionAlloc maps its pools PROT_NONE, tens of GB per process.  illumos reserves swap for every private anonymous
+mapping, inaccessible or not (a 64 GiB PROT_NONE map took 64 GiB of swap reservation, measured; Linux reserves
+nothing), so a few Chromium processes at once used up the reservation and died at `partition_address_space.cc:83`
+(the build's `code_cache_generator` steps did, under load).  Inaccessible mappings and decommitted pages take
+`MAP_NORESERVE` on illumos, as V8's own page allocator already does: then swap is reserved page by page as pages
+are touched (+0 at map, +1 MB for 1 MB touched, measured).
+
+The desktop gate (`desktop-gate/run.sh <chrome> <fonts dir> [--no-sandbox]`, run as nobody) starts a nested COSMIC
+session (`session.sh`: cosmic-comp's winit backend on a headless weston), opens the headless gate's page in a kiosk
+window, screenshots the output with grim and checks the same five pixels, checks the page's console line for the
+scripts' results, and reads every child's privilege sets with ppriv.  Measured 2026-11-24 with the sandbox on: all
+pass, three renderers and the utility process holding the empty set, the GPU process `file_read`, the network
+service `file_read file_write net_access`, each child the leader of its own session; with `--no-sandbox` the page
+still passes and the children keep the basic set.  On the EC2 build host mesa offers only GLES 2 and there is no DRM
+node, so the GPU process exits at init and the browser composites in software, in both modes.  glib's UI pump wakes
+itself through a pipe in this tree, and only the browser runs it.
+
 ## Known shortcuts (each to be replaced)
 
 - **Stack traces**: the in-process symbolizer skips its memory-region cache, as on the BSDs, though
@@ -217,8 +250,6 @@ bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it d
   needs it (mDNS on a multi-homed host).
 - **Run paths at link time**: pkg-config configs carry `-Wl,-R` only where GN propagates their ldflags, so the link
   wrapper also adds a run path for every `-L/nix/store/...` directory.
-- **ungoogled flags** `enable_mdns`, `enable_service_discovery` and `safe_browsing_mode=0` need ungoogled's own
-  patches (stage S5) and are left out until those apply.
 
 ## Stage status
 
@@ -231,5 +262,7 @@ bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it d
 | S2 | base/ port | base_unittests, launcher, 3 runs: 8,587-8,588 of 8,593 pass; the 5-6 left are explained above |
 | S2b | the privileges(7) sandbox | engine, gate (72/72 both ways), SandboxLinux and launcher done; real renderer, GPU and network children run under it (S3 gate) |
 | S3 | headless_shell, the event-port pump, the headless gate | builds; gate passes with the sandbox on (3/3) and fails with the epoll pump |
-| S4-S6 | Ozone/Wayland UI, ungoogled patches, Nix package | not started |
+| S4 | `chrome` on Ozone/Wayland (no X11), the desktop gate | builds; gate passes with the sandbox on as nobody on a nested COSMIC session |
+| S5 | ungoogled-chromium's patches | all 110 apply (with FreeBSD's ungoogled port set on top, 0 rejects) |
+| S6 | Nix package | in progress |
 | S7 | sandbox parity with Linux | after S6 |

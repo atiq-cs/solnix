@@ -3,4 +3,4 @@
 # shellcheck source=/dev/null
 . /var/tmp/chr3/env.sh
 cd /var/tmp/chr2/src || exit 1
-/nix/store/cnpp17c9kfhm0qkzds4lqd0850m1c6kv-gn-0-unstable-2026-10-08/bin/gn gen out/r "$@" 2>&1 | head -"${N:-40}"
+/nix/store/l1zv3r40pn1qg3sxq4izmzx0ak5w71li-gn-0-unstable-2026-10-08/bin/gn gen out/r "$@" 2>&1 | head -"${N:-40}"

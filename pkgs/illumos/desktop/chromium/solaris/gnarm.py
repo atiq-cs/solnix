@@ -2,6 +2,8 @@
 """Hand GN arm for solaris: BUILDCONFIG.gn, the toolchain dir, mojom.gni.  Idempotent; run in the src root."""
 import os
 import re
+# localbase.sh's symlink farm: the build host's by default, the Nix package's in its build dir.
+LB = os.environ.get("LB", "/var/tmp/chr3/lb")
 def sub(path, old, new, count=1):
     s = open(path).read()
     if new in s:
@@ -225,12 +227,18 @@ sub(SL, "  if (use_base_test_suite) {\n    deps += [ \"//base/test:test_support\
     "      \"services/scoped_process_unittest.cc\",\n      \"services/syscall_wrappers_unittest.cc\",\n"
     "      \"services/yama_unittest.cc\",\n    ]\n  }\n\n  if (compile_suid_client) {\n")
 
+# ui/gtk includes ui/gfx/linux/fontconfig_util.h, whose <fontconfig/fontconfig.h> the bundled fontconfig's include dir
+# served to every target; with the store's (setup.sh unbundles it) the path comes from fontconfig's pkg-config, which
+# reaches only targets that depend on it, as ui/gfx does privately.  ui/gtk takes the dep too.
+sub("ui/gtk/BUILD.gn", '    "//ui/gfx",\n    "//ui/gfx:native_ui_types",\n',
+    '    "//third_party/fontconfig",\n    "//ui/gfx",\n    "//ui/gfx:native_ui_types",\n')
+
 # <linux/input.h> and <linux/input-event-codes.h> (evdev key and button codes, read by the Wayland and keycode
 # code): FreeBSD's port finds evdev-proto under /usr/local/include; solnix's copy is the touchpad stack's
 # (src/ports/touchpad/evdev), which localbase.sh links under $LB/include/linux.  Only the two users take the path.
 sub("build/config/linux/BUILD.gn", "config(\"libresolv\") {",
     "if (is_solaris) {\n  config(\"evdev_headers\") {\n    cflags = [\n      \"-isystem\",\n"
-    "      \"/var/tmp/chr3/lb/include\",\n    ]\n  }\n}\n\nconfig(\"libresolv\") {")
+    "      \"" + LB + "/include\",\n    ]\n  }\n}\n\nconfig(\"libresolv\") {")
 sub("ui/events/BUILD.gn", "    \"keycodes/dom/keycode_converter.cc\",\n  ]\n\n  deps = [ \"//base\" ]\n",
     "    \"keycodes/dom/keycode_converter.cc\",\n  ]\n\n  deps = [ \"//base\" ]\n"
     "  if (is_solaris) {\n    configs += [ \"//build/config/linux:evdev_headers\" ]\n  }\n")
