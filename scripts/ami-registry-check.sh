@@ -2,7 +2,7 @@
 # ami-registry-check.sh -- run ON a booted solnix system (an AMI launch, an installed disk).
 #
 # Proves that the system flake registry actually works, not just that it is listed:
-# `nix flake metadata nixpkgs` must fetch git.solnix.io/solnix.git at the edition ref.
+# `nix flake metadata nixpkgs` must fetch codeberg.org/solnix/solnix.git at the edition ref.
 # The dde2cbe AMI passed `nix registry list` on 25/25 launches, but every registry
 # fetch failed, because nix 2.24 runs the git CLI for git+https inputs and git was
 # not on PATH. A check that only lists the registry cannot see that.

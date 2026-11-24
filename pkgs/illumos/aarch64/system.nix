@@ -28,7 +28,7 @@ let
   registry = builtins.toJSON {
     version = 2;
     flakes = map (id: { from = { type = "indirect"; inherit id; };
-                        to = { type = "git"; url = "https://git.solnix.io/solnix.git"; ref = "26.11"; }; })
+                        to = { type = "git"; url = "https://codeberg.org/solnix/solnix.git"; ref = "26.11"; }; })
                [ "nixpkgs" "solnix" ];
   };
 in

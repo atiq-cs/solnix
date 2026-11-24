@@ -38,9 +38,12 @@ let
   # The install-root flake, on the git host, at the SUPPORTED EDITION branch: so
   # `solnix#tmux` gives the edition's build. It follows solnix.release (26.11, ...)
   # and falls to the rolling `unstable` branch only for an unstable system.
+  # Codeberg, the public push target: git.solnix.io (its mirror) answers only allowlisted
+  # addresses, so a user's machine could not fetch from it. Builders name git.solnix.io
+  # themselves (community/builder.nix).
   solnixFlake = {
     type = "git";
-    url = "https://git.solnix.io/solnix.git";
+    url = "https://codeberg.org/solnix/solnix.git";
     ref = if config.solnix.release == "unstable" then "unstable" else config.solnix.release;
   };
   channelSrc = builtins.path {
@@ -89,7 +92,7 @@ in
     nix.registry = mkOption {
       type = types.attrsOf (types.attrsOf types.anything);
       default = { };
-      example = lib.literalExpression ''{ solnix.to = { type = "git"; url = "git+https://git.solnix.io/solnix.git"; }; }'';
+      example = lib.literalExpression ''{ solnix.to = { type = "git"; url = "git+https://codeberg.org/solnix/solnix.git"; }; }'';
       description = ''
         The system flake registry, written to /etc/nix/registry.json (NixOS
         nix.registry). Each entry is <name>.to = <flake reference attrs>.
@@ -116,7 +119,7 @@ in
     system.build.solnixChannel = channelSrc;
 
     # The `solnix` indirect flake ref: `nix ... solnix#<name>` resolves to the
-    # install-root flake (pkgs.solnix.<name>) served from git.solnix.io over
+    # install-root flake (pkgs.solnix.<name>) served from Codeberg over
     # anonymous-read HTTPS. The install root is solnix.git (it composes the full
     # pkgs.solnix.* world; solnix-pkgs.git is only its bootstrap-overlay input).
     nix.registry.solnix.to = lib.mkDefault solnixFlake;
