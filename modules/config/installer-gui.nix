@@ -103,6 +103,9 @@ in
         description = "solnix graphical installer daemon (dev.cosmonaut.Installer1)";
         inherit user;
         group = user;
+        # The install runs in the daemon's contract: a core or signal there (solnix-install's cleanup cored in
+        # umount -f, measured in KVM) must not make svc.startd restart the daemon while it still owes a reply.
+        ignoreError = [ "core" "signal" ];
         # svc.startd starts the method in the user's home, so the home must exist first.
         requires = [ "svc:/system/dbus:default" "svc:/site/cosmonaut-installer-rbac:default"
           "svc:/site/solnix-create-homes:default" ];
