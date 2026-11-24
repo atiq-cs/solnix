@@ -360,7 +360,9 @@ closure_contract_checks() {
   else _fail "no /etc/nix/nix.conf on the media"; fi
   # 7. generic media: no personal identity baked in.
   local who
-  who=$(awk -F: '$3>=100 && $3<60000 {print $1}' "$R/etc/passwd" 2>/dev/null | grep -v -E '^(nobody|noaccess|nobody4|nixbld[0-9]+|sshd|dladm|netadm|netcfg|pkg5srv|upnp|smmsp|svctag|zfssnap|unknown)$' | head -3)
+  # Login accounts take uids 100..29999 (security.loginDefs UID_MAX); solnix's fixed system accounts
+  # (nixbld, cosmic-greeter, messagebus, cosmonaut) sit at 30000 and up, outside it.
+  who=$(awk -F: '$3>=100 && $3<30000 {print $1}' "$R/etc/passwd" 2>/dev/null | grep -v -E '^(nobody|noaccess|nobody4|nixbld[0-9]+|sshd|dladm|netadm|netcfg|pkg5srv|upnp|smmsp|svctag|zfssnap|unknown)$' | head -3)
   if [ -z "$who" ]; then _ok "no personal login accounts on the media"
   else _fail "personal account(s) baked into the media: $(echo $who)"; fi
   if find "$R/root" "$R/etc/ssh" -name 'authorized_keys*' -size +0 2>/dev/null | grep -q .; then

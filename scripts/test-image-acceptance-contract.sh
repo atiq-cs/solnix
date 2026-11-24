@@ -17,6 +17,8 @@ good() { local G=$1 TL=/nix/store/00000000000000000000000000000000-solnix-system
   # pkg(5) ownership + the early /dev/sad link (checks 9 and 10): owners are this
   # user's uid, so the test runs unprivileged.
   me=$(id -u); printf 'dladm:x:%s:65::/:\nnetadm:x:%s:65::/:\nnixbld1:x:30001:30000::/var/empty:/bin/false\n' "$me" "$me" >> "$G/etc/passwd"
+  # solnix's fixed system accounts (30000 and up) are not personal: the D-Bus bus and the graphical installer's daemon
+  printf 'messagebus:x:30081:30081::/var/run/dbus:/usr/bin/false\ncosmonaut:x:30082:30082::/var/lib/cosmonaut:/usr/bin/false\n' >> "$G/etc/passwd"
   echo 'nixbld::30000:nixbld1' > "$G/etc/group"
   mkdir -p "$G/etc/dladm" "$G/etc/ipadm" "$G/dev/sad"; : > "$G/etc/dladm/datalink.conf"
   ln -s ../../devices/pseudo/sad@0:admin "$G/dev/sad/admin"
@@ -49,6 +51,7 @@ retired-key|sed -i 's/8UNrVAOSOrI9PGHc8\/pD2Yqp265ZeYb3OId+gv4+wm8=/5HAVNxgJW1VK
 extra-key|sed -i 's/^trusted-public-keys = /trusted-public-keys = evil-1:AAAA= /' etc/nix/nix.conf|trusts keys other than
 no-solnix-subst|sed -i 's,https://cache.solnix.io ,,' etc/nix/nix.conf|no https://cache.solnix.io substituter
 personal-user|echo 'jdoe:x:1000:10::/home/jdoe:/bin/sh' >> etc/passwd|personal account
+personal-user-top|echo 'jdoe:x:29999:10::/home/jdoe:/bin/sh' >> etc/passwd|personal account
 no-build-users|sed -i '/^nixbld1:/d' etc/passwd|nix build users missing
 baked-key|mkdir -p root/.ssh; echo ssh-ed25519 AAAA > root/.ssh/authorized_keys|authorized_keys file is baked
 dladm-root-owned|sed -i 's/^dladm:x:[0-9]*:/dladm:x:0:/' etc/passwd|datalink.conf is owned by uid
