@@ -623,7 +623,7 @@ let
   kernelTree = config.system.build.kernelTree;
 
   toplevel = assert config.system.assertionsChecked;
-    pkgs.runCommand "solnix-system-${config.networking.hostName}" {
+    pkgs.runCommand "solnix-system-${config.networking.hostName}" ({
       # closure of the boot-time set: what install-be copies as real files into
       # each generation's BE (the kernel goes in as real trees separately).
       exportReferencesGraph = [ "early-graph" pkgs.solnix.early "sw-graph" config.system.path ];
@@ -639,8 +639,11 @@ let
       # images keep the full gate (the 219 MB build-only proto must never leak in).
       disallowed = if config.system.buildCapable then ""
                    else builtins.unsafeDiscardStringContext "${pkgs.solnix.gate} ${pkgs.solnix.gcc}";
-    } ''
+    } // lib.optionalAttrs (config.system.extraDependencies != [ ]) {
+      inherit (config.system) extraDependencies;
+    }) ''
     mkdir -p $out
+    ${lib.optionalString (config.system.extraDependencies != [ ]) ''printf '%s\n' $extraDependencies > $out/extra-dependencies''}
     grep -h '^/nix/store/' early-graph | grep -v '\.drv$' | sort -u > $out/early-paths
     for x in $disallowed; do
       if grep -qx "$x" early-graph sw-graph; then echo "FATAL: runtime closure contains build-only $x" >&2; exit 1; fi
@@ -759,6 +762,14 @@ in
       entries, as OpenIndiana's minimal install: UTF-8 to and from UTF-16/32, UCS-2/4, ISO 8859-*, KOI8-R, CP125x,
       IBM EBCDIC, eucJP, Big5, GBK and GB18030.
     '';
+  };
+
+  # NixOS's system.extraDependencies (top-level.nix), written to $out/extra-dependencies as NixOS writes it. The
+  # installer media use it to carry the closure an install builds (configurations/installer.nix).
+  options.system.extraDependencies = mkOption {
+    type = types.listOf types.path;
+    default = [ ];
+    description = "Store paths included in the system closure but not visible to users (NixOS's option).";
   };
 
   options.system.zoneBrands = mkOption {

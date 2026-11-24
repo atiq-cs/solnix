@@ -30,4 +30,13 @@ chk "live: the disabled daemon still gets a manifest" "$(grep -c 'cosmonaut-inst
 chk "the daemon's home is created before it starts" "$(ev '[ c.users.users.cosmonaut.createHome (builtins.elem "svc:/site/solnix-create-homes:default" c.smf.services.cosmonaut-installer.requires) ]' "$LIVE")" '[true,true]'
 chk "a core in the install does not restart the daemon" "$(ev 'c.smf.services.cosmonaut-installer.ignoreError' "$LIVE")" '["core","signal"]'
 chk "off by default" "$(ev 'builtins.hasAttr "cosmonaut-installer" c.smf.services && c.smf.services.cosmonaut-installer.enable' '{ }')" false
+# The media images themselves (flake.nix solnixConfigurations).
+cf() { nix eval --json --impure --expr "let f = builtins.getFlake \"git+file://$F\"; c = f.solnixConfigurations; in $1" 2>&1 | tail -1; }
+chk "media store carries the installed system's profile and kernel" "$(cf 'let d = map toString c.installer-gui.config.system.extraDependencies;
+  b = c.base.config.system; in map (p: builtins.elem (toString p) d) [ b.path b.build.kernelTree b.build.driversDb ]')" '[true,true,true]'
+# base's toplevel reaches the channel copy (/etc), which the media must not carry (installer.nix nix.channel.enable)
+chk "but not its toplevel" "$(cf 'builtins.elem (toString c.base.config.system.build.toplevel) (map toString c.installer-gui.config.system.extraDependencies)')" false
+chk "the ramdisk does not" "$(cf 'c.installer-live-gui.config.system.extraDependencies')" '[]'
+# the toplevel's own derivation names them, so they are in the closure nix copy puts on the media
+chk "the media toplevel references them" "$(cf 'builtins.elem (toString c.base.config.system.path) (map toString c.installer-gui.config.system.build.toplevel.extraDependencies)')" true
 [ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad

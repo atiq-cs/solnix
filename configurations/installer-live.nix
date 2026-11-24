@@ -50,4 +50,6 @@
   documentation.man.enable = lib.mkForce false;
   # share/doc: same reason (info is already off in installer.nix).
   documentation.doc.enable = lib.mkForce false;
+  # The installed system's closure (installer.nix) belongs in the media store, never the ramdisk.
+  system.extraDependencies = lib.mkForce [ ];
 }

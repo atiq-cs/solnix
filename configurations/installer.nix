@@ -306,4 +306,20 @@ in
   # resources." An installed system on a real pool keeps global cores on (base.nix
   # default). This is a live-media setting like the empty resolv.conf.
   solnix.coreadm.globalEnabled = false;
+
+  # The installed system's packages ride in the media store, as NixOS's installer ISO carries what an offline install
+  # needs (installation-device.nix system.extraDependencies). The target is configurations/base.nix at this media's
+  # revision, the system solnix-install and the graphical installer's engine build (solnix-generate-config's flake
+  # imports base.nix, pinned to this revision): its world, kernel, driver database, early and stock trees, and its
+  # system profile. Not its toplevel: that one's /etc and activation script reach the channel copy, which the media
+  # must not carry yet (nix.channel.enable above). An install builds those per-host pieces, which are small text.
+  # installer-live.nix drops this from the ramdisk.
+  system.extraDependencies = let
+    target = (import ../lib/eval-config.nix { inherit lib; } {
+      inherit pkgs;
+      modules = [ ./base.nix { solnix.revision = config.solnix.revision; } ];
+    }).config;
+  in [ target.system.path target.system.build.kernelTree target.system.build.driversDb ]
+    ++ (with pkgs.solnix; [ world early stock libxml2 ]);
 }
+
