@@ -11,6 +11,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/nvguard.XXXXXX"); trap 'find "$T" -depth -delete'
 mkdir -p "$T/bin"
 for c in dmesg sync modload; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done
 printf '#!/bin/sh\necho REBOOT >> "%s/reboots"\nexit 0\n' "$T" > "$T/bin/reboot"
+# fuser names one fake GPU client, pid 999999; the stub kill records each signal sent to it
+printf '#!/bin/sh\necho 999999\n' > "$T/bin/fuser"
 cat > "$T/bin/kstat" <<EOF
 #!/bin/sh
 s=\${2##*:}; T=$T
@@ -28,7 +30,8 @@ chmod +x "$T"/bin/*
 fail=0
 run() {  # name want(reboot|ok|would) temp [env...]; psta/pr3_sta/seq.* files are set by the caller
   name=$1 want=$2; : > "$T/reboots"; : > "$T/log"; printf '%s' "$3" > "$T/temp"; rm -f "$T/n"; shift 3
-  sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin:$PATH#" "$G" > "$T/g.sh"
+  sed -e "s#^PATH=.*#PATH=$T/bin:/usr/bin:/bin:$PATH#" \
+      -e "s#kill -\"\$1\" \"\$p\"#echo \"\$1\" >> $T/sigs#" "$G" > "$T/g.sh"; : > "$T/sigs"
   env MAXT=80 INTERVAL=0 SAMPLES=50 LOG="$T/log" OKFILE="$T/ok" "$@" sh "$T/g.sh" > /dev/null 2>&1
   got=ok; grep -q 'would reboot' "$T/log" && got=would; grep -q REBOOT "$T/reboots" && got=reboot
   if [ "$got" = "$want" ]; then echo "PASS $name ($got)"; else echo "FAIL $name: want $want, got $got"; tail -2 "$T/log"; fail=1; fi
@@ -88,21 +91,40 @@ run cold-attach-on        ok     x SAMPLES=5 EXPECT_OFF=1
 printf '%s\n' -1 -1 -1 -1 -1 -1 -1 75 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 0 1 1 1 0 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run replay-20261120       ok     x SAMPLES=10 EXPECT_OFF=1
 # ... and if RTD3 does not cut it and it heats past MAXT, the guard reboots
-printf '%s\n' -1 -1 75 78 81 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
-run cold-attach-heats     reboot x SAMPLES=5 EXPECT_OFF=1
+printf '%s\n' -1 -1 72 75 78 81 83 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run cold-attach-heats     reboot x SAMPLES=7 EXPECT_OFF=1
 # 2026-11-17 13:53Z on the X1 Extreme Gen 5 (a kernel without rm_up): off at start, the probe powers it on and RM starts, one
 # reading of 70 C 2 s later, off again. The old guard rebooted here; RM init is not an unmanaged GPU.
 printf '%s\n' -1 -1 -1 -1 -1 70 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 0 1 0 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run replay-20261117       ok     x SAMPLES=8 EXPECT_OFF=1
-# ... but at RMMAXT (90) even that one reading reboots
-printf '%s\n' -1 -1 90 -1 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+# ... but at RMMAXT (93) even that one reading reboots
+printf '%s\n' -1 -1 93 -1 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 0 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 run unmanaged-rmmaxt      reboot x SAMPLES=4 EXPECT_OFF=1
 # RM manages the GPU (rtd3 rm_up 1, nvidia-oss patches/0005): RM throttles, as on Linux (87 C at target there)
 printf '%s\n' -1 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 > "$T/seq.rm_up"
 run rm-managed-hot        ok     x SAMPLES=5 EXPECT_OFF=1
-printf '%s\n' -1 72 85 90 > "$T/seq.gput_C"; run rm-managed-rmmaxt reboot x SAMPLES=4 EXPECT_OFF=1
+printf '%s\n' -1 72 85 93 > "$T/seq.gput_C"; run rm-managed-rmmaxt reboot x SAMPLES=4 EXPECT_OFF=1
 printf '%s\n' -1 72 85 93 > "$T/seq.gput_C"; run rm-managed-dryrun would x SAMPLES=4 EXPECT_OFF=1 DRYRUN=1
+# RM-managed steps before RMMAXT (93): stop the GPU's clients at HOLDT (88), resume them at RESUMET (82)
+printf '%s\n' -1 80 88 89 84 82 80 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 1 1 1 1 1 > "$T/seq.rm_up"
+run rm-hold-resume        ok     x SAMPLES=7 EXPECT_OFF=1
+sigs() {  # sigs name want: the signals the guard sent its fake client, in order
+  if [ "$(tr '\n' ' ' < "$T/sigs")" = "$2" ]; then echo "PASS $1 signals"; else echo "FAIL $1 signals: $(tr '\n' ' ' < "$T/sigs")"; fail=1; fi; }
+sigs rm-hold-resume "STOP CONT "
+# ... and at KILLT (91) kill them: TERM, CONT, KILL; still no reboot under RMMAXT
+printf '%s\n' -1 80 88 91 85 > "$T/seq.gput_C"
+run rm-kill               ok     x SAMPLES=5 EXPECT_OFF=1
+sigs rm-kill "STOP TERM CONT KILL "
+# DRYRUN logs the steps and signals nothing
+printf '%s\n' -1 80 88 91 85 > "$T/seq.gput_C"
+run rm-kill-dryrun        ok     x SAMPLES=5 EXPECT_OFF=1 DRYRUN=1
+sigs rm-kill-dryrun ""
+grep -q 'killing its clients' "$T/log" || { echo "FAIL rm-kill-dryrun: no kill logged"; fail=1; }
+rm -f "$T"/seq.*
+printf '%s\n' -1 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 1 1 1 > "$T/seq.rm_up"
 # the sensor stops reading while RM manages it: GRACE (5) samples, then too hot
 printf '%s\n' -1 72 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.rm_up"
@@ -111,9 +133,9 @@ printf '%s\n' -1 72 -1 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 
 printf '%s\n' 0 1 1 1 1 1 1 1 1 > "$T/seq.rm_up"
 run rm-unreadable-over    reboot x SAMPLES=9 EXPECT_OFF=1 GRACE=5
 # RM goes down (an RM failure) with the GPU still powered and warm: the unmanaged limits are back after RMWAIT
-printf '%s\n' -1 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
-printf '%s\n' 0 1 0 0 0 0 > "$T/seq.rm_up"
-run rm-lost-hot           reboot x SAMPLES=6 EXPECT_OFF=1
+printf '%s\n' -1 85 85 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+printf '%s\n' 0 1 0 0 0 0 0 0 > "$T/seq.rm_up"
+run rm-lost-hot           reboot x SAMPLES=8 EXPECT_OFF=1
 printf '%s\n' 0 1 0 0 1 1 > "$T/seq.rm_up"; run rm-back-in-time ok x SAMPLES=6 EXPECT_OFF=1
 # RM drops at 87 C and the GPU heats: MAXT trips on the first unmanaged reading that is not falling
 printf '%s\n' -1 87 88 > "$T/seq.gput_C"; printf '%s\n' 0 1 0 > "$T/seq.rm_up"; run rm-lost-rising reboot x SAMPLES=3 EXPECT_OFF=1 RMWAIT=1

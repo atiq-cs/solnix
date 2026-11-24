@@ -16,7 +16,7 @@
 # A GPU that is powered OFF (runtime D3cold, hardware.graphics.nvidia.rtd3) makes no heat and has no
 # reading (GPUT 0x80). That is accepted only when the hardware says off: the root port's power resource
 # (pr3_sta) AND the GPU's power GPIO/reset (psta, PEG1.PSTA) both 0. After an off -> on edge the EC needs
-# a moment for a first reading (RM init takes seconds): up to GRACE samples (default 10 = 30 s) may be
+# a moment for a first reading (RM init takes seconds): up to GRACE samples (default 30 = 30 s) may be
 # unreadable while powered. The GPU was off, so it starts cool, and unmanaged it heated about 4 C a minute
 # (53 -> 94 C in ten). Anything else that cannot be read still counts as too hot.
 # Two sets of limits, by who manages a powered GPU (kstat nvidia:0:rtd3:rm_up, nvidia-oss patches/0005):
@@ -27,7 +27,7 @@
 #   EC cut. A warm GPU with no RM is not by itself a reason to reboot: the cold attach brings RM up seconds later,
 #   and RTD3 cuts the power as soon as RM shuts down (patches/0004), so the guard only logs the first reading of
 #   each unmanaged stretch and lets that sequence cool it. With EXPECT_OFF, MAXT applies only after RMWAIT
-#   (default 3) unmanaged samples in a row, so RM init (3-4 s, GSP boot) is not judged as unmanaged.
+#   (default 5, 5 s) unmanaged samples in a row, so RM init (3-4 s, GSP boot) is not judged as unmanaged.
 # - RM manages it (rm_up 1): RM throttles the GPU to its target, as on Linux, so no 80 C rule. Only the
 #   last-resort RMMAXT (default 90). The EC cut the power after GPUT readings up to 94 C (2026-10-21,
 #   scripts/patches/0005) and once let it read 95 C (2026-11-03): it cuts at about 95 C. A GPU that RM stops
@@ -36,6 +36,14 @@
 #   holds the test laptop at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
 #   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
 #   samples, then counts as too hot.
+# - While RM manages the GPU, two steps act before RMMAXT, on the GPU's clients (the processes that hold a
+#   /dev/nvidia* node open, from fuser): at HOLDT (default 88, just over RM's 87 C target) they are SIGSTOPped,
+#   so no new GPU work is submitted while the fds stay open and RM, still up, idles the GPU and cools it (a held,
+#   idle GPU went 59 -> 52 C in 20 s, patches/0004); they are SIGCONTed at RESUMET (82) or below.  At KILLT (91)
+#   they are killed (TERM, CONT, KILL): the last close shuts RM down and RTD3 cuts the power at once
+#   (patches/0004), which removes the heat altogether.  RMMAXT stays the reboot, below the EC's ~95 C cut.
+#   NB: the steps make sense only if the guard samples every second (INTERVAL 1): at up to 1.6 C/s a 3 s
+#   interval can jump 5 C, past KILLT and RMMAXT in one sample.
 # A warm first reading used to reboot (MAXT - 10): on 2026-11-20 that rebooted the X1 Extreme Gen 5 twice, at 75 and 70 C GPUT
 # read as the probe released RM and RTD3 cut the power. scripts/test-nvidia-guard.sh replays it.
 # The guard has not written OKFILE yet on a bad start, so site/solnix-nvidia never starts RM then.
@@ -46,8 +54,8 @@
 # and rm_up does not exist (no rtd3).
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin
-: "${SENSOR:=gput_C}" "${INTERVAL:=3}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=10}" "${EXPECT_OFF:=0}" "${RMMAXT:=90}"
-[ "$EXPECT_OFF" = 1 ] && : "${RMWAIT:=3}"; : "${RMWAIT:=1}"; [ "$RMMAXT" -ge "$MAXT" ] || RMMAXT=$MAXT
+: "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}"
+[ "$EXPECT_OFF" = 1 ] && : "${RMWAIT:=5}"; : "${RMWAIT:=1}"; [ "$RMMAXT" -ge "$MAXT" ] || RMMAXT=$MAXT
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) solnix-nvidia-guard: $*" | tee -a "$LOG"; }
 bail() {
   if [ "$DRYRUN" = 1 ]; then log "would reboot: $*"; exit 0; fi
@@ -58,6 +66,16 @@ bail() {
 }
 read_k() { kstat -p "dgputemp:0:ec:$1" 2>/dev/null | awk '{print $2}'; }
 read_rm() { kstat -p nvidia:0:rtd3:rm_up 2>/dev/null | awk '{print $2}'; }
+# The GPU's clients: every process with a /dev/nvidia* node open (fuser prints the pids on stdout).
+clients() { fuser /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
+signal_clients() {  # signal_clients SIG: prints how many were signalled (DRYRUN: how many would be)
+  c=0; for p in $(clients); do
+    [ "$p" = $$ ] && continue
+    if [ "$DRYRUN" = 1 ]; then c=$((c + 1)); else kill -"$1" "$p" 2>/dev/null && c=$((c + 1)); fi
+  done; echo $c; }
+# A guard that stops (svcadm disable, a crash of this loop) must not leave the GPU's clients stopped.
+held=0
+trap '[ "$held" = 1 ] && signal_clients CONT > /dev/null; exit 0' TERM INT HUP
 [ -n "$(kstat -p dgputemp:0:ec:reads 2>/dev/null)" ] || modload -p misc/dgputemp >/dev/null 2>&1
 log "start: sensor dgputemp:0:ec:$SENSOR, limit ${MAXT} C and not falling with no RM (after ${RMWAIT} samples), ${RMMAXT} C while RM manages it, every ${INTERVAL} s$( [ "$EXPECT_OFF" = 1 ] && echo ', expects the dGPU off at start (tzmon)')$( [ "$DRYRUN" = 1 ] && echo ', DRY RUN')"
 n=0 off=0 grace=0 first=1 prev='' u=0 rm=0
@@ -96,6 +114,17 @@ while :; do
   [ "$t" -ge "$RMMAXT" ] && bail "dGPU at ${t} C >= ${RMMAXT} C, the last-resort limit (dgputemp:0:ec:$SENSOR, rm_up '$m')"
   if [ "$rm" = 1 ]; then
     grace=$GRACE prev=$t
+    if [ "$t" -ge "$KILLT" ]; then
+      log "sample $n: dGPU at ${t} C >= ${KILLT} C: killing its clients ($(signal_clients TERM) TERMed)"
+      signal_clients CONT > /dev/null; [ "$DRYRUN" = 1 ] || sleep 2; signal_clients KILL > /dev/null
+      held=0
+    elif [ "$t" -ge "$HOLDT" ] && [ "$held" = 0 ]; then
+      log "sample $n: dGPU at ${t} C >= ${HOLDT} C: stopping its clients ($(signal_clients STOP) stopped)"
+      held=1
+    elif [ "$t" -le "$RESUMET" ] && [ "$held" = 1 ]; then
+      log "sample $n: dGPU at ${t} C <= ${RESUMET} C: resuming its clients ($(signal_clients CONT) resumed)"
+      held=0
+    fi
   else
     u=$((u + 1)) grace=0
     [ "$first" = 1 ] && log "sample $n: first reading with no RM managing the dGPU: ${t} C (rm_up '$m')"

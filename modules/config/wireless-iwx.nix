@@ -460,7 +460,7 @@ in
       dependents = [ "svc:/milestone/single-user:default" ];
       environment = {
         MAXT = toString gfx.nvidia.maxTempC;
-        INTERVAL = "3";
+        INTERVAL = "1";
         LOG = "/var/log/solnix-nvidia.log";
       } // lib.optionalAttrs gfx.nvidia.rtd3 { EXPECT_OFF = "1"; };
       start.exec = "/bin/sh ${./nvidia-guard.sh} &";
