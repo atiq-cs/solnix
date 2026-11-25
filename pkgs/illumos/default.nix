@@ -1922,6 +1922,9 @@ in
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
+  # Proton Mail Bridge, on goPkg with cgo (./web/protonmail-bridge.nix, a new file: no served drv moves)
+  protonmail-bridge = import ./web/protonmail-bridge.nix { inherit (goChain) goPkg go_1_27; inherit gcc; gccLib = gcc.lib; gate = gate';
+    inherit (web) libsecret; inherit (gtk) glib pcre2; inherit (cli) libgcrypt libgpg-error; inherit (graphics) libffi; inherit (srcPkgs) zlib; };
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;
