@@ -93,7 +93,8 @@ derivation {
 
     mkdir -p "$out/kernel/drv/amd64"
     cp dwiic ihid "$out/kernel/drv/amd64/"; chmod 0555 "$out/kernel/drv/amd64/"*
-    { cat gate.txt; echo "reference-kernels=$gate $kernelNd"; } > "$out/.touchpad-gate"
+    # Names, not store paths, as iwx-driver.nix: a path here would make the driver reference both kernels.
+    { cat gate.txt; echo "reference-kernels=''${gate#/nix/store/*-} ''${kernelNd#/nix/store/*-}"; } > "$out/.touchpad-gate"
     cd /; rm -rf "$WORK" || true
     echo "=== touchpad-driver: dwiic + ihid built, gate green ===" >&2
   '' ];
