@@ -426,6 +426,13 @@ let
           || { echo "FATAL: arch2 dav1d cpu_family anchor" >&2; exit 1; }
         sed -i "s/host_machine\.cpu_family()/'aarch64'/g" meson.build src/meson.build
       '' + args.build + "\ngrep -qx '#define ARCH_AARCH64 1' _b/config.h || { echo 'FATAL: arch2 dav1d is not an aarch64 build' >&2; exit 1; }\n"; };
+      # arch3: ruby's crypt extension and erb/escape link the proto's libcrypt (x86: the world), which gate-libs-home lacks (closure
+      # gate): its own gate-lib set, as screen. Its configure.ac (AC_PATH_TOOL LD, solaris*) searches /usr/ccs/bin ahead of PATH,
+      # so it found the host's ld (publish-gate L1, the aarch64 host): its cache variable names the store PATH's ld instead.
+      ruby = { deps = args.deps ++ [ rubyWorld ]; build = "export ac_cv_path_LD=ld\n" + args.build; };
+      # arch3: svt-av1's x86 check asks for nasm objects; on aarch64 its SIMD is the NEON C sources (Source/Lib/ASM_NEON), so the same
+      # check asks for those instead.
+      svt-av1 = { build = rep1 "svt-av1" "find _b -name '*.asm.o'" "find _b -name '*_neon.c.o'" args.build; };
       # a64w11: doxygen's Release build sets CMAKE_INTERPROCEDURAL_OPTIMIZATION (gcc -flto -ffat-lto-objects); the aarch64 gcc has no
       # LTO linker plugin for illumos ld ("supported only with linker plugin", the aarch64 host): no IPO. Plus cmakePP's export.
       doxygen = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + ''
@@ -483,6 +490,7 @@ let
   redirWorld = srcPkgs.mkGateLibs "illumos-gate-libs-redir" "libwrap.so.1 libsocket.so.1 libnsl.so.1";
   # arch1: lsof's libkvm and libctf (-> libdwarf, libavl), which the aarch64 world lacks, so it bound the host's (closure gate).
   lsofWorld = srcPkgs.mkGateLibs "illumos-gate-libs-lsof" "libkvm.so.1 libctf.so.1";
+  rubyWorld = srcPkgs.mkGateLibs "illumos-gate-libs-ruby" "libcrypt.so.1";   # arch3: ruby's (perPkg)
   pciWorld = srcPkgs.mkGateLibs "illumos-gate-libs-pciaccess" "libdevinfo.so.1";   # arch2: libpciaccess' (perPkg)
   # arch2: the proto's PCI ID database (x86 libpciaccess reads the world's), for libpciaccess' -Dpci-ids (perPkg)
   pciIds = derivation (a64.plain { name = "illumos-gate-hwdata"; inherit system; gate = gate'; builder = "/usr/bin/bash";
@@ -525,7 +533,8 @@ homePkgs // (if stage == "seed" then { } else final // {
   illumos-build-tools = a64.illumosTools; cc-store-names = a64.ccNames; sh-store = a64.shAlias; solnix-a64-build-tools = a64.buildToolsFarm;
   illumos-libc-extra = nssLibcExtra;   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
   illumos-gate-libs-fastfetch = fastfetchWorld; illumos-gate-libs-iperf3 = iperfWorld; illumos-gate-libs-redir = redirWorld;
-  illumos-gate-libs-lsof = lsofWorld; illumos-gate-hwdata = pciIds; illumos-gate-libs-pciaccess = pciWorld; }   # a64w11, arch1, arch2
+  illumos-gate-libs-lsof = lsofWorld; illumos-gate-hwdata = pciIds; illumos-gate-libs-pciaccess = pciWorld;
+  illumos-gate-libs-ruby = rubyWorld; }   # a64w11, arch1, arch2, arch3
   # x86-served recipes on the store-only aarch64 set (a64r): the same recipe files (./a64r-pkgs.nix)
   // import ./a64r-pkgs.nix { inherit srcPkgs homePkgs a64 final system sshWorld screenWorld; }) // {
   gate = gate';

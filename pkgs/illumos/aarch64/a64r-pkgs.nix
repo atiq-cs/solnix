@@ -70,6 +70,15 @@ let
   # retargeted as cosmicData' (the store tools and the aarch64 python3's zipfile). terminus_font is not here: its Makefile build
   # takes bdftopcf/mkfontscale through a PATH suffix this retarget does not rewrite.
   fontsData = import ../desktop/fonts.nix { tools = a64.buildToolsFarm; world = null; python3 = null; bdftopcf = null; mkfontscale = null; };
+  # arch3: terminus_font, from fonts.nix with the aarch64 python3, bdftopcf and mkfontscale; its PATH line carries those three as
+  # extraPath, so the store-tools rewrite keeps that suffix (retarget' matches the line without one). Its Makefile runs
+  # `bash ./configure` by name and make with SHELL=$tools/bin/bash (the farm has no bash): the store bash for both.
+  fontsT = import ../desktop/fonts.nix { tools = a64.buildToolsFarm; world = null; inherit (cli) python3; inherit (cliQ) bdftopcf mkfontscale; };
+  terminusA = let d = fontsT.terminus_font; in derivation (a64.plain (removeAttrs d.drvAttrs [ "world" "pname" "version" ] // {
+    inherit system; tools = a64.buildToolsFarm;
+    args = map (x: if x == "-c" then x else rep1 ''export PATH="$tools/bin:$world/bin:$world/usr/bin:''
+      ''export PATH="$tools/bin:${srcPkgs.bash}/bin:''
+      (rep1 ''SHELL="$tools/bin/bash"'' ''SHELL="${srcPkgs.bash}/bin/bash"'' x)) d.drvAttrs.args; }));
   fontsA = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; })) { inherit (fontsData) noto-fonts; };   # arch2
   fonts' = builtins.mapAttrs (_: d: retarget' d (removeAttrs d.drvAttrs [ "world" ] // { inherit (cli) python3; }))
     { inherit (fontsData) fira-go source-serif work-sans ubuntu-classic font-awesome iosevka-bin; inherit (cosmicData) freefont-ttf noto-fonts-cjk-sans; };
@@ -80,8 +89,16 @@ let
   graphicsA = glibs // { inherit (gtools) samurai; };
   appsA = import ../apps { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; inherit cli; graphics = graphicsA; gtk = gtkA;
     inputStack = null; };
-  webA = import ../web { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; inherit cli; graphics = graphicsA; gtk = gtkA;
+  webA = import ../web { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; cli = cliQ; graphics = graphicsA; gtk = gtkA;
     apps = appsA; desktop = null; cargoPkg = null; media = null; };
+  # arch3: audio/'s PipeWire (x86: pkgs/illumos/default.nix's audio) on the aarch64 sets: the dbus with its libbsm slice, gtk's meson
+  # and glib, graphics' samurai, and the shell alias for x86's GNU binutils farm (as cliQ).
+  audioA = import ../audio { mkSrcPkg = mkCores; inherit (base) pkgconf hostTools; inherit (homePkgs) world; inherit (glibsD) dbus;
+    inherit (gtools) samurai; inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; gtkTools = a64.shAlias;
+    inherit (gtkBase) glib; meson = gtkTools.meson; pcPriv = [ gtkBase.pcre2 glibs.libffi srcPkgs.zlib ]; };
+  # arch3: input-stack's libevdev, a mkSrcPkg recipe (libudev-solnix stays x86: a plain derivation that names x86's lib/amd64)
+  inputA = import ../input-stack { mkSrcPkg = mkCores; inherit (base) pkgconf hostTools; meson = gtkTools.meson; inherit (gtools) samurai;
+    libc = null; inherit (homePkgs) world; inherit (cli) python3 bzip2-bin; gate = null; solnixDev = null; tools = [ ]; inherit system; };
   # .tar.bz2: x86 decompresses through the store python3's bz2 module; aarch64 uses bzip2-bin (b1's rows were built so, before python3)
   pyBz2 = ''"$python3/bin/python3" -c 'import bz2, shutil, sys; shutil.copyfileobj(bz2.open(sys.argv[1]), sys.stdout.buffer)' "$src" | tar xf -'';
   retarget = d: retarget' d (removeAttrs d.drvAttrs [ "world" "python3" ]);
@@ -190,6 +207,14 @@ in
   inherit (cliQN) libjpeg libjpeg8 dav1d;
   inherit (appsA) alacritty-theme gsettings-desktop-schemas shared-mime-info libsass sassc;
   inherit (webA) libyaml;
+  # arch3 (A5): more aarch64 queue leaves at x86's versions (./default.nix perPkg where they need an aarch64 fix). web/ now takes
+  # cliQ (cli with gtk's meson), whose nettle gnutls needs; libyaml's drv is the same through either set.
+  inherit (webA) ruby gnutls p11-kit;
+  inherit (cliQN) svt-av1;
+  inherit (cliQ) libtpms;
+  inherit (audioA) pipewire;
+  terminus_font = terminusA;
+  inherit (inputA) libevdev;
   inherit (fontsA) noto-fonts;
   # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
   inherit (cliQ)

@@ -135,4 +135,6 @@ let
   # app2: the libraries under the COSMIC desktop apps (icu4c, libqalculate, libheif, MuPDF; a new file, so no served drv moves); x86 only, as c11
   capp2 = if gtkMeson == null then { } else import ./c-app2.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl;
     inherit (c7) gmp6 mpfr; inherit (c1) readline; inherit (c10) dav1d; inherit (cqd) lcms2 openjpeg; inherit gtkMeson; });
-in c1 // c2 // c3 // c4 // c5 // c6 // c7 // c8 // c9 // c10 // data // ti // (if cargoPkg == null then { } else rust) // (if goChain == null then { } else gotools)
+  # arch3: rshyve.nix's libtpms (a C library) without the Rust tier, for aarch64; x86 takes it from `rust` above, unchanged
+  tpms = { inherit (import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; })) libtpms; };
+in c1 // c2 // c3 // c4 // c5 // c6 // c7 // c8 // c9 // c10 // data // ti // (if cargoPkg == null then tpms else rust) // (if goChain == null then { } else gotools)
