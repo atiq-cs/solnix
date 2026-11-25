@@ -124,5 +124,7 @@ if(onig_search(r,s,s+9,s,s+9,g,ONIG_OPTION_NONE)<0) return 1; printf("%d %d\n",g
   };
 }; sv3 = import ./sv3-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; };
   sv4 = import ./sv4-pkgs.nix { inherit (sv9) mkSrcPkg; inherit (top) zlib; inherit sv3; };
-in top // sv3 // sv4 // import ./sv5-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; inherit sv3 sv4; }
+  sv5 = import ./sv5-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; inherit sv3 sv4; };
+in top // sv3 // sv4 // sv5
   // import ./sv6-pkgs.nix { inherit (sv9) mkSrcPkg; inherit sv3; }
+  // import ./sv7-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; inherit sv3 sv5; }
