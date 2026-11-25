@@ -77,6 +77,9 @@ let
 in
 mkSrcPkg {
   pname = "ungoogled-chromium"; inherit version;
+  # No $out/lib in the run path: the package ships no library there, and lld's build-id hashes the whole output, RUNPATH
+  # included, so a run path naming $out changes the build-id under `nix-store --check`'s temporary out.
+  selfRunpath = false;
   src = { url = chromium-src.url or "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${version}-lite.tar.xz";
           sha256 = "9fdce9d3c866f97f14f7a4250915e8e5b729dc952fcfb3a35507b126233f0660"; };
   nativeTools = [ python3 gnupatch ninja nodejs gperf go rust clang-wrapper gnutar xz gzip ];
