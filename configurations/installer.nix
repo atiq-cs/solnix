@@ -253,14 +253,6 @@ in
     /usr/lib/security/$ISA/pkcs11_softtoken.so
   '';
 
-  # X1 Carbon (and other USB-HID laptops): illumos hidparser cannot parse some
-  # internal-keyboard report descriptors and hid retries forever, printing an L1
-  # message per retry to the console. hid_errlevel=0 suppresses it (hid.c:66-67);
-  # harmless on hardware without the defect.
-  environment.generatedEtc."system.d/solnix-hid-quiet" = ''
-    set hid:hid_errlevel = 0
-  '';
-
   # No channel copy on the media (as cloud-ec2): the source it copies still names private hosts in comments of
   # builder inputs, which the next world wave rewords (HOLD-next-wave.md, scrub1). The identity gate's S4-CHAN check
   # rejects any image whose channel copy names one, so restore it (drop these two lines) only after that wave.

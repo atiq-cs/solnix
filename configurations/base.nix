@@ -63,6 +63,14 @@
     set pit_is_broken = 1
   '';
 
+  # X1 Carbon (and other USB-HID laptops): illumos hidparser cannot parse some
+  # internal-keyboard report descriptors and hid retries forever, printing an L1
+  # message per retry to the console. hid_errlevel=0 suppresses it (hid.c:66-67);
+  # harmless on hardware without the defect.
+  environment.generatedEtc."system.d/solnix-hid-quiet" = ''
+    set hid:hid_errlevel = 0
+  '';
+
   # USB devices with several configurations get the FIRST one any driver takes
   # (hubdi.c hubd_create_child loops configs; usb_mid takes "usb,device"). Realtek
   # RTL8153 gigabit dongles (0bda:8153, e.g. the "uni" USB-C adapter) expose a
