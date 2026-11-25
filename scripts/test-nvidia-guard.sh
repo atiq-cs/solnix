@@ -11,8 +11,14 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/nvguard.XXXXXX"); trap 'find "$T" -depth -delete'
 mkdir -p "$T/bin"
 for c in dmesg sync modload; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done
 printf '#!/bin/sh\necho REBOOT >> "%s/reboots"\nexit 0\n' "$T" > "$T/bin/reboot"
-# fuser names one fake GPU client, pid 999999; the stub kill records each signal sent to it
-printf '#!/bin/sh\necho 999999\n' > "$T/bin/fuser"
+# fuser names one fake GPU client, pid 999999; the stub kill records each signal sent to it.  $T/fuser.exact
+# and $T/fuser.d hold what plain fuser and fuser -d print: nvidia clones a minor per open, so on the real
+# driver plain fuser prints nothing (the clients-cloned cases empty fuser.exact).
+# shellcheck disable=SC2016 # $1 belongs to the stub, not to this script
+printf '#!/bin/sh\nif [ "$1" = -d ]; then cat %s/fuser.d; else cat %s/fuser.exact; fi\n' "$T" "$T" > "$T/bin/fuser"
+echo 999999 > "$T/fuser.d"; echo 999999 > "$T/fuser.exact"
+# svcs names the bring-up's contract from $T/ctid (none by default); pgrep -c lists its processes
+printf '#!/bin/sh\ncat %s/ctid 2>/dev/null\n' "$T" > "$T/bin/svcs"; printf '#!/bin/sh\necho 999998\n' > "$T/bin/pgrep"
 cat > "$T/bin/kstat" <<EOF
 #!/bin/sh
 s=\${2##*:}; T=$T
@@ -122,6 +128,18 @@ printf '%s\n' -1 80 88 91 85 > "$T/seq.gput_C"
 run rm-kill-dryrun        ok     x SAMPLES=5 EXPECT_OFF=1 DRYRUN=1
 sigs rm-kill-dryrun ""
 grep -q 'killing its clients' "$T/log" || { echo "FAIL rm-kill-dryrun: no kill logged"; fail=1; }
+# 2026-11-25 on the X1 Extreme Gen 5: the client's fd names a cloned minor, so plain fuser found no one
+# ("0 stopped", "0 TERMed") and only the 93 C reboot acted.  The guard must find it by device instance.
+: > "$T/fuser.exact"
+printf '%s\n' -1 80 88 91 85 > "$T/seq.gput_C"
+run clients-cloned        ok     x SAMPLES=5 EXPECT_OFF=1
+sigs clients-cloned "STOP TERM CONT KILL "
+# the bring-up (site/solnix-nvidia, contract 77) holds the GPU too: never signal it
+echo "999998 999999" > "$T/fuser.d"; echo 77 > "$T/ctid"
+printf '%s\n' -1 80 88 91 85 > "$T/seq.gput_C"
+run clients-not-bringup   ok     x SAMPLES=5 EXPECT_OFF=1
+grep -q '1 stopped' "$T/log" || { echo "FAIL clients-not-bringup: $(grep -o '[0-9]* stopped' "$T/log")"; fail=1; }
+echo 999999 > "$T/fuser.d"; echo 999999 > "$T/fuser.exact"; rm -f "$T/ctid"
 rm -f "$T"/seq.*
 printf '%s\n' -1 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 > "$T/seq.rm_up"

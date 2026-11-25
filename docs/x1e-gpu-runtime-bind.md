@@ -157,10 +157,11 @@ executor RM's hooks were stubbed without.
 - The guard runs with `EXPECT_OFF=1`: its first sample must see the GPU off (no reading, psta 0, pr3_sta 0).
   Anything powered then, readable or not, means tzmon did not cut it, and it reboots.
 - The guard's limits depend on who manages a powered GPU, from `kstat -p nvidia:0:rtd3:rm_up` (patches/0005):
-  RM manages it (1): the guard SIGSTOPs the GPU's clients (every holder of a /dev/nvidia* node) at 88 C GPUT, just
-  over RM's 87 C target, SIGCONTs them at 82 C, kills them at 91 C (the last close shuts RM down and RTD3 cuts the
-  power), and reboots at 93 C (the EC cuts at about 95 C, and 93 leaves one 1 s sample at the worst measured rise,
-  1.6 C/s) or after 30 unreadable samples. SIGSTOP stops new submissions, not a kernel already queued on the GPU.
+  RM manages it (1): the guard SIGSTOPs the GPU's clients (every holder of an nvidia device but the bring-up, by
+  `fuser -d`: nvidia clones a minor per open, so plain fuser finds none) at 88 C GPUT, just over RM's 87 C target,
+  SIGCONTs them at 82 C, kills them at 91 C (the last close shuts RM down and RTD3 cuts the power), and reboots at
+  93 C (the EC cuts at about 95 C, and 93 leaves one 1 s sample at the worst measured rise, 1.6 C/s) or after 30
+  unreadable samples. SIGSTOP stops new submissions, not a kernel already queued on the GPU.
   No RM (0 or absent) for 5 samples in a row (RM init takes 3-4 s): `maxTempC` (80) once the reading is not
   falling. 93 C applies throughout. A warm first
   reading does not reboot: the cold attach brings RM up and RTD3 cuts the power after it. On 2026-11-20 the old rule

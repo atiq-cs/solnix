@@ -36,8 +36,8 @@
 #   holds the test laptop at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
 #   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
 #   samples, then counts as too hot.
-# - While RM manages the GPU, two steps act before RMMAXT, on the GPU's clients (the processes that hold a
-#   /dev/nvidia* node open, from fuser): at HOLDT (default 88, just over RM's 87 C target) they are SIGSTOPped,
+# - While RM manages the GPU, two steps act before RMMAXT, on the GPU's clients (the processes that hold an
+#   nvidia device open, see clients()): at HOLDT (default 88, just over RM's 87 C target) they are SIGSTOPped,
 #   so no new GPU work is submitted while the fds stay open and RM, still up, idles the GPU and cools it (a held,
 #   idle GPU went 59 -> 52 C in 20 s, patches/0004); they are SIGCONTed at RESUMET (82) or below.  At KILLT (91)
 #   they are killed (TERM, CONT, KILL): the last close shuts RM down and RTD3 cuts the power at once
@@ -66,11 +66,17 @@ bail() {
 }
 read_k() { kstat -p "dgputemp:0:ec:$1" 2>/dev/null | awk '{print $2}'; }
 read_rm() { kstat -p nvidia:0:rtd3:rm_up 2>/dev/null | awk '{print $2}'; }
-# The GPU's clients: every process with a /dev/nvidia* node open (fuser prints the pids on stdout).
-clients() { fuser /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
+# The GPU's clients: every process with a file open on the GPU or the control device (fuser prints the
+# pids on stdout).  NB: nvidia clones a minor on every open, so a client's fd never names the minor of a
+# /dev node, and plain fuser, which matches the exact minor, finds no one (2026-11-25: "0 stopped" at
+# 88 C).  -d matches any minor of the same device instance.  The bring-up's processes (site/solnix-nvidia)
+# are not clients: nvidia-up.sh keeps the cold-attach node open for the whole boot.
+clients() { fuser -d /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
 signal_clients() {  # signal_clients SIG: prints how many were signalled (DRYRUN: how many would be)
+  ct=$(svcs -H -o ctid site/solnix-nvidia 2>/dev/null)
+  skip=" $$ $( [ -n "$ct" ] && pgrep -c "$ct" | tr '\n' ' ') "
   c=0; for p in $(clients); do
-    [ "$p" = $$ ] && continue
+    case $skip in *" $p "*) continue;; esac
     if [ "$DRYRUN" = 1 ]; then c=$((c + 1)); else kill -"$1" "$p" 2>/dev/null && c=$((c + 1)); fi
   done; echo $c; }
 # A guard that stops (svcadm disable, a crash of this loop) must not leave the GPU's clients stopped.
