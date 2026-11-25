@@ -33,7 +33,9 @@ if [ -z "${NO_TEST_FONTS:-}" ] && [ ! -e $TF/Ahem.ttf ]; then
     https://storage.googleapis.com/chromium-fonts/9c07d19d9c5ee1ff94f717e6fb17e0c8c354e6f9
   [ "$(digest -a sha256 /var/tmp/chr3/test_fonts.tgz)" = f0e9628f9e43e3f3476cde06a1849058de460e0e037b7449ce0d42b9a73c37d5 ]
   mkdir -p $TF
-  PATH=/nix/store/qpkgld7392ja6m845d9h7nrw55i2hp85-gzip-1.13/bin:$PATH tar xzf /var/tmp/chr3/test_fonts.tgz -C $TF
+  # GNU tar with the store gzip: illumos tar would exec the absent /usr/bin/gzcat and extract nothing.
+  "${TAR:-/nix/store/3c5my4kipmrdrszf6hpd2lrn9l7yz3kc-gnutar-1.35/bin/tar}" xf /var/tmp/chr3/test_fonts.tgz -C $TF \
+    --use-compress-program="${GZIPBIN:-/nix/store/qpkgld7392ja6m845d9h7nrw55i2hp85-gzip-1.13/bin/gzip}"
 fi
 # New illumos source files (solaris/new/ mirrors the tree).
 (cd "$C3"/new && find . -type f) | while read -r f; do

@@ -90,9 +90,14 @@ base_unittests' remaining failures each come from an illumos behaviour the test 
   bug; the test explodes `Time::Min()`).
 - `DirReaderPosixUnittest.Read`, `FileUtilTest.MakeAbsoluteFilePathNoResolveSymbolicLinks`: the tests remove their
   working directory; illumos `rmdir()` refuses the cwd with EINVAL, which POSIX permits.
-- `SyncSocketTest.NonBlockingWriteTest`, and `IOWatcherFdTest.Write` in 2 runs of 3: after an AF_UNIX stream
-  socket fills, illumos reports it writable again only once the reader has drained most of the buffer, while Linux
-  reports it as soon as any space frees.
+- `SyncSocketTest.NonBlockingWriteTest`: it fills an AF_UNIX stream socket, reads one 25-byte message on the peer
+  and expects the next non-blocking write to succeed at once.  On illumos the writer's data sits in tl's write
+  queue as well as in the peer's stream head, and freeing 25 bytes at the reader does not make the writer side
+  writable: the write still fails with EAGAIN, as does poll(2), and stays so 10 ms later.  After the reader drains
+  the whole stream head (5,125 of the 21,525 bytes queued), the write fails at once and succeeds 10 ms later, when
+  tl's service procedure has moved queued data across (measured on kernel 0022 with a small C program).  Kernel
+  patch 0022 fixed the missing POLLOUT wakeup; this is the other half of the same STREAMS queueing, and a writer
+  that waits for POLLOUT (as Mojo does) is not affected.
 - `RustGTestInteropTest.VerifyTestsRegistered`: the crubit test left out (above).
 
 libumem must not be linked: whichever library links it first makes it the process's malloc, and the test
@@ -164,10 +169,9 @@ reads the fd's state again with poll(2) before dispatching, since a port event c
 was queued and callers expect the state at wait time, as epoll gives; ScheduleWork() is a `port_send()`.
 base_unittests' pump suites (`MessagePump*`, `*FdWatchController*`, `*IOWatcher*`, `*FileDescriptorWatcher*`,
 `*SingleThreadTaskExecutor*`, 198 tests, including MessagePumpEpoll's own tests run against this pump) pass,
-3 runs as nobody, with one exclusion: `IOWatcherFdTest.Write` needs a POLLOUT wakeup on an AF_UNIX stream socket
-whose full send buffer another thread drains, and illumos never delivers it, to poll(2), epoll or event ports
-alike (measured with a 20-line C program; pipes are fine).  That is a kernel bug, and Mojo writers that fill
-their socket buffer could stall on it.
+3 runs as nobody.  `IOWatcherFdTest.Write` needs a POLLOUT wakeup on an AF_UNIX stream socket whose full send
+buffer another thread drains; stock illumos never delivered it (to poll(2), epoll or event ports alike), and
+solnix's kernel patch 0022 (tl's low water mark) fixes it: the test passes, 3 runs of 3 on kernel 0022.
 
 The build uses the clang-wrapper whose lld carries `lld-tls-illumos.patch`: with the older wrapper's lld,
 headless_shell crashed in its first `thread_local` (a three-variable `__thread` test reads `9 3 0` instead of
@@ -226,6 +230,28 @@ still passes and the children keep the basic set.  On the EC2 build host mesa of
 node, so the GPU process exits at init and the browser composites in software, in both modes.  glib's UI pump wakes
 itself through a pipe in this tree, and only the browser runs it.
 
+`desktop-gate/neg-grants.sh` removes one granted privilege at a time from the live child and makes it use it.
+Measured on the package's chrome (2026-11-25): without `net_access` the network service serves no page load
+(socket creation fails with EACCES); without `file_read` pages load but the disk cache can't be opened; without
+`file_write` pages load but the cache and the profile's network state can't be written.  The GPU process's
+`file_read` can't be judged on the EC2 host, where that process exits at init; it needs a real GPU.
+
+### The Nix package
+
+`package.nix` is `.#packages.x86_64-solaris.ungoogled-chromium`: one mkSrcPkg build that makes the tree in the order
+above and runs the same `solaris/` scripts, which take their store paths from the environment.  The tools FreeBSD's
+port builds in its own steps are derivations: tsgo (TypeScript 7.0.2 with FreeBSD's vendor tarball and the
+`typescript_native_preview` patch in its source, since tsgo embeds its lib files), esbuild 0.28.2, and a Go vendor tree
+for Dawn's generator; crubit's `cc_bindings_from_rs` is built inside the build, with the rust whose rustc-dev it links.
+The install follows nixpkgs' chromium: `libexec/ungoogled-chromium/` holds chrome, chrome_crashpad_handler, ANGLE's
+libEGL.so and libGLESv2.so (the GPU process loads them from beside the browser), the .pak files, locales and resources;
+`bin/ungoogled-chromium` starts it with `--ozone-platform=wayland`.
+
+GN's executable config links with `--disable-new-dtags`, so executables would carry DT_RPATH, and mk-src-pkg rewrites
+any run path that is not a store-only DT_RUNPATH with elfedit, which chrome's `.dynstr` has no room for.  On illumos
+the link wrapper therefore links with DT_RUNPATH and appends `SOLNIX_RUNPATH`, which the package sets to mk-src-pkg's
+run path (every dependency's lib dir, gtk3's too: ui/gtk dlopens it).
+
 ## Known shortcuts (each to be replaced)
 
 - **Stack traces**: the in-process symbolizer skips its memory-region cache, as on the BSDs, though
@@ -233,7 +259,7 @@ itself through a pipe in this tree, and only the browser runs it.
 - **Hardware info** reports the manufacturer (sysinfo(2)) but no model, as on FreeBSD.  The model is in SMBIOS, but
   libsmbios brings libumem along; read `/dev/smbios` directly if the model is needed.
 - **Crubit**: `solaris/crubit.sh` builds `cc_bindings_from_rs` from the bundled crubit on the build host, with
-  the rust package's rustc-dev component; the Nix package (S6) makes it a derivation.
+  the rust package's rustc-dev component; the Nix package builds it inside its own build (not a derivation of its own).
 - **The S3 build's off switches** (in args.gn and the scripts, each commented): no ffmpeg config yet, no Vulkan,
   SwiftShader, VR or VA-API, no camera (the fake capture factory), the fake WebUSB service, the stub File System
   Access watcher, no crash handler, and V8's Wasm trap handler left out (V8 already uses explicit bounds checks on
@@ -249,7 +275,7 @@ itself through a pipe in this tree, and only the browser runs it.
   `ip_mreqn`; choosing the interface fails with ENOTSUP.  Map the index to the interface's address when something
   needs it (mDNS on a multi-homed host).
 - **Run paths at link time**: pkg-config configs carry `-Wl,-R` only where GN propagates their ldflags, so the link
-  wrapper also adds a run path for every `-L/nix/store/...` directory.
+  wrapper also adds a run path for every `-L/nix/store/...` directory (and, in the package, `SOLNIX_RUNPATH`).
 
 ## Stage status
 
@@ -264,5 +290,5 @@ itself through a pipe in this tree, and only the browser runs it.
 | S3 | headless_shell, the event-port pump, the headless gate | builds; gate passes with the sandbox on (3/3) and fails with the epoll pump |
 | S4 | `chrome` on Ozone/Wayland (no X11), the desktop gate | builds; gate passes with the sandbox on as nobody on a nested COSMIC session |
 | S5 | ungoogled-chromium's patches | all 110 apply (with FreeBSD's ungoogled port set on top, 0 rejects) |
-| S6 | Nix package | in progress |
+| S6 | Nix package | builds in the wave12 world; publish gate passes; desktop gate passes with the sandbox on |
 | S7 | sandbox parity with Linux | after S6 |

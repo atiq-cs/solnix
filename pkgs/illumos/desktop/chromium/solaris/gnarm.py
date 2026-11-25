@@ -161,12 +161,18 @@ sub("sandbox/policy/mojom/sandbox.mojom", "  [EnableIf=is_freebsd]\n  kVideoCapt
 # The pkg-config run paths above stop where a config stops: GN carries lib_dirs to the final link through static
 # deps but not ldflags, so a library from a plain (not all_dependent) config, nss for one, is found at link time
 # and missing at run time (root_store_tool: libnspr4.so not found).  The link wrappers run every C++ link, so on
-# illumos they turn each store -L directory into a run path as well.
+# illumos they turn each store -L directory into a run path as well.  They also link with DT_RUNPATH (GN's executable
+# config asks for DT_RPATH; illumos's ld.so.1 reads both alike), and add SOLNIX_RUNPATH when the Nix package sets it
+# (mk-src-pkg's rp_for: every dep's lib dir, gtk3's too, which ui/gtk dlopens): mk-src-pkg leaves a store-only RUNPATH
+# as linked, where it would have to rewrite an RPATH with elfedit, and chrome's .dynstr has no room for that.
 sub("build/toolchain/wrapper_utils.py", "    command = whole_archive.wrap_with_whole_archive(command)\n",
     "    command = whole_archive.wrap_with_whole_archive(command)\n\n"
     "    if sys.platform.startswith('sunos'):\n"
     "        command += ['-Wl,-R,' + a[2:] for a in command\n"
-    "                    if a.startswith('-L/nix/store/')]\n")
+    "                    if a.startswith('-L/nix/store/')]\n"
+    "        command += ['-Wl,--enable-new-dtags']\n"
+    "        if os.environ.get('SOLNIX_RUNPATH'):\n"
+    "            command += ['-Wl,-R,' + os.environ['SOLNIX_RUNPATH']]\n")
 sub("build/toolchain/wrapper_utils.py", "import subprocess\nimport shutil\n", "import subprocess\nimport shutil\nimport sys\n")
 
 # node: GN actions run third_party/node/node.py, which picks a prebuilt by platform.system(); illumos reports SunOS.

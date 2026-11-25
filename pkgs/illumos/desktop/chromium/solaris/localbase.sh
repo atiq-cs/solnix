@@ -17,7 +17,7 @@ GPERF=${GPERF:-/nix/store/prxj9g63pqjgapq8gzgbkgcwqfxhibv3-gperf-3.3}
 LLVMSRC=${LLVMSRC:-/nix/store/68ipr45m28cvj52h7wfbk0f43lrcghma-llvm-project-23.1.4.src.tar.xz}
 TAR=${TAR:-/nix/store/3c5my4kipmrdrszf6hpd2lrn9l7yz3kc-gnutar-1.35/bin/tar}
 XZ=${XZ:-/nix/store/6arlf609c52l33jv286p56ppd4izi8wa-xz-5.8.1/bin/xz}
-GZIP=${GZIP:-/nix/store/qpkgld7392ja6m845d9h7nrw55i2hp85-gzip-1.13/bin/gzip}
+GZIPBIN=${GZIPBIN:-/nix/store/qpkgld7392ja6m845d9h7nrw55i2hp85-gzip-1.13/bin/gzip}
 PATCH=${PATCH:-/nix/store/348f7nynfg0g2mgvcrb814cymxpvbqkx-gnupatch-2.8/bin/patch}
 PY=${PY:-/nix/store/l8g132mvplkvcwi9dikywi6zxlzb1708-python3-3.13.18/bin/python3}
 CRUBIT=${CRUBIT:-/var/tmp/chr8/crubit-target/release/cc_bindings_from_rs}
@@ -70,7 +70,7 @@ fi
 TSL="$S"/third_party/typescript/linux-amd64/src/lib
 if ! grep -q 'Chromium modification' "$TSL"/lib.dom.d.ts 2>/dev/null; then
   mkdir -p "$TSL"
-  "$TAR" xf "$C3"/tslibs.tgz --use-compress-program="$GZIP" -C "$TSL"
+  "$TAR" xf "$C3"/tslibs.tgz --use-compress-program="$GZIPBIN" -C "$TSL"
 fi
 ln -sfn "$CLANG"/lib/libclang.so "$S"/third_party/llvm-libclang/lib/libclang.so
 cd "$S"

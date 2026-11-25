@@ -543,7 +543,19 @@ let
   # The ungoogled-chromium port, stage 1 (./desktop/chromium): gn and the pinned sources. Its own dir, so nothing else moves.
   chromium = import ./desktop/chromium { inherit (gtk) ninja; inherit (cli) python3 cmake gnupatch;
     clang-wrapper = llvmPackages_23.clang-wrapper;
-    mkSrcPkg = a: srcPkgs.mkSrcPkg (a // { nativeTools = a.nativeTools ++ [ gtk.gtkTools ] ++ srcPkgs.hostTools; }); };
+    mkSrcPkg = a: srcPkgs.mkSrcPkg (a // { nativeTools = a.nativeTools ++ [ gtk.gtkTools ] ++ srcPkgs.hostTools; });
+    browserInputs = let g = graphics; in rec {
+      inherit (goChain) goPkg; go = goChain.go_1_26; inherit (cargo) vendorOf;
+      inherit (gtk) nodejs gperf; rust = rust199; inherit (mesaNvk) bindgen-cli;
+      inherit (llvmPackages_23) clang llvm;
+      inherit (srcPkgs) coreutils nss gnutar gzip pkgconf; inherit (srcPkgs.nixChain) xz;
+      # What chrome links (elfdump NEEDED, measured on the host build) plus gtk3, which ui/gtk loads; pkg-config reads the
+      # same set and the build-only ones (wayland-protocols, the headers-only libraries under cairo/pango/harfbuzz).
+      deps = [ gtk.glib srcPkgs.nss srcPkgs.nspr gtk.at-spi2-core g.dbus gtk.fontconfig gtk.freetype g.libdrm g.libxkbcommon
+        audio.libpulseaudio g.libffi g.mesa gtk.cairo gtk.harfbuzz gtk.pango gtk.gtk3 gtk.gdk-pixbuf g.wayland world ];
+      linkDeps = [ g.wayland-protocols g.expat gtk.fribidi gtk.libpng g.pixman gtk.pcre2 srcPkgs.zlib
+        srcPkgs.nixChain.bzip2 srcPkgs.nixChain.brotli gtk.libepoxy gtk.libjpeg-turbo ];
+      pcPkgs = deps ++ linkDeps; }; };
   # PipeWire + the illumos OSS SPA backend (./audio): its own dir, so no graphics/ or desktop/gtk/ out moves.
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
     inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
@@ -1909,7 +1921,7 @@ in
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (speech) picotts speechd;
-  inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx;
+  inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;

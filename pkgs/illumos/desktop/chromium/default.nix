@@ -2,7 +2,7 @@
 # Its own directory, so no existing out moves: nothing outside this file reads it (desktop/gtk and graphics/ are
 # hashed whole by some recipes; wave11 lesson). The plan, the stages and the decision points are in
 # docs/chromium-illumos.md.
-{ mkSrcPkg, ninja, python3, cmake, gnupatch, clang-wrapper }:
+{ mkSrcPkg, ninja, python3, cmake, gnupatch, clang-wrapper, browserInputs ? null }:
 let
   # The Chromium release, and the ungoogled-chromium tag built on it.  157.0.8103.78, not the queue's .38: FreeBSD's port
   # shipped .78 (freebsd-ports b4fabcfcf, 2026-11-13), and its tested patch set is the base of our illumos arm.
@@ -60,4 +60,9 @@ in rec {
     url = "https://codeload.github.com/ungoogled-software/ungoogled-chromium/tar.gz/refs/tags/${ungoogledTag}";
     sha256 = "4028ace0113428dd9ffb0d27f27a54af1b3c1cec9431862ea130ec7f5a74cf9f";
   };
+
+  # S6: the browser (./package.nix).  browserInputs: the toolchain and desktop libraries, from ../../default.nix.
+  ungoogled-chromium = import ./package.nix (browserInputs // {
+    inherit mkSrcPkg python3 gnupatch ninja gn clang-wrapper chromium-src ungoogled-chromium-src;
+    version = chromiumVersion; });
 }
