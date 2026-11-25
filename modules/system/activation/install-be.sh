@@ -357,6 +357,9 @@ etc_copy() {
     # sshd's safe_path() walks the key file's realpath and refuses a group-writable
     # directory; /nix/store is 1775 root:nixbld. NixOS copies these too (mode 0444).
     ssh/authorized_keys.d/*) return 0 ;;
+    # tools edit it in place: libfsmgt appends to it (fs_mount_defaults.c fopen "a"),
+    # libbe rewrites it on beadm create.
+    vfstab) return 0 ;;
   esac
   return 1
 }
@@ -375,6 +378,13 @@ done || die "laying the managed /etc"
 # generation managed): removed, as setup-etc.pl's cleanup does.
 find etc -type l ! -name static | while read -r l; do
   case "$(rl "$l")" in *static/"${l#etc/}") [ -e "$R$ETC/${l#etc/}" ] || [ -h "$R$ETC/${l#etc/}" ] || rm -f "$l" ;; esac
+done
+# system.d is the generation's (a boot-archive input, laid as real copies), so the link cleanup above never sees a
+# file an earlier generation laid there: a cloned BE kept it. Removed when this generation does not declare it. lixi
+# carried the installer media's solnix-live-arc (a 512 MB ARC cap) through every generation after its install.
+for f in etc/system.d/*; do
+  [ -f "$f" ] || continue
+  [ -e "$R$ETC/${f#etc/}" ] || [ -h "$R$ETC/${f#etc/}" ] || { say "removing /$f (not in this generation)"; rm -f "$f"; }
 done
 # accounts: stock lines stay; the toplevel's users (users.users) replace same-named ones.
 # A declared user with no hashedPassword (shadow "NP") keeps the password already

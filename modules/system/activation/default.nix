@@ -161,6 +161,23 @@ let
       done
     fi
 
+    # 6. Swap (swapDevices, the swap lines of etc/vfstab): add this generation's devices that are not in use, and
+    #    remove the ones the running generation listed and this one does not, as NixOS's switch-to-configuration does
+    #    with the swaps in /etc/fstab. A boot adds them from /etc/vfstab (swapadd in svc:/system/filesystem/usr).
+    swaps_of() { [ -f "$1/etc/vfstab" ] && awk '$1 !~ /^#/ && $4 == "swap" {print $1}' "$1/etc/vfstab"; }
+    active=$(/usr/sbin/swap -l 2>/dev/null | awk 'NR > 1 {print $1}')
+    for d in $(swaps_of "$SYS"); do
+      echo "$active" | grep -qxF "$d" && continue
+      echo "adding swap $d"; /usr/sbin/swap -a "$d" 2>&1 || echo "WARNING: swap -a $d failed" >&2
+    done
+    if [ -n "$OLD" ]; then
+      for d in $(swaps_of "$OLD"); do
+        swaps_of "$SYS" | grep -qxF "$d" && continue
+        echo "$active" | grep -qxF "$d" || continue
+        echo "removing swap $d (not in this generation)"; /usr/sbin/swap -d "$d" 2>&1 || echo "WARNING: swap -d $d failed" >&2
+      done
+    fi
+
     echo "solnix activation complete"
   '';
 

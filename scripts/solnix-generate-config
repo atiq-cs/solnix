@@ -9,7 +9,8 @@
 # Writes (as nixos-generate-config --flake does):
 #   DIR/hardware-configuration.nix  ALWAYS regenerated: what was detected (wired
 #                                   NICs -> networking.interfaces.<n>.dhcp, the
-#                                   Intel wifi chip -> hardware.wirelessIw[mx]).
+#                                   Intel wifi chip -> hardware.wirelessIw[mx],
+#                                   swap devices -> swapDevices).
 #   DIR/configuration.nix           only if absent (or --force): hostname, an admin
 #                                   user to fill in, systemPackages.
 #   DIR/flake.nix                   only if absent (or --force): solnixConfigurations.<host>.
@@ -17,9 +18,9 @@
 # use --root /a after solnix-install has mounted a target, or --dir anywhere).
 #
 # What NixOS puts in hardware-configuration.nix and solnix does NOT, and why:
-#   fileSystems / swapDevices: the solnix layout is fixed by the installer
-#     (<pool>/ROOT/<be> is the BE, <pool>/nix and <pool>/home outside it; ZFS
-#     mounts them), so there is nothing per-machine to declare.
+#   fileSystems: the solnix layout is fixed by the installer (<pool>/ROOT/<be>
+#     is the BE, <pool>/nix and <pool>/home outside it; ZFS mounts them), so
+#     there is nothing per-machine to declare.
 #   boot.initrd.availableKernelModules: illumos has no initrd module list; the
 #     installer copies the machine's device bindings (/etc/path_to_inst) into
 #     the BE, and the media carries the whole driver database.
@@ -60,6 +61,12 @@ _ids=$( { /usr/lib/pci/pcieadm show-devs -p -o vid,did 2>/dev/null | tr 'A-F' 'a
           prtconf -pv 2>/dev/null | grep -ioE "pci(ex)?8086,[0-9a-f]{4}" | sed 's/^pci\(ex\)\{0,1\}//'; } | sort -u)
 _intelwifi=$(echo "$_ids" | grep -xE '8086,(2723|2725|02f0|06f0|34f0|3df0|43f0|a0f0|51f0|54f0|7af0|7e40|a370|9df0|31dc|08b1|08b2|095a|095b|3165|3166|24f3|24fd|2526|30dc)')
 _disk=$(diskinfo -Hp 2>/dev/null | awk -F'\t' '{print $2" ("$3" "$4", "$1")"}' | head -4)
+# Swap: the devices in use (nixos-generate-config reads /proc/swaps). On the live media nothing is in use yet, and
+# the swap is the <pool>/swap zvol solnix-install is about to create.
+_swaps=$(swap -l 2>/dev/null | awk 'NR > 1 {print $1}')
+if [ -z "$_swaps" ]; then
+  case "$(df -n / 2>/dev/null)" in *zfs*) : ;; *) _swaps="/dev/zvol/dsk/${SOLNIX_POOL:-rpool}/swap" ;; esac
+fi
 
 _hw() {
   echo "# Do not modify this file: solnix-generate-config regenerates it, and"
@@ -86,6 +93,11 @@ _hw() {
     echo "  # hardware.wirelessIwm.enable = true;   # AC 7260-9560 (iwm; the X1's 8086:a370)"
   fi
   [ -n "$_wlinks" ] && echo "  # wifi datalinks attached now: $(echo $_wlinks)"
+  if [ -n "$_swaps" ]; then
+    echo "  swapDevices = ["
+    for _s in $_swaps; do echo "    { device = \"$_s\"; }"; done
+    echo "  ];"
+  fi
   echo "}"
 }
 

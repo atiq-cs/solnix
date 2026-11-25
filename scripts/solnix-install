@@ -2449,7 +2449,7 @@ esac
 # Never encrypted: nothing at that point of boot can ask for a passphrase.
 # Mounted now at $ALTROOT/var/<x>, so install-be's stock /var lands in them.
 # The crash-dump zvol, as every illumos installer creates one (OpenIndiana/OmniOS: rpool/dump). Outside every BE, so
-# a panic in any generation leaves a dump for savecore. Without it dumpadm falls back to swap, and a solnix install has
+# a panic in any generation leaves a dump for savecore. Without it dumpadm falls back to swap, and a solnix install had
 # no swap: a panic left nothing (measured on the X1 Extreme Gen 5, 2026-10-25: "Dump device: none (dumps disabled)"). Sized like
 # OpenIndiana's installer: half of RAM, between 1 and 16 GiB. solnix.dumpadm (modules/config/dumpadm.nix) names it.
 if ! zfs list -H "$POOL/dump" >/dev/null 2>&1; then
@@ -2463,6 +2463,21 @@ if ! zfs list -H "$POOL/dump" >/dev/null 2>&1; then
   [ -n "${SOLNIX_IMAGE_BUILD:-}" ] && _dumpg=1
   zfs create -V ${_dumpg}G "$POOL/dump" || die "failed to create the dump zvol $POOL/dump"
   log "created $POOL/dump (${_dumpg} GiB) for kernel crash dumps"
+fi
+# The swap zvol, as OpenIndiana's and OmniOS's installers create one. illumos reserves swap for every anonymous
+# allocation (no overcommit), so without a swap device the reservation limit is RAM alone: lixi (32 GB, no swap) ran
+# out of it in 17 s with a GPU job holding memory, and the desktop and ipmgmtd crashed. Half of RAM, between 1 and
+# 16 GiB, at most a tenth of the pool (Calamares' cap). The properties are OmniOS kayak's (disk_help.sh
+# create_swap_dump). swapDevices names it (solnix-generate-config writes it). An image is built for a machine it has
+# not seen, and its configuration lists no swap, so it gets none.
+if [ -z "${SOLNIX_IMAGE_BUILD:-}" ] && ! zfs list -H "$POOL/swap" >/dev/null 2>&1; then
+  _ramk=$(prtconf 2>/dev/null | awk '/^Memory size/ { print $3 * 1024 }')
+  _swapg=$(( ${_ramk:-2097152} / 2 / 1048576 )); [ "$_swapg" -gt 16 ] && _swapg=16
+  _poolt=$(( $(zpool list -Hp -o size "$POOL" 2>/dev/null || echo 10737418240) / 10 / 1073741824 ))
+  [ "$_swapg" -gt "$_poolt" ] && _swapg=$_poolt; [ "$_swapg" -lt 1 ] && _swapg=1
+  zfs create -V ${_swapg}G -b "$(pagesize 2>/dev/null || echo 4096)" -o logbias=throughput -o sync=always \
+    -o primarycache=metadata -o secondarycache=none "$POOL/swap" || die "failed to create the swap zvol $POOL/swap"
+  log "created $POOL/swap (${_swapg} GiB); swapDevices = [ { device = \"/dev/zvol/dsk/$POOL/swap\"; } ] uses it"
 fi
 VAR_SHARED="adm cores crash cron fm lib log logadm mail saf spool tmp svc/log"
 zfs list -H "$POOL/var" >/dev/null 2>&1 \

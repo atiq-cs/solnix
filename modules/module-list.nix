@@ -17,6 +17,7 @@
   ./config/sudo.nix
   ./config/dumpadm.nix
   ./config/zfs.nix
+  ./config/swap.nix
   ./config/coreadm.nix
   ./config/user-limit.nix
   ./config/libumem.nix
