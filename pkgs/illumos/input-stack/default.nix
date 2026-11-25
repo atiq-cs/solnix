@@ -50,7 +50,8 @@ rec {
       # udevtest: the touchpad question Settings asks (cosmic-itest t0 touchpad-udev), linked to the installed library
       gcc -std=gnu11 -Wall -Werror -I. -I$gate/usr/include -o "$out/bin/udevtest" udevtest.c -L"$out/lib/amd64" -ludev \
         -Wl,-R,"$out/lib/amd64:$libc/lib/amd64"
-      cp check.log "$out/share/libudev-solnix/"
+      # the log records the gcc command lines, which name the gate proto: Nix would make that a runtime reference
+      h=$(basename "$gate" | cut -c1-32); sed "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" check.log > "$out/share/libudev-solnix/check.log"
       printf 'prefix=%s\nlibdir=%s/lib/amd64\nincludedir=%s/include\nName: libudev\nDescription: solnix libudev (libudev-solnix)\nVersion: 255\nLibs: -L%s/lib/amd64 -ludev\nCflags: -I%s/include\n' \
         "$out" "$out" "$out" "$out" "$out" > "$out/lib/amd64/pkgconfig/libudev.pc"
       # DT_CHECKSUM -> 0, as mk-src-pkg does (../zero-checksum.sh says why: udevtest's RUNPATH names $out, so --check differed)
