@@ -29,8 +29,42 @@ let
   gtkTools = import ../desktop/gtk/tools.nix { mkSrcPkg = mkCores; inherit (cli) python3 gnupatch; inherit (gtools) samurai; inherit (base) pkgconf gettext;
     inherit (srcPkgs) bash; };
   # tools.path stays ':' (b1's libpng text interpolates it, so its row stays put); mesonBuild sets the meson PATH itself, and the farm has pkg-config
-  gtkBase = import ../desktop/gtk/base.nix { a64Fonts = true; mkSrcPkg = mkCores; inherit zlib; tools = gtkTools // { path = ":"; }; inherit (cli) python3 cmake;
+  gtkBase = import ../desktop/gtk/base.nix gtkBaseArgs;
+  gtkBaseArgs = { a64Fonts = true; mkSrcPkg = mkCores; inherit zlib; tools = gtkTools // { path = ":"; }; inherit (cli) python3 cmake;
     graphics = glibs; inherit (srcPkgs) nixChain; noto-sans = cosmicData'.noto-sans; };
+  # gi1: gtk/base.nix again with introspection, for gobject-introspection alone. Its glib is a second glib-2.88.1 out (GIRs
+  # on), next to gtkBase's served one; nothing else takes from this set until the aarch64 rebuild switches gtkBase over.
+  gtkBaseGI = import ../desktop/gtk/base.nix (gtkBaseArgs // { mkSrcPkg = giFix;
+    giTools = { inherit (homePkgs) flex; bison = final.bison; setuptools = cliQ."python3.13-setuptools"; }; });
+  # The aarch64 fixes, only on the GI glib and the two gobject-introspection builds (gi0 and the final one); glib0 (gi0's glib),
+  # pcre2 and the rest stay gtkBase's served drvs. g-ir-scanner runs `ldd` by name to find the dump binary's libraries, and the
+  # aarch64 store PATH has none (./tools.nix: the bootstrap /usr/bin/ldd by absolute path), so it goes on a build-time PATH dir.
+  # absolute_shlib_path.patch is a store file, which lp64Fix's lib/amd64 -> lib rewrite of the builder text never reaches: its
+  # fallback libdir made every GIR name lib/amd64/<lib>.so (measured: the typelib's libgobject failed to load).
+  giFix = a: let giBuild = a.pname == "gobject-introspection"; in mkCores (if !giBuild && !(a.pname == "glib" && a ? nativeTools) then a
+    else a // { build = ''mkdir -p "$TMPDIR/ldd"; ln -s /usr/bin/ldd "$TMPDIR/ldd/ldd"; export PATH="$TMPDIR/ldd:$PATH"'' + "\n"
+      + (if giBuild then rep1 giShlibPatch (giShlibPatch + "\n" + giShlibSed) a.build else a.build)
+      + (if giBuild && (builtins.head a.deps).drvPath != gtkBase.glib.drvPath then giCheck else ""); });
+  giShlibPatch = "patch -p1 < ${../desktop/gtk/patches/gobject-introspection-1.86.0-absolute-shlib-path.patch}";
+  # [4]: lp64Fix rewrites the literal text lib/amd64 in this builder too, which would turn the sed into a no-op
+  giShlibSed = ''sed -i "s|'lib/amd6[4]'|'lib'|" giscanner/scannermain.py; ! grep -q 'amd6[4]' giscanner/scannermain.py'';
+  # The final gobject-introspection (built on the GI glib, not on gtkBase's glib as gi0 is) gets the in-build check: g-ir-compiler
+  # compiles glib's GLib-2.0 and GObject-2.0 GIRs, and ./a64-gi-check.c calls g_type_name through GObject-2.0.typelib, with this
+  # package's libgirepository-1.0 on those typelibs and with glib's libgirepository-2.0 on glib's own: the typelib's
+  # shared-library path and libffi's aarch64 call path, both at once.
+  giCheck = let g = gtkBaseGI.glib; in ''
+
+    mkdir "$TMPDIR/tl"
+    for n in GLib-2.0 GObject-2.0; do "$out/bin/g-ir-compiler" --includedir=${g}/share/gir-1.0 ${g}/share/gir-1.0/$n.gir -o "$TMPDIR/tl/$n.typelib"; done
+    for v in 1 2; do
+      if [ $v = 1 ]; then f="-DGIREPO1 -I$out/include/gobject-introspection-1.0 -L$out/lib -Wl,-R,$out/lib -lgirepository-1.0"
+      else f="-I${g}/include/glib-2.0/girepository -lgirepository-2.0"; fi
+      $CC -I${g}/include/glib-2.0 -I${g}/lib/glib-2.0/include ${./a64-gi-check.c} -o "$TMPDIR/gichk$v" $f \
+        -L${g}/lib -Wl,-R,${g}/lib -lgobject-2.0 -lglib-2.0
+      if [ $v = 1 ]; then t="$TMPDIR/tl"; else t=${g}/lib/girepository-1.0; fi
+      "$TMPDIR/gichk$v" "$t" | grep -qx 'gi-invoke GObject' || { echo "FATAL: gi invoke (girepository $v)" >&2; exit 1; }
+    done
+  '';
   # graphics/input.nix's pixman, and desktop/gtk/gfx.nix's cairo/pango/gdk-pixbuf (graphics = pixman only; no mesa/wayland on aarch64)
   gtkGfx = import ../desktop/gtk/gfx.nix { mkSrcPkg = mkCores; tools = gtkTools; inherit zlib; base = gtkBase; inherit (srcPkgs) nixChain;
     inherit (base) libxml2; graphics = glibs // { inherit (ginputS) pixman; inherit (glibsD) dbus; inherit (glibsS) wayland wayland-protocols; }; };
@@ -220,6 +254,7 @@ in
   terminus_font = terminusA;
   inherit (inputA) libevdev;
   inherit (jsonA) json-glib;   # arch4
+  inherit (gtkBaseGI) gobject-introspection;   # gi1
   inherit (fontsA) noto-fonts;
   # arch4 (A6): the shared cli/c-a6.nix (x86 builds the same recipes), through cliQ (c10's lzip, for ed's .tar.lz)
   inherit (cliQ) lz4 ed time unifdef hello sharutils libdaemon lhasa duktape json_c apr aspell mandoc;
