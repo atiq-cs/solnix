@@ -320,6 +320,14 @@ let
       fi
     }
 
+    # discard_be <why>: the BE do_boot created could not be finished, so unmount and destroy it. Left mounted at
+    # $BEROOT_MP it made the next `boot` fail to mount its own BE there; left at all, it is a BE nobody should activate.
+    discard_be() {
+      echo "FATAL: $1; destroying the unfinished BE $be" >&2
+      beadm destroy -fFs "$be" >&2 || echo "FATAL: beadm destroy $be failed too: unmount and destroy it by hand" >&2
+      exit 1
+    }
+
     do_boot() {   # $1 = toplevel
       register_generation "$1"
       be="solnix-$gen"
@@ -336,18 +344,23 @@ let
         return
       fi
       echo "== creating boot environment $be for generation $gen =="
+      # A BE still mounted at $BEROOT_MP (a `boot` that failed before discard_be existed) makes beadm mount fail.
+      for _o in $(beadm list -H 2>/dev/null | awk -F';' -v m="$BEROOT_MP" '$4 == m {print $1}'); do
+        echo "unmounting BE $_o, left mounted at $BEROOT_MP by an earlier boot"
+        beadm unmount "$_o" || { echo "FATAL: BE $_o is mounted at $BEROOT_MP and will not unmount" >&2; exit 1; }
+      done
       beadm list "$be" >/dev/null 2>&1 && { echo "BE $be exists; destroying to re-create"; beadm destroy -f -F "$be" 2>/dev/null || true; }
       beadm create "$be" || { echo "FATAL: beadm create $be failed" >&2; exit 1; }
 
       # mount the new BE and lay the target closure into ITS /nix/store, set its
       # run-current-system, install the target's SMF manifests + activate.
       mkdir -p "$BEROOT_MP"
-      beadm mount "$be" "$BEROOT_MP" || { echo "FATAL: beadm mount $be failed" >&2; exit 1; }
+      beadm mount "$be" "$BEROOT_MP" || discard_be "beadm mount $be failed"
 
       # the same step install and image use (IFACE-1): early set into the BE's own
       # /nix, links into the shared store, /etc, SMF, /boot, boot_archive.
       SOLNIX_ROOT="$BEROOT_MP" SOLNIX_STORE_ROOT="" SOLNIX_POOL="$POOL" SOLNIX_BE="$be" \
-        /sbin/sh "$1/bin/install-be" "$1" || { echo "FATAL: install-be failed for $be" >&2; exit 1; }
+        /sbin/sh "$1/bin/install-be" "$1" || discard_be "install-be failed for $be"
       relink "$1" "$BEROOT_MP/run-current-system" 2>/dev/null || true
 
       # The target's SMF manifests are staged by install-be (real copies in the BE's
@@ -375,7 +388,7 @@ let
       if [ -e "$1/site-profile.xml" ]; then
         mkdir -p "$BEROOT_MP/etc/svc/profile/site"
         cp "$1/site-profile.xml" "$BEROOT_MP/etc/svc/profile/site/solnix.xml" \
-          || { echo "FATAL: failed to stage site-profile.xml into $BEROOT_MP" >&2; exit 1; }
+          || discard_be "failed to stage site-profile.xml into $BEROOT_MP"
       fi
       bootadm update-archive -f -R "$BEROOT_MP" 2>&1 | tail -3 || true
 

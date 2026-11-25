@@ -34,6 +34,10 @@ T=$(mktemp -d /tmp/smf-declared.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 say() { echo "smf-declared: $*"; }
 rc=0
+# `svccfg -s <fmri>` fails the same way for an instance that isn't there and for a repository svccfg can't reach (a
+# private svc.configd that dies at start), and the loops below skip the instance on either. Read the repository once
+# first, so an unreachable one fails the run instead of making every step below a silent no-op.
+"$SVCCFG" list >/dev/null </dev/null || { say "FAILED to read the repository ${SVCCFG_REPOSITORY:-(live)}" >&2; exit 1; }
 
 # persistent properties and groups of an instance and its service, one per line; general/enabled is handled apart.
 props() {   # $1 = instance fmri, $2 = snapshot name, or "" for the editing view

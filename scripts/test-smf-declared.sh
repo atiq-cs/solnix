@@ -15,6 +15,7 @@
 #      in the editing view and in the running snapshot          (mutant M1: no revert, i.e. no delcust analog)
 #   C3 undeclared: still disabled, its setenv kept              (negative control)
 #   C4 the site profile: skipped by a hash-checked apply before, applied after its hash is forgotten (mutant M3)
+#   C5 a repository svccfg can't reach (its svc.configd won't start) fails the run, not skips every instance
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 SD=${SMF_DECLARED_SH:-$here/../modules/system/activation/smf-declared.sh}
@@ -100,6 +101,16 @@ out=$(sh "$SD" "$T/list" "$PROF" 2>&1); echo "$out" | sed 's/^/  | /'
 echo "$out" | grep 'desk3-declared:default: drop start/environment' >/dev/null || { echo "FAIL: no log of the dropped property"; bad=1; }
 echo "$out" | grep 'desk3-undeclared' >/dev/null && { echo "FAIL: touched the undeclared service"; bad=1; }
 r=$(check "$T/r1.db"); [ -z "$r" ] && echo "PASS: C1-C4 with the fix" || { echo "FAIL:$r with the fix"; bad=1; }
+
+# C5: a repository svccfg can't reach fails the run. install-be's svc.configd died of SIGSYS on an older kernel, and
+# every per-instance step skipped as if no declared instance existed (rc 0).
+setup "$T/r5.db" || { echo "FAIL: fixture setup (C5)"; exit 1; }
+if SVCCFG_CONFIGD_PATH=/usr/bin/false sh "$SD" "$T/list" "$PROF" > "$T/c5.out" 2>&1; then
+  echo "FAIL: C5 smf-declared exited 0 with no repository server"; bad=1
+else
+  grep 'FAILED to read the repository' "$T/c5.out" >/dev/null && echo "PASS: C5 no repository server fails the run" \
+    || { echo "FAIL: C5 failed without saying why"; sed 's/^/  | /' "$T/c5.out"; bad=1; }
+fi
 
 # mutants: each must fail the check it targets
 mut() {   # $1 = id, $2 = check it must fail, $3 = sed expression
