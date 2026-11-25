@@ -96,6 +96,10 @@ let
   audioA = import ../audio { mkSrcPkg = mkCores; inherit (base) pkgconf hostTools; inherit (homePkgs) world; inherit (glibsD) dbus;
     inherit (gtools) samurai; inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; gtkTools = a64.shAlias;
     inherit (gtkBase) glib; meson = gtkTools.meson; pcPriv = [ gtkBase.pcre2 glibs.libffi srcPkgs.zlib ]; };
+  # arch4: json-glib without introspection (./a64-jsonglib.nix), on audioA's sets
+  jsonA = import ./a64-jsonglib.nix { mkSrcPkg = mkCores; inherit (base) pkgconf hostTools; inherit (homePkgs) world; inherit (gtools) samurai;
+    inherit (cli) python3; inherit (base) gettext; gtkTools = a64.shAlias; inherit (gtkBase) glib; meson = gtkTools.meson;
+    pcPriv = [ gtkBase.pcre2 glibs.libffi srcPkgs.zlib ]; };
   # arch3: input-stack's libevdev, a mkSrcPkg recipe (libudev-solnix stays x86: a plain derivation that names x86's lib/amd64)
   inputA = import ../input-stack { mkSrcPkg = mkCores; inherit (base) pkgconf hostTools; meson = gtkTools.meson; inherit (gtools) samurai;
     libc = null; inherit (homePkgs) world; inherit (cli) python3 bzip2-bin; gate = null; solnixDev = null; tools = [ ]; inherit system; };
@@ -215,6 +219,7 @@ in
   inherit (audioA) pipewire;
   terminus_font = terminusA;
   inherit (inputA) libevdev;
+  inherit (jsonA) json-glib;   # arch4
   inherit (fontsA) noto-fonts;
   # arch4 (A6): the shared cli/c-a6.nix (x86 builds the same recipes), through cliQ (c10's lzip, for ed's .tar.lz)
   inherit (cliQ) lz4 ed time unifdef hello sharutils libdaemon lhasa duktape json_c apr aspell mandoc;
