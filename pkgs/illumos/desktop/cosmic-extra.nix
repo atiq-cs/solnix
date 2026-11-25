@@ -224,6 +224,16 @@ in {
       e src/page/location.rs 'Command::new("timedatectl")' 'Command::new("${world}/usr/bin/false")'
       e src/page/wifi/mod.rs 'Command::new("nm-connection-editor")' 'Command::new("${world}/usr/bin/false")'
       ! grep -rn 'Command::new("[a-z]' --include=*.rs src || { echo "FATAL: initial-setup: a bare-name exec is left" >&2; exit 1; }
+      # crabtime 1.1.4 (a11y.rs's #[crabtime::function]) puts the wall-clock start, the expansion's duration and its
+      # pid-keyed output dir in a doc comment of every expansion, so the binary differed between two builds (nix-store
+      # --check: the .llvm.<n> suffixes of 8 codegen units). The three become constants, and the file's checksum is re-stamped.
+      f=vendor/crabtime-internal/src/lib.rs
+      for v in start_time duration output_dir_str; do
+        [ "$(grep -c "^        /// [A-Za-z ]*: {$v}$" $f)" = 1 ] || { echo "FATAL: crabtime anchor $v" >&2; exit 1; }
+        sed -i "s|^\(        /// [A-Za-z ]*: \){$v}$|\1-|" $f
+      done
+      sed -i "s|\"src/lib.rs\":\"[0-9a-f]\{64\}\"|\"src/lib.rs\":\"$(sha256sum $f | cut -d' ' -f1)\"|" vendor/crabtime-internal/.cargo-checksum.json
+      grep -q "$(sha256sum $f | cut -d' ' -f1)" vendor/crabtime-internal/.cargo-checksum.json || { echo "FATAL: crabtime checksum" >&2; exit 1; }
     '';
     install = ''
       install -Dm0644 res/icon.svg "$out/share/icons/hicolor/scalable/apps/com.system76.CosmicInitialSetup.svg"
