@@ -8,11 +8,14 @@
 #    does this with metrics (200+ifindex wired, 300+ifindex wireless); illumos has no
 #    route metrics and round-robins equal defaults, so the losing route is removed;
 #  - probes each wired default gateway: after NETD_MISS misses its default route is
-#    removed, after NETD_OK answers it is put back.
+#    removed, after NETD_OK answers it is put back;
+#  - restarts DHCP on a link that is up with no lease, when the link comes up and when
+#    dhcpagent has had no answer for NETD_DHCP_STUCK seconds (dhcpcd rebinds on carrier up).
 # Config comes from the SMF method environment (see the module).
 PATH=/usr/sbin:/usr/bin:/sbin
-: ${NETD_TICK:=3} ${NETD_MISS:=3} ${NETD_OK:=5} ${NETD_DHCP_ALL:=0} ${NETD_RESOLV:=0}
-typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid rxl
+: ${NETD_TICK:=3} ${NETD_MISS:=3} ${NETD_OK:=5} ${NETD_DHCP_ALL:=0} ${NETD_RESOLV:=0} ${NETD_DHCP_STUCK:=45}
+typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid rxl dnext dback fresh
+lastwired=""
 log() { printf '%(%Y-%m-%dT%H:%M:%S)T %s\n' now "$*"; }
 [ -n "$NETD_TRACE" ] && { exec 2>>"$NETD_TRACE"; PS4='+${SECONDS%.*} '; set -x; }	# a test aid: timed xtrace
 for w in $NETD_WIFI; do wjoin[${w%%=*}]=${w#*=}; done
@@ -67,12 +70,65 @@ ensure_dhcp() {	# $1 link: an IPv4 DHCP address, unless it has an address alread
 	[ -n "${dpid[$1]}" ] && kill -0 "${dpid[$1]}" 2>/dev/null && return	# a create-addr in flight
 	# a link that appeared after network/physical keeps its persistent config disabled
 	ipadm enable-if -t "$1" 2>/dev/null
-	hasaddr "$1" && { log "$1: enabled its persistent ipadm config"; return; }
+	hasaddr "$1" && { log "$1: enabled its persistent ipadm config"; dhcp_started "$1"; return; }
 	log "$1: up with no address: DHCP"
 	ipadm create-if -t "$1" 2>/dev/null
 	seed_lease "$1"
 	ipadm create-addr -t -T dhcp -w 30 "$1/dhcp" 2>&1 | while read -r x; do log "$1: $x"; done &
-	dpid[$1]=$!
+	dpid[$1]=$!; dhcp_started "$1"
+}
+
+dhcp_started() {	# $1 link whose DHCP netd just started: leave it NETD_DHCP_STUCK s before calling it stuck
+	fresh[$1]=1; (( dnext[$1] = SECONDS + NETD_DHCP_STUCK ))
+}
+# $1 link whose DHCP netd started in this apply, or whose create-addr/enable-addr is still waiting for a lease
+dhcp_busy() { [ -n "${fresh[$1]}" ] || { [ -n "${dpid[$1]}" ] && kill -0 "${dpid[$1]}" 2>/dev/null; }; }
+
+# dhcpagent's state on link $1 while it has had no answer ("INIT_REBOOT, sent 2, received 0"); false once a server
+# answered, the lease is bound, or no state machine runs there. Columns: Interface State Sent Recv Declined Flags.
+dhcp_stuck() {
+	ifconfig "$1" dhcp status 2>/dev/null | awk 'NR == 2 && $4 == 0 && $2 ~ /^(INIT|INIT_REBOOT|SELECTING|REQUESTING)$/ {
+	    print $2 ", sent " $3 ", received 0"; f = 1 } END { exit !f }'
+}
+
+restart_dhcp() {	# $1 link, $2 why: drop its DHCP state machine and start a new one, keeping the addrobj's kind
+	typeset ao ap
+	ao=$(ipadm show-addr -p -o addrobj,type,persistent "$1/" 2>/dev/null |
+	    awk -F: '$2 == "dhcp" { print $1 ":" $3; exit }')
+	[ -n "$ao" ] || return
+	ap=${ao#*:} ao=${ao%%:*}
+	log "$1: $2: DHCP restarted"
+	if [ "$ap" = --- ]; then	# netd's own temporary addrobj
+		ipadm delete-addr "$ao" 2>&1 | while read -r x; do log "$1: $x"; done
+		ipadm create-addr -t -T dhcp -w 30 "$ao" 2>&1 | while read -r x; do log "$1: $x"; done &
+	else	# the persistent config: delete-addr would remove it from ipadm.conf, disable-addr -t does not
+		ipadm disable-addr -t "$ao" 2>&1 | while read -r x; do log "$1: $x"; done
+		ipadm enable-addr -t "$ao" 2>&1 | while read -r x; do log "$1: $x"; done &
+	fi
+	dpid[$1]=$!; dhcp_started "$1"
+}
+
+# $1 managed link that is up: restart its DHCP if it has no lease and dhcpagent has had no answer, at once when the
+# link has just come up, else NETD_DHCP_STUCK s after netd started it, then backoff doubling to 10 min until a lease.
+# dhcpagent never recovers by itself: on link up it refreshes only a bound lease (pif_status -> refresh_smach), and
+# INIT_REBOOT gives up only after 4 REQUESTs went out, so one whose sends fail retries every 64 s for good. The X1
+# Extreme Gen 5, 2026-11-25: iwx0 in INIT_REBOOT, "cannot send REQUEST packet ... Network is unreachable" 843 times
+# across a wifi off/on and the dongle's unplug, so wifi had no default route; ipadm disable/enable-addr: a lease in 2 s.
+dhcp_watch() {
+	typeset ds db
+	leased "$1" && { unset "dback[$1]" "dnext[$1]"; return; }
+	dhcp_busy "$1" && return
+	[ -n "${dnext[$1]}" ] || (( dnext[$1] = SECONDS + NETD_DHCP_STUCK ))	# a lease netd did not start: give it time
+	if [ "${seen[$1]:-up}" != up ]; then
+		ds=$(dhcp_stuck "$1") && restart_dhcp "$1" "link up with no lease (dhcpagent: $ds)"
+		return
+	fi
+	(( SECONDS >= dnext[$1] )) || return
+	ds=$(dhcp_stuck "$1") || return
+	db=${dback[$1]:-0}; (( db = db == 0 ? NETD_DHCP_STUCK : (db >= 300 ? 600 : db * 2) ))
+	dback[$1]=$db
+	restart_dhcp "$1" "no lease (dhcpagent: $ds)"
+	(( dnext[$1] = SECONDS + db ))
 }
 
 seed_lease() {	# $1 link with no lease file of its own: copy the newest /etc/dhcp/*.dhc whose saved ACK was for this
@@ -192,17 +248,20 @@ resolv() {	# $1 link holding the default: its lease's DNS into /etc/resolv.conf
 }
 
 wireless() { [ -n "${wjoin[$1]}" ] || [ "${media[$1]}" = WiFi ]; }
+# $1 managed wifi link with no lease and no DHCP start of netd's in flight
+wifi_unleased() { managed "$1" && ! held "$1" && ! dhcp_busy "$1" && ! leased "$1"; }
 
 apply() {
 	scan_links
+	unset fresh; typeset -A fresh
 	for l in "${!state[@]}"; do
 		[ "${state[$l]}" != up ] && ! wireless "$l" && gone "$l" && { unplumb_gone "$l"; seen[$l]=${state[$l]}; continue; }
 		! wireless "$l" && managed "$l" && plumb "$l"
-		[ "${state[$l]}" = up ] && managed "$l" && ! held "$l" && ensure_dhcp "$l"
+		[ "${state[$l]}" = up ] && managed "$l" && ! held "$l" && { ensure_dhcp "$l"; dhcp_watch "$l"; }
 		[ -n "${seen[$l]}" ] && [ "${seen[$l]}" != "${state[$l]}" ] && log "$l: link ${state[$l]}"
 		seen[$l]=${state[$l]}
 	done
-	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l] rxl[$l] miss[$l] okc[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
+	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l] rxl[$l] miss[$l] okc[$l] dnext[$l] dback[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
 	for w in "${!wjoin[@]}"; do wifi_keep "$w"; done
 	unset fdef; typeset -A fdef
 	netstat -rn -f inet 2>/dev/null | awk '$1 == "default" { print $6, $2 }' |
@@ -234,8 +293,12 @@ apply() {
 			g=$(wifi_gw "$w") && [ -n "$g" ] || continue
 			log "$w: no wired default: default route via $g on $w"
 			rt add default "$g" -ifp "$w"; fdef[$w]=$g
+		elif [ -n "$lastwired" ] && wifi_unleased "$w" && ds=$(dhcp_stuck "$w"); then
+			# the wired default just went (a dongle unplugged): wifi gets its lease now, not after the backoff
+			unset "dback[$w]"; restart_dhcp "$w" "wired default gone, no lease (dhcpagent: $ds)"
 		fi
 	done
+	lastwired=$wired
 	[ "$NETD_RESOLV" = 1 ] && for l in $wired "${!fdef[@]}"; do resolv "$l"; break; done
 	online	# after resolv.conf
 }

@@ -24,6 +24,11 @@
 #      probe never arms (BE 53, 2026-11-16: 6.5 h on a dead usbecm1).
 #  (h) a USB NIC whose hub port reports no device (cfgadm "empty") is unplumbed, so its link can go and its address is
 #      free for the replugged dongle's new link; plugged USB and PCI links are untouched. NEG: OLD_REV keeps it.
+#  (i) a link that is up with no lease while dhcpagent has had no answer (INIT_REBOOT, received 0) gets its DHCP
+#      restarted: NETD_DHCP_STUCK s after netd first sees it, then with backoff, and at once when the link comes up; a
+#      persistent addrobj by disable/enable-addr -t (ipadm.conf kept), netd's own by delete/create-addr; a lease, an
+#      answer, or a held link is left alone. NEG: OLD_REV never restarts it (the X1 Extreme Gen 5, 2026-11-25: iwx0
+#      "cannot send REQUEST packet" 843 times, through a wifi off/on and the dongle's unplug, so wifi had no route).
 #
 #   sh scripts/test-netd.sh [repo]   # floki: functions from the tree and OLD_REV (git), the start methods by nix eval
 #   NETD_FILES=dir sh scripts/test-netd.sh   # dir holds new.sh old.sh new.m old.m (an illumos host: NETD_SH=/sbin/sh)
@@ -326,6 +331,94 @@ grep -E -q '(disable|create|enable)-if -t (usbecm1|e1000g0)$' "$NB/calls" &&
 hrun old old; cat "$NB/calls" > "$T/log"
 ! grep -q 'disable-if' "$NB/calls" && grep -qx 'usbecm0:failed' "$NB/ifs" &&
   ok "(h) NEG $OLD_REV's apply() keeps the unplugged usbecm0 plumbed" || no "(h) NEG the old apply() unplumbed it"
+# (i) a stuck DHCP: iwx0 up, its addrobj ok with no address, dhcpagent in INIT_REBOOT with nothing received. $NB/st:
+# the "dhcp status" line; $NB/pers: the addrobj's PERSISTENT field (U-- from ipadm.conf, --- netd's own); $NB/phys
+# flips iwx0 down/up. SECONDS is moved by hand between applies (ksh93 lets a script set it).
+mkdir -p "$T/ibin"
+cat > "$T/ibin/dladm" <<'E'
+#!/bin/sh
+case "$*" in
+"show-phys -p -o link,media,state") cat "$NB/phys" ;;
+"show-wifi -p -o status "*) echo connected ;;
+*) exit 1 ;;
+esac
+E
+cat > "$T/ibin/ipadm" <<'E'
+#!/bin/sh
+a=$(cat "$NB/addr")	# iwx0/dhcp's state:addr
+case "$*" in
+"show-if -p -o ifname,state") printf '%s\n' lo0:ok iwx0:ok ;;
+"show-addr -p -o addrobj,state iwx0/") echo "iwx0/dhcp:${a%%:*}" ;;
+"show-addr -p -o type,state,addr iwx0/") echo "dhcp:$a" ;;
+"show-addr -p -o type,state iwx0/") echo "dhcp:${a%%:*}" ;;	# OLD_REV's leased()
+"show-addr -p -o addrobj,type,persistent iwx0/") echo "iwx0/dhcp:dhcp:$(cat "$NB/pers")" ;;
+"show-addr -p -o addrobj,state,addr") echo "iwx0/dhcp:$a" ;;
+delete-addr*|create-addr*|disable-addr*|enable-addr*) echo "$*" >> "$NB/calls" ;;
+*) exit 0 ;;
+esac
+E
+printf '#!/bin/sh\ncat "$NB/routes"\n' > "$T/ibin/netstat"
+cat > "$T/ibin/ifconfig" <<'E'
+#!/bin/sh
+[ "$*" = "iwx0 dhcp status" ] || exit 1
+echo 'Interface  State         Sent  Recv  Declined  Flags'; cat "$NB/st"
+E
+chmod +x "$T/ibin"/*
+iset() { # iset <name> <persistent field> <dhcp status line> <state:addr>
+  st "i-$1"; : > "$NB/calls"; echo "$2" > "$NB/pers"; echo "$3" > "$NB/st"; echo "$4" > "$NB/addr"
+  echo iwx0:WiFi:up > "$NB/phys"; }
+irun() { # irun <new|old> <ksh body>: the daemon's functions, then the body (applies and SECONDS jumps)
+  ( cd "$NB" && NB=$NB NETD_WIFI=iwx0=/bin/true NETD_DHCP_ALL=0 NETD_SKIP_LINKS= NETD_DHCP_LINKS= NETD_DRY=1 \
+    NETD_HOLD_DIR=$NB/hold "$KSH" -c ". '$T/$1.d'; PATH=$T/ibin:$T/dbin:\$PATH; $2" > "$NB/log" 2>&1 ) ; }
+STUCK='iwx0       INIT_REBOOT      2     0         0  ' SDESC='INIT_REBOOT, sent 2, received 0'
+nres() { grep -c '^disable-addr -t iwx0/dhcp$' "$NB/calls"; }
+iset wait U-- "$STUCK" 'ok:?'
+irun new 'apply; wait; SECONDS=$((SECONDS + 30)); apply; wait
+  echo "n30 $(grep -c disable-addr "$NB/calls")" >> "$NB/n"; SECONDS=$((SECONDS + 20)); apply; wait'
+cat "$NB/log" "$NB/calls" > "$T/log"
+grep -qx 'n30 0' "$NB/n" && [ "$(nres)" = 1 ] && grep -qx 'enable-addr -t iwx0/dhcp' "$NB/calls" &&
+  ! grep -q 'delete-addr' "$NB/calls" &&
+  grep -q "iwx0: no lease (dhcpagent: $SDESC): DHCP restarted" "$NB/log" &&
+  ok "(i) stuck 45 s with no lease: DHCP restarted once, by disable/enable-addr -t (the persistent config stays)" ||
+  no "(i) a stuck persistent iwx0/dhcp was not restarted after NETD_DHCP_STUCK"
+iset back U-- "$STUCK" 'ok:?'
+irun new 'apply; wait; for t in 50 100 150 200 260 340 400 500 560; do SECONDS=$t; apply; wait; done'
+cp "$NB/log" "$T/log"
+[ "$(nres)" = 4 ] && ok "(i) still stuck: restarts back off (45, 90, 180 s: 4 restarts in 560 s, not 9)" ||
+  no "(i) backoff: $(nres) restarts in 560 s"
+iset temp --- "$STUCK" 'ok:?'
+irun new 'apply; wait; SECONDS=$((SECONDS + 50)); apply; wait'
+cp "$NB/calls" "$T/log"
+grep -qx 'delete-addr iwx0/dhcp' "$NB/calls" && grep -qx 'create-addr -t -T dhcp -w 30 iwx0/dhcp' "$NB/calls" &&
+  ! grep -q 'disable-addr' "$NB/calls" &&
+  ok "(i) netd's own temporary addrobj is restarted by delete-addr + create-addr -t" ||
+  no "(i) temporary addrobj restart"
+iset up U-- "$STUCK" 'ok:?'; echo iwx0:WiFi:down > "$NB/phys"
+irun new 'apply; wait; echo iwx0:WiFi:up > "$NB/phys"; apply; wait'
+cat "$NB/log" "$NB/calls" > "$T/log"
+[ "$(nres)" = 1 ] && grep -q "iwx0: link up with no lease (dhcpagent: $SDESC): DHCP restarted" "$NB/log" &&
+  ok "(i) the link comes up with no lease: DHCP restarted at once" || no "(i) link up with a stuck lease not restarted"
+iset unplug U-- "$STUCK" 'ok:?'; printf '%s\n' iwx0:WiFi:up usbecm0:Ethernet:up > "$NB/phys"
+echo 'default 192.0.2.1 UG 1 0 usbecm0' > "$NB/routes"
+irun new 'apply; wait; SECONDS=$((SECONDS + 1)); apply; wait
+  : > "$NB/routes"; echo iwx0:WiFi:up > "$NB/phys"; apply; wait'
+cat "$NB/log" "$NB/calls" > "$T/log"
+[ "$(nres)" = 1 ] && grep -q "iwx0: wired default gone, no lease (dhcpagent: $SDESC): DHCP restarted" "$NB/log" &&
+  ok "(i) the wired default goes (dongle unplugged) with wifi stuck: wifi's DHCP restarted at once" ||
+  no "(i) wired default gone: wifi not restarted"
+quiet() { # quiet <name> <status line> <state:addr> [held]: 600 s of applies, no restart
+  iset "$1" U-- "$2" "$3"; [ -n "${4:-}" ] && { mkdir -p "$NB/hold"; : > "$NB/hold/iwx0.down"; }
+  irun new 'apply; wait; SECONDS=$((SECONDS + 600)); apply; wait'; cp "$NB/calls" "$T/log"; [ ! -s "$NB/calls" ]; }
+quiet bound 'iwx0       BOUND            4     1         0  ' 'ok:192.0.2.12/24' &&
+  ok "(i) a bound lease is left alone" || no "(i) restarted a bound lease"
+quiet answered 'iwx0       REQUESTING       3     1         0  ' 'ok:?' &&
+  ok "(i) a DHCP exchange with an answer (received 1) is left alone" || no "(i) restarted one that had an answer"
+quiet held "$STUCK" 'ok:?' held && ok "(i) a link solnix-nm holds is left alone" || no "(i) restarted a held link"
+iset old U-- "$STUCK" 'ok:?'; echo iwx0:WiFi:down > "$NB/phys"
+irun old 'apply; wait; echo iwx0:WiFi:up > "$NB/phys"; apply; wait; SECONDS=$((SECONDS + 600)); apply; wait'
+cp "$NB/calls" "$T/log"
+! grep -q -- '-addr' "$NB/calls" && ok "(i) NEG $OLD_REV's apply() never restarts the stuck DHCP" ||
+  no "(i) NEG the old apply() restarted it"
 fi
 
 [ $bad = 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
