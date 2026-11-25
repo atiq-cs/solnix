@@ -31,11 +31,11 @@ derivation {
       $W -lcontract -lsocket
     gcc $F -o "$out/bin/solnix-app-launch" "$src/app-launch.c" "$src/app-id.c" $W -lcontract
     gcc $F -o "$out/bin/solnix-app-id" "$src/app-id-main.c" "$src/app-id.c" $W -lcontract
-    # The self-test's probe and its negative control, which never reach $out.
-    gcc $F -o "$T/sandbox-probe" "$src/sandbox-probe.c"
+    # The self-test's probe goes to $out; its negative control never does.  Link the probe in place: ld records the
+    # output path as the FILE symbol, so a probe linked under $T and copied would name the build dir.
+    gcc $F -o "$out/libexec/solnix-sandbox/sandbox-probe" "$src/sandbox-probe.c"
     gcc $F -fPIC -shared -o "$T/sandbox-drop-noop.so" "$src/sandbox-drop-noop.c"
     gcc $F -DDROPLIB="\"$T/sandbox-drop-noop.so\"" -o "$T/sandbox-exec-noop" "$src/sandbox-exec.c" $W -lcontract -lsocket
-    cp "$T/sandbox-probe" "$out/libexec/solnix-sandbox/sandbox-probe"
     TMPDIR=$T /usr/bin/bash "$src/selftest.sh" "$out/bin" "$T/sandbox-exec-noop" "$out/libexec/solnix-sandbox/sandbox-probe"
     cp "$src/selftest.sh" "$out/libexec/solnix-sandbox/selftest.sh"
     # The privilege checks need an ordinary user and the RBAC grant, so they run on a host (the module's test);
