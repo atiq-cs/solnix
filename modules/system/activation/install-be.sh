@@ -529,14 +529,24 @@ chmod 0444 etc/svc/profile/generic.xml
 # A BE cloned from the running one (switch-to-configuration boot) carries the running repository, where an earlier
 # svcadm disable or svccfg setprop of a declared service outlives every generation, and manifest-import never applies
 # the site profile again (it holds its hash). The declared state wins, as on NixOS: smf-declared reverts each declared
-# instance to its last import and sets its enable, offline with this world's svccfg; manifest-import at first boot then
-# upgrades it to this generation's manifest without a conflict and applies this site profile.
+# instance to its last import and sets its enable, offline with this world's svccfg; the import below then upgrades it
+# to this generation's manifest without a conflict, and manifest-import at first boot applies this site profile.
 # Only on the live store (do_boot): the world's svccfg can't run from under another store root, and a BE an installer or
 # image laid (R set) starts from the seed, which no profile has been applied to yet.
 if [ -n "$_cloned" ] && [ -z "${SOLNIX_LIVE:-}" ] && [ -z "$R" ]; then
   SVCCFG_REPOSITORY="$ROOT/etc/svc/repository.db" SVCCFG="$WORLD/usr/sbin/svccfg" \
     SVCCFG_CONFIGD_PATH="$WORLD/lib/svc/bin/svc.configd" /sbin/sh "$TOP/bin/smf-declared" "$TOP/smf-declared" \
     /etc/svc/profile/site/solnix.xml >&2 || die "smf-declared on the cloned repository"
+  # Import this generation's manifests into the cloned repository now, as NixOS boots the generation's own units.
+  # The clone's running snapshots hold the previous generation's methods, and a service that precedes
+  # manifest-import (a milestone dependent, lib/smf/xml.nix) started from them at first boot: the X1E5 ran
+  # solnix-nvidia-guard's old method in solnix-64, and import's refresh (:true) never restarted it. svccfg on a
+  # repository file takes the new running snapshot itself (svccfg_libscf.c refresh_entity). PKG_INSTALL_ROOT strips
+  # the mount point from the recorded manifest paths and hashes (manifest_hash.c, as i.manifest), so manifest-import
+  # at first boot finds them current. SVCCFG_CHECKHASH imports only the manifests that changed.
+  PKG_INSTALL_ROOT=$(pwd -P) SVCCFG_CHECKHASH=1 SVCCFG_REPOSITORY="$ROOT/etc/svc/repository.db" \
+    SVCCFG_CONFIGD_PATH="$WORLD/lib/svc/bin/svc.configd" "$WORLD/usr/sbin/svccfg" import "$(pwd -P)/$_sm" >&2 \
+    || die "import this generation's manifests into the cloned repository"
 fi
 
 # 6. /dev: the nodes needed before devfsadm runs, generated (never copied from the running /dev).
