@@ -9,7 +9,7 @@ name	^(solnix-)?etc$|-etc$|^etc-	a generated /etc tree: host-specific configurat
 name	(^|-)system-path$	a system profile (environment.systemPackages of one host)
 name	home-manager-(generation|files)|^home-files$|^hm[-_]session	a home-manager generation: one user's files
 name	(^|-)user-environment$	a nix-env profile: one user's package set
-name	^illumos-(aarch64-)?gate-proto$	the illumos-gate proto: served ONLY through the CA lane (fixed-output), never as a built path
+name	^illumos-([a-z0-9]+-)?gate-proto$	the illumos-gate proto: served ONLY through the CA lane (fixed-output), never as a built path
 name	^nixpkgs-unfree|-nixpkgs-unfree	nixpkgs-unfree: not redistributable by this cache
 name	^(gcc14|clang)$	a slice copied from the build host's / (pkgs/illumos/toolchains.nix srcRoot = "/"): host-specific bits
 name	(^|-)(secrets?|sops|age-keys?|ssh-host-keys?)(-|$)	secret material

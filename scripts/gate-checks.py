@@ -1325,8 +1325,15 @@ PERL_LINK_VARS = ("libpth", "glibpth", "loclibpth", "locincpth", "xlibpth", "lib
                   "ccflags", "cppflags", "ldflags_nolargefiles", "ccdlflags", "incpth")
 HOST_DIR_TOKEN = re.compile(r"(?:^|[\s'\"=,:;])(?:-[LIR]|-Wl,-R)?(/(?:usr|opt|lib|bin|sbin)(?:/[\w.+-]+)*)(?=$|[\s'\":;,])")
 
+# B15: a config record (cmake export/config, .pc, .la) naming a gate proto store path: downstream links through it, and the
+# reference pulls the whole proto into the out's closure (served aarch64 cfitsio/heatshrink: cfitsioTargets.cmake libm.so)
+GATE_PROTO_TEXT = re.compile(rb"/nix/store/[0-9a-df-np-sv-z]{32}-illumos-(?:[a-z0-9]+-)?gate-proto")
+
 def config_record_findings(rel, data):
     r = []
+    if rel.endswith((".cmake", ".pc", ".la")):
+        m = GATE_PROTO_TEXT.search(data)
+        if m: r.append(("FAIL", "B15-config", f"{rel}: names the build-time gate proto {m.group(0).decode()} (a link/include dir from the gcc sysroot)"))
     if re.search(r"/Config(_heavy)?\.p[lm]$", rel) and b"perl" in data[:4096].lower() + data[-4096:].lower():
         for m in re.finditer(rb"^(\w+)='([^']*)'", data, re.M):
             var = m.group(1).decode()
@@ -1382,13 +1389,39 @@ def denylist():
         rules.append((kind, re.compile(pat), why))
     return rules
 
-def check_closure(out, closure=None, lane=None):
-    """closure: the runtime closure (nix-store -qR); lane: CA-lane paths that may appear even if a rule names them."""
+# B12's closed list of the store names whose out may reference a gate proto (the CA-lane exemption): the compilers, which need
+# their sysroot at run time. Served on 2026-11-25, 28 outs referenced a proto directly: 13 gcc-14.3.0/gcc-15.3.0 outs (x86_64,
+# aarch64, sparcv9), 2 clang-wrapper outs and 13 leaks. gcc's -lib and -debug outs do not reference it, and a library never
+# needs one. A new compiler version is added here by name, after review.
+GATE_PROTO_REFERRERS = {
+    "gcc-14.3.0", "gcc-15.3.0",                       # gcc's specs name its --sysroot
+    "clang-wrapper-21.1.8", "clang-wrapper-23.1.4",   # the wrapper passes --sysroot=<proto>; its closure has gcc's anyway
+}
+GATE_PROTO_NAME = re.compile(r"^illumos-(?:[a-z0-9]+-)?gate-proto$")
+
+def proto_referrers(proto, closure, refs=None):
+    """The closure members that reference <proto> directly (refs: path -> references, the selftest's; else the store's)."""
+    if refs is not None: return {p for p in closure if p != proto and proto in refs.get(p, ())}
+    q = subprocess.run(["nix-store", "-q", "--referrers", proto], capture_output=True, text=True)
+    if q.returncode: return None
+    return set(q.stdout.split()) & set(closure) - {proto}
+
+def check_closure(out, closure=None, lane=None, refs=None):
+    """closure: the runtime closure (nix-store -qR); lane: CA-lane paths that may appear even if a rule names them; refs: the
+    selftest's reference graph (else the store's)."""
     if closure is None:
         q = subprocess.run(["nix-store", "-qR", out], capture_output=True, text=True)
         if q.returncode: return [("FAIL", "B12-closure", f"nix-store -qR failed: {q.stderr.strip()[:120]}")]
         closure = q.stdout.split()
     lane = ca_lane() if lane is None else lane
+    # A gate proto is in the CA lane because the compilers reference their sysroot; that exemption is theirs alone. The proto
+    # may be in a closure only through a compiler: every closure member that references it directly must be a
+    # GATE_PROTO_REFERRERS name.
+    # Any other referrer ships the whole proto to a client (served aarch64 cfitsio/heatshrink named it from a cmake export).
+    def proto_bad(p):
+        rr = proto_referrers(p, closure, refs)
+        if rr is None: return ["(nix-store --referrers failed)"]
+        return sorted(x[44:] for x in rr if x[44:] not in GATE_PROTO_REFERRERS)
     r = []
     for kind, rx, why in denylist():
         for p in closure:
@@ -1396,7 +1429,11 @@ def check_closure(out, closure=None, lane=None):
             hit = rx.search(p) if kind == "path" else rx.search(name)
             if hit and kind == "unfree" and os.environ.get("GATE_ALLOW_UNFREE") == "1":
                 r.append(("INFO", "B12-closure", f"closure has {p}: {why} (allowed: GATE_ALLOW_UNFREE=1, the row says unfree)")); continue
-            if hit and not (p in lane and kind != "path"):
+            if hit and p in lane and kind != "path":
+                bad = GATE_PROTO_NAME.search(name) and proto_bad(p)
+                if bad: r.append(("FAIL", "B12-closure", f"closure has the gate proto {p} through {' '.join(bad[:3])}: only a compiler (GATE_PROTO_REFERRERS) may reference it"))
+                continue
+            if hit:
                 r.append(("FAIL", "B12-closure", f"closure has {p}: {why}"))
     return r
 
@@ -2041,6 +2078,7 @@ def selftest_out():
               )
     good["entries"]["lib"]["entries"]["l2"] = L(".")
     PGPH, PGPE = b"-----BEGIN PGP " + b"PRIVATE KEY BLOCK-----", b"-----END PGP " + b"PRIVATE KEY BLOCK-----"
+    GPX = b"/nix/store/4plaq66w3bg0i983s8jsx3dx61irpw4l-illumos-aarch64-gate-proto"   # B15 cases: the real aarch64 proto's path
     def mut(path, node):
         import copy
         t = copy.deepcopy(good); cur = t
@@ -2146,6 +2184,11 @@ def selftest_out():
         ("B15 perl glibpth with host dirs", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nglibpth='/usr/shlib /usr/lib /usr/ccs/lib'\n")), False, "FAIL B15-config"),
         ("B15 not hit: nixpkgs-style perl Config (store + /no-such-path, pager=/usr/ucb/more)", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nlibpth='/nix/store/x/lib /no-such-path/lib'\nglibpth=''\npager='/usr/ucb/more'\n")), True, None),
         ("B15 a .pc with -L/opt/ooce/lib", mut("lib/pkgconfig/b.pc", R(b"Libs: -L/opt/ooce/lib -lb\n")), False, "FAIL B15-config"),
+        # B15: a gate proto store path in a cmake export, .pc or .la (served aarch64 cfitsio cnbjjf6w: cfitsioTargets.cmake line 64)
+        ("B15 cfitsioTargets.cmake names the aarch64 gate proto's libm", mut("lib/cmake/cfitsio/cfitsioTargets.cmake", R(b'  INTERFACE_LINK_LIBRARIES "' + GPX + b'/usr/lib/libm.so;/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so"\n')), False, "FAIL B15-config"),
+        ("B15 a .pc with -I<x86 gate proto>/usr/include", mut("lib/pkgconfig/g.pc", R(b"Cflags: -I/nix/store/" + b"6" * 32 + b"-illumos-gate-proto/usr/include\n")), False, "FAIL B15-config"),
+        ("B15 not hit: a gate proto path in a plain log (share/x/check.log; B15 reads config records only)", mut("share/x/check.log", R(b"gcc -I" + GPX + b"/usr/include\n")), True, None),
+        ("B15 not hit: a cmake export naming store libs only", mut("lib/cmake/z/zTargets.cmake", R(b'INTERFACE_LINK_LIBRARIES "/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so;m"\n')), True, None),
         ("B15 a .la dependency_libs with /usr/gnu/lib", mut("lib/libb.la", R(b"dependency_libs=' -L/usr/gnu/lib -lintl'\n")), False, "FAIL B15-config"),
         # B17: served gnused 4g8qn63n's sed.1 (= wave6 mcfr18qx's, 402 bytes verbatim), plain and gzip'd; the real page (main
         # cl170lml's sed.1, its first 1 KiB: the check is a substring match) and the phrase in share/doc pass
@@ -2248,9 +2291,34 @@ def selftest_out():
             ok = (rc == 0) == want_pass and (must is None or any(f" {must} " in l for l in lines))
             bad += not ok
             print(f"{'ok ' if ok else 'BAD'} clos {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
-        lane = {STORE + "9" * 32 + "-illumos-gate-proto"}
-        rc = report("lane", check_closure("x", C("illumos-gate-proto"), lane=lane), lambda l: None)
-        bad += rc != 0; print(f"{'ok ' if rc == 0 else 'BAD'} clos the gate proto as its CA-lane path: {'PASS' if rc == 0 else 'FAIL'}")
+        # the CA-lane exemption for a gate proto is the compilers' only (GATE_PROTO_REFERRERS): served gcc-14.3.0 0g3r9xbx references
+        # the aarch64 proto 4plaq66w and PASSes; served cfitsio-4.7.0 cnbjjf6w (aarch64) named it from a cmake export and must FAIL
+        X = lambda n: STORE + "8" * 32 + "-" + n; GPa = STORE + "9" * 32 + "-illumos-aarch64-gate-proto"; GPx = STORE + "9" * 32 + "-illumos-gate-proto"
+        GPs = STORE + "9" * 32 + "-illumos-sparcv9-gate-proto"
+        # (label, root, closure, refs, want PASS)
+        lcases = [("gcc-14.3.0 referencing its sysroot proto (CA lane)", X("gcc-14.3.0"), [X("gcc-14.3.0"), GPa], {X("gcc-14.3.0"): [GPa]}, True),
+                  ("a library on gcc-15.3.0 (the proto only through gcc)", X("foo-1.0"), [X("foo-1.0"), X("gcc-15.3.0"), GPx],
+                   {X("foo-1.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, True),
+                  ("NEG cfitsio-4.7.0 referencing the aarch64 proto directly (cnbjjf6w)", X("cfitsio-4.7.0"), [X("cfitsio-4.7.0"), X("gcc-15.3.0-lib"), GPa],
+                   {X("cfitsio-4.7.0"): [GPa, X("gcc-15.3.0-lib")]}, False),
+                  ("clang-wrapper-21.1.8: gcc AND the proto directly (6v5dfsrp)", X("clang-wrapper-21.1.8"), [X("clang-wrapper-21.1.8"), X("gcc-15.3.0"), GPx],
+                   {X("clang-wrapper-21.1.8"): [X("gcc-15.3.0"), GPx], X("gcc-15.3.0"): [GPx]}, True),
+                  ("NEG clang-wrapper-22.1.0: a compiler version not on the list", X("clang-wrapper-22.1.0"), [X("clang-wrapper-22.1.0"), GPx],
+                   {X("clang-wrapper-22.1.0"): [GPx]}, False),
+                  ("NEG an app on a leaked library (the proto through cfitsio)", X("app-1"), [X("app-1"), X("cfitsio-4.7.0"), GPa],
+                   {X("app-1"): [X("cfitsio-4.7.0")], X("cfitsio-4.7.0"): [GPa]}, False),
+                  ("NEG gcc-15.3.0-lib referencing the proto (only gcc's default out may)", X("gcc-15.3.0-lib"), [X("gcc-15.3.0-lib"), GPx],
+                   {X("gcc-15.3.0-lib"): [GPx]}, False),
+                  ("sparcv9 gcc-14.3.0 referencing the sparcv9 proto (3srcyw7x)", X("gcc-14.3.0"), [X("gcc-14.3.0"), GPs], {X("gcc-14.3.0"): [GPs]}, True),
+                  ("NEG a sparcv9 library referencing the sparcv9 proto", X("foo-1.0"), [X("foo-1.0"), GPs], {X("foo-1.0"): [GPs]}, False),
+                  ("a CA-lane source tree is not a proto: any root PASSes", X("cfitsio-4.7.0"), [X("cfitsio-4.7.0"), STORE + "9" * 32 + "-source"],
+                   {X("cfitsio-4.7.0"): [STORE + "9" * 32 + "-source"]}, True)]
+        lane = {GPa, GPx, GPs, STORE + "9" * 32 + "-source"}
+        for label, root, clo, refs, want_pass in lcases:
+            lines = []; rc = report(root, check_closure(root, clo, lane=lane, refs=refs), lines.append)
+            ok = (rc == 0) == want_pass and (want_pass or any(" B12-closure " in l for l in lines))
+            bad += not ok
+            print(f"{'ok ' if ok else 'BAD'} clos {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
     return bad
 
 # ---- stamps: pre-submit-check.sh writes <key>.ok on PASS; cache-submit.py --submit requires it ---------------------------
