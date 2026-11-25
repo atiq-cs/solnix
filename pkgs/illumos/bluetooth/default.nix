@@ -51,7 +51,8 @@ let
         CC="gcc -Wl,-R,${libc}/lib/amd64" > link.log 2>&1 || { cat link.log >&2; exit 1; }
       mkdir -p "$out/bin" "$out/share/${name}"
       cp ${bin} "$out/bin/${bin}"; chmod 0555 "$out/bin/${bin}"
-      cp check.log "$out/share/${name}/check.log"
+      # the log records the gcc command lines, which name the gate proto: Nix would make that a runtime reference
+      h=$(basename "$gate" | cut -c1-32); sed "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" check.log > "$out/share/${name}/check.log"
       ${extra}
       cd /; find "$W" -depth -delete
     '' ];
