@@ -25,7 +25,8 @@
 #  (h) a USB NIC whose hub port reports no device (cfgadm "empty") is unplumbed, so its link can go and its address is
 #      free for the replugged dongle's new link; plugged USB and PCI links are untouched. NEG: OLD_REV keeps it.
 #  (i) a link that is up with no lease while dhcpagent has had no answer (INIT_REBOOT, received 0) gets its DHCP
-#      restarted: NETD_DHCP_STUCK s after netd first sees it, then with backoff, and at once when the link comes up; a
+#      restarted: NETD_DHCP_STUCK s after netd first sees it, then with backoff, and at once when the link comes up
+#      without having had a lease (one that had a lease is dhcpagent's to re-verify: NETD_DHCP_STUCK s later); a
 #      persistent addrobj by disable/enable-addr -t (ipadm.conf kept), netd's own by delete/create-addr; a lease, an
 #      answer, or a held link is left alone. NEG: OLD_REV never restarts it (the X1 Extreme Gen 5, 2026-11-25: iwx0
 #      "cannot send REQUEST packet" 843 times, through a wifi off/on and the dongle's unplug, so wifi had no route).
@@ -398,6 +399,14 @@ irun new 'apply; wait; echo iwx0:WiFi:up > "$NB/phys"; apply; wait'
 cat "$NB/log" "$NB/calls" > "$T/log"
 [ "$(nres)" = 1 ] && grep -q "iwx0: link up with no lease (dhcpagent: $SDESC): DHCP restarted" "$NB/log" &&
   ok "(i) the link comes up with no lease: DHCP restarted at once" || no "(i) link up with a stuck lease not restarted"
+iset relink U-- "$STUCK" 'ok:192.0.2.12/24'	# the status line matters only once the lease is gone
+irun new 'apply; wait; echo iwx0:WiFi:down > "$NB/phys"; echo inaccessible:192.0.2.12/24 > "$NB/addr"; apply; wait
+  echo iwx0:WiFi:up > "$NB/phys"; echo "ok:?" > "$NB/addr"; apply; wait
+  echo "n0 $(grep -c disable-addr "$NB/calls")" >> "$NB/n"; SECONDS=$((SECONDS + 50)); apply; wait'
+cat "$NB/log" "$NB/calls" > "$T/log"
+grep -qx 'n0 0' "$NB/n" && [ "$(nres)" = 1 ] &&
+  ok "(i) the link comes back up after a lease: dhcpagent re-verifies it, restarted only NETD_DHCP_STUCK s later" ||
+  no "(i) link up after a lease: restarted at once, or never"
 iset unplug U-- "$STUCK" 'ok:?'; printf '%s\n' iwx0:WiFi:up usbecm0:Ethernet:up > "$NB/phys"
 echo 'default 192.0.2.1 UG 1 0 usbecm0' > "$NB/routes"
 irun new 'apply; wait; SECONDS=$((SECONDS + 1)); apply; wait

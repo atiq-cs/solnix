@@ -14,7 +14,7 @@
 # Config comes from the SMF method environment (see the module).
 PATH=/usr/sbin:/usr/bin:/sbin
 : ${NETD_TICK:=3} ${NETD_MISS:=3} ${NETD_OK:=5} ${NETD_DHCP_ALL:=0} ${NETD_RESOLV:=0} ${NETD_DHCP_STUCK:=45}
-typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid rxl dnext dback fresh
+typeset -A media state ifst wjoin wst wpid wnext wback seen miss okc dgw fdef armed pnext dpid rxl dnext dback fresh dlease
 lastwired=""
 log() { printf '%(%Y-%m-%dT%H:%M:%S)T %s\n' now "$*"; }
 [ -n "$NETD_TRACE" ] && { exec 2>>"$NETD_TRACE"; PS4='+${SECONDS%.*} '; set -x; }	# a test aid: timed xtrace
@@ -109,20 +109,24 @@ restart_dhcp() {	# $1 link, $2 why: drop its DHCP state machine and start a new 
 }
 
 # $1 managed link that is up: restart its DHCP if it has no lease and dhcpagent has had no answer, at once when the
-# link has just come up, else NETD_DHCP_STUCK s after netd started it, then backoff doubling to 10 min until a lease.
+# link has just come up without having had a lease, else NETD_DHCP_STUCK s after netd started it or first saw it,
+# then backoff doubling to 10 min until a lease.
 # dhcpagent never recovers by itself: on link up it refreshes only a bound lease (pif_status -> refresh_smach), and
 # INIT_REBOOT gives up only after 4 REQUESTs went out, so one whose sends fail retries every 64 s for good. The X1
 # Extreme Gen 5, 2026-11-25: iwx0 in INIT_REBOOT, "cannot send REQUEST packet ... Network is unreachable" 843 times
 # across a wifi off/on and the dongle's unplug, so wifi had no default route; ipadm disable/enable-addr: a lease in 2 s.
 dhcp_watch() {
 	typeset ds db
-	leased "$1" && { unset "dback[$1]" "dnext[$1]"; return; }
+	leased "$1" && { dlease[$1]=1; unset "dback[$1]" "dnext[$1]"; return; }
 	dhcp_busy "$1" && return
 	[ -n "${dnext[$1]}" ] || (( dnext[$1] = SECONDS + NETD_DHCP_STUCK ))	# a lease netd did not start: give it time
-	if [ "${seen[$1]:-up}" != up ]; then
+	if [ "${seen[$1]:-up}" != up ]; then	# the link just came up
+		# a lease it held is dhcpagent's to re-verify (INIT_REBOOT, received 0 until the server answers): wait
+		[ -n "${dlease[$1]}" ] && { unset "dlease[$1]"; (( dnext[$1] = SECONDS + NETD_DHCP_STUCK )); return; }
 		ds=$(dhcp_stuck "$1") && restart_dhcp "$1" "link up with no lease (dhcpagent: $ds)"
 		return
 	fi
+	unset "dlease[$1]"
 	(( SECONDS >= dnext[$1] )) || return
 	ds=$(dhcp_stuck "$1") || return
 	db=${dback[$1]:-0}; (( db = db == 0 ? NETD_DHCP_STUCK : (db >= 300 ? 600 : db * 2) ))
@@ -261,7 +265,7 @@ apply() {
 		[ -n "${seen[$l]}" ] && [ "${seen[$l]}" != "${state[$l]}" ] && log "$l: link ${state[$l]}"
 		seen[$l]=${state[$l]}
 	done
-	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l] rxl[$l] miss[$l] okc[$l] dnext[$l] dback[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
+	for l in "${!seen[@]}"; do [ -n "${state[$l]}" ] || { log "$l: link gone"; unset seen[$l] dgw[$l] armed[$l] rxl[$l] miss[$l] okc[$l] dnext[$l] dback[$l] dlease[$l]; held "$l" && rm -f "$NETD_HOLD_DIR/$l.down"; }; done
 	for w in "${!wjoin[@]}"; do wifi_keep "$w"; done
 	unset fdef; typeset -A fdef
 	netstat -rn -f inet 2>/dev/null | awk '$1 == "default" { print $6, $2 }' |
