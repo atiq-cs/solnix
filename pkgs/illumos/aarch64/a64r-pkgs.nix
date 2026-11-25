@@ -216,6 +216,8 @@ in
   terminus_font = terminusA;
   inherit (inputA) libevdev;
   inherit (fontsA) noto-fonts;
+  # arch4 (A6): the shared cli/c-a6.nix (x86 builds the same recipes), through cliQ (c10's lzip, for ed's .tar.lz)
+  inherit (cliQ) lz4 ed time unifdef hello sharutils libdaemon lhasa duktape json_c apr aspell mandoc;
   # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
   inherit (cliQ)
     banner bar bgpq4 c-ares catdoc ccd2iso cfv cksfv clzip cpputest csv2latex csv2odf diction docbook-xsl-nons dpic dvd-vr

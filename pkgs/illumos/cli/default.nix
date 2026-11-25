@@ -113,7 +113,11 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b // ca6;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b, ca6: on this line, so the `in` line other lanes edit stays main's
+  # a6: small C leaves both the x86 and aarch64 queues have jobs for (a new file, so no served drv moves); x86 here, aarch64 through
+  # its cliQ (non-null gtkMeson, for c10's lzip)
+  ca6 = if gtkMeson == null then { } else import ./c-a6.nix (h // { inherit (c5) cmake gnupatch; inherit (c4) perl automake; inherit (c10) lzip;
+    inherit (c3) bzip2-bin; });
   # dd1: more C tools (a new file, so no served drv moves); x86 only, as c11
   cdd1b = if gtkMeson == null then { } else import ./c-dd1b.nix (h // { inherit (c5) cmake gnupatch python3; inherit (c10) yyjson; });
   # dd1: neovim (a new file, so no served drv moves); x86 only, as c11
