@@ -123,6 +123,11 @@ let
   graphicsA = glibs // { inherit (gtools) samurai; };
   appsA = import ../apps { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; inherit cli; graphics = graphicsA; gtk = gtkA;
     inputStack = null; };
+  # arch5 (A7): apps/ on cliQ (the X libraries), gtkGfx's gdk-pixbuf and the Wayland/X input libraries that apps/x11.nix binds;
+  # a second instance, so appsA's served drvs stay as they are
+  appsX = import ../apps { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; cli = cliQ; inputStack = null;
+    gtk = gtkA // { inherit (gtkGfx) gdk-pixbuf; };
+    graphics = graphicsA // { inherit (ginputS) pixman xkeyboard-config libxkbcommon; inherit (glibsS) wayland wayland-protocols libdrm; }; };
   webA = import ../web { base = base // { mkSrcPkg = mkCores; }; inherit (homePkgs) world; cli = cliQ; graphics = graphicsA; gtk = gtkA;
     apps = appsA; desktop = null; cargoPkg = null; media = null; };
   # arch3: audio/'s PipeWire (x86: pkgs/illumos/default.nix's audio) on the aarch64 sets: the dbus with its libbsm slice, gtk's meson
@@ -258,6 +263,10 @@ in
   inherit (fontsA) noto-fonts;
   # arch4 (A6): the shared cli/c-a6.nix (x86 builds the same recipes), through cliQ (c10's lzip, for ed's .tar.lz)
   inherit (cliQ) lz4 ed time unifdef hello sharutils libdaemon lhasa duktape json_c apr aspell mandoc;
+  # arch5 (A7): aarch64 queue leaves at x86's versions whose inputs aarch64 now serves
+  inherit (cliQN) lame;
+  inherit (appsX) xkbcomp libnotify;
+  inherit (webA) hyphen;
   # a64w11 b3: the rest of the aarch64 cli set's x86 attrs that build and gate on aarch64 as they are (no queue job names them yet)
   inherit (cliQ)
     banner bar bgpq4 c-ares catdoc ccd2iso cfv cksfv clzip cpputest csv2latex csv2odf diction docbook-xsl-nons dpic dvd-vr
