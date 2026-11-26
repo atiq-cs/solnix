@@ -204,11 +204,16 @@ The real perl pair is in the real-case run and FAILs (a), (b), (e5) and `detect`
 - Each vote records the builder's kernel (`uname -v`), CPU count and RAM.  Votes from one kernel are independent for
   (a) and (b).  They are not independent for (f), because both builders answer a kernel probe the same way, and the
   report says so (`NOTE votes share one kernel`).
-- Two builders run **different kernels** when their `uname -v` strings differ.  The string names the kernel build:
-  `solnix-4a5822399e3f` is the solnix BE of that world commit, and an OpenIndiana kernel prints `illumos-<hash>`
-  (the OI build host's is `illumos-960edb1c89`).  So a different string means a different kernel was compiled, and
-  its sysconf and signal answers can differ.  A different builder id, CPU count or RAM on the same `uname -v` is not
-  a different kernel.
+- Two builders run **different kernels** when their `uname -v` strings differ.  solnix's string is `solnix-` and
+  the first 12 hex digits of the illumos-gate rev (pkgs/illumos/kernel-nd.nix), and an OpenIndiana kernel prints
+  `illumos-<hash>` (the OI build host's is `illumos-960edb1c89`).  So a different string means a kernel built from
+  different source, whose sysconf and signal answers can differ.  A different builder id, CPU count or RAM on the
+  same `uname -v` is not a different kernel.  Note that the string names the gate rev, not solnix's patch set: a
+  4a5822399e kernel built without the lx patches (0015 to 0017) also prints `solnix-4a5822399e3f`, though it
+  answers SIGRTMAX 73 (the lx patches raise it to 74, hard1 HOLD).  The rule never counts one kernel as two, but it
+  can't count that one as different either, so the (f) voter needs a kernel whose `uname -v` differs.  Recording the
+  kernel's build identity (the gate rev plus its patch set) would close that gap; it is a design item for the next
+  kernel wave.
 - The maintainer decided on 2026-11-26 to keep one builder on a different kernel as the (f) voter.  A vote from it
   is required for an out whose recipe runs configure probes of the running system (perl's Configure, autoconf
   `AC_RUN_IFELSE`, anything that compiles and runs a program to learn a value).  Its NarHash must equal the other
