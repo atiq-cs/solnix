@@ -443,14 +443,26 @@ let
     # grep into the loop with 2>/dev/null turned an error into "no hits": on a
     # system without GNU grep, --binary-files is rejected (illumos grep, measured)
     # and the guard checked nothing. -rl is POSIX-enough for both greps.
+    # The gate proto FAILs in ANY shipped file, and as a symlink target: Nix's reference
+    # scan reads text too, so an installed check.log, a cmake export or a gate record
+    # naming it ships the whole proto (the 2026-11 leaks; gate-checks.py B20/B21 is the
+    # publish-side check). $gcc stays ELF-only here: headers and .pc files name the
+    # compiler's lib dir legitimately, and B20 judges the rest.
     for x in "$gate" $([ -n "$gccLib" ] && echo "$gcc")${if buildOnlyRefs == [ ] then "" else " $buildOnlyRefsArg"}; do
       rc=0; grep -rl "$x" "$out" "$debug" $(for o in $docOutputsArg; do eval "echo \$$o"; done) > "$W/hits" || rc=$?
       [ "$rc" -le 1 ] || { echo "FATAL: build-time-path guard: grep -rl exited $rc" >&2; exit 1; }
       while read -r f; do
         case "$f" in "$debug"/*) echo "$f: names build-time path $x (debug info must be compressed)" >> "$W/fail"; continue;; esac
+        if [ "$x" = "$gate" ]; then echo "$f: names the build-time gate proto $x" >> "$W/fail"; continue; fi
         [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = 7f454c46 ] && echo "$f: names build-time path $x" >> "$W/fail"
         true
       done < "$W/hits"
+    done
+    # illumos /usr/bin has no readlink(1) (measured on dixi-x1), so a host-PATH build falls back to ls -l, as out-host-refs.sh.
+    find "$out" $(for o in $docOutputsArg; do eval "echo \$$o"; done) -type l | while read -r f; do
+      t=$(readlink "$f" 2>/dev/null || ls -l "$f" | sed 's/.* -> //')
+      [ -n "$t" ] || { echo "$f: cannot read the symlink's target" >> "$W/fail"; continue; }
+      case "$t" in "$gate"|"$gate"/*) echo "$f: a symlink into the build-time gate proto" >> "$W/fail";; esac
     done
     find "$out" -type f | while read -r f; do
       "$IB/elfdump" -d "$f" 2>/dev/null | grep -Eq 'NEEDED|SONAME' || continue
