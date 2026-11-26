@@ -101,8 +101,10 @@ let
   };
 
   buildPythonPackage = { pname, version, src, build-system ? [ ], dependencies ? [ ], pythonImportsCheck ? [ ], prep ? "", postInstall ? "",
-                         check ? "", namePrefix ? "python3.13-", nativeTools ? [ ] }:
-    let rt = closure dependencies; in withClosure dependencies (mkSrcPkg {
+                         check ? "", namePrefix ? "python3.13-", nativeTools ? [ ], deps ? [ ] }:
+    # deps: the C libraries an extension links. Its RUNPATH then names them and not $out's own lib dirs (selfRunpath off): an
+    # extension needs nothing there, and a $out in an ELF made the wheel RECORD's hash of it differ under `nix-store --check`.
+    let rt = closure dependencies; in withClosure dependencies (mkSrcPkg ((if deps == [ ] then { } else { inherit deps; selfRunpath = false; }) // {
       pname = "${namePrefix}${pname}"; inherit version src;
       nativeTools = hostTools ++ [ gnupatch ] ++ nativeTools;
       build = ''
@@ -121,7 +123,7 @@ let
           || { echo "FATAL: python runtime dependencies not satisfied" >&2; exit 1; }
         ${check}
       '';
-    });
+    }));
   buildPythonApplication = a: buildPythonPackage ({ namePrefix = ""; } // a);
 
   # wheel 0.47.0 (MIT): the bdist_wheel command and `wheel` tool

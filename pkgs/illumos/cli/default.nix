@@ -100,6 +100,7 @@ let
     // import ./rust-rl2.nix { inherit cargoPkg chk; }   # rl2: more Rust leaves of the x86 queue (a new file, as rl1)
     // import ./rust-nc1.nix { inherit cargoPkg chk; inherit (h) openssl; }   # nc1: Rust tools the maintainer's nix-config uses (a new file)
     // import ./rust-dd1.nix { inherit cargoPkg chk; }   # dd1: more Rust tools the maintainer's nix-config uses (a new file)
+    // import ./rust-port1.nix { inherit cargoPkg chk; inherit (base.nixChain) nix; }   # port1: Rust tools of the maintainer's floki home (a new file)
     // import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; });   # rshy1: rshyve + its libtpms (a new file)
   gotools = import ./go-tools.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; } // import ./go-c1.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }
     // import ./go-recipes2.nix { inherit (goChain) goPkg; inherit chk; }
@@ -113,7 +114,11 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b // ca6;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b, ca6: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b // ca6 // cport1;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b, ca6, cport1: on this line, so the `in` line other lanes edit stays main's
+  # port1: C tools of the maintainer's floki home (a new file, so no served drv moves); x86 only, as c11
+  cport1 = if gtkMeson == null then { } else import ./c-port1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline bison gnum4;
+    inherit (capp2) icu4c; inherit (ca6) lz4; inherit (import ./data.nix h) tzdata; inherit (cqd) lua5_4 libwebp libtiff; inherit (c10) unzip;
+    inherit (c3) bzip2-bin; inherit gtkMeson; });
   # a6: small C leaves both the x86 and aarch64 queues have jobs for (a new file, so no served drv moves); x86 here, aarch64 through
   # its cliQ (non-null gtkMeson, for c10's lzip)
   ca6 = if gtkMeson == null then { } else import ./c-a6.nix (h // { inherit (c5) cmake gnupatch; inherit (c4) perl automake; inherit (c10) lzip;
@@ -123,10 +128,15 @@ let
   # dd1: neovim (a new file, so no served drv moves); x86 only, as c11
   cdd1n = if gtkMeson == null then { } else import ./c-dd1-nvim.nix (h // { inherit (c5) cmake gnupatch; inherit (c9) libuv; inherit (c10) utf8proc; });
   # dd1: Python applications + their libraries (a new file, so no served drv moves); x86 only, as cpy. Libraries under nixpkgs' drv names.
-  cdd1p = if gtkMeson == null then { } else let p = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools
-      flit-core packaging wheel; inherit chk; inherit (base.nixChain) cacert; }; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" "pipx" "urlscan" ]; in
+  pdd1 = import ./py-dd1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools flit-core packaging wheel; inherit chk;
+    inherit (base.nixChain) cacert; };
+  cdd1p = if gtkMeson == null then { } else let p = pdd1; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" "pipx" "urlscan" ]; in
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
-    // ctg1;
+    // ctg1 // cport1p;
+  # port1: Python tools of the maintainer's floki home and their libraries (a new file, so no served drv moves); x86 only, as cdd1p
+  cport1p = let p = import ./py-port1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools packaging wheel; inherit chk world;
+      inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; apps = [ "trash-cli" "ranger" ]; in
+    builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # tg1: tinygrad (a new file, so no served drv moves); x86 only, as cpy
   ctg1 = if tinymesa == null then { } else import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk tinymesa; };
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
