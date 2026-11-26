@@ -25,7 +25,7 @@
 #    EV7_BUILDER=<c49a27f's solnix-builder.sh (any served row of the pname refused the eval)>: NO-RECIPE there (else SKIPped).
 #    M3 (eval by default): a job with a served row whose (pname, version) is an attr at an allowed head plans EVAL (the row's
 #    outs after it: the fallback), when the row's out is unserved; no eval match, a served row's out, or BUILDER_EVAL=0: BUILD;
-#    BUILDER_SKIP (the seed rows): SKIP; one tick submits the rowed out with the eval object (drv-leaf stamp); an eval job that
+#    BUILDER_SKIP (the seed rows): SKIP; rows with a sibling output (-debug): BUILD (the row path publishes each); one tick submits the rowed out with the eval object (drv-leaf stamp); an eval job that
 #    cannot go (its head out served elsewhere) runs the row path. A stale pin (the queue dropped the job, or the target moved
 #    to another version) is dropped. M3_BUILDER=<origin/main's solnix-builder.sh, before M3>: BUILD for the first case, and the
 #    stale pin holds the newer version (else SKIPped, not passed).
@@ -911,6 +911,13 @@ r8 evbump:3 > "$W/p8.json"; { print -r -- "$H"; rec evbump 3 y "$EVM"; } > "$W/r
 r8 evbump:1 > "$W/p8.json"
 [[ $(pm3 x "$W/rm3.tsv" 0) == "evbump BUILD $EVM 1 -" ]] && ok "M3 NEG BUILDER_EVAL=0 (the rollback): recipes only, BUILD" || no "M3 eval 0: $(pm3 x "$W/rm3.tsv" 0)"
 [[ $(pm3 x "$W/rm3.tsv" 1 'evb*') == "evbump SKIP (BUILDER_SKIP)" ]] && ok "M3 NEG a BUILDER_SKIP pname (the seed rows) with a row and an eval match: SKIP" || no "M3 skip: $(pm3 x "$W/rm3.tsv" 1 'evb*')"
+# a row with a sibling output (mk-src-pkg's -debug): the row path publishes both, the eval path only the default: BUILD
+DBM=/nix/store/$(print -r -- "${EVM#/nix/store/}" | cut -c1-32 | tr a-d e-h)-${EVM#/nix/store/*-}-debug; { cat "$W/rm3.tsv"; rec evbump 1 y "$DBM"; } > "$W/rm3d.tsv"
+[[ $(pm3 x "$W/rm3d.tsv") == "evbump BUILD $EVM,$DBM 1 -" ]] && ok "M3 NEG a served row with a -debug sibling and an eval match: the row path (BUILD), which publishes both" ||
+  no "M3 sibling: $(pm3 x "$W/rm3d.tsv")"
+mu8 "$S" "$W/mut8d.sh" '[[ $why != *manpage-missing* ]] && [[ $(print' '[[ $why != *manpage-missing* ]] && [[ 1 == 1 || $(print'
+[[ $(pm3 x "$W/rm3d.tsv" 1 '' "$W/mut8d.sh") == "evbump EVAL evbump 1 main $M2 $EVM,$DBM -" ]] &&
+  ok "NEG mutant without the sibling check: the same job plans EVAL (its -debug would be left unpublished)" || no "M3 sibling mutant: $(pm3 x "$W/rm3d.tsv" 1 '' "$W/mut8d.sh")"
 if [[ -n ${M3_BUILDER:-} ]]; then
   [[ $(pm3 x "$W/rm3.tsv" 1 '' "$M3_BUILDER") == "evbump BUILD $EVM 1 -" ]] && ok "NEG origin/main's builder ($M3_BUILDER): the same job takes the row path (BUILD)" ||
     no "M3_BUILDER plan: $(pm3 x "$W/rm3.tsv" 1 '' "$M3_BUILDER")"

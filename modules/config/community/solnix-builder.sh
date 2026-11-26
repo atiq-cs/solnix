@@ -52,7 +52,8 @@
 # and submitted with {eval: attr, system, commit, branch, flake_nar_hash}.
 # M3 (infra 2026-11-25): that holds whether or not a served row has the job (an older served version is a version bump). A
 # served row is the fallback: plan() keeps the row path when the newest row's out is served (a vote, not a submission; unless
-# an eval proposal of the job is pending) or no allowed head has the job, and ejob() runs it when the eval path cannot take the job here (no key, the head out served
+# an eval proposal of the job is pending), when the rows list sibling outputs (-debug, -lib: the eval path anchors only the
+# default output, the row path publishes each), or when no allowed head has the job, and ejob() runs it when the eval path cannot take the job here (no key, the head out served
 # elsewhere, refused, the drv gate, inputs at the head not served yet).
 # BUILDER_EVAL=0: rows only (rollback).
 # Before the build every non-fixed-output input of its drv closure must be served (else it waits: deps first);
@@ -164,8 +165,8 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 #   NO-MAN <outs>    manpage-missing, but the recipe says has_manpages=n (a recipe change, not a rebuild)
 #   NO-RECIPE        no served row at that (pname, version, system): not ours to guess
 #   EVAL <attr> <version> <branch> <rev> [<outs> <commit>]  (BUILDER_EVAL on) the head <rev> of <branch> has packages.<system>.
-#                    <attr> (drv_for's forms) whose drv pname and version ARE the job's; with a served row (unserved newest out),
-#                    its BUILD fields after: the fallback
+#                    <attr> (drv_for's forms) whose drv pname and version ARE the job's; with a served row (unserved newest out,
+#                    one output name), its BUILD fields after: the fallback
 #   OTHER-SYSTEM     a system this host does not build
 #   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them), or BUILDER_MEMORY_HEAVY says it needs
 #                    more memory than this host has
@@ -198,9 +199,12 @@ plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows l
 		row=$(nawk -F'\t' -v n="$n" -v v="$v" -v s="$s" '$1==n && $2==v && $8==s {if (!f) f=$7; o=o (o ? "," : "") $9} END {if (o) print f "\t" o}' "$2")
 		[[ -z $row ]] && { print -r -- "$p $(eplan "$n" "$v" "$p")"; continue; }
 		outs=${row#*$'\t'} flags=${row%%$'\t'*} d=BUILD
-		# M3: an allowed head's attr first, unless the newest row's out is served (the row path votes on it). A pending eval
-		# proposal (pub/eval.<pname>) is followed to its end, as eplan follows it at its own commit.
-		[[ $why != *manpage-missing* ]] && e=$(eplan "$n" "$v" "$p") && [[ $e == EVAL\ * ]] &&
+		# M3: an allowed head's attr first, unless the newest row's out is served (the row path votes on it), or the rows list a
+		# sibling output (-debug, -lib, -man: the row path publishes each, the eval path only the default output). A pending
+		# eval proposal (pub/eval.<pname>) is followed to its end, as eplan follows it at its own commit.
+		# shortcut: siblings keep the job on the row path; eval-anchor each output once pre-submit-check.sh --eval checks every one
+		[[ $why != *manpage-missing* ]] && [[ $(print -r -- "$outs" | nawk -F, '{for (i = 1; i <= NF; i++) {x = $i; sub(/^\/nix\/store\/[^-]*-/, "", x); if (!(x in s)) {s[x]; c++}}} END {print c}') == 1 ]] &&
+		    e=$(eplan "$n" "$v" "$p") && [[ $e == EVAL\ * ]] &&
 		    { [[ -s $BUILDER_STATE/pub/eval.${p//[!A-Za-z0-9._+-]/_} ]] || ! served "${outs##*,}" > /dev/null; } &&
 		    { print -r -- "$p $e $outs $rc"; continue; }
 		if [[ $why == *manpage-missing* ]]; then
