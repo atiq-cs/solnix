@@ -58,6 +58,8 @@
 # mark a peer that drains once leaves ~9 KB queued in tl and no wakeup comes (scripts/test-afunix-pollout.sh).
 # 0023-zfs-putpage-snapshot-no-zil-18802.patch (illumos 18802, review 5347) skips zil_commit() in a sync zfs_putpage()
 # on a snapshot, whose z_log is NULL: 0009 made that reachable from lseek(2), and it panicked in zil_commit.
+# 0026-vmem-create-shift-uts.patch is the kernel half of the libumem series' 0026 (gate.nix takes the whole file):
+# vmem_create_common() no longer shifts 1UL by 64 bits.  No behaviour change; every arena's freelist heads are the same.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -82,7 +84,8 @@
               ../../scripts/patches/0016-lx-brand-modules.patch
               ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
-              ../../scripts/patches/0023-zfs-putpage-snapshot-no-zil-18802.patch ]
+              ../../scripts/patches/0023-zfs-putpage-snapshot-no-zil-18802.patch
+              ../../scripts/patches/0026-vmem-create-shift-uts.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
@@ -176,6 +179,8 @@ derivation {
       || { echo "FATAL: zfs SEEK_HOLE mmap-flush patch (0009) not applied" >&2; exit 1; }
     grep -q "if (zfsvfs->z_log != NULL && ((flags & B_ASYNC) == 0 ||" usr/src/uts/common/fs/zfs/zfs_vnops.c \
       || { echo "FATAL: zfs_putpage snapshot ZIL patch (0023) not applied" >&2; exit 1; }
+    grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
+      || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
       || { echo "FATAL: tl low-water POLLOUT patch (0022) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
