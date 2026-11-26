@@ -107,8 +107,8 @@ wrote the wall-clock start time, a duration and a pid-keyed directory into every
 2026-11-25).  That changed 8 codegen units' module hashes, so rustc's `.llvm.<n>` suffixes on promoted locals changed:
 2080 symbols in one ELF, with the code bytes the same.  It was fixed at the source (main 872bba64), not excepted.  A
 validator that accepted symbol-table-only differences would have taken it, and a symbol-table difference can hide a
-code change: the names are how a debugger and the dynamic linker find code.  The selftest uses the real pre-fix pair
-twice as a NEG for (b): as it stands (outside the debug scope, so it FAILs), and with both ELFs reduced to
+code change: the names are how a debugger and the dynamic linker find code.  The real-case run (`selftest-real`)
+uses the real pre-fix pair twice as a NEG for (b): as it stands (outside the debug scope, so it FAILs), and with both ELFs reduced to
 separate-debug files by `gobjcopy --only-keep-debug` and the siblings claimed SAME.  In the second form only
 `.symtab .strtab` and the header offsets differ, and it still FAILs.
 
@@ -170,7 +170,7 @@ recipe (take the value from the store headers).  The detectors:
   `Config*.pl`, `_sysconfigdata*.py`, `rbconfig.rb`, `*.pc`, `*-config`, `Makefile*`, `*.cmake`, `config.log`) is
   flagged, and so is an output that names a voting builder's id.  Every category's report carries these flags.
 
-The real perl pair is in the selftest and FAILs (a), (b), (e5) and `detect`.
+The real perl pair is in the real-case run and FAILs (a), (b), (e5) and `detect`.
 
 ## Independence
 
@@ -198,7 +198,8 @@ The real perl pair is in the selftest and FAILs (a), (b), (e5) and `detect`.
 ## Approving and retiring a category
 
 A category is approved by the maintainer.  The approval names its rules and the validator version that implements
-them, and it needs a real case that passes and a NEG that fails, both in the selftest.  Adding a rule (the ELF
+them, and it needs a synthetic POS and NEG in `selftest` and a real case that passes and a real NEG that fails in
+the real-case run.  Adding a rule (the ELF
 build-id rule, say) is a validator change and needs the same review plus its own POS and NEG.  A changed validator
 version doesn't invalidate earlier rows, but their re-proof uses the new one.
 
@@ -208,7 +209,8 @@ it belongs to another approved category, by a date.  A row whose validator FAILs
 
 ## The 8 approvals made by name, re-checked
 
-Measured on dixi-x2 on 2026-11-26 (`selftest-real`, 17 cases; werk /scratch/solnix-cat1/evidence/real.out).
+Measured on dixi-x2 on 2026-11-26 (`selftest-real`, 17 cases, validator d25f3b309099b285; the case table and the
+reports are in werk /scratch/solnix-cat1/evidence, real.tsv and real.out).
 
 | out | category | result |
 |---|---|---|
