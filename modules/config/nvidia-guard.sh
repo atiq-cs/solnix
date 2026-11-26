@@ -6,8 +6,8 @@
 # sits in D0 from the start of boot. Unmanaged it went 53 -> 94 C in ten minutes and
 # the EC cut power (scripts/patches/0005). This samples the EC's own dGPU sensor
 # (GPUT, via the dgputemp module's kstat; it needs no nvidia driver) every INTERVAL
-# seconds and reboots at MAXT C or above, or when the sensor cannot be read: an
-# unreadable sensor counts as too hot. The BE is boot-once, so the reboot lands in
+# seconds and reboots at MAXT C or above, or when the sensor stays unreadable while the
+# GPU may be hot (below). The BE is boot-once, so the reboot lands in
 # one where tzmon powers the GPU off again.
 # env: MAXT (C), INTERVAL (s), LOG; SENSOR (kstat statistic, default gput_C);
 #      DRYRUN=1 logs "would reboot" instead of rebooting and exits (the test mode);
@@ -15,10 +15,14 @@
 #      sample (tmpfs, so gone at boot): site/solnix-nvidia waits for it before it powers RM up.
 # A GPU that is powered OFF (runtime D3cold, hardware.graphics.nvidia.rtd3) makes no heat and has no
 # reading (GPUT 0x80). That is accepted only when the hardware says off: the root port's power resource
-# (pr3_sta) AND the GPU's power GPIO/reset (psta, PEG1.PSTA) both 0. After an off -> on edge the EC needs
-# a moment for a first reading (RM init takes seconds): up to GRACE samples (default 30 = 30 s) may be
-# unreadable while powered. The GPU was off, so it starts cool, and unmanaged it heated about 4 C a minute
-# (53 -> 94 C in ten). Anything else that cannot be read still counts as too hot.
+# (pr3_sta) AND the GPU's power GPIO/reset (psta, PEG1.PSTA) both 0. While it is powered, up to GRACE samples
+# (default 30 = 30 s) in a row may be unreadable, after an off -> on edge and after every reading: through
+# the cold attach and RM init the EC's reading flaps (2026-11-26: off, on, 62 C, -1 with the GPU powered).
+# When only the off -> on edge granted GRACE, that -1 rebooted the X1 Extreme Gen 5 four times.
+# Past GRACE an unreadable sensor counts as too hot when the GPU may be hot: there was no reading since it
+# came on, or the last reading plus 1 C per RISE samples since (15, at INTERVAL 1: unmanaged it heated about
+# 4 C a minute, 53 -> 94 C in ten) has reached MAXT. A GPU last read cooler than that is logged once and
+# sampled on, so a sensor that never comes back still reboots, later the cooler the GPU was.
 # Two sets of limits, by who manages a powered GPU (kstat nvidia:0:rtd3:rm_up, nvidia-oss patches/0005):
 # - NO RM (rm_up not 1: before the attach, during RM init, after an RM failure, or a kernel without rm_up):
 #   reboot at MAXT, but only when the reading is not falling (the previous reading since the GPU was last off,
@@ -34,8 +38,7 @@
 #   managing heats up to 1.6 C/s, 5 C per 3 s sample, so 90 is the highest limit whose next sample still lands
 #   under 95. RM's own target on Linux is 87 C (X1E Gen 5, RTX 3070 Ti Laptop GPU, nvidia-smi 2026-11-17). If RM
 #   holds the test laptop at 90 or above, sample faster (INTERVAL 1, RMMAXT 93) rather than raise the limit at 3 s.
-#   RMMAXT applies in every powered state. A sensor that stops reading while RM manages the GPU gets GRACE
-#   samples, then counts as too hot.
+#   RMMAXT and the unreadable rule above apply in every powered state.
 # - While RM manages the GPU, two steps act before RMMAXT, on the GPU's clients (the processes that hold an
 #   nvidia device open, see clients()): at HOLDT (default 88, just over RM's 87 C target) they are SIGSTOPped,
 #   so no new GPU work is submitted while the fds stay open and RM, still up, idles the GPU and cools it (a held,
@@ -84,7 +87,8 @@ held=0
 trap '[ "$held" = 1 ] && signal_clients CONT > /dev/null; exit 0' TERM INT HUP
 [ -n "$(kstat -p dgputemp:0:ec:reads 2>/dev/null)" ] || modload -p misc/dgputemp >/dev/null 2>&1
 log "start: sensor dgputemp:0:ec:$SENSOR, limit ${MAXT} C and not falling with no RM (after ${RMWAIT} samples), ${RMMAXT} C while RM manages it, every ${INTERVAL} s$( [ "$EXPECT_OFF" = 1 ] && echo ', expects the dGPU off at start (tzmon)')$( [ "$DRYRUN" = 1 ] && echo ', DRY RUN')"
-n=0 off=0 grace=0 first=1 prev='' u=0 rm=0
+# b counts the unreadable samples in a row while powered, since the last reading or off.
+RISE=15 n=0 off=0 grace=0 first=1 prev='' u=0 rm=0 b=0
 while :; do
   t=$(read_k "$SENSOR"); n=$((n + 1))
   if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then
@@ -105,21 +109,27 @@ while :; do
       p=$(read_k psta); s=$(read_k pr3_sta)
       if [ "$p" = 0 ] && [ "$s" = 0 ]; then
         [ "$off" = 1 ] || log "sample $n: dGPU powered off (psta 0, pr3_sta 0); no reading needed"
-        off=1 grace=$GRACE u=0 first=1 prev=''
+        off=1 grace=$GRACE u=0 first=1 prev='' b=0
       elif [ "$grace" -gt 0 ]; then
         [ "$off" = 1 ] && log "sample $n: dGPU powered on (psta '$p', pr3_sta '$s'), waiting for a reading"
-        off=0 grace=$((grace - 1))
+        off=0 grace=$((grace - 1)) b=$((b + 1))
+        [ "$rm" = 1 ] || u=$((u + 1))
+      elif [ -n "$prev" ] && [ $((prev + b / RISE)) -lt "$MAXT" ]; then
+        [ "$b" = "$GRACE" ] && log "sample $n: unreadable for $b samples with the dGPU powered (psta '$p', pr3_sta '$s', rm_up '$m'), last reading ${prev} C: not rebooting until 1 C per ${RISE} samples would bring it to ${MAXT} C"
+        b=$((b + 1))
         [ "$rm" = 1 ] || u=$((u + 1))
       else
-        bail "dgputemp:0:ec:$SENSOR unreadable ('$t') with the dGPU powered (psta '$p', pr3_sta '$s', rm_up '$m')"
+        bail "dgputemp:0:ec:$SENSOR unreadable ('$t') with the dGPU powered (psta '$p', pr3_sta '$s', rm_up '$m')$( [ -n "$prev" ] && echo "; last reading ${prev} C, $b samples ago")"
       fi
       [ "$DRYRUN" = 1 ] || touch "$OKFILE"
       [ "$SAMPLES" -gt 0 ] && [ "$n" -ge "$SAMPLES" ] && { log "quiet after $n samples (dGPU off)"; exit 0; }
       sleep "$INTERVAL"; continue;;
   esac
   [ "$t" -ge "$RMMAXT" ] && bail "dGPU at ${t} C >= ${RMMAXT} C, the last-resort limit (dgputemp:0:ec:$SENSOR, rm_up '$m')"
+  [ "$b" -gt "$GRACE" ] && log "sample $n: a reading again after $b unreadable samples: ${t} C"
+  grace=$GRACE b=0
   if [ "$rm" = 1 ]; then
-    grace=$GRACE prev=$t
+    prev=$t
     if [ "$t" -ge "$KILLT" ]; then
       log "sample $n: dGPU at ${t} C >= ${KILLT} C: killing its clients ($(signal_clients TERM) TERMed)"
       signal_clients CONT > /dev/null; [ "$DRYRUN" = 1 ] || sleep 2; signal_clients KILL > /dev/null
@@ -132,7 +142,7 @@ while :; do
       held=0
     fi
   else
-    u=$((u + 1)) grace=0
+    u=$((u + 1))
     [ "$first" = 1 ] && log "sample $n: first reading with no RM managing the dGPU: ${t} C (rm_up '$m')"
     if [ "$u" -ge "$RMWAIT" ] && [ "$t" -ge "$MAXT" ] && [ -n "$prev" ] && [ "$t" -ge "$prev" ]; then
       bail "dGPU at ${t} C >= ${MAXT} C and not falling (previous ${prev} C) with no RM managing it (dgputemp:0:ec:$SENSOR, rm_up '$m')"

@@ -217,7 +217,10 @@ in
         them at 82 C, kills them at 91 C, and reboots only at its last-resort
         93 C. The sensor is the EC's GPUT (kstat dgputemp:0:ec:gput_C), the
         one that read 92-94 C before the EC cut power; it is sampled every
-        second from early boot, and a reading it cannot get counts as too hot.
+        second from early boot. A sensor that stays unreadable with the GPU
+        powered counts as too hot once 30 s have passed and the GPU may be
+        hot (no reading since it came on, or the last one plus 1 C per 15 s
+        reaches this limit).
       '';
     };
   };

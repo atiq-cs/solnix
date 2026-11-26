@@ -143,13 +143,33 @@ echo 999999 > "$T/fuser.d"; echo 999999 > "$T/fuser.exact"; rm -f "$T/ctid"
 rm -f "$T"/seq.*
 printf '%s\n' -1 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 > "$T/seq.rm_up"
-# the sensor stops reading while RM manages it: GRACE (5) samples, then too hot
+# the sensor stops reading while RM manages it: GRACE (5) samples, then too hot if the last reading was hot
 printf '%s\n' -1 72 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.rm_up"
 run rm-unreadable-grace   ok     x SAMPLES=8 EXPECT_OFF=1 GRACE=5
 printf '%s\n' -1 72 -1 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 1 1 1 1 1 1 1 > "$T/seq.rm_up"
+run rm-unreadable-cool    ok     x SAMPLES=9 EXPECT_OFF=1 GRACE=5
+printf '%s\n' -1 85 -1 -1 -1 -1 -1 -1 75 > "$T/seq.gput_C"
 run rm-unreadable-over    reboot x SAMPLES=9 EXPECT_OFF=1 GRACE=5
+rm -f "$T"/seq.*
+# 2026-11-26 16:39:26-28Z on the X1 Extreme Gen 5: off, the cold attach powers it on, one reading of 62 C with no RM,
+# then -1 with the GPU still powered (psta 1, pr3_sta 0).  The guard rebooted on that -1 (and 3 times on 11-24).
+printf '%s\n' -1 -1 -1 62 -1 -1 -1 -1 -1 -1 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 1 1 1 1 1 0 0 > "$T/seq.psta"
+printf '%s\n' 0 0 0 0 0 0 0 0 0 0 > "$T/seq.pr3_sta"
+printf '%s\n' 0 0 0 0 0 0 0 0 0 0 > "$T/seq.rm_up"
+run replay-20261126       ok     x SAMPLES=10 EXPECT_OFF=1
+# ... the sensor stays blind with the GPU powered: past GRACE a cool last reading still does not reboot
+printf '%s\n' 0 0 0 1 > "$T/seq.psta"
+run cold-attach-blind-cool ok    x SAMPLES=50 EXPECT_OFF=1 GRACE=5
+grep -q 'not rebooting' "$T/log" || { echo "FAIL cold-attach-blind-cool: nothing logged"; fail=1; }
+# ... but once 1 C per 15 samples from the last reading (78 C) reaches MAXT (80), it does
+printf '%s\n' -1 78 -1 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 > "$T/seq.psta"
+run blind-warm-reboots    reboot x SAMPLES=40 EXPECT_OFF=1 GRACE=5
+grep -q 'last reading 78 C, 30 samples ago' "$T/log" || { echo "FAIL blind-warm-reboots: $(tail -1 "$T/log")"; fail=1; }
+# ... and a blind sensor whose last unmanaged reading was hot (83 C, falling) reboots after GRACE
+printf '%s\n' -1 86 83 -1 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
+run unmanaged-hot-blind   reboot x SAMPLES=12 EXPECT_OFF=1 GRACE=5
 # RM goes down (an RM failure) with the GPU still powered and warm: the unmanaged limits are back after RMWAIT
 printf '%s\n' -1 85 85 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 0 1 1 1 1 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
 printf '%s\n' 0 1 0 0 0 0 0 0 > "$T/seq.rm_up"

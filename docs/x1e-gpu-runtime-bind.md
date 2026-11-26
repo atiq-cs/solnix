@@ -160,13 +160,18 @@ executor RM's hooks were stubbed without.
   RM manages it (1): the guard SIGSTOPs the GPU's clients (every holder of an nvidia device but the bring-up, by
   `fuser -d`: nvidia clones a minor per open, so plain fuser finds none) at 88 C GPUT, just over RM's 87 C target,
   SIGCONTs them at 82 C, kills them at 91 C (the last close shuts RM down and RTD3 cuts the power), and reboots at
-  93 C (the EC cuts at about 95 C, and 93 leaves one 1 s sample at the worst measured rise, 1.6 C/s) or after 30
-  unreadable samples. SIGSTOP stops new submissions, not a kernel already queued on the GPU.
+  93 C (the EC cuts at about 95 C, and 93 leaves one 1 s sample at the worst measured rise, 1.6 C/s).
+  SIGSTOP stops new submissions, not a kernel already queued on the GPU.
   No RM (0 or absent) for 5 samples in a row (RM init takes 3-4 s): `maxTempC` (80) once the reading is not
   falling. 93 C applies throughout. A warm first
   reading does not reboot: the cold attach brings RM up and RTD3 cuts the power after it. On 2026-11-20 the old rule
   (70 C on the first unmanaged reading) rebooted the X1 Extreme Gen 5 twice, at 75 and 70 C, as RTD3 was cutting the power;
   scripts/test-nvidia-guard.sh replays it and the 2026-11-17 case.
+- An unreadable sensor with the GPU powered: 30 samples in a row are allowed after an off -> on edge and after
+  every reading, since the EC's reading flaps through the cold attach (off, on, 62 C, -1 while powered). Past
+  that it reboots only when the GPU may be hot: no reading since it came on, or the last reading plus 1 C per
+  15 samples has reached `maxTempC`. On 2026-11-24 and 11-26 the old rule (no grace after a reading) rebooted
+  the X1 Extreme Gen 5 four times on that -1, 2-4 s after a 42-67 C reading; the test replays the 11-26 one.
 - Not done: the fine mode (GC6/GCOFF with the framebuffer kept, `=2`), which needs RM's runtime suspend/resume
   callbacks and the NVIDIA GC6 `_DSM`. Also not done: putting the audio function back online.
 
