@@ -4,6 +4,7 @@
 #                            checks B6-B19 and the server mirror S1-S4 (crafted NARs incl. a corrupt one and minimal
 #                            ELFs), store form B5/B11 (a real temp tree), closure B12 (the not-for-cache list), build log
 #                            L1-L5 (real log lines of each LOOPHOLES class), the stamp key
+#   repro-category-check.py selftest  the repro-exception categories (a) (b) (e5), votes, and the (d)/(f) detectors
 #   publish-gate.sh --selftest  the undeclared-reference rule
 #   cache-submit.py             --stamps: no stamp / wrong NarHash / wrong path -> NO-STAMP; a matching stamp gets past
 #                               it to the drv-gate --leaf hook, which refuses a narinfo without a Deriver (DRV-GATE-FAIL);
@@ -15,6 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 py=${GATE_PYTHON:-$(command -v python3)}
 rc=0
 echo "== gate-checks.py selftest"; "$py" "$here/gate-checks.py" selftest > /tmp/test-gate.$$ 2>&1 || rc=1
+grep -c '^ok ' /tmp/test-gate.$$ | sed 's/^/   ok controls: /'; grep -v '^ok ' /tmp/test-gate.$$; rm -f /tmp/test-gate.$$
+echo "== repro-category-check.py selftest"; "$py" "$here/repro-category-check.py" selftest > /tmp/test-gate.$$ 2>&1 || rc=1
 grep -c '^ok ' /tmp/test-gate.$$ | sed 's/^/   ok controls: /'; grep -v '^ok ' /tmp/test-gate.$$; rm -f /tmp/test-gate.$$
 echo "== publish-gate.sh --selftest"; bash "$here/publish-gate.sh" --selftest || rc=1
 echo "== cache-submit.py --stamps interlock"
