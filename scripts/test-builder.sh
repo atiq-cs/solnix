@@ -23,6 +23,12 @@
 #    MAIN_BUILDER=<origin/main's solnix-builder.sh, before fleet4>: it must never take an eval job (else SKIPped, not passed).
 #    A version bump (fleet7): an older served version of the pname does not stop the eval path, a served row at the target does.
 #    EV7_BUILDER=<c49a27f's solnix-builder.sh (any served row of the pname refused the eval)>: NO-RECIPE there (else SKIPped).
+#    M3 (eval by default): a job with a served row whose (pname, version) is an attr at an allowed head plans EVAL (the row's
+#    outs after it: the fallback), when the row's out is unserved; no eval match, a served row's out, or BUILDER_EVAL=0: BUILD;
+#    BUILDER_SKIP (the seed rows): SKIP; one tick submits the rowed out with the eval object (drv-leaf stamp); an eval job that
+#    cannot go (its head out served elsewhere) runs the row path. A stale pin (the queue dropped the job, or the target moved
+#    to another version) is dropped. M3_BUILDER=<origin/main's solnix-builder.sh, before M3>: BUILD for the first case, and the
+#    stale pin holds the newer version (else SKIPped, not passed).
 # 9. fleet5: a job listing several outputs of one drv (gcc's out and -lib, wave6's out and -debug): each unserved one first-
 #    published as its own submission, deps first; one claim once every listed out is served, completed with the primary.
 #    F5_BUILDER=<origin/main's solnix-builder.sh, before fleet5 (2c13182)>: it must loop on the gcc shape (else SKIPped).
@@ -803,7 +809,8 @@ EVOFFM=$(pe8 main "$W5" evoff); o8=$(ps8 --eval evoff x86_64-solaris "$W5" main 
 o8=$(ps8 --eval evoff x86_64-solaris "$W5" wave5 "$EVOFF"); r=$?
 (( r == 2 )) && print -r -- "$o8" | grep -q "not main, 26.11 or wave6" && ok "NEG pre-submit --eval: branch wave5 refused (allow-list main, 26.11, wave6)" || no "pre-submit wave5: rc=$r $o8"
 o8=$(ps8 --eval evok x86_64-solaris "$M1" main "$(po7 pubok)"); r=$?
-(( r == 1 )) && print -r -- "$o8" | grep -q '^  eval: FAIL (a served row names this out' && ok "NEG pre-submit --eval of an out a served row names: FAIL (it goes --leaf)" || no "pre-submit rowed: rc=$r $o8"
+(( r == 1 )) && print -r -- "$o8" | grep -q '^  eval: FAIL (packages.x86_64-solaris.evok at ' && ! print -r -- "$o8" | grep -q 'a served row names this out' &&
+  ok "NEG pre-submit --eval of a rowed out that is not the attr's: FAIL the eval anchor (M3: a row no longer refuses --eval)" || no "pre-submit rowed: rc=$r $o8"
 o8=$("$GP" "$W/gates/scripts/cs-fixture.py" --eval evoff x86_64-solaris "$W5" wave5 --cache-dir "$W/hc" 2>&1); r=$?
 (( r != 0 )) && print -r -- "$o8" | grep -q "branch 'wave5' is not one of main, 26.11, wave6" && ok "NEG cache-submit.py --eval: branch wave5 refused" || no "cache-submit wave5: $o8"
 # tick E: publish + eval on. evindep is served now, so evin goes too. Each is proposed with its eval object; nothing is claimed.
@@ -811,7 +818,7 @@ nix copy --to "file://$W/hc" "$EVDEP" >> "$W/fixture.log" 2>&1 && ( export XDG_C
 r8 evok:1 evin:1 ev2611:1 > "$W/p8.json"; tk8; print -r -- "$out" | sed 's/^/   E /'; print -r -- "$sl" | grep -v '^BODY' | sed 's/^/   s /'
 NHI=$NH1; [[ $(b8 evok) == 1 && $(b8 evin) == 1 && $(b8 ev2611) == 1 ]] && [[ $(body8 evok evok "$M1" main "$NH1") == 1 && $(body8 evin evin "$M1" main "$NHI") == 1 && $(body8 ev2611 ev2611 "$K" 26.11 "$NHK") == 1 ]] &&
   ok "eval on: evok, evin (input now published) and ev2611 begun once each, /begin carries {attr, system, commit, branch, flake_nar_hash}" || no "tick E: $(print -r -- "$sl" | grep -E 'BEGIN|BODY')"
-[[ $(claims) == 0 ]] && has 'evok: .* is proposed .*waiting for review' && [[ $(<"$W/st8/pub/eval.evok") == "evok${T}main${T}$M1" ]] &&
+[[ $(claims) == 0 ]] && has 'evok: .* is proposed .*waiting for review' && [[ $(<"$W/st8/pub/eval.evok") == "evok${T}main${T}$M1${T}$EVOK1" ]] &&
   ok "an eval submission is always a proposal: no claim, pinned to its commit (pub/eval.evok)" || no "tick E proposal: $(print -r -- "$out" | grep evok)"
 # tick F: main moves (evok's out changes at M2), the proposal is approved: polled at M1, verified, claimed and completed with M1
 pf8 M2; g3 commit -m M2; M2=$(git -C "$R3" rev-parse HEAD); EVOK2=$(pe8 main "$M2" evok); : > "$W/fk/approve"
@@ -877,8 +884,8 @@ pb8() { env BUILDER_EVAL=1 BUILDER_STATE=$W/$1 ksh93 "${3:-$S}" plan "$W/p8.json
 r8 evbump:2 > "$W/p8.json"
 [[ $(pb8 st8bi "$W/hc/registry/recipes-bump.tsv") == "evbump EVAL evbump 2 wave6 $W6" ]] &&
   ok "version bump: evbump 1 served, the job's target 2 = wave6's head: EVAL at wave6 (an older served version does not stop it)" || no "bump: $(pb8 st8bi "$W/hc/registry/recipes-bump.tsv")"
-[[ $(pb8 st8bi "$W/rbump2.tsv") == "evbump BUILD $EVB2 2 -" ]] &&
-  ok "NEG a served row at the target (evbump 2): the row path (BUILD), never the eval path" || no "bump served at target: $(pb8 st8bi "$W/rbump2.tsv")"
+[[ $(pb8 st8bi "$W/rbump2.tsv") == "evbump EVAL evbump 2 wave6 $W6 $EVB2 -" ]] &&
+  ok "M3: a served row at the target (evbump 2, unserved) and wave6's head has it: EVAL, the row's outs after it" || no "bump served at target: $(pb8 st8bi "$W/rbump2.tsv")"
 [[ $(pb8 st8bn "$W/hc/registry/recipes-bump.tsv") == "evbump NO-RECIPE evbump 2 (packages.evbump at main is evbump 1: not this job)" ]] &&
   ok "NEG the bump with wave6 not listed: NO-RECIPE (main and 26.11 have evbump 1)" || no "bump unlisted: $(pb8 st8bn "$W/hc/registry/recipes-bump.tsv")"
 tk8 BUILDER_EVAL=dry BUILDER_EVAL_BRANCHES="$W6B" BUILDER_STATE=$W/st8bd BUILDER_RECIPES=$HC/registry/recipes-bump.tsv
@@ -892,6 +899,54 @@ if [[ -n ${EV7_BUILDER:-} ]]; then
     ok "NEG c49a27f's builder ($EV7_BUILDER): the same bump is NO-RECIPE (any served row of the pname refused the eval)" ||
     no "EV7_BUILDER bump: $(pb8 st8bi "$W/hc/registry/recipes-bump.tsv" "$EV7_BUILDER")"
 else print "SKIP version-bump negative control: EV7_BUILDER unset (not counted as a pass)"; fi
+# M3: eval by default. evbump 1 has a served row (unserved out) and is evbump 1 at main's head: EVAL first, the row after it.
+EVM=$(pe8 main "$M2" evbump); r8 evbump:1 > "$W/p8.json"; [[ -n $EVM ]] || no "fixture M3: evbump at main $M2"
+{ print -r -- "$H"; rec evbump 1 y "$EVM"; } > "$W/rm3.tsv"; { print -r -- "$H"; rec evbump 1 y "$EVB1"; } > "$W/rm3o.tsv"
+env BUILDER_EVAL=1 BUILDER_FLAKE="git+file://$R3?ref=main" BUILDER_EVAL_BRANCHES="main 26.11" BUILDER_STATE=$W/st8m3 ksh93 "$S" eindex > /dev/null 2>&1
+pm3() { env BUILDER_EVAL=${3:-1} BUILDER_CACHE=$HC BUILDER_SKIP="${4:-}" BUILDER_STATE=$W/st8m3 ksh93 "${5:-$S}" plan "$W/p8.json" "$2" 2>&1; }
+[[ $(pm3 x "$W/rm3.tsv") == "evbump EVAL evbump 1 main $M2 $EVM -" ]] &&
+  ok "M3: a served row (unserved out) and an eval match at main's head: EVAL, the row's outs after it (the fallback)" || no "M3 eval: $(pm3 x "$W/rm3.tsv")"
+r8 evbump:3 > "$W/p8.json"; { print -r -- "$H"; rec evbump 3 y "$EVM"; } > "$W/rm3n.tsv"
+[[ $(pm3 x "$W/rm3n.tsv") == "evbump BUILD $EVM 3 -" ]] && ok "M3 NEG no eval match (no head has evbump 3): the served row's path, BUILD" || no "M3 no match: $(pm3 x "$W/rm3n.tsv")"
+r8 evbump:1 > "$W/p8.json"
+[[ $(pm3 x "$W/rm3.tsv" 0) == "evbump BUILD $EVM 1 -" ]] && ok "M3 NEG BUILDER_EVAL=0 (the rollback): recipes only, BUILD" || no "M3 eval 0: $(pm3 x "$W/rm3.tsv" 0)"
+[[ $(pm3 x "$W/rm3.tsv" 1 'evb*') == "evbump SKIP (BUILDER_SKIP)" ]] && ok "M3 NEG a BUILDER_SKIP pname (the seed rows) with a row and an eval match: SKIP" || no "M3 skip: $(pm3 x "$W/rm3.tsv" 1 'evb*')"
+if [[ -n ${M3_BUILDER:-} ]]; then
+  [[ $(pm3 x "$W/rm3.tsv" 1 '' "$M3_BUILDER") == "evbump BUILD $EVM 1 -" ]] && ok "NEG origin/main's builder ($M3_BUILDER): the same job takes the row path (BUILD)" ||
+    no "M3_BUILDER plan: $(pm3 x "$W/rm3.tsv" 1 '' "$M3_BUILDER")"
+else print "SKIP M3 plan negative control: M3_BUILDER unset (not counted as a pass)"; fi
+# one tick: the rowed out goes with the eval object (pre-submit --eval --leaf: the drv-leaf stamp), a proposal, nothing claimed
+# the row in the served recipes.tsv (pre-submit-check.sh reads $GATE_CACHE's) and the planner's (p.tsv)
+rec evbump 1 y "$EVM" >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"
+NHM2=$(nix flake metadata --json "git+file://$R3?ref=main&rev=$M2" 2> /dev/null | jq -r '.locked.narHash // empty')
+tk8 BUILDER_STATE=$W/st8m3; print -r -- "$out" | grep ' evbump' | sed 's/^/   M3 /'
+[[ $(b8 evbump) == 1 && $(body8 evbump evbump "$M2" main "$NHM2") == 1 && $(claims) == 0 ]] && grep -q "^$EVM${T}.*drv-leaf${T}eval:evbump:x86_64-solaris:$M2:main" "$W/st8m3/stamps/"*.ok &&
+  [[ $(<"$W/st8m3/pub/eval.evbump") == "evbump${T}main${T}$M2${T}$EVM" ]] &&
+  ok "M3 tick: the rowed out submitted once with {eval: evbump, main $M2}, stamp drv-leaf + the eval, pinned with its out, no claim" ||
+  no "M3 tick: $(print -r -- "$out" | grep ' evbump') $(print -r -- "$sl" | grep -E 'BEGIN|BODY')"
+# the eval path cannot take it (its head out is served elsewhere): the job's row path runs instead (a vote on the served row)
+nix copy --to "file://$W/hc" "$EVM" >> "$W/fixture.log" 2>&1 && ( export XDG_CACHE_HOME=$W/fkst/xm3; nix store sign --store "file://$W/hc" --key-file "$W/sk" "$EVM" ) >> "$W/fixture.log" 2>&1
+EVB2O=$(pe8 wave6 "$W6" evbump); { print -r -- "$H"; rec evbump 2 y "$EVB2O"; rec evbump 2 y "$EVM"; } > "$W/hc/registry/recipes-m3f.tsv"
+r8 evbump:1 > "$W/p8.json"; mkdir -p "$W/st8m3f"; tk8 BUILDER_STATE=$W/st8m3f BUILDER_RECIPES=$HC/registry/recipes-m3f.tsv BUILDER_EVAL_BRANCHES="main 26.11"
+has "decline evbump: .*evbump.* is served already" && ! has 'evbump: eval candidate' && [[ $(b8 evbump) == 0 ]] &&
+  ok "M3: the head out served elsewhere: no eval submission (the row path decides: a vote on the served row)" || no "M3 fallback: $(print -r -- "$out" | grep ' evbump')"
+# stale pins. (1) the queue dropped the job (served or promoted while no tick polled it): the pin and pub/<out> go.
+r8 evok:1 > "$W/p8.json"; mkdir -p "$W/st8sp/pub"; printf 'evbump\tmain\t%s\t%s\n' "$M2" "$EVM" > "$W/st8sp/pub/eval.evbump"; print x > "$W/st8sp/pub/${EVM##*/}"
+tk8 BUILDER_EVAL=dry BUILDER_STATE=$W/st8sp
+[[ ! -e $W/st8sp/pub/eval.evbump && ! -e $W/st8sp/pub/${EVM##*/} ]] && has 'evbump: dropped its eval pin .*the queue lists no x86_64-solaris job for it now' &&
+  ok "M3 stale pin: the queue no longer lists the job: pub/eval.<pname> and pub/<out> dropped" || no "M3 stale 1: $(ls "$W/st8sp/pub") $(print -r -- "$out" | grep evbump)"
+# (2) the pin is for evbump 1 at M2, the queue's target is now 2 (wave6's head): the pin goes and the job plans from the heads
+r8 evbump:2 > "$W/p8.json"; mkdir -p "$W/st8sv/pub"; printf 'evbump\tmain\t%s\t%s\n' "$M2" "$EVM" > "$W/st8sv/pub/eval.evbump"
+tk8 BUILDER_EVAL=dry BUILDER_EVAL_BRANCHES="$W6B" BUILDER_STATE=$W/st8sv; tk8 BUILDER_EVAL=dry BUILDER_EVAL_BRANCHES="$W6B" BUILDER_STATE=$W/st8sv
+[[ ! -e $W/st8sv/pub/eval.evbump ]] && grep -qx "evbump EVAL evbump 2 wave6 $W6" "$W/st8sv/plan" && has 'dry run: would submit .*qb-evbump-' &&
+  ok "M3 stale pin: a pin of evbump 1, the job now 2: dropped, then EVAL at wave6's head (2), built to the /begin (dry)" ||
+  no "M3 stale 2: $(cat "$W/st8sv/plan") $(print -r -- "$out" | grep evbump)"
+if [[ -n ${M3_BUILDER:-} ]]; then mkdir -p "$W/st8so/pub"; printf 'evbump\tmain\t%s\n' "$M2" > "$W/st8so/pub/eval.evbump"; S0=$S S=$M3_BUILDER
+  tk8 BUILDER_EVAL=dry BUILDER_EVAL_BRANCHES="$W6B" BUILDER_STATE=$W/st8so; tk8 BUILDER_EVAL=dry BUILDER_EVAL_BRANCHES="$W6B" BUILDER_STATE=$W/st8so; S=$S0
+  [[ -e $W/st8so/pub/eval.evbump ]] && grep -qx "evbump EVAL evbump 2 main $M2" "$W/st8so/plan" && ! has 'would submit .*qb-evbump-' &&
+    ok "NEG origin/main's builder ($M3_BUILDER): the stale pin holds evbump 2 at the old commit for good (never submitted)" ||
+    no "M3_BUILDER stale: $(cat "$W/st8so/plan" 2>&1) $(print -r -- "$out" | grep evbump)"
+else print "SKIP M3 stale-pin negative control: M3_BUILDER unset (not counted as a pass)"; fi
 # the second vote: `solnix-builder vote <attr> <commit> <branch> <NarHash> [pname]` builds that (attr, commit) here and completes
 # the job with its NarHash and commit, only if the NarHash is the proposal's. The proposal's NarHash: evvote's out is one file.
 print -r -- "evvote-${W##*/}" > "$W/evvote.txt"; chmod 444 "$W/evvote.txt"; nix-store --dump "$W/evvote.txt" > "$W/evvote.nar"

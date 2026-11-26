@@ -12,9 +12,9 @@
 # publish (fleet3): a served row whose out is not on cache.solnix.io yet is built here and submitted with this host's own
 # builder id and key (agentId; solnix.builder.identityKeyFile, root-only, never in the store), through the gates in
 # scripts/ (pre-submit-check.sh --leaf, cache-submit.py). On by default for a dedicated, identified builder (a solnix host, the aarch64 host).
-# evalAnchored (fleet4, protocol v2 (B)): a queue job with no served row at its (pname, version) whose pname and version are what
-# packages.<system>.<attr> evaluates to at the head of main (or 26.11) is built and proposed with an `eval` anchor
-# (pre-submit-check.sh --eval: drv-gate --closure). Off until infra's evaluator is live; dry runs it up to the /begin.
+# evalAnchored (fleet4, protocol v2 (B); M3): a queue job whose pname and version are what packages.<system>.<attr> evaluates to
+# at the head of main (or 26.11) is built and proposed with an `eval` anchor (pre-submit-check.sh --eval), a served row or not;
+# the row is the fallback. Off by default; dry runs it up to the /begin.
 #
 # The bearer: one shared X-Solnix-Build secret (infra 2026-10-28), sops solnix secrets/build-queue-bearer.yaml key
 # `build-queue-bearer`. It is NEVER in the store: the operator places it, root-only (see docs/community-features.md).
@@ -126,13 +126,14 @@ in
       ''; };
     evalAnchored = lib.mkOption { type = lib.types.enum [ "off" "on" "dry" ]; default = "off";
       description = ''
-        Eval-anchored first publish (protocol v2 (B)): a queue job no served row has at its pname and version for this system
-        (an older served version does not stop it: a version bump), but whose pname and target version are those of
-        packages.<system>.<attr> at the head of main (else 26.11), is built here,
-        passes scripts/pre-submit-check.sh --eval (drv-gate --closure: its whole build chain store-only; every non-FOD input
-        published first), and is submitted as a proposal carrying {attr, system, commit, branch, flake_nar_hash}. The job is
-        completed only after it is promoted and an 8UNr-only client verified it. on needs publish on (the key and gates);
-        dry: every step up to the signed /begin. Off until infra's evaluator is live.
+        Eval-anchored first publish (protocol v2 (B), the default path since M3): a queue job whose pname and target
+        version are those of packages.<system>.<attr> at the head of main (else 26.11) is built here, passes
+        scripts/pre-submit-check.sh --eval (drv-gate --closure, or --leaf when a served row names the out; every non-FOD input
+        published first; never a bootstrap-exempt drv), and is submitted as a proposal carrying {attr, system, commit,
+        branch, flake_nar_hash}, whether or not a served row has the job. A served row is the fallback: its path runs when
+        the row's out is served already (a vote) or the eval path cannot take the job here. The job is completed only after
+        it is promoted and an 8UNr-only client verified it. on needs publish on (the key and gates); dry: every step up
+        to the signed /begin; off: served rows only (the rollback).
       ''; };
     flake = lib.mkOption { type = lib.types.nullOr (lib.types.strMatching "git\\+https://[^ ]+"); default = null;
       example = "git+https://codeberg.org/solnix/solnix?ref=main";

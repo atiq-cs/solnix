@@ -40,10 +40,10 @@ handed to `openssl pkeyutl -rawin` through a 0600 temp file that is deleted
 after each signature. The key is never printed.
 
 Eval-anchored (protocol v2 (B), fleet4; infra docs/design/eval-anchored-rows.md): --eval ATTR SYSTEM COMMIT BRANCH
-[--flake-nar-hash H] submits ONE path that NO served row names, anchored to what packages.SYSTEM.ATTR evaluates to at COMMIT
-(on BRANCH: main, 26.11 or wave6 only); /begin carries {"eval": {attr, system, commit, branch, flake_nar_hash}}. Its stamp must say
-drv-closure (the strict gate: no reviewed row stands behind it) and name exactly that eval (6th column); its deriver passes
-drv-gate --closure here. A path some row names plans EVAL-HAS-ROW (it goes the row way). It always ends a proposal.
+[--flake-nar-hash H] submits ONE path, anchored to what packages.SYSTEM.ATTR evaluates to at COMMIT (on BRANCH: main, 26.11 or
+wave6 only); /begin carries {"eval": {attr, system, commit, branch, flake_nar_hash}}. Its stamp must name exactly that eval (6th
+column) and say drv-closure, the strict gate, when no served row names the path (drv-leaf when one does: M3, the reviewed row
+stands behind it); its deriver passes drv-gate in that mode here. It always ends a proposal.
 
 Tier 1 (protocol v2 (b), infra 20261103-v2b-live): a submission ends `proposed` (or `approved`) until an operator reviews
 it: the poll returns that state (`result: proposed`), and `--status <id>` polls it again later. /begin at the 2 GiB
@@ -261,9 +261,9 @@ def drv_gate_leaf(f, mode="--leaf"):
     return f"drv-gate {mode}: " + " | ".join(x[:240] for x in fails[:4])
 
 
-def stamped(d, sp, narhash, ev=None):
+def stamped(d, sp, narhash, ev=None, mode="drv-closure"):
     """pre-submit-check.sh passed this exact path with this exact NarHash (stamp <nix32>.ok: path, NarHash, time, host,
-    mode, [eval]); ev: the stamp must be drv-closure and name exactly this eval (eval:<attr>:<system>:<commit>:<branch>)."""
+    mode, [eval]); ev: the stamp must be in mode and name exactly this eval (eval:<attr>:<system>:<commit>:<branch>)."""
     if not narhash.startswith("sha256:"):
         return False
     try:
@@ -272,7 +272,7 @@ def stamped(d, sp, narhash, ev=None):
         return False
     if len(cols) < 2 or cols[0] != sp:
         return False
-    if ev and (len(cols) < 6 or cols[4] != "drv-closure" or cols[5].strip() != ev):
+    if ev and (len(cols) < 6 or cols[4] != mode or cols[5].strip() != ev):
         return False
     h = cols[1]
     if h.startswith("sha256-"):
@@ -481,15 +481,14 @@ def main():
                                             ("not in --pathinfo" if pinfo else None))
         if why:
             plan.append((sp, "BAD-LOCAL", why)); continue
-        if a.stamps and not stamped(a.stamps, sp, f["NarHash"], evs):
-            plan.append((sp, "NO-STAMP", f"no pre-submit stamp for NarHash {f['NarHash']}{' naming ' + evs + ' (drv-closure)' if evs else ''} in {a.stamps}")); continue
+        em = "drv-leaf" if sp in outs else "drv-closure"
+        if a.stamps and not stamped(a.stamps, sp, f["NarHash"], evs, em):
+            plan.append((sp, "NO-STAMP", f"no pre-submit stamp for NarHash {f['NarHash']}{' naming ' + evs + ' (' + em + ')' if evs else ''} in {a.stamps}")); continue
         if is_pub(sp):
             plan.append((sp, "PUBLISHED", "verifies under 8UNr")); continue
         refs = [("/nix/store/" + r) for r in f.get("References", "").split()]
         unpub = [r for r in refs if r != sp and not is_pub(r)]
-        if ev and sp in outs:
-            plan.append((sp, "EVAL-HAS-ROW", "a served row names it: submit it the row way, not --eval"))
-        elif not ev and sp not in outs:
+        if not ev and sp not in outs:
             plan.append((sp, "WAIT-AUTHORITY", "not an out row of the served recipes.tsv"))
         elif unpub:
             plan.append((sp, "WAIT-DEPS", "unpublished refs: " + " ".join(os.path.basename(r) for r in unpub)))
@@ -500,7 +499,7 @@ def main():
     for i, (sp, st, why) in enumerate(plan):
         if st != "READY":
             continue
-        bad = drv_gate_leaf(objs[sp], "--closure" if ev else "--leaf")
+        bad = drv_gate_leaf(objs[sp], "--closure" if ev and sp not in outs else "--leaf")
         if bad:
             plan[i] = (sp, "DRV-GATE-FAIL", bad)
 

@@ -18,11 +18,11 @@
 #              deriver (the drv gate's bootstrap-exempt.tsv) gets L1/L3/L4/L5 as WARN: its proof is step 3's --check SAME
 #   8. deps    every reference has a narinfo on the cache, or is in this batch AHEAD of it (deps first); cache-submit.py
 #              then re-checks each reference under the 8UNr key before it submits
-# --eval <attr> <system> <commit> <branch> (protocol v2 (B), fleet4): ONE out with no served row, anchored instead to what
+# --eval <attr> <system> <commit> <branch> (protocol v2 (B), fleet4): ONE out, anchored instead to what
 #   packages.<system>.<attr> evaluates to at <commit> of $GATE_FLAKE (default git+https://git.solnix.io/solnix.git):
 #   1. row     replaced by `eval`: <branch> is main, 26.11 or wave6, <commit> is 40 hex and an ancestor of that branch's head (a git
-#              clone of the flake: nix takes ?ref=<b>&rev=<c> for any c), the attr's outPath at c is this out, and no served
-#              row names it (a row's out goes the --leaf way); drv runs --closure (strict: no reviewed row stands behind it);
+#              clone of the flake: nix takes ?ref=<b>&rev=<c> for any c), and the attr's outPath at c is this out; drv runs
+#              --closure (strict) when no served row names the out, --leaf when one does (M3: the reviewed row stands behind it);
 #   8b. inputs every non-fixed-output out the build takes (gate-checks.py inputs) is served, or is in this batch ahead of it.
 #   The stamp's 6th column is eval:<attr>:<system>:<commit>:<branch> (cache-submit.py --eval requires it).
 # Then it prints an EVIDENCE line: whether this host has /usr/gnu (an OI build host, where a host tool can satisfy a
@@ -85,10 +85,10 @@ for p in "$@"; do
   case "$p" in /nix/store/*) ;; *) echo "FAIL $p: not a store path"; rc=1; continue ;; esac
   [ -e "$p" ] || { echo "FAIL $p: not in this store"; rc=1; continue; }
   echo "== $p"
-  # 1 row (--eval: the eval anchor instead, and no row may name the out)
+  # 1 row (--eval: the eval anchor instead; drv --leaf when a served row names the out)
   if [ -n "$eva" ]; then
-    if grep -qx -F "$p" "$T/outs"; then step eval "FAIL (a served row names this out: --leaf, not --eval)"; why="$why has a row;"
-    elif [ "$p" = "$eo" ]; then step eval "PASS (packages.$es.$ea at $eb $ec)"; else step eval "FAIL (packages.$es.$ea at $ec is $eo)"; why="$why eval anchor;"; fi
+    mode=--closure; grep -qx -F "$p" "$T/outs" && mode=--leaf
+    if [ "$p" = "$eo" ]; then step eval "PASS (packages.$es.$ea at $eb $ec)"; else step eval "FAIL (packages.$es.$ea at $ec is $eo)"; why="$why eval anchor;"; fi
   elif grep -qx -F "$p" "$T/outs"; then step row "PASS (served row names this out)"; else step row FAIL; why="$why no served row names this out;"; fi
   # 2 drv
   d=$(nix-store -q --deriver "$p" 2>/dev/null)

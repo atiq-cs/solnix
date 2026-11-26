@@ -45,16 +45,21 @@
 # BUILDER_SKIP: pnames (ksh93 patterns) plan() never builds: SKIP (the seed rows; module solnix.cache.build.skipPnames).
 # The seed path is never published from here, whatever the pname or anchor: first1 declines a drv the drv gate calls exempt itself
 # (bootstrap-exempt.tsv, gate2-exemptions.tsv, the CA lane). Infra publishes those outs under the site-team key, from a host it runs.
-# Eval-anchored (protocol v2 (B), fleet4; BUILDER_EVAL=1, or dry: every step up to the signed /begin): a job that NO served row
-# has at its (pname, target version) for this system (an older served version does not stop it: a version bump), but whose
+# Eval-anchored (protocol v2 (B), fleet4; BUILDER_EVAL=1, or dry: every step up to the signed /begin): a job whose
 # name (drv_for's rule: pname, _ or camelCase) is a packages.<system> attr at the head of an allowed branch
 # (BUILDER_EVAL_BRANCHES: main then 26.11, wave6 if listed; no other) whose drv pname (attr pname, else the name minus its
 # version) and version are the job's pname and target (gate is not illumos-gate-proto), is built here
-# and submitted with {eval: attr, system, commit, branch, flake_nar_hash}. Before the build every non-fixed-output input of
-# its drv closure must be served (else it waits: deps first); pre-submit-check.sh --eval (drv-gate --closure, the strict
-# one: no reviewed row stands behind it, --check SAME, publish-gate, the log, the eval anchor) stamps it; it always ends a
-# proposal, polled like tier 1 at the commit first submitted ($BUILDER_STATE/pub/eval.<pname>); only after `promoted` and
-# the 8UNr client check is the job claimed and completed, with that commit.
+# and submitted with {eval: attr, system, commit, branch, flake_nar_hash}.
+# M3 (infra 2026-11-25): that holds whether or not a served row has the job (an older served version is a version bump). A
+# served row is the fallback: plan() keeps the row path when the newest row's out is served (a vote, not a submission; unless
+# an eval proposal of the job is pending) or no allowed head has the job, and ejob() runs it when the eval path cannot take the job here (no key, the head out served
+# elsewhere, refused, the drv gate, inputs at the head not served yet).
+# BUILDER_EVAL=0: rows only (rollback).
+# Before the build every non-fixed-output input of its drv closure must be served (else it waits: deps first);
+# pre-submit-check.sh --eval (drv-gate --closure, the strict one, when no reviewed row stands behind the out, --leaf when one
+# does; --check SAME, publish-gate, the log, the eval anchor) stamps it; it always ends a proposal, polled like tier 1 at the
+# commit first submitted ($BUILDER_STATE/pub/eval.<pname>); only after `promoted` and the 8UNr client check is the job claimed
+# and completed, with that commit.
 #   solnix-builder vote <attr> <commit> <branch> <NarHash> [pname]   the second vote on someone's (or, same-host, our own)
 #                    eval proposal: build that (attr, commit) here and complete the job with its NarHash and commit
 PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
@@ -158,8 +163,9 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 #                    out cannot add pages, so `done` would be false (a recipe fix)
 #   NO-MAN <outs>    manpage-missing, but the recipe says has_manpages=n (a recipe change, not a rebuild)
 #   NO-RECIPE        no served row at that (pname, version, system): not ours to guess
-#   EVAL <attr> <version> <branch> <rev>  (BUILDER_EVAL on) no served row at that (pname, version, system), and the head <rev> of
-#                    <branch> has packages.<system>.<attr> (drv_for's forms) whose drv pname and version ARE the job's
+#   EVAL <attr> <version> <branch> <rev> [<outs> <commit>]  (BUILDER_EVAL on) the head <rev> of <branch> has packages.<system>.
+#                    <attr> (drv_for's forms) whose drv pname and version ARE the job's; with a served row (unserved newest out),
+#                    its BUILD fields after: the fallback
 #   OTHER-SYSTEM     a system this host does not build
 #   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them), or BUILDER_MEMORY_HEAVY says it needs
 #                    more memory than this host has
@@ -181,7 +187,7 @@ memrow() {	# memrow <out>, in $(...): memheavy for the (pname, version) of the s
 }
 plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows lists priority DESC, so deferred rows would come first
 	# commit first: IFS=tab collapses empty fields, and it is never empty ("-" when the listing has none)
-	typeset sk=${BUILDER_SKIP:-} mh; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
+	typeset sk=${BUILDER_SKIP:-} mh e; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
 	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit // "-", .pname, .target // .current, .system, .reasons] | @tsv' "$1" |
 	while IFS=$'\t' read -r rc p v s why; do
 		[[ $rc == +([0-9a-f]) && ${#rc} == 40 ]] || rc=-	# a full git sha or nothing: it goes into a flake URL
@@ -192,6 +198,11 @@ plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows l
 		row=$(nawk -F'\t' -v n="$n" -v v="$v" -v s="$s" '$1==n && $2==v && $8==s {if (!f) f=$7; o=o (o ? "," : "") $9} END {if (o) print f "\t" o}' "$2")
 		[[ -z $row ]] && { print -r -- "$p $(eplan "$n" "$v" "$p")"; continue; }
 		outs=${row#*$'\t'} flags=${row%%$'\t'*} d=BUILD
+		# M3: an allowed head's attr first, unless the newest row's out is served (the row path votes on it). A pending eval
+		# proposal (pub/eval.<pname>) is followed to its end, as eplan follows it at its own commit.
+		[[ $why != *manpage-missing* ]] && e=$(eplan "$n" "$v" "$p") && [[ $e == EVAL\ * ]] &&
+		    { [[ -s $BUILDER_STATE/pub/eval.${p//[!A-Za-z0-9._+-]/_} ]] || ! served "${outs##*,}" > /dev/null; } &&
+		    { print -r -- "$p $e $outs $rc"; continue; }
 		if [[ $why == *manpage-missing* ]]; then
 			[[ $flags == *has_manpages=n* ]] && { print -r -- "$p NO-MAN $outs"; continue; }
 			b=; for o in ${outs//,/ }; do has_man "$o" && { d=MET; break; }; served "$o" > /dev/null || b=$b${b:+,}$o; done
@@ -206,10 +217,10 @@ eplan() {	# eplan <pname> <version> <row pname>, in $(...), for a job no served 
 	# check; an older served version is a version bump, infra's rule too): "EVAL <attr> <version> <branch> <rev>" when an allowed
 	# branch's head (eindex, in branch order) has an attr of drv_for's forms whose drv pname and version are exactly the job's
 	# (pkg-config is not pkgconf, gate is not illumos-gate-proto); else NO-RECIPE, saying why
-	typeset x=${1%-[0-9]*} c= w u
+	typeset x=${1%-[0-9]*} c= w u z
 	[[ $BUILDER_EVAL != 0 && -s $BUILDER_STATE/eindex ]] || { print -r -- "NO-RECIPE $1 $2"; return; }
 	# a proposal pending from an earlier tick is followed at its own commit, even once the head has moved on or lost the attr
-	x=$BUILDER_STATE/pub/eval.${3//[!A-Za-z0-9._+-]/_}; [[ -s $x ]] && { read -r c w u < "$x"; print -r -- "EVAL $c $2 $w $u"; return; }
+	x=$BUILDER_STATE/pub/eval.${3//[!A-Za-z0-9._+-]/_}; [[ -s $x ]] && { read -r c w u z < "$x"; print -r -- "EVAL $c $2 $w $u"; return; }
 	x=${1%-[0-9]*} c=
 	for w in ${x//-/ }; do if [[ -z $c ]]; then c=$w; else typeset -u u=${w:0:1}; c=$c$u${w:1}; fi; done
 	nawk -F'\t' -v n="$1" -v v="$2" -v f=" $x ${x//-/_} $c " 'index(f, " " $3 " ") {
@@ -537,7 +548,8 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	[[ -z $x ]] || { fwait=$x; log "$1: $2 waits for its references to be served first:$x"; return 1; }
 	# pre-submit-check.sh --leaf: the second build (--check SAME), drv-gate --leaf, publish-gate, store, closure, log, deps, the
 	# stamp. A drv-leaf stamp for this out and NarHash from an earlier tick stands (a store path never changes): no third build.
-	typeset fk=drv-leaf fa=--leaf; [[ -n ${EA:-} ]] && fk="drv-closure"$'\t'"eval:$EA:$BUILDER_SYSTEM:$EC:$EB" fa="--eval $EA $BUILDER_SYSTEM $EC $EB"
+	typeset fk=drv-leaf fa=--leaf; [[ -n ${EA:-} ]] && fk="drv-closure" fa="--eval $EA $BUILDER_SYSTEM $EC $EB"
+	[[ -n ${EA:-} ]] && { rowed "$2" && fk=drv-leaf; fk=$fk$'\t'"eval:$EA:$BUILDER_SYSTEM:$EC:$EB"; }
 	h=$(nix-store -q --hash "$2"); k=$BUILDER_STATE/stamps/${h#sha256:}.ok
 	if [[ -s $k && $(cut -f1 "$k") == "$2" && $(cut -f5- "$k") == "$fk" ]]; then log "$1: pre-submit-check ${fa%% *} passed on an earlier tick ($k)"
 	elif nowsrv "$1" "$2" "pre-submit-check (--check, the NAR scan)"; then return 1
@@ -624,8 +636,7 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 	# served with our NarHash and the client check passed ($nar: the served NarHash; the caller claims), else 1 (logged).
 	typeset fm=$BUILDER_STATE/tried/${3##*/} fp=$BUILDER_STATE/pub/${2##*/} fb=$BUILDER_STATE/pub/backoff fl fst= fsid= fres= fz fn fq fss fv
 	mkdir -p "$BUILDER_STATE/pub" "$BUILDER_STATE/stamps" "${fm%/*}"; fl=$fm.submit
-	if [[ -n ${EA:-} ]]; then rowed "$2" && { log "decline $1: a served row names $2: it is published the row way, never --eval"; return 1; }
-	else rowed "$2" || { log "decline $1: $2 is not an out of the served recipes.tsv: never published from here"; return 1; }; fi
+	[[ -n ${EA:-} ]] || rowed "$2" || { log "decline $1: $2 is not an out of the served recipes.tsv: never published from here"; return 1; }
 	if [[ -s $fp ]]; then fsubmit "$2" "$fl" --status="$(cut -f1 "$fp")" --poll 0	# one request: the next tick asks again (a 429 is /begin's)
 		# pub/<out>: <id> <submitted, UTC> <NarHash> <last state> <submitted, epoch> (an entry from before subpoll gets its epoch now)
 		fss=$(sed -n 's/^  status: \([^ ]*\).*/\1/p' "$fl" | tail -1); [[ $fss == +([a-z_]) ]] || fss=	# a state, not "HTTP 503"
@@ -656,7 +667,7 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 		# shortcut: a submission that never resolves stays pending; rm $BUILDER_STATE/pub/<out> to submit again
 		[[ -n $fsid && $fres == @(proposed|approved|finalized*) ]] && printf '%s\t%s\t%s\t%s\t%s\n' "$fsid" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(nix-store -q --hash "$2")" \
 		    "${fss:-${fres%-timeout}}" "$(printf '%(%s)T' now)" > "$fp" &&
-		    [[ -n ${EA:-} ]] && printf '%s\t%s\t%s\n' "$EA" "$EB" "$EC" > "$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_}"	# later ticks: this commit
+		    [[ -n ${EA:-} ]] && printf '%s\t%s\t%s\t%s\n' "$EA" "$EB" "$EC" "$2" > "$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_}"	# later ticks: this commit
 		rmdir "$BUILDER_STATE/pub/slot.$fn"; find "$fst" -depth -delete; rm -f "$fst".*
 	fi
 	case $fres in
@@ -822,47 +833,66 @@ ready() {	# ready <pname> <outs>: 0 when the out ($out) was rebuilt here and is 
 	      log "decline $1: $(<"$m")"; return 1; }
 	print ok > "$m"; : > "$J/worked"; log "$1: rebuilt $2 here, identical to the served NAR $nar"
 }
+unpin() {	# unpin <pname> <why>: drop an eval pin (pub/eval.<pname>: attr, branch, commit, out) and its submission's pub/<out>.
+	# A pin from before the out column names its out through the eval cache at its commit, when that is still kept.
+	typeset unp=$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_} una unb unc uno unc2
+	read -r una unb unc uno < "$unp" 2> /dev/null || return 0
+	unc2=$BUILDER_STATE/eval/$unc.$BUILDER_SYSTEM.$una.outs; [[ -z $uno && -s $unc2 ]] && { uno=$(<"$unc2"); uno=${uno%% *}; }
+	[[ $uno == /nix/store/* ]] && rm -f "$BUILDER_STATE/pub/${uno##*/}"
+	rm -f "$unp"; log "$1: dropped its eval pin ($una at $unb ${unc:0:12}): $2"
+}
 eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<system>.<attr> at <rev> of <branch> was built here,
 	# gated, promoted as an eval proposal and verified ($out, $nar, $crev = the commit); else log why not. A proposal pending
 	# from an earlier tick is followed at the commit it was submitted with (pub/eval.<pname>), never the moving head.
-	typeset ep=$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_} en=${1%-"$3"} r d m f x i nr; nar= out= crev=
-	EA=$2 EB=$4 EC=$5; [[ -s $ep ]] && { read -r EA EB EC < "$ep"; log "$1: eval proposal pending: $EA at $EB ${EC:0:12}"; }
-	pubok || { log "decline $1: eval-anchored needs this host's publish key and gates (BUILDER_PUBLISH 1|dry)"; return 1; }
-	onbranch "$EC" "$EB" || { log "decline $1: $EC is not on $EB here (allowed: $BUILDER_EVAL_BRANCHES): never an eval anchor"; return 1; }
+	# rc 3: not eval-anchored here before anything was submitted (ejob runs the row path when the job has a served row)
+	typeset ep=$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_} en=${1%-"$3"} r d m f x i nr ds fb=3 gm=--closure; nar= out= crev=
+	EA=$2 EB=$4 EC=$5; [[ -s $ep ]] && { read -r EA EB EC x < "$ep"; fb=1; log "$1: eval proposal pending: $EA at $EB ${EC:0:12}"; }
+	pubok || { log "decline $1: eval-anchored needs this host's publish key and gates (BUILDER_PUBLISH 1|dry)"; return $fb; }
+	onbranch "$EC" "$EB" || { log "decline $1: $EC is not on $EB here (allowed: $BUILDER_EVAL_BRANCHES): never an eval anchor"; return $fb; }
 	f="${BUILDER_FLAKE%%\?*}?ref=$EB&rev=$EC"
 	# the job's identity at THIS commit: drv pname = the job's pname, version = its target (gate is not illumos-gate-proto)
 	x=$(eids "$EB" "$EC") && i=$(nawk -F'\t' -v a="$EA" '$1 == a {print $2 " " $3; exit}' "$x") && [[ $i == "$en $3" ]] ||
-	    { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is '${i:-nothing}', not $en $3"; return 1; }
-	r=$(evattr "$f" "$EA") || { log "decline $1: packages.$BUILDER_SYSTEM.$EA does not evaluate at $EB ${EC:0:12}"; return 1; }
-	r=${r%%$'\n'*}	# the default output: what packages.<system>.<attr>.outPath is, and what infra's evaluator anchors
+	    { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is '${i:-nothing}', not $en $3"
+	      # a pin of the package at another version (the queue's target moved on): the next tick plans from the heads
+	      [[ $fb == 1 && ${i%% *} == "$en" ]] && { unpin "$1" "it is for ${i#* }, the job is now $3"; return 3; }
+	      return $fb; }
+	ds=$(evattr "$f" "$EA") || { log "decline $1: packages.$BUILDER_SYSTEM.$EA does not evaluate at $EB ${EC:0:12}"; return $fb; }
+	# shortcut: only the default output is eval-anchored here; a -debug sibling stays unpublished until infra lists them per output
+	r=${ds%%$'\n'*}	# the default output: what packages.<system>.<attr>.outPath is, and what infra's evaluator anchors
 	out=${r%% *} d=${r#* } crev=$EC m=$BUILDER_STATE/tried/${d##*/}
-	nix-instantiate --add-root "$J/root-first" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return 1; }
+	nix-instantiate --add-root "$J/root-first" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return $fb; }
 	if [[ ! -s $BUILDER_STATE/pub/${out##*/} ]]; then	# not submitted yet
-		served "$out" > /dev/null && { log "decline $1: $out is served already (another publish): a row, then a rebuild vote, later"; return 1; }
-		refused "$m" "$out" && { log "decline $1: its first publish was refused here: $(<"$m.pub")"; return 1; }
-		# the strict gate on the drv graph first (no build needed): an eval out has no reviewed row behind it. Not memo'd.
-		( export GATE_PYTHON=$BUILDER_PYTHON; bounded 600 bash "$BUILDER_GATES/scripts/drv-gate.sh" --closure "${d%^*}" ) > "$J/eval-closure" 2>&1 ||
-		    { log "decline $1: drv-gate --closure FAILs ${d%^*} ($(grep -c '^FAIL A' "$J/eval-closure") findings, first: $(nawk '/^FAIL A/ {print; exit}' "$J/eval-closure" | cut -c1-200))"; return 1; }
+		served "$out" > /dev/null && { log "decline $1: $out is served already (another publish): a row, then a rebuild vote, later"
+			[[ $fb == 1 ]] && unpin "$1" "its out is served (another publish)"; return 3; }
+		refused "$m" "$out" && { log "decline $1: its first publish was refused here: $(<"$m.pub")"; return 3; }
+		# the drv gate first (no build needed). Not memo'd. --closure, the strict one, unless a reviewed row names the out (--leaf,
+		# as the row path).
+		rowed "$out" && gm=--leaf
+		( export GATE_PYTHON=$BUILDER_PYTHON; bounded 600 bash "$BUILDER_GATES/scripts/drv-gate.sh" $gm "${d%^*}" ) > "$J/eval-closure" 2>&1 ||
+		    { log "decline $1: drv-gate $gm FAILs ${d%^*} ($(grep -c '^FAIL A' "$J/eval-closure") findings, first: $(nawk '/^FAIL A/ {print; exit}' "$J/eval-closure" | cut -c1-200))"; return 3; }
 		# deps first on the drv graph: every non-fixed-output input out is published (or waits for a later tick)
-		i=$("$BUILDER_PYTHON" "$BUILDER_GATES/scripts/gate-checks.py" inputs "${d%^*}" 2> /dev/null) || { log "decline $1: cannot read the inputs of $d"; return 1; }
+		i=$("$BUILDER_PYTHON" "$BUILDER_GATES/scripts/gate-checks.py" inputs "${d%^*}" 2> /dev/null) || { log "decline $1: cannot read the inputs of $d"; return 3; }
 		x=; for r in $i; do served "$r" > /dev/null || x="$x ${r#/nix/store/}"; done
 		# deps first (idle1): an unserved input that a served row names and whose drv is here is first-published now, the row way
 		# (no queue job lists it: glib for cairo/pango, hdf5-cpp for matio). A subshell: fdep/first share this scope (d, f, m, x, EA).
 		# shortcut: only an input whose drv is here (built as this job's input) gets this far, as for fdep on the row path.
 		for r in $x; do ( EA= EB= EC= EN=; fdep "$1" "/nix/store/$r" && [[ -n $fdv ]] && first "$1" "${fdv%%@*}" "${fdv#*@}" ); done
 		x=; nr=; for r in $i; do served "$r" > /dev/null || { x="$x ${r#/nix/store/}"; rowed "$r" || nr="$nr ${r#/nix/store/}"; }; done
-		[[ -z $x ]] || { log "$1: eval $EA waits for non-FOD inputs to be published first:$x${nr:+ (no served row names:$nr)}"; return 1; }
+		[[ -z $x ]] || { log "$1: eval $EA waits for non-FOD inputs to be published first:$x${nr:+ (no served row names:$nr)}"; return 3; }
 		EN=$(bounded 300 nix flake metadata --json "${BUILDER_FLAKE%%\?*}?rev=$EC" 2> /dev/null | jq -r '.locked.narHash // empty')
-		[[ -n $EN ]] || { log "decline $1: no flake narHash for $EC"; return 1; }
+		[[ -n $EN ]] || { log "decline $1: no flake narHash for $EC"; return 3; }
 	fi
 	log "$1: eval candidate packages.$BUILDER_SYSTEM.$EA at $EB ${EC:0:12} = $out ($d)"
 	nar=first; first "$1" "$out" "$d"
 }
-ejob() {	# ejob <pname> <attr> <version> <branch> <rev>: one EVAL row, in its own state dir, in the background (as job)
-	JOBMAX=0; typeset rowc=-
+ejob() {	# ejob <pname> <attr> <version> <branch> <rev> [<row outs> <row commit>]: one EVAL row, in its own state dir, in the
+	# background (as job). With a served row (M3) the row path (ready) runs when eready says this job is not eval-anchored here.
+	JOBMAX=0; typeset rowc=${7:--} er
 	J=$BUILDER_STATE/job/${1//[!A-Za-z0-9._+-]/_}; mkdir -p "$J" || return 1
 	[[ $BUILDER_EVAL == dry ]] && BUILDER_PUBLISH=dry	# this job only (a subshell): every step up to /begin
-	eready "$@" && claim "$1" "$out" "$3" "$nar"
+	eready "$1" "$2" "$3" "$4" "$5"; er=$?
+	if (( er == 0 )); then claim "$1" "$out" "$3" "$nar"
+	elif (( er == 3 )) && [[ -n ${6:-} ]]; then EA= EB= EC= EN=; log "$1: the served row's path instead"; ready "$1" "$6" && claim "$1" "$out" "$3" "$nar"; fi
 	rm -f "$J"/root-*
 }
 vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on an eval proposal (condition 4): build packages.<system>.
@@ -913,7 +943,8 @@ rows() {	# rows <out.json> <recipes.tsv>: this system's listing window (500 rows
 	typeset o=$1 f q i=0
 	curl -sSf -m 30 -o "$o.w" "$BUILDER_API/rows?system=$BUILDER_SYSTEM" || return 1; f="$o.w"
 	{ nawk -F'\t' -v s="$BUILDER_SYSTEM" 'NR > 1 && $8 == s && $1 ~ /^[A-Za-z0-9._+-]+$/ {print $1; if ($1 == "openssl") print "openssl3"}' "$2"
-	  [[ $BUILDER_EVAL != 0 ]] && nawk -F'\t' '$4 ~ /^[A-Za-z0-9._+-]+$/ {print $4}' "$BUILDER_STATE/eindex" 2> /dev/null; } | sort -u > "$o.q"
+	  [[ $BUILDER_EVAL != 0 ]] && nawk -F'\t' '$4 ~ /^[A-Za-z0-9._+-]+$/ {print $4}' "$BUILDER_STATE/eindex" 2> /dev/null
+	  ls "$BUILDER_STATE/pub" 2> /dev/null | sed -n 's/^eval\.//p'; } | sort -u > "$o.q"
 	while q=$(nawk -v i="$i" 'NR > i && NR <= i + 100' "$o.q" | sed 's/+/%2B/g' | paste -sd, -); [[ -n $q ]]; do
 		curl -sSf -m 30 -o "$o.p$i" "$BUILDER_API/rows?system=$BUILDER_SYSTEM&pname=$q" || return 1; f="$f $o.p$i"; i=$((i + 100))
 	done
@@ -936,6 +967,10 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	(( k > 0 )) || { log "not idle ($b of $BUILDER_NCPU CPUs busy; loadMax $BUILDER_LOAD_MAX, $c cores a job)"; return 1; }
 	eindex	# BUILDER_EVAL off: empty (plan then says NO-RECIPE, as before)
 	curl -sS -m 60 -o "$rec" "$BUILDER_RECIPES" && rows "$rows" "$rec" || { log "listing unavailable"; return 1; }
+	for p in $(ls "$BUILDER_STATE/pub" 2> /dev/null | sed -n 's/^eval\.//p'); do
+		jq -e --arg p "$p" --arg s "$BUILDER_SYSTEM" 'any(.rows[]; .pname == $p and .system == $s)' "$rows" > /dev/null ||
+		    unpin "$p" "the queue lists no $BUILDER_SYSTEM job for it now"
+	done
 	plan "$rows" "$rec" > "$BUILDER_STATE/plan"; log "plan: $(cut -d' ' -f2 "$BUILDER_STATE/plan" | sort | uniq -c | tr -s ' \n' ' ')"
 	[[ -s $BUILDER_BEARER_FILE ]] || log "dry run: no $BUILDER_BEARER_FILE, never claiming"
 	egrep ' (BUILD|EVAL) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || return 1
@@ -948,11 +983,11 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	log "up to $k jobs of $c cores ($b of $BUILDER_NCPU CPUs busy), $flake"
 	C=$c; rm -f "$BUILDER_STATE"/job/*/worked "$BUILDER_STATE"/job/*/root-*; JOBMAX=$k	# roots of a killed tick's jobs
 	[[ -d $BUILDER_STATE/pub ]] && find "$BUILDER_STATE/pub" \( -name 'slot.*' -o -name 'stage.*' -o -name 'xdg.*' -o -name 'lock.*' \) -prune -exec rm -r {} +	# a killed tick's
-	while read -r bp bd bo bv br bx; do
+	while read -r bp bd bo bv br bx bro brc; do
 		# pnames filters by pname only: with two rows of one pname the server may hand out the other one
 		[[ $(jq --arg p "$bp" --arg s "$BUILDER_SYSTEM" '[.rows[] | select(.pname == $p and .system == $s)] | length' "$rows") == 1 ]] ||
 		    { log "decline $bp: more than one $BUILDER_SYSTEM row for it"; continue; }
-		if [[ $bd == EVAL ]]; then ejob "$bp" "$bo" "$bv" "$br" "$bx" < /dev/null &
+		if [[ $bd == EVAL ]]; then ejob "$bp" "$bo" "$bv" "$br" "$bx" "${bro:-}" "${brc:--}" < /dev/null &
 		else job "$bp" "$bo" "$bv" "${br:--}" < /dev/null & fi
 	done < "$BUILDER_STATE/builds"
 	wait; JOBMAX=0

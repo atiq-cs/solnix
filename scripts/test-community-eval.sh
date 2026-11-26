@@ -63,6 +63,11 @@ ps='let e = c.smf.services.solnix-builder.environment; in e.BUILDER_PUBLISH_SLOT
 want "builder publish on: BUILDER_PUBLISH_SLOTS 4 (the default)" '^"4"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; }'
 want "builder publishSlots = 2: BUILDER_PUBLISH_SLOTS 2" '^"2"$' "$ps" '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; solnix.cache.build.publishSlots = 2; }'
 want "NEG publish off: no BUILDER_PUBLISH_SLOTS" '^null$' "$ps" '{ solnix.privacy.enable = false; }'
+# M3: evalAnchored is the builder's default path once on (no new variable), and its gates are the M3 cache-submit (a rowed out may
+# carry the eval anchor: no EVAL-HAS-ROW plan); off is the rollback (BUILDER_EVAL 0)
+ea='let e = c.smf.services.solnix-builder.environment; in [ e.BUILDER_EVAL e.BUILDER_EVAL_BRANCHES (builtins.match ".*EVAL-HAS-ROW.*" (builtins.readFile (e.BUILDER_GATES + "/scripts/cache-submit.py")) == null) ]'
+want "builder evalAnchored on: BUILDER_EVAL 1, branches main 26.11, the M3 gates" '^\["1","main 26.11",true\]$' "$ea" '{ solnix.privacy.enable = false; solnix.cache.build = { publish = "on"; evalAnchored = "on"; }; }'
+want "builder evalAnchored default (off): BUILDER_EVAL 0, rows only" '^"0"$' 'c.smf.services.solnix-builder.environment.BUILDER_EVAL' '{ solnix.privacy.enable = false; solnix.cache.build.publish = "on"; }'
 # bld3: memoryHeavy (BUILDER_MEMORY_HEAVY "<pattern>=<GB>"), so no 32 GB host needs a BUILDER_SKIP entry for nodejs by hand
 mh='c.smf.services.solnix-builder.environment.BUILDER_MEMORY_HEAVY'
 want "builder memoryHeavy default: nodejs-24=100" '^"nodejs-24=100"$' "$mh" '{ solnix.privacy.enable = false; }'
