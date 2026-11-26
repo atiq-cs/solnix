@@ -73,6 +73,8 @@
 #    An out served elsewhere meanwhile skips pre-submit and the stage.
 #    The drv gate's probe-blind A0 FAIL is the host's, never memo'd.
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
+#    fwatch's process walk ends in a non-global zone (zsched is its own parent). ZS_BUILDER=<origin/main's solnix-builder.sh, before
+#    zw1>: its walk spins (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
 bad=0; ok() { print "ok: $1"; }; no() { print "FAIL: $1"; bad=1; }
@@ -1738,6 +1740,16 @@ x=$( ( eval "$(sed -n '/^fwatch() {/,/^}/p' "$S")"; J=$W/fw19; BUILDER_STATE=$W/
   /usr/bin/bash -c 'while :; do :; done' & bp=$!; fwatch $$ & fp=$!; sleep 8; kill $fp; kill -0 $bp && print alive; kill $bp
   [[ -e $J/fetchkill.$$ || -e $W/fw19/fetch-kills ]] && print killed ) 2> /dev/null )
 [[ $x == alive ]] && ok "fwatch never kills a process that is not a nix fetch child (a busy child of the step survives)" || no "fwatch: $x"
+# fwatch in a non-global zone (lixu): the zone's processes chain up to zsched, its own parent, never to 1. A fake ps lists a nix
+# outside the watched tree under it; fwatch must finish its poll. (Its walk spun for hours there and leaked one nawk per build.)
+mkdir -p "$W/zs19"; { print '#!/bin/sh'; print 'case "$*" in "-e -o pid= -o ppid= -o args=") printf "%s\n" "9 9 zsched" "20 9 /usr/sbin/nscd" \
+  "30 20 /nix/bin/nix" "40 9 ksh93 solnix-builder.sh";; *) exec /usr/bin/ps "$@";; esac'; } > "$W/zs19/ps"; chmod +x "$W/zs19/ps"
+zs19() { ( eval "$(sed -n '/^fwatch() {/,/^}/p' "$1")"; J=$W/zs19; BUILDER_STATE=$W/zs19; BUILDER_FETCH_POLL=1 BUILDER_FETCH_STALL=600; PATH=$W/zs19:$PATH
+  sleep 6 & sp=$!; fwatch $sp & fp=$!; sleep 4; pgrep -P $fp nawk > /dev/null && print spinning || print done; pkill -P $fp nawk; kill $fp $sp ) 2> /dev/null; }
+x=$(zs19 "$S"); [[ $x == done ]] && ok "fwatch in a zone (a pid that is its own parent, a nix outside the tree): the walk ends each poll" || no "zone walk: $x"
+if [[ -n ${ZS_BUILDER:-} ]]; then x=$(zs19 "$ZS_BUILDER")
+  [[ $x == spinning ]] && ok "NEG origin/main's builder ($ZS_BUILDER): its walk spins in the zone's process tree" || no "ZS_BUILDER zone walk: $x"
+else print "SKIP fwatch zone negative control: ZS_BUILDER unset (not counted as a pass)"; fi
 kill $HS19 2> /dev/null
 # 19d. nodejs-24 needs ~100 GB to link: BUILDER_MEMORY_HEAVY="nodejs-24=100" SKIPs nodejs 24.18.0 on a 32 GB host (plan rows only),
 # plans nodejs 22, and a 128 GB host or an empty table plans it.
@@ -1775,7 +1787,9 @@ tk19s BUILDER_STATE=$W/st19e; print -r -- "$out" | grep ' srvn' | sed 's/^/   19
 mk19 a0 "a0b = mk \"qb-a0b-${W##*/}\" \"echo a0b-${W##*/} > \$out\" { };"
 AB19=$(e19 a0 a0b); pub19 "a0b@$AB19"; [[ -n $AB19 ]] || no "fixture 19f"
 mkdir -p "$W/gates19"; cp -R "$W/gates/." "$W/gates19/"
-{ print '#!/bin/sh'; print 'echo "FAIL A0 $2: the served-state probe does not see the served CA-lane path /nix/store/x-ca; leaf mode cannot judge"; exit 1'; } > "$W/gates19/scripts/drv-gate.sh"
+# (leaf mode only has the probe: --closure, the builder's seed check, runs the real gate)
+{ print '#!/bin/sh'; print "[ \"\$1\" = --closure ] && exec bash $W/gates/scripts/drv-gate.sh \"\$@\""
+  print 'echo "FAIL A0 $2: the served-state probe does not see the served CA-lane path /nix/store/x-ca; leaf mode cannot judge"; exit 1'; } > "$W/gates19/scripts/drv-gate.sh"
 r19 a0b > "$W/p19.json"
 if neg19 "probe-blind"; then S0=$S S=$BLD3_BUILDER; tk19 a0 BUILDER_STATE=$W/st19fo BUILDER_GATES=$W/gates19; S=$S0
   [[ $(ls "$W/st19fo/tried/" 2> /dev/null | grep -c 'qb-a0b-.*\.pub$') == 1 ]] && ok "NEG origin/main's builder: the probe-blind A0 FAIL is memo'd as the out's refusal (a day)" ||
