@@ -5,7 +5,8 @@
                                          not yet served) builds from the store only
   gate-checks.py nar <out> [<nar>]       B. the published bytes: walk the NAR (nix-store --dump <out>, or a .nar/.nar.xz)
   gate-checks.py store <out>...          B5/B11 on the host's store copy (the NAR cannot carry them; see below)
-  gate-checks.py closure <out>...        B12. no path of the runtime closure is marked not-for-cache
+  gate-checks.py closure <out>...        B12. no path of the runtime closure is marked not-for-cache, and a gate proto or a
+                                         compiler out is in it only through the outs TOOLCHAIN_FILES names
   gate-checks.py log <out> <log|-> [<drv>]  L. the build log shows no host tool found or used (LOOPHOLES classes 1-3, 5);
                                          <drv> = the out's deriver: if bootstrap-exempt, L1/L3/L4/L5 are WARN, not FAIL
   gate-checks.py stampkey <NarHash>      the stamp name pre-submit-check.sh writes and cache-submit.py --stamps requires
@@ -965,7 +966,8 @@ def check_nar(out, src=None):
         names.add(rel)
         if kind == "dir": n["dirs"] += 1; continue
         if kind == "link":
-            n["links"] += 1; links[rel] = info["target"]; r.extend(server_checks(rel, target=info["target"])); continue
+            n["links"] += 1; links[rel] = info["target"]; r.extend(server_checks(rel, target=info["target"]))
+            r.extend(toolchain_findings(out, rel, target=info["target"])); continue
         n["files"] += 1
         data, top = info["data"], rel.split("/")[0]
         ts = text_scan(rel, data, budget)   # the text scans, over the file with its compressed sections decompressed
@@ -975,6 +977,7 @@ def check_nar(out, src=None):
         if ts.zbad: r.append(("FAIL", "B16-compressed", f"{rel}: {ts.zbad}"))
         r.extend(server_checks(rel, data=data, ts=ts, out=out))
         r.extend(config_record_findings(rel, data))
+        r.extend(toolchain_findings(out, rel, data=data))   # B20/B21: a gate proto or compiler out named in any file
         # B18: real private-key / secret material. SECRET_BODY matches only actual material (an openssh/PEM key BODY, an age
         # secret, an inline sops ciphertext), never a bare header, so it is checked in EVERY file regardless of extension: a
         # real key in a .txt or a man page is still a leak (DOC_RE would wrongly skip keys.txt). The crypt-hash rule is also
@@ -1111,8 +1114,9 @@ _S4L = b"|".join([rb"(?<=[.@/=:\x00\x22\x27])", rb"(?<=[=:] )", rb"(?<=[0-9] )",
 HOSTNAME_RE = re.compile(rb"(?<![" + _S4W + rb"])(?:(?:" + _S4L + rb")" + _S4N + rb"|" + _S4N + rb"(?=\.[A-Za-z0-9]|:|\x00|-[A-Za-z0-9]|[\x22\x27])|\A"
                          + _S4N + rb"(?=\r?\n?\Z))(?![" + _S4W + rb"])")
 
-def elf_dynamic(data):
-    """(runpath entries [(tag, value)], interp or None) for an ELF of either class/endianness, or None if unparseable."""
+def elf_dynamic(data, tags=(15, 29)):
+    """(entries [(tag name, value)], interp or None) for an ELF of either class/endianness, or None if unparseable. tags: the
+    string-valued dynamic tags to return (default DT_RPATH, DT_RUNPATH; 1 = DT_NEEDED)."""
     import struct
     try:
         if data[:4] != b"\x7fELF": return None
@@ -1143,9 +1147,9 @@ def elf_dynamic(data):
             for k in range(size // ent):
                 tag, val = struct.unpack_from(end + ("qQ" if is64 else "iI"), data, off + k * ent)
                 if tag == 0: break
-                if tag in (15, 29):   # DT_RPATH, DT_RUNPATH
+                if tag in tags:
                     v = data[soff + val:data.index(b"\0", soff + val)].decode(errors="replace")
-                    rp.append(("DT_RPATH" if tag == 15 else "DT_RUNPATH", v))
+                    rp.append(({1: "DT_NEEDED", 15: "DT_RPATH", 29: "DT_RUNPATH"}[tag], v))
         return rp, interp
     except (struct.error, IndexError, ValueError):
         return None
@@ -1325,15 +1329,8 @@ PERL_LINK_VARS = ("libpth", "glibpth", "loclibpth", "locincpth", "xlibpth", "lib
                   "ccflags", "cppflags", "ldflags_nolargefiles", "ccdlflags", "incpth")
 HOST_DIR_TOKEN = re.compile(r"(?:^|[\s'\"=,:;])(?:-[LIR]|-Wl,-R)?(/(?:usr|opt|lib|bin|sbin)(?:/[\w.+-]+)*)(?=$|[\s'\":;,])")
 
-# B15: a config record (cmake export/config, .pc, .la) naming a gate proto store path: downstream links through it, and the
-# reference pulls the whole proto into the out's closure (served aarch64 cfitsio/heatshrink: cfitsioTargets.cmake libm.so)
-GATE_PROTO_TEXT = re.compile(rb"/nix/store/[0-9a-df-np-sv-z]{32}-illumos-(?:[a-z0-9]+-)?gate-proto")
-
 def config_record_findings(rel, data):
     r = []
-    if rel.endswith((".cmake", ".pc", ".la")):
-        m = GATE_PROTO_TEXT.search(data)
-        if m: r.append(("FAIL", "B15-config", f"{rel}: names the build-time gate proto {m.group(0).decode()} (a link/include dir from the gcc sysroot)"))
     if re.search(r"/Config(_heavy)?\.p[lm]$", rel) and b"perl" in data[:4096].lower() + data[-4096:].lower():
         for m in re.finditer(rb"^(\w+)='([^']*)'", data, re.M):
             var = m.group(1).decode()
@@ -1389,15 +1386,122 @@ def denylist():
         rules.append((kind, re.compile(pat), why))
     return rules
 
-# B12's closed list of the store names whose out may reference a gate proto (the CA-lane exemption): the compilers, which need
-# their sysroot at run time. Served on 2026-11-25, 28 outs referenced a proto directly: 13 gcc-14.3.0/gcc-15.3.0 outs (x86_64,
-# aarch64, sparcv9), 2 clang-wrapper outs and 13 leaks. gcc's -lib and -debug outs do not reference it, and a library never
-# needs one. A new compiler version is added here by name, after review.
-GATE_PROTO_REFERRERS = {
-    "gcc-14.3.0", "gcc-15.3.0",                       # gcc's specs name its --sysroot
-    "clang-wrapper-21.1.8", "clang-wrapper-23.1.4",   # the wrapper passes --sysroot=<proto>; its closure has gcc's anyway
+# ---- build-time toolchain paths: where a gate proto or a compiler out may be named (B12, B20) ----------------------------
+# The gate proto is gcc's sysroot: 440-660 MB of headers, crt objects and libraries that a build reads and nothing on a client
+# runs. A file of an out that names one makes Nix record a runtime reference to it, so the whole proto ships to every client
+# (the 2026-11 leaks: libudev-solnix/btintelfw/hcitest installed check.log, touchpad-driver's .touchpad-gate, aarch64
+# cfitsio/heatshrink's cmake export). The gcc compiler out (gcc-<v>, not gcc-<v>-lib) is the same kind of path: it names its
+# sysroot, so an out that names gcc-<v> ships the proto through it.
+#
+# TOOLCHAIN_FILES is the one reviewed list of where these paths may be named, measured on every served NAR (leak2,
+# 2026-11-26: 10821 NARs, 892 entries naming a proto or a toolchain out; all but hcitest da411mm3's check.log are below).
+# Key: (the naming out's exact store name, what it names). "proto" is any gate proto; anything else is an exact store name.
+# Value: a regex the file's path in the out must fullmatch. Exact names, never patterns: a new compiler version (gcc-16.1.0,
+# clang-wrapper-24.1.0) or a renamed wrapper FAILs until a reviewer adds its rows here. B20 reads it per file; B12 derives
+# from it the outs that may reference a toolchain node directly.
+_CC_LINKS = r"bin/(cc|c\+\+|cpp|gcc|g\+\+)"
+_GCC_SYSROOT = (r"bin/[^/]+|libexec/gcc/[^/]+/[0-9.]+/[^/]+|lib/((amd64|sparcv9)/)?lib[a-z+_]+\.(a|so(\.[0-9]+)*)"
+                r"|lib/gcc/[^/]+/[0-9.]+/(((32|amd64|sparcv9)/)?lib[a-z_]+\.a|include-fixed/.+|install-tools/mkheaders\.conf"
+                r"|plugin/include/configargs\.h)")
+_CLANG_WRAPPER = r"bin/clang(\+\+|-cpp)?"
+TOOLCHAIN_FILES = {
+    # gcc's driver, cc1, specs and target libraries name --with-sysroot (x86_64, aarch64 and sparcv9 builds alike)
+    ("gcc-14.3.0", "proto"): _GCC_SYSROOT,
+    ("gcc-15.3.0", "proto"): _GCC_SYSROOT,
+    # the wrapper scripts exec clang --sysroot=<proto> --gcc-toolchain=<gcc-15.3.0>
+    ("clang-wrapper-21.1.8", "proto"): _CLANG_WRAPPER, ("clang-wrapper-21.1.8", "gcc-15.3.0"): _CLANG_WRAPPER,
+    ("clang-wrapper-23.1.4", "proto"): _CLANG_WRAPPER, ("clang-wrapper-23.1.4", "gcc-15.3.0"): _CLANG_WRAPPER,
+    # the cc wrapper scripts exec $gcc/bin/<tool>
+    ("gcc-wrapper-14.3.0", "gcc-14.3.0"): _CC_LINKS, ("gcc-wrapper-15.3.0", "gcc-15.3.0"): _CC_LINKS,
+    ("cc-store-names", "gcc-14.3.0"): _CC_LINKS,
+    # ghc calls the C compiler (settings) and records its C++ runtime (the system-cxx-std-lib package)
+    ("ghc-9.10.3", "gcc-15.3.0"):
+        r"lib/ghc-9\.10\.3/lib/package\.conf\.d/(package\.cache|system-cxx-std-lib-1\.0\.conf(\.copy)?)",
+    ("ghc-9.10.3", "gcc-wrapper-15.3.0"): r"lib/ghc-9\.10\.3/lib/settings",
+    # the developer profiles link the wrapper's tools
+    ("solnix-dev", "gcc-wrapper-14.3.0"): _CC_LINKS, ("solnix-dev", "gcc-wrapper-15.3.0"): _CC_LINKS,
+    ("solnix-dev-full", "gcc-wrapper-14.3.0"): _CC_LINKS, ("solnix-dev-full", "gcc-wrapper-15.3.0"): _CC_LINKS,
+    ("solnix-a64-build-tools", "cc-store-names"): _CC_LINKS,
 }
-GATE_PROTO_NAME = re.compile(r"^illumos-(?:[a-z0-9]+-)?gate-proto$")
+# Every name form a gate proto takes in the store: the x86 proto, the per-arch ones (illumos-aarch64-gate-proto,
+# illumos-sparcv9-gate-proto, the sparcv9 link-editor's illumos-sparcv9-ld-proto), a future arch's, and the unpacked sources
+# they are made from (-src, fetch-tarball.nix's -unpacked). A pattern, not a hash list: a rebuilt proto has a new hash.
+GATE_PROTO_NAME = re.compile(r"^illumos-(?:[a-z0-9]+-)?(?:gate|ld)-proto(?:-src|-unpacked)?$")
+# The toolchain nodes: a gate proto, and the outs that carry one (a compiler names its sysroot, a cc wrapper names the
+# compiler). By pattern, so a NEW version is a node too and its referrers are judged. gcc-<v>-lib (the C++ runtime every
+# program needs) and -debug are not nodes; ghc is not one either (it names gcc, and every Haskell library names ghc, as in
+# NixOS), so it appears in TOOLCHAIN_FILES only as a referrer.
+_NODE = (rb"illumos-(?:[a-z0-9]+-)?(?:gate|ld)-proto(?:-src|-unpacked)?"
+         rb"|(?:gcc|gcc-wrapper|clang-wrapper)-[0-9]+(?:\.[0-9]+)*|cc-store-names")
+TOOLCHAIN_NODE = re.compile(rb"^(?:" + _NODE + rb")$")
+# A node named in a file: <32-char hash>-<node name>, ended by anything but a store-name character (so <proto>/usr/lib/libm.so
+# is a hit and gcc-15.3.0-lib is not). Found by the name first (fast) and then the hash before it; the hash must be exactly
+# 32 characters, as Nix's reference scan sees a store path.
+_NODE_TEXT = re.compile(rb"-(" + _NODE + rb")(?![A-Za-z0-9+._?=-])")
+_HASH32 = re.compile(rb"[0-9a-df-np-sv-z]{32}")
+_HASH1 = re.compile(rb"[0-9a-df-np-sv-z]")
+
+def toolchain_kind(name):
+    """'proto' for a gate proto's store name, the name itself for any other toolchain node, else None."""
+    if GATE_PROTO_NAME.match(name):
+        return "proto"
+    return name if TOOLCHAIN_NODE.match(name.encode()) else None
+
+def toolchain_names(data):
+    """[(hash, store name)] of every toolchain node named in data (bytes), in order, each (hash, name) once."""
+    seen, r = set(), []
+    for m in _NODE_TEXT.finditer(data):
+        a = m.start()
+        if a < 32 or not _HASH32.fullmatch(data, a - 32, a) or (a > 32 and _HASH1.match(data, a - 33)):
+            continue
+        k = (data[a - 32:a].decode(), m.group(1).decode())
+        if k not in seen:
+            seen.add(k)
+            r.append(k)
+    return r
+
+def toolchain_ok(out_name, kind, rel):
+    """True iff TOOLCHAIN_FILES lets the out named out_name name the toolchain node kind in its file rel."""
+    rx = TOOLCHAIN_FILES.get((out_name, kind))
+    return rx is not None and re.fullmatch(rx, rel) is not None
+
+def toolchain_findings(out, rel, data=None, target=None):
+    """B20/B21 for one NAR entry of out (a store path): a regular file (data) or a symlink (target).
+    B20: a toolchain node named anywhere in the entry (ELF or text, any file name, documentation too), unless
+    TOOLCHAIN_FILES allows it for this out and file.
+    B21: a gate proto in a symlink target, or any toolchain node in an ELF's DT_NEEDED/DT_RPATH/DT_RUNPATH/PT_INTERP: never
+    allowed, not even for a compiler (no served compiler has one).
+    NB: these read the raw bytes, as Nix's reference scan does, and need <hash>-<name>. A bare hash is a reference too, which
+    B12 judges from the out's references; B20 is what names the file."""
+    own = out[len(STORE):len(STORE) + 32] if out.startswith(STORE) else ""
+    name = out[len(STORE) + 33:] if out.startswith(STORE) else out
+    r = []
+    text = target.encode(errors="surrogateescape") if target is not None else data
+    hits = [(h, n) for h, n in toolchain_names(text) if h != own]
+    if target is not None:
+        for h, n in hits:
+            if toolchain_kind(n) == "proto":
+                r.append(("FAIL", "B21-proto-link", f"{rel} -> {target}: a symlink into the build-time gate proto"))
+            elif not toolchain_ok(name, n, rel):
+                r.append(("FAIL", "B20-toolchain", f"{rel} -> {target}: a symlink to the build-time toolchain out {n}"
+                          f" (not in TOOLCHAIN_FILES for {name})"))
+        return r
+    if not hits:
+        return r
+    if is_elf(data):
+        dyn = elf_dynamic(data, tags=(1, 15, 29))
+        for tag, v in (dyn[0] + ([("PT_INTERP", dyn[1])] if dyn[1] else [])) if dyn else []:
+            for h, n in toolchain_names(v.encode(errors="surrogateescape")):
+                if h != own:
+                    r.append(("FAIL", "B21-proto-dynamic", f"{rel}: {tag} {v[:120]} names the build-time toolchain path {h[:8]}..-{n}"))
+    for h, n in hits:
+        kind = toolchain_kind(n)
+        if not toolchain_ok(name, kind, rel):
+            what = "gate proto" if kind == "proto" else "toolchain out"
+            r.append(("FAIL", "B20-toolchain", f"{rel}{' (ELF)' if is_elf(data) else ''}: names the build-time {what}"
+                      f" /nix/store/{h[:8]}..-{n} (a runtime reference: the whole {what} ships to every client;"
+                      f" not in TOOLCHAIN_FILES for {name})"))
+    return r
 
 def proto_referrers(proto, closure, refs=None):
     """The closure members that reference <proto> directly (refs: path -> references, the selftest's; else the store's)."""
@@ -1414,14 +1518,6 @@ def check_closure(out, closure=None, lane=None, refs=None):
         if q.returncode: return [("FAIL", "B12-closure", f"nix-store -qR failed: {q.stderr.strip()[:120]}")]
         closure = q.stdout.split()
     lane = ca_lane() if lane is None else lane
-    # A gate proto is in the CA lane because the compilers reference their sysroot; that exemption is theirs alone. The proto
-    # may be in a closure only through a compiler: every closure member that references it directly must be a
-    # GATE_PROTO_REFERRERS name.
-    # Any other referrer ships the whole proto to a client (served aarch64 cfitsio/heatshrink named it from a cmake export).
-    def proto_bad(p):
-        rr = proto_referrers(p, closure, refs)
-        if rr is None: return ["(nix-store --referrers failed)"]
-        return sorted(x[44:] for x in rr if x[44:] not in GATE_PROTO_REFERRERS)
     r = []
     for kind, rx, why in denylist():
         for p in closure:
@@ -1430,13 +1526,26 @@ def check_closure(out, closure=None, lane=None, refs=None):
             if hit and kind == "unfree" and os.environ.get("GATE_ALLOW_UNFREE") == "1":
                 r.append(("INFO", "B12-closure", f"closure has {p}: {why} (allowed: GATE_ALLOW_UNFREE=1, the row says unfree)")); continue
             if hit and p in lane and kind != "path":
-                bad = GATE_PROTO_NAME.search(name) and proto_bad(p)
-                if bad: r.append(("FAIL", "B12-closure", f"closure has the gate proto {p} through {' '.join(bad[:3])}: only a compiler (GATE_PROTO_REFERRERS) may reference it"))
-                continue
+                continue   # a gate proto in the CA lane: judged by its referrers below
             if hit:
                 r.append(("FAIL", "B12-closure", f"closure has {p}: {why}"))
+    # A gate proto is in the CA lane because the compilers reference their sysroot, and a compiler out carries the proto with
+    # it. So every closure member that directly references a toolchain node (a gate proto, a gcc/clang-wrapper compiler, a cc
+    # wrapper) must be an out TOOLCHAIN_FILES lets name it. Any other referrer ships the whole proto to a client.
+    for p in closure:
+        tk = toolchain_kind(p[44:]) if p.startswith(STORE) else None
+        if tk is None:
+            continue
+        rr = proto_referrers(p, closure, refs)
+        if rr is None:
+            r.append(("FAIL", "B12-closure", f"nix-store --referrers {p} failed"))
+            continue
+        bad = sorted(x[44:] for x in rr if (x[44:], tk) not in TOOLCHAIN_FILES)
+        if bad:
+            what = "the gate proto" if tk == "proto" else "the toolchain out"
+            r.append(("FAIL", "B12-closure", f"closure has {what} {p} through {' '.join(bad[:3])}: only an out TOOLCHAIN_FILES "
+                      f"names may reference it (a compiler, its wrappers)"))
     return r
-
 
 def report(path, findings, out=print, extra=""):
     for lvl, chk, why in findings:
@@ -1747,13 +1856,13 @@ def selftest():
     return bad
 
 
-def mkelf(stale, live, be=False):
-    """A minimal 64-bit ELF (LE x86-64, or BE sparcv9 with be=True): a .dynstr holding <stale><live> and a .dynamic whose DT_RUNPATH
-    points at <live>."""
+def mkelf(stale, live, be=False, tag=29):
+    """A minimal 64-bit ELF (LE x86-64, or BE sparcv9 with be=True): a .dynstr holding <stale><live> and a .dynamic whose entry
+    tag (DT_RUNPATH; 15 DT_RPATH, 1 DT_NEEDED) points at <live>."""
     import struct
     e = ">" if be else "<"
     dynstr = b"\0" + stale + live
-    dynamic = struct.pack(e + "qQ", 29, 1 + len(stale)) + struct.pack(e + "qQ", 0, 0)
+    dynamic = struct.pack(e + "qQ", tag, 1 + len(stale)) + struct.pack(e + "qQ", 0, 0)
     body = dynstr + b"\0" * ((8 - len(dynstr) % 8) % 8)
     stroff, dynoff = 64, 64 + len(body)
     shoff = dynoff + len(dynamic)
@@ -2184,11 +2293,31 @@ def selftest_out():
         ("B15 perl glibpth with host dirs", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nglibpth='/usr/shlib /usr/lib /usr/ccs/lib'\n")), False, "FAIL B15-config"),
         ("B15 not hit: nixpkgs-style perl Config (store + /no-such-path, pager=/usr/ucb/more)", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nlibpth='/nix/store/x/lib /no-such-path/lib'\nglibpth=''\npager='/usr/ucb/more'\n")), True, None),
         ("B15 a .pc with -L/opt/ooce/lib", mut("lib/pkgconfig/b.pc", R(b"Libs: -L/opt/ooce/lib -lb\n")), False, "FAIL B15-config"),
-        # B15: a gate proto store path in a cmake export, .pc or .la (served aarch64 cfitsio cnbjjf6w: cfitsioTargets.cmake line 64)
-        ("B15 cfitsioTargets.cmake names the aarch64 gate proto's libm", mut("lib/cmake/cfitsio/cfitsioTargets.cmake", R(b'  INTERFACE_LINK_LIBRARIES "' + GPX + b'/usr/lib/libm.so;/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so"\n')), False, "FAIL B15-config"),
-        ("B15 a .pc with -I<x86 gate proto>/usr/include", mut("lib/pkgconfig/g.pc", R(b"Cflags: -I/nix/store/" + b"6" * 32 + b"-illumos-gate-proto/usr/include\n")), False, "FAIL B15-config"),
-        ("B15 not hit: a gate proto path in a plain log (share/x/check.log; B15 reads config records only)", mut("share/x/check.log", R(b"gcc -I" + GPX + b"/usr/include\n")), True, None),
-        ("B15 not hit: a cmake export naming store libs only", mut("lib/cmake/z/zTargets.cmake", R(b'INTERFACE_LINK_LIBRARIES "/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so;m"\n')), True, None),
+        # B20: a gate proto or a compiler out named in ANY file (served aarch64 cfitsio cnbjjf6w: cfitsioTargets.cmake line 64;
+        # x86 libudev-solnix/btintelfw/hcitest: an installed check.log; touchpad-driver: its .touchpad-gate record)
+        ("B20 cfitsioTargets.cmake names the aarch64 gate proto's libm", mut("lib/cmake/cfitsio/cfitsioTargets.cmake", R(b'  INTERFACE_LINK_LIBRARIES "' + GPX + b'/usr/lib/libm.so;/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so"\n')), False, "FAIL B20-toolchain"),
+        ("B20 a .pc with -I<x86 gate proto>/usr/include", mut("lib/pkgconfig/g.pc", R(b"Cflags: -I/nix/store/" + b"5" * 32 + b"-illumos-gate-proto/usr/include\n")), False, "FAIL B20-toolchain"),
+        ("B20 an installed check.log naming the proto (served hcitest da411mm3)", mut("share/x/check.log", R(b"gcc -idirafter " + GPX + b"/usr/include -c t.c\n")), False, "FAIL B20-toolchain"),
+        ("B20 a driver's gate record naming the proto (touchpad-driver nm84083m)", mut(".touchpad-gate", R(b"kernels=/nix/store/" + b"5" * 32 + b"-illumos-gate-proto /nix/store/" + b"7" * 32 + b"-illumos-kernel-nd\n")), False, "FAIL B20-toolchain"),
+        ("B20 the sparcv9 proto in a man page (no doc exemption)", mut("share/man/man1/t.1", R(b".TH T 1\nbuilt with /nix/store/" + b"5" * 32 + b"-illumos-sparcv9-gate-proto\n")), False, "FAIL B20-toolchain"),
+        ("B20 a future arch's proto (riscv64)", mut("share/x/cfg", R(b"sysroot=/nix/store/" + b"5" * 32 + b"-illumos-riscv64-gate-proto\n")), False, "FAIL B20-toolchain"),
+        ("B20 the proto's unpacked source (-src)", mut("share/x/cfg", R(b"src=/nix/store/" + b"5" * 32 + b"-illumos-aarch64-gate-proto-src/usr\n")), False, "FAIL B20-toolchain"),
+        ("B20 the sparcv9 link-editor proto", mut("share/x/cfg", R(b"ld=/nix/store/" + b"5" * 32 + b"-illumos-sparcv9-ld-proto/usr/bin/ld\n")), False, "FAIL B20-toolchain"),
+        ("B20 the proto in an ELF's .rodata (an -I baked into a string)", mut("bin/tool2", R(b"\x7fELF\0-I/nix/store/" + b"5" * 32 + b"-illumos-gate-proto/usr/include\0", True)), False, "FAIL B20-toolchain"),
+        ("B20 the gcc COMPILER out in a non-compiler file (the sysroot through gcc)", mut("lib/pkgconfig/c.pc", R(b"CC=/nix/store/" + b"5" * 32 + b"-gcc-15.3.0/bin/gcc\n")), False, "FAIL B20-toolchain"),
+        ("B20 a gcc-wrapper out named by a library", mut("lib/x/Makefile.inc", R(b"CC = /nix/store/" + b"5" * 32 + b"-gcc-wrapper-15.3.0/bin/cc\n")), False, "FAIL B20-toolchain"),
+        ("B20 not hit: gcc-15.3.0-lib (the C++ runtime) in a .pc", mut("lib/pkgconfig/l.pc", R(b"Libs: -L/nix/store/" + b"5" * 32 + b"-gcc-15.3.0-lib/lib\n")), True, None),
+        ("B20 not hit: an elided proto hash (eeee.., the cli/default.nix scrub: e is no nix32 digit)", mut("share/x/check.log", R(b"gcc -I/nix/store/" + b"e" * 32 + b"-illumos-gate-proto/usr/include\n")), True, None),
+        ("B20 not hit: a proto name without a store hash (a basename record)", mut(".touchpad-gate", R(b"reference-kernels=illumos-gate-proto illumos-kernel-nd\n")), True, None),
+        ("B20 not hit: a 31-char hash is no store path", mut("share/x/n", R(b"/nix/store/" + b"6" * 31 + b"-illumos-gate-proto\n")), True, None),
+        ("B20 not hit: a cmake export naming store libs only", mut("lib/cmake/z/zTargets.cmake", R(b'INTERFACE_LINK_LIBRARIES "/nix/store/' + b"7" * 32 + b'-zlib-1.3.2/lib/libz.so;m"\n')), True, None),
+        # B21: a gate proto in a symlink target or an ELF dynamic entry, never allowed
+        ("B21 a symlink into the gate proto", mut("lib/libm.so", L("/nix/store/" + "5" * 32 + "-illumos-gate-proto/usr/lib/amd64/libm.so")), False, "FAIL B21-proto-link"),
+        ("B21 a DT_RUNPATH into the gate proto", mut("lib/libr.so", R(mkelf(b"", b"/nix/store/" + b"5" * 32 + b"-illumos-gate-proto/usr/lib/amd64\0"))), False, "FAIL B21-proto-dynamic"),
+        ("B21 a DT_NEEDED naming the aarch64 proto's libm", mut("lib/libn.so", R(mkelf(b"", GPX + b"/usr/lib/libm.so.2\0", tag=1))), False, "FAIL B21-proto-dynamic"),
+        ("B21 a big-endian (sparcv9) DT_RPATH into the sparcv9 proto", mut("lib/libsv.so", R(mkelf(b"", b"/nix/store/" + b"5" * 32 + b"-illumos-sparcv9-gate-proto/lib/sparcv9\0", be=True, tag=15))), False, "FAIL B21-proto-dynamic"),
+        ("B21 a PT_INTERP in the gate proto", mut("bin/i3", R(mkelf_interp(b"/nix/store/" + b"5" * 32 + b"-illumos-gate-proto/lib/amd64/ld.so.1"), True)), False, "FAIL B21-proto-dynamic"),
+        ("B21 not hit: a DT_RUNPATH of store libs", mut("lib/libok.so", R(mkelf(b"", b"/nix/store/" + b"8" * 32 + b"-libc/lib/amd64\0"))), True, None),
         ("B15 a .la dependency_libs with /usr/gnu/lib", mut("lib/libb.la", R(b"dependency_libs=' -L/usr/gnu/lib -lintl'\n")), False, "FAIL B15-config"),
         # B17: served gnused 4g8qn63n's sed.1 (= wave6 mcfr18qx's, 402 bytes verbatim), plain and gzip'd; the real page (main
         # cl170lml's sed.1, its first 1 KiB: the check is a substring match) and the phrase in share/doc pass
@@ -2231,6 +2360,25 @@ def selftest_out():
             bad += not ok
             print(f"{'ok ' if ok else 'BAD'} nar  {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
         os.environ["GATE_B18_ALLOWLIST"] = empty   # the cases below: no network, nothing exempt
+        # B20 per out name: TOOLCHAIN_FILES allows a compiler's own files (the served gcc/clang-wrapper NARs' shapes) and nothing else
+        PX = b"/nix/store/" + b"5" * 32 + b"-illumos-gate-proto"; G15 = b"/nix/store/" + b"5" * 32 + b"-gcc-15.3.0"
+        wrap = lambda: b"#!/bin/sh\nexec /nix/store/" + b"4" * 32 + b"-clang-21.1.8/bin/clang --sysroot=" + PX + b" --gcc-toolchain=" + G15 + b" \"$@\"\n"
+        tcases = [("B20 gcc-15.3.0: specs in its driver and the sysroot in include-fixed pass", "gcc-15.3.0",
+                   Dd(bin=Dd(gcc=R(b"\x7fELF\0" + PX + b"/usr/include\0", True)), lib=Dd(gcc=Dd(**{"x86_64-pc-solaris2.11": Dd(**{"15.3.0": Dd(**{"include-fixed": Dd(**{"stdio.h": R(b"/* " + PX + b"/usr/include/stdio.h */\n")})})})}))), True),
+                  ("NEG B20 gcc-15.3.0: the proto in a file outside its reviewed set (share/doc)", "gcc-15.3.0",
+                   Dd(share=Dd(doc=Dd(build=R(b"configured --with-sysroot=" + PX + b"\n")))), False),
+                  ("NEG B20 gcc-16.1.0: the same driver bytes, a compiler not on the list", "gcc-16.1.0",
+                   Dd(bin=Dd(gcc=R(b"\x7fELF\0" + PX + b"/usr/include\0", True))), False),
+                  ("B20 clang-wrapper-21.1.8: bin/clang names the proto and gcc (6v5dfsrp)", "clang-wrapper-21.1.8", Dd(bin=Dd(clang=R(wrap(), True))), True),
+                  ("NEG B20 clang-wrapper-24.1.0: the same wrapper, a version not on the list", "clang-wrapper-24.1.0", Dd(bin=Dd(clang=R(wrap(), True))), False),
+                  ("NEG B21 gcc-15.3.0: even a compiler may not RUNPATH into its sysroot", "gcc-15.3.0",
+                   Dd(bin=Dd(gcc=R(mkelf(b"", PX + b"/usr/lib/amd64\0"), True))), False)]
+        for label, name, tree, want_pass in tcases:
+            f = os.path.join(td, "tc.nar"); open(f, "wb").write(nar_bytes(tree)); lines = []
+            rc = run_out("nar", [STORE + "5" * 31 + "6-" + name, f], out=lines.append)
+            ok = (rc == 0) == want_pass and (want_pass or any(l.startswith(("FAIL B20-", "FAIL B21-")) for l in lines))
+            bad += not ok
+            print(f"{'ok ' if ok else 'BAD'} nar  {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
         # S2's lx exception: /native/nix/store/<libc>/lib{,/64}/ld.so.1 passes in the lx output's two lx_brand.so.1 only
         NI = lambda sub: (b"/native/nix/store/" + b"8" * 32 + b"-illumos-libc/lib/" + sub + b"ld.so.1")
         at = lambda rel, data: functools.reduce(lambda node, x: Dd(**{x: node}), reversed(rel.split("/")), R(data))
@@ -2291,14 +2439,14 @@ def selftest_out():
             ok = (rc == 0) == want_pass and (must is None or any(f" {must} " in l for l in lines))
             bad += not ok
             print(f"{'ok ' if ok else 'BAD'} clos {label}: {'PASS' if rc == 0 else 'FAIL'}" + ("" if ok else "\n    " + "\n    ".join(lines)))
-        # the CA-lane exemption for a gate proto is the compilers' only (GATE_PROTO_REFERRERS): served gcc-14.3.0 0g3r9xbx references
+        # the CA-lane exemption for a gate proto is the compilers' only (TOOLCHAIN_FILES): served gcc-14.3.0 0g3r9xbx references
         # the aarch64 proto 4plaq66w and PASSes; served cfitsio-4.7.0 cnbjjf6w (aarch64) named it from a cmake export and must FAIL
         X = lambda n: STORE + "8" * 32 + "-" + n; GPa = STORE + "9" * 32 + "-illumos-aarch64-gate-proto"; GPx = STORE + "9" * 32 + "-illumos-gate-proto"
         GPs = STORE + "9" * 32 + "-illumos-sparcv9-gate-proto"
         # (label, root, closure, refs, want PASS)
         lcases = [("gcc-14.3.0 referencing its sysroot proto (CA lane)", X("gcc-14.3.0"), [X("gcc-14.3.0"), GPa], {X("gcc-14.3.0"): [GPa]}, True),
-                  ("a library on gcc-15.3.0 (the proto only through gcc)", X("foo-1.0"), [X("foo-1.0"), X("gcc-15.3.0"), GPx],
-                   {X("foo-1.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, True),
+                  ("a library on gcc-15.3.0-lib, gcc's runtime (no proto in the closure)", X("foo-1.0"), [X("foo-1.0"), X("gcc-15.3.0-lib")],
+                   {X("foo-1.0"): [X("gcc-15.3.0-lib")]}, True),
                   ("NEG cfitsio-4.7.0 referencing the aarch64 proto directly (cnbjjf6w)", X("cfitsio-4.7.0"), [X("cfitsio-4.7.0"), X("gcc-15.3.0-lib"), GPa],
                    {X("cfitsio-4.7.0"): [GPa, X("gcc-15.3.0-lib")]}, False),
                   ("clang-wrapper-21.1.8: gcc AND the proto directly (6v5dfsrp)", X("clang-wrapper-21.1.8"), [X("clang-wrapper-21.1.8"), X("gcc-15.3.0"), GPx],
@@ -2312,8 +2460,41 @@ def selftest_out():
                   ("sparcv9 gcc-14.3.0 referencing the sparcv9 proto (3srcyw7x)", X("gcc-14.3.0"), [X("gcc-14.3.0"), GPs], {X("gcc-14.3.0"): [GPs]}, True),
                   ("NEG a sparcv9 library referencing the sparcv9 proto", X("foo-1.0"), [X("foo-1.0"), GPs], {X("foo-1.0"): [GPs]}, False),
                   ("a CA-lane source tree is not a proto: any root PASSes", X("cfitsio-4.7.0"), [X("cfitsio-4.7.0"), STORE + "9" * 32 + "-source"],
-                   {X("cfitsio-4.7.0"): [STORE + "9" * 32 + "-source"]}, True)]
-        lane = {GPa, GPx, GPs, STORE + "9" * 32 + "-source"}
+                   {X("cfitsio-4.7.0"): [STORE + "9" * 32 + "-source"]}, True),
+                  # a NEW compiler version is not on the list until a reviewer adds it: gcc 16, clang-wrapper 24, and near-miss names
+                  ("NEG gcc-16.1.0: a compiler version not on the list", X("gcc-16.1.0"), [X("gcc-16.1.0"), GPx], {X("gcc-16.1.0"): [GPx]}, False),
+                  ("NEG clang-wrapper-24.1.0: a compiler version not on the list", X("clang-wrapper-24.1.0"), [X("clang-wrapper-24.1.0"), X("gcc-15.3.0"), GPx],
+                   {X("clang-wrapper-24.1.0"): [GPx, X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, False),
+                  ("NEG gcc-14.3.1 (a point release is a new name)", X("gcc-14.3.1"), [X("gcc-14.3.1"), GPx], {X("gcc-14.3.1"): [GPx]}, False),
+                  ("NEG gcc-14.3.0-extra (a longer name is not gcc-14.3.0)", X("gcc-14.3.0-extra"), [X("gcc-14.3.0-extra"), GPx], {X("gcc-14.3.0-extra"): [GPx]}, False),
+                  ("NEG a library on gcc-16.1.0 (the new compiler's proto edge FAILs the library's closure)", X("foo-1.0"), [X("foo-1.0"), X("gcc-16.1.0"), GPx],
+                   {X("foo-1.0"): [X("gcc-16.1.0")], X("gcc-16.1.0"): [GPx]}, False),
+                  # every proto name form is a proto, hash-free: x86, aarch64, sparcv9, the sparcv9 ld proto, a future arch, -src, -unpacked
+                  ("NEG a library referencing the sparcv9 ld proto", X("foo-1.0"), [X("foo-1.0"), STORE + "9" * 32 + "-illumos-sparcv9-ld-proto"],
+                   {X("foo-1.0"): [STORE + "9" * 32 + "-illumos-sparcv9-ld-proto"]}, False),
+                  ("NEG a library referencing a future riscv64 proto (not in the CA lane: the denylist)", X("foo-1.0"), [X("foo-1.0"), STORE + "9" * 32 + "-illumos-riscv64-gate-proto"],
+                   {X("foo-1.0"): [STORE + "9" * 32 + "-illumos-riscv64-gate-proto"]}, False),
+                  ("NEG a library referencing the proto's -src tree", X("foo-1.0"), [X("foo-1.0"), STORE + "9" * 32 + "-illumos-aarch64-gate-proto-src"],
+                   {X("foo-1.0"): [STORE + "9" * 32 + "-illumos-aarch64-gate-proto-src"]}, False),
+                  ("NEG a library referencing a -unpacked proto tree", X("foo-1.0"), [X("foo-1.0"), STORE + "9" * 32 + "-illumos-gate-proto-unpacked"],
+                   {X("foo-1.0"): [STORE + "9" * 32 + "-illumos-gate-proto-unpacked"]}, False),
+                  # (e) the proto through the gcc COMPILER out: only its wrappers (and ghc) may reference gcc-<v> directly
+                  ("NEG a library referencing gcc-15.3.0 (the compiler, not -lib): the sysroot through gcc", X("foo-1.0"), [X("foo-1.0"), X("gcc-15.3.0"), GPx],
+                   {X("foo-1.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, False),
+                  ("gcc-wrapper-15.3.0 referencing gcc-15.3.0 (served)", X("gcc-wrapper-15.3.0"), [X("gcc-wrapper-15.3.0"), X("gcc-15.3.0"), GPx],
+                   {X("gcc-wrapper-15.3.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, True),
+                  ("NEG gcc-wrapper-14.3.0 referencing gcc-15.3.0 (pairs are exact)", X("gcc-wrapper-14.3.0"), [X("gcc-wrapper-14.3.0"), X("gcc-15.3.0"), GPx],
+                   {X("gcc-wrapper-14.3.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, False),
+                  ("solnix-dev on gcc-wrapper-15.3.0 (served)", X("solnix-dev"), [X("solnix-dev"), X("gcc-wrapper-15.3.0"), X("gcc-15.3.0"), GPx],
+                   {X("solnix-dev"): [X("gcc-wrapper-15.3.0")], X("gcc-wrapper-15.3.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, True),
+                  ("NEG a library referencing gcc-wrapper-15.3.0", X("foo-1.0"), [X("foo-1.0"), X("gcc-wrapper-15.3.0"), X("gcc-15.3.0"), GPx],
+                   {X("foo-1.0"): [X("gcc-wrapper-15.3.0")], X("gcc-wrapper-15.3.0"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, False),
+                  ("a Haskell library on ghc-9.10.3 on gcc-15.3.0 (served hscolour)", X("hscolour-1.25"), [X("hscolour-1.25"), X("ghc-9.10.3"), X("gcc-15.3.0"), GPx],
+                   {X("hscolour-1.25"): [X("ghc-9.10.3")], X("ghc-9.10.3"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, True),
+                  ("NEG ghc-9.12.1 referencing gcc-15.3.0 (a new ghc is not on the list)", X("ghc-9.12.1"), [X("ghc-9.12.1"), X("gcc-15.3.0"), GPx],
+                   {X("ghc-9.12.1"): [X("gcc-15.3.0")], X("gcc-15.3.0"): [GPx]}, False)]
+        lane = {GPa, GPx, GPs, STORE + "9" * 32 + "-source", STORE + "9" * 32 + "-illumos-sparcv9-ld-proto",
+                STORE + "9" * 32 + "-illumos-aarch64-gate-proto-src", STORE + "9" * 32 + "-illumos-gate-proto-unpacked"}
         for label, root, clo, refs, want_pass in lcases:
             lines = []; rc = report(root, check_closure(root, clo, lane=lane, refs=refs), lines.append)
             ok = (rc == 0) == want_pass and (want_pass or any(" B12-closure " in l for l in lines))
