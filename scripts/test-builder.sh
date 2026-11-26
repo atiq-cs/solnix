@@ -48,6 +48,9 @@
 #    on average, up to 30 in finalizing). The negative control: POLL_FIRST=1800 blocks the job until validation answers, as before.
 #    BUILDER_PUBLISH_SLOTS caps the submissions in flight (unanswered pub/<out> younger than BUILDER_PUBLISH_POLL), logged.
 #    SP_MAIN_BUILDER=<origin/main's solnix-builder.sh, before subpoll>: it blocks the same way (else SKIPped, not passed).
+# 7c. seed1: a drv the drv gate calls exempt itself (the seed path: name gzip-<v>, btPath "", a host PATH) is never submitted from
+#    a builder, though a served row names its unserved out: declined before the build, memo'd. SEED_BUILDER=<origin/main's
+#    solnix-builder.sh, before seed1>: it submits it (else SKIPped, not passed).
 # 15. llvmset: an attr is one key, quoted as infra's evaluator quotes it: a dotted name is a literal key of packages.<system>,
 #    never a walk into a nested set (evattr, eids, pre-submit-check --eval).
 #    Q14_BUILDER=<origin/main's solnix-builder.sh, before this change>: it walks into the nested set (else SKIPped, not passed).
@@ -488,6 +491,9 @@ mkdir -p "$W/pflake"; cat > "$W/pflake/flake.nix" <<PF
     pubok = t "pubok"; pubok2 = t "pubok2"; pubok3 = t "pubok3"; pubprop = t "pubprop"; pubrej = t "pubrej"; pub429 = t "pub429";
     pubforge = t "pubforge"; pubcorrupt = t "pubcorrupt"; pubx = t "pubx"; pubmut = t "pubmut"; pubdep = dep;
     pubevm = t "pubevm"; pub403 = t "pub403";
+    # the seed instance's shape (bootstrap-exempt.tsv marker seed: a seed tool's name, btPath "", a host PATH): exempt in the drv gate
+    pubseed = derivation { name = "gzip-1.13"; system = "x86_64-solaris"; builder = "/usr/bin/bash"; btPath = "";
+      PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin"; args = [ "-c" "echo building; echo seed-${W##*/} > \$out" ]; };
     pubneeds = mk "qb-pubneeds-${W##*/}" "echo building; echo \${dep} > \$out";
     pubflaky = mk "qb-pubflaky-${W##*/}" "echo building; echo \$RANDOM\$\$ > \$out";
     # the pre-wave6 legacy env PATH without the builder's PATH= first statement: drv-gate --leaf FAILs A1 (no ALLOW)
@@ -695,6 +701,17 @@ t403 BUILDER_STATE=$W/st7r; print -r -- "$out" | grep -E ' pub403|egress' | sed 
   has 'egress: qbhost 198.51.100.7 -> 200' && has 'pub403: published' &&
   ok "/begin 403 address not registered: egress registered in-loop (400 seen -> 200), submitted once more, published, claimed" || no "403: $(begun pub403) $(eg403) $(print -r -- "$out" | grep -E ' pub403|egress')"
 rm -f "$W/bearer"
+# --- 7c. seed1: the seed path is never published from a builder, though a served row names its unserved out.
+print x > "$W/bearer"; rec pubseed 1 y "$(po7 pubseed)" >> "$W/p.tsv"; cp "$W/p.tsv" "$W/hc/registry/recipes.tsv"; r7 pubseed > "$W/p7.json"
+bs7() { print -r -- "$sl" | grep -c '^BEGIN .*-gzip-1\.13 '; }
+tk7 BUILDER_STATE=$W/st7s; print -r -- "$out" | grep ' pubseed' | sed 's/^/   7c /'
+[[ $(bs7) == 0 && $(cl7 pubseed) == 0 && ! -e $(po7 pubseed) ]] && has 'decline pubseed: .*-gzip-1\.13\.drv is exempt in the drv gate \(the seed path\)' &&
+  ls "$W/st7s/tried/" | grep -q 'gzip-1\.13\.drv\^out\.pub$' &&
+  ok "the seed path (a drv the gate calls exempt itself), a served row's unserved out: declined before the build, memo'd, never submitted" ||
+  no "7c pubseed: $(print -r -- "$out" | grep ' pubseed') $(print -r -- "$sl" | grep BEGIN)"
+if [[ -n ${SEED_BUILDER:-} ]]; then S0=$S S=$SEED_BUILDER; tk7 BUILDER_STATE=$W/st7so; S=$S0
+  [[ $(bs7) == 1 ]] && ok "NEG origin/main's builder ($SEED_BUILDER) submits the seed path's out" || no "SEED_BUILDER 7c: $(print -r -- "$out" | grep ' pubseed')"
+else print "SKIP origin/main seed-path negative control: SEED_BUILDER unset (not counted as a pass)"; fi
 # --- 8. fleet4: eval-anchored jobs (BUILDER_EVAL). Repo3: main M1 -> M2 (evok moves); 26.11 = M1 + K (adds ev2611, with no
 # pname/version attrs: parseDrvName); wave5 = M1 + W5 (adds evoff: on no allowed branch); wave6 = M1 + W6 (adds evw6: allowed
 # only when listed). No out has a row or is served.

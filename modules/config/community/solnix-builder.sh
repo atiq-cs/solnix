@@ -43,6 +43,8 @@
 # with an output a served row names, publishes those first, bottom-up, each only once its own dry run builds nothing here (cand);
 # at most BUILDER_DEPS_MAX (8) such builds a tick. An input no served row names is never built here: the job declines (it waits).
 # BUILDER_SKIP: pnames (ksh93 patterns) plan() never builds: SKIP (the seed rows; module solnix.cache.build.skipPnames).
+# The seed path is never published from here, whatever the pname or anchor: first1 declines a drv the drv gate calls exempt itself
+# (bootstrap-exempt.tsv, gate2-exemptions.tsv, the CA lane). Infra publishes those outs under the site-team key, from a host it runs.
 # Eval-anchored (protocol v2 (B), fleet4; BUILDER_EVAL=1, or dry: every step up to the signed /begin): a job that NO served row
 # has at its (pname, target version) for this system (an older served version does not stop it: a version bump), but whose
 # name (drv_for's rule: pname, _ or camelCase) is a packages.<system> attr at the head of an allowed branch
@@ -618,7 +620,7 @@ first() {	# first <pname> <out> <drv>^<output>: first1, holding $BUILDER_STATE/p
 }
 first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first build of a served row's unserved out. rc 0 when it is
 	# served with our NarHash and the client check passed ($nar: the served NarHash; the caller claims), else 1 (logged).
-	typeset fm=$BUILDER_STATE/tried/${3##*/} fp=$BUILDER_STATE/pub/${2##*/} fb=$BUILDER_STATE/pub/backoff fl fst= fsid= fres= fz fn fq fss
+	typeset fm=$BUILDER_STATE/tried/${3##*/} fp=$BUILDER_STATE/pub/${2##*/} fb=$BUILDER_STATE/pub/backoff fl fst= fsid= fres= fz fn fq fss fv
 	mkdir -p "$BUILDER_STATE/pub" "$BUILDER_STATE/stamps" "${fm%/*}"; fl=$fm.submit
 	if [[ -n ${EA:-} ]]; then rowed "$2" && { log "decline $1: a served row names $2: it is published the row way, never --eval"; return 1; }
 	else rowed "$2" || { log "decline $1: $2 is not an out of the served recipes.tsv: never published from here"; return 1; }; fi
@@ -628,6 +630,12 @@ first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first buil
 		[[ -n $fss ]] && fz=$(nawk -F'\t' -v s="$fss" -v t="$(printf '%(%s)T' now)" 'BEGIN {OFS = "\t"} NR == 1 {$4 = s; if ($5 == "") $5 = t; print}' "$fp") && print -r -- "$fz" > "$fp"
 	else
 		fz=$(printf '%(%s)T' now); [[ -s $fb ]] && (( $(<"$fb") > fz )) && { log "$1: new submissions back off for $(( $(<"$fb") - fz )) s more (429)"; return 1; }
+		# never the seed path (an eval job's deps first first-published solnix-seed-build-tools from a solnix host, 2026-11-24). The
+		# drv gate's verdict line on the drv itself, --closure (no served-state probe); none (killed, unreadable): not now, no memo.
+		fv=$( export GATE_PYTHON=$BUILDER_PYTHON; bounded 600 bash "$BUILDER_GATES/scripts/drv-gate.sh" --closure "${3%^*}" 2>&1 | grep -F "${3%^*} (closure mode: ")
+		[[ $fv == @(PASS|FAIL)\ * ]] || { log "decline $1: the drv gate gave no verdict on ${3%^*} (the seed check): a later tick retries"; return 1; }
+		[[ $fv == *'the root itself is EXEMPT'* ]] &&
+		    { print -r -- "${3%^*} is exempt in the drv gate (the seed path): infra publishes it, never a builder" > "$fm.pub"; log "decline $1: $(<"$fm.pub")"; return 1; }
 		fbuild "$1" "$2" "$3" || { [[ -n $fst ]] && { find "$fst" -depth -delete; rm -f "$fst".*; }; return 1; }
 		slot || { find "$fst" -depth -delete; rm -f "$fst".*
 			log "$1: $fq submissions in flight, the cap (BUILDER_PUBLISH_SLOTS=$BUILDER_PUBLISH_SLOTS): $2 is submitted on a later tick"; return 1; }
