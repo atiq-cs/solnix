@@ -46,6 +46,7 @@
   ./config/solnix-timedate.nix
   ./config/solnix-memguard.nix
   ./config/tailscale.nix
+  ./config/llama-cpp.nix
   ./config/users.nix
   ./config/system-path.nix
   ./config/documentation.nix
