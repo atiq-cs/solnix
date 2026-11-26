@@ -11,14 +11,27 @@ two builds' bytes, that every difference between them is one the category allows
 banked evidence before it accepts the row.  The taxonomy comes from the hard1 lane (POLICY.md §3 and §4, werk
 /scratch/solnix-hard1).
 
+The maintainer decided the categories on 2026-11-26:
+
+| category | state |
+|---|---|
+| (a) self-path hashing, the GHC rules only | approved |
+| (b) toolchain nondeterminism in debug-only outputs, scope as written below | approved |
+| (e5) resource-limited checks | deferred: the validator stays, no standing approval |
+| (c) runtime randomness, (e3) concurrency timing | no route, not even a temporary one: fix at the source |
+| (d) secrets, (f) builder-kernel leakage | never excepted; detectors only |
+
+The nodejs and nodejs-debug rows are retired (see the last section), and (f) needs a voter on a different kernel
+(see Independence).
+
 ## The rule every category shares
 
 A validator takes two builds of one drv output, A and B:
 
 - A is the builder's out at its real store path.
 - B is the second copy.  For (a) and (b) that's the `--check` copy (`<out>.check`, which Nix keeps under `-K` or
-  `--option run-diff-hook true`), or for (a) a build at another real path (`--path-b`).  For (e5) it's a second
-  builder's real-path copy.
+  `--option run-diff-hook true`), or for (a) a build at another real path (`--path-b`).  For (e5), were it
+  approved, it's a second builder's real-path copy.
 
 It PASSes only if every differing file, and every byte inside it, matches a rule of the category, and the report names
 that rule (`EXPLAINED <rule> <file>: ...`).  Anything else is `UNEXPLAINED` and FAILs the run, including a file that
@@ -43,7 +56,12 @@ until a real case and a review add it.
 
 ## Approved categories
 
+The approval names the rules below and the validator version that implements them, d25f3b309099b285 (main
+5d3d8146).
+
 ### (a) self-path hashing
+
+**Approved** by the maintainer on 2026-11-26, with the GHC rules only.
 
 **What it is.**  The builders run Nix 2.24 without a sandbox, so `--check` of a valid out builds at a scratch path
 (makeFallbackPath: `makeStorePath("rewrite:<drv>:<out>", sha256 of zeros, name)`) and then rewrites that path's hash
@@ -83,6 +101,8 @@ When that ships, (a) has no members left and is retired (see "Retiring a categor
 
 ### (b) toolchain nondeterminism in debug-only outputs
 
+**Approved** by the maintainer on 2026-11-26, with the scope as written here.
+
 **What it is.**  The compiler's own state leaks into DWARF while the code stays identical.  webkitgtk 2.54.3's -debug is
 the one case: gcc's precompiled header is a dump of its GC heap, so the .gch differs between runs, and a TU compiled
 against it gets different `.debug_loclists` (w12i).  The executable out is `--check` SAME.
@@ -116,7 +136,14 @@ separate-debug files by `gobjcopy --only-keep-debug` and the siblings claimed SA
 (`-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`), or `-fno-var-tracking`.  The category stays, since any compiler can grow a new
 case.
 
+## Deferred
+
 ### (e5) resource-limited checks
+
+**Deferred** by the maintainer on 2026-11-26, until a package needs it.  No out needs it today.  The validator's (e5)
+rule and its selftest stay, so a future approval has its test ready, but there is no standing approval: the
+publisher rejects an (e5) row.  An out whose check can't finish waits for a builder big enough to run `--check`, or
+for the maintainer to approve (e5) when that out comes up.
 
 **What it is.**  The out's `--check` can't finish on the builder (out of disk or memory).  Nothing is known to be
 nondeterministic.
@@ -128,7 +155,8 @@ be deterministic" (a check that ran to the end and found a difference is not (e5
 
 **This is a vote, not a diff.**  It shows that two builders agree.  It can't show why the check failed, and it can't
 rule out a (c) or (f) difference that both builders share (two builders on one kernel, see Independence).  That
-makes it the weakest category.  Its rows should carry an expiry and move to a plain `--check` on a big enough builder.
+makes it the weakest category.  If it's approved later, its rows should carry an expiry (90 days was proposed) and
+move to a plain `--check` on a big enough builder.
 
 ## What never gets a standing exception
 
@@ -144,13 +172,11 @@ There's no standing exception, for two reasons.  The rate matters: a (c) bug pas
 once proves less here than it does for (a).  And the difference can land anywhere, including in symbols and code
 layout (crabtime), where a waiver would also hide a real change.
 
-**The temporary form.**  An out whose (c) mechanism is named and whose fix is tracked may publish before the fix
-lands, with all of:
-- the mechanism named in the row (file and function, not "nondeterminism"), and a HOLD or issue for the fix;
-- a deadline (14 days by default), after which the row lapses and the out needs `--check` SAME;
-- the validator: k independent agreements, where k is 3 by default.  That's either k builders' real-path NarHashes
-  all equal to A's, or k `--check` SAMEs from runs on at least two builders.  `repro-category-check.py` doesn't diff
-  a (c) pair (no rule explains it), so the row's proof is the k votes, checked like (e5)'s.
+**No temporary form either.**  The maintainer decided on 2026-11-26 that (c) gets no route at all: an out with a
+known (c) mechanism waits for its fix at the source, and publishes when `--check` says SAME.  A time-limited row
+("c-temp", proposed with a 14-day deadline and k = 3 agreeing builds) was rejected.  The wait is short in practice:
+cosmic-initial-setup waited about 2 hours for its crabtime fix.  `repro-category-check.py` has no (c) rule, so a
+(c) pair FAILs every category.
 
 ### (d) secrets or randomness baked into an output
 
@@ -165,7 +191,7 @@ A configure step asks the running system a question whose answer belongs to the 
 5.42.2's Configure ran a program that printed SIGRTMAX, which illumos computes with `sysconf()`, so the served perl
 x0ff7s4j carries the stock kernel's 73 while the headers and our lx kernel say 74 (hard1 HOLD).  The fix is always the
 recipe (take the value from the store headers).  The detectors:
-- Votes from different kernels.  A same-kernel pair of votes can't see this class.
+- Votes from different kernels (see Independence).  A same-kernel pair of votes can't see this class.
 - A KSCAN-style scan (hard1 KSCAN.md): an unexplained difference in a build-configuration record (`config.h`,
   `Config*.pl`, `_sysconfigdata*.py`, `rbconfig.rb`, `*.pc`, `*-config`, `Makefile*`, `*.cmake`, `config.log`) is
   flagged, and so is an output that names a voting builder's id.  Every category's report carries these flags.
@@ -175,25 +201,32 @@ The real perl pair is in the real-case run and FAILs (a), (b), (e5) and `detect`
 ## Independence
 
 - Two votes must come from different builder ids, or the validator FAILs.
-- Each vote records the builder's kernel (`uname -v`), and the registry should also record CPU count and RAM.  Votes
-  from one kernel are independent for (a), (b) and (e5).  They are not independent for (f), because both builders
-  answer a kernel probe the same way, and the report says so (`NOTE votes share one kernel`).
+- Each vote records the builder's kernel (`uname -v`), CPU count and RAM.  Votes from one kernel are independent for
+  (a) and (b).  They are not independent for (f), because both builders answer a kernel probe the same way, and the
+  report says so (`NOTE votes share one kernel`).
+- Two builders run **different kernels** when their `uname -v` strings differ.  The string names the kernel build:
+  `solnix-4a5822399e3f` is the solnix BE of that world commit, and an OpenIndiana kernel prints `illumos-<hash>`
+  (the OI build host's is `illumos-960edb1c89`).  So a different string means a different kernel was compiled, and
+  its sysconf and signal answers can differ.  A different builder id, CPU count or RAM on the same `uname -v` is not
+  a different kernel.
+- The maintainer decided on 2026-11-26 to keep one builder on a different kernel as the (f) voter.  A vote from it
+  is required for an out whose recipe runs configure probes of the running system (perl's Configure, autoconf
+  `AC_RUN_IFELSE`, anything that compiles and runs a program to learn a value).  Its NarHash must equal the other
+  votes'.  A mismatch holds the out, as a suspected (f) case, until the recipe is fixed.
 - Today dixi-x1 and dixi-x2 run one BE (kernel solnix-4a5822399e3f) and differ only in CPU count and RAM (KSCAN).
-  They can stand as the two votes for (a), (b) and (e5), but between them they can't detect (f): both would vote for a
-  perl that no stock-kernel builder reproduces.  Catching (f) needs a voter on another kernel (a stock-illumos or
-  OpenIndiana builder, or a solnix BE from before the lx patches) for outs whose recipes probe the kernel.
+  They can stand as the two votes for (a) and (b), but between them they can't detect (f): both would vote for a
+  perl that no stock-kernel builder reproduces.
 
 ## Evidence format (one row per pname, version, system and output)
 
 | field | content |
 |---|---|
-| category | a, b, e5, or c-temp (with mechanism, fix reference and deadline) |
-| votes | two or more of (builder id, `uname -v`, CPU count, RAM, NarHash, build time) |
+| category | a or b (the approved ones) |
+| votes | two or more of (builder id, `uname -v`, CPU count, RAM, NarHash, build time); for an out whose recipe runs configure probes, one of them from a different `uname -v` |
 | pair | where A and B are banked (an export stream with its sha256), so the publisher can re-run the validator |
 | validator | the version (`validator=`), the exact command line, the report hash (`report=`), and the report |
 | siblings | (b) every other output's NarHash from both builds |
-| log | (e5) the failing check's log |
-| expiry | (a) when real-path checks ship, (e5) and c-temp a date |
+| expiry | (a) when real-path checks ship; (b) when the package's cause is fixed |
 
 ## Approving and retiring a category
 
@@ -207,14 +240,15 @@ A category is retired when its cause is fixed for the class ((a) when the builde
 when the maintainer withdraws it.  Its rows are then marked for re-proof: each out must pass plain `--check`, or show
 it belongs to another approved category, by a date.  A row whose validator FAILs on re-proof is withdrawn.
 
-## The 8 approvals made by name, re-checked
+## The 8 approvals made by name, re-checked and migrated
 
 Measured on dixi-x2 on 2026-11-26 (`selftest-real`, 17 cases, validator d25f3b309099b285; the case table and the
-reports are in werk /scratch/solnix-cat1/evidence, real.tsv and real.out).
+reports are in werk /scratch/solnix-cat1/evidence, real.tsv and real.out).  The seven rows that PASS move to their
+category, and the maintainer retired the nodejs rows on 2026-11-26.
 
 | out | category | result |
 |---|---|---|
 | regex-base 0.94.0.3, fgl 5.8.3.0, transformers-compat 0.7.2, regex-tdfa 1.3.2.5, ShellCheck 0.11.0 | (a) | PASS: only the Paths_ module and its importers' fingerprints differ |
 | happy-lib 2.1.7 | (a) | PASS: as above, plus 3 conf `abi:` values recomputed and package.cache |
 | webkitgtk 2.54.3 -debug | (b) | PASS: one .debug file, only .debug_info .debug_loclists .debug_line |
-| nodejs 24.18.0 (+ -debug) | none needed | its (a) case, the V8 snapshot checksum over `$out`, was fixed at the source (lazy `process.config`, main 88d6dd7c), and the current nodejs is `--check` SAME on dixi-x1 and x2.  Its rows should be retired. |
+| nodejs 24.18.0 (+ -debug) | retired | its (a) case, the V8 snapshot checksum over `$out`, was fixed at the source (lazy `process.config`, main 88d6dd7c), and the current nodejs is `--check` SAME on dixi-x1 and x2.  It needs no exception. |
