@@ -1,0 +1,19 @@
+drm_drv.c: keep drm_minor index as the xarray key (illumos port; see gate.mk)
+
+--- a/drm_drv.c
++++ b/drm_drv.c
+@@ -1945,7 +1945,13 @@
+ 		ret = ENXIO;
+ 		goto err;
+ 	}
+-	dm->index = minor(kdev);
++	/*
++	 * illumos: dm->index stays the drm_minors_xa key drm_minor_alloc got
++	 * (0 for card, 128 for render).  The clone-bearing minor of this open
++	 * is the drm_file's fminor; storing it here made
++	 * drm_minor_alloc_release erase the wrong key, so the minors stayed in
++	 * drm_minors_xa after the device was freed.
++	 */
+ 
+ 	file_priv = drm_file_alloc(dm);
+ 	if (IS_ERR(file_priv)) {
