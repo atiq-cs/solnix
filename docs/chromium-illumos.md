@@ -1,4 +1,4 @@
-# ungoogled-chromium on illumos (solnix x86_64)
+# Chromium and ungoogled-chromium on illumos (solnix x86_64)
 
 This page describes the port as it stands: where its pieces live, how the source tree gets its illumos arm, the
 decisions taken so far and why, and the status of each stage.  The staged plan with effort estimates lives in the
@@ -121,6 +121,14 @@ break V8's and PartitionAlloc's reservations) and its descriptor limit.  The bas
 | renderer, utility | nothing |
 | gpu | `file_read` (mesa's drivers and shader cache, until stage S7 brokers them) |
 | network | `net_access file_read file_write` |
+| audio | `file_read file_write` (PulseAudio's socket, client.conf and cookie) |
+
+The audio service runs out of process and sandboxed on illumos, as FreeBSD's patch has it for the BSDs (Linux
+leaves it unsandboxed).  It needs `file_write` because illumos checks read and write access to a Unix socket's
+file on `connect()` (sockfs `so_ux_lookup()`), and Chromium opens a new PulseAudio connection for every output
+stream; `net_access` is checked only for TCP, UDP, SCTP and SDP sockets, so it stays out.  Measured with the audio
+service started under each candidate set: with `file_read` alone libpulse can't connect, the service falls back to
+sndio and the stream fails (`AUDIO_RENDERER_ERROR`); with both, audio plays.
 
 A child goes through two steps.  Between fork and exec, `PrepareChildForExec()` starts a new session and makes
 aslr and noexecstack inheritable (illumos applies security flags at exec, and refuses to change the effective set
@@ -238,14 +246,27 @@ Measured on the package's chrome (2026-11-25): without `net_access` the network 
 
 ### The Nix package
 
-`package.nix` is `.#packages.x86_64-solaris.ungoogled-chromium`: one mkSrcPkg build that makes the tree in the order
-above and runs the same `solaris/` scripts, which take their store paths from the environment.  The tools FreeBSD's
+`package.nix` builds both `.#packages.x86_64-solaris.chromium` and `.#packages.x86_64-solaris.ungoogled-chromium`, as
+nixpkgs' common.nix does with `ungoogled ? false`: one mkSrcPkg build that makes the tree in the order above and runs
+the same `solaris/` scripts, which take their store paths from the environment.  `chromium` skips ungoogled's steps
+and takes FreeBSD's www/chromium patch set for the same version (freebsd-ports b4fabcfcf, 1,679 patches, 0 rejects
+on the pristine tree, and every anchor of `gnarm.py` and `cxxarm.py` holds there too); ungoogled-chromium adds
+`solaris/args-ungoogled.gn`, the flags.gn values the plain build doesn't take.  Neither has Google API keys.
+Both keep the profile in `~/.config/chromium`, as nixpkgs' browsers do and where home-manager writes Chromium's
+extension files: the ungoogled port's patch that renames it is left out.  Don't run both on one profile at once.  The tools FreeBSD's
 port builds in its own steps are derivations: tsgo (TypeScript 7.0.2 with FreeBSD's vendor tarball and the
 `typescript_native_preview` patch in its source, since tsgo embeds its lib files), esbuild 0.28.2, and a Go vendor tree
 for Dawn's generator; crubit's `cc_bindings_from_rs` is built inside the build, with the rust whose rustc-dev it links.
-The install follows nixpkgs' chromium: `libexec/ungoogled-chromium/` holds chrome, chrome_crashpad_handler, ANGLE's
+The install follows nixpkgs' chromium: `libexec/<name>/` holds chrome, chrome_crashpad_handler, ANGLE's
 libEGL.so and libGLESv2.so (the GPU process loads them from beside the browser), the .pak files, locales and resources;
-`bin/ungoogled-chromium` starts it with `--ozone-platform=wayland`.
+`bin/<name>` starts it with `--ozone-platform=wayland` (`<name>` is chromium or ungoogled-chromium).
+
+FFmpeg is built with Chromium's own open-codec configuration (`proprietary_codecs = false`: no H.264 or AAC).  The
+tree carries configure results per OS but none for illumos, so `solaris/ffmpeg.py` makes one at build time, as
+FreeBSD's port does: Chromium's `build_ffmpeg.py solaris x64 --config-only --branding=Chromium`.  Its codec,
+demuxer and parser lists equal the Linux x64 ones; config.h differs only in what the host offers (gethrtime,
+arc4random_buf, no getauxval).  Without it, any non-MSE `<video src>` or `<audio src>` fails with
+`DEMUXER_ERROR_PROGRESSIVE_DISABLED` (MSE playback, YouTube's, has its own parsers).
 
 GN's executable config links with `--disable-new-dtags`, so executables would carry DT_RPATH, and mk-src-pkg rewrites
 any run path that is not a store-only DT_RUNPATH with elfedit, which chrome's `.dynstr` has no room for.  On illumos
@@ -260,7 +281,7 @@ run path (every dependency's lib dir, gtk3's too: ui/gtk dlopens it).
   libsmbios brings libumem along; read `/dev/smbios` directly if the model is needed.
 - **Crubit**: `solaris/crubit.sh` builds `cc_bindings_from_rs` from the bundled crubit on the build host, with
   the rust package's rustc-dev component; the Nix package builds it inside its own build (not a derivation of its own).
-- **The S3 build's off switches** (in args.gn and the scripts, each commented): no ffmpeg config yet, no Vulkan,
+- **The S3 build's off switches** (in args.gn and the scripts, each commented): no Vulkan,
   SwiftShader, VR or VA-API, no camera (the fake capture factory), the fake WebUSB service, the stub File System
   Access watcher, no crash handler, and V8's Wasm trap handler left out (V8 already uses explicit bounds checks on
   illumos).

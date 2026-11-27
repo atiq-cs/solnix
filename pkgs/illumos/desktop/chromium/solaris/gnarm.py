@@ -338,3 +338,9 @@ sub(BG, "  if (use_epoll) {\n    sources += [\n      \"message_loop/message_pump
 sub(BG, "  if (use_epoll) {\n    sources += [ \"message_loop/message_pump_epoll_unittest.cc\" ]\n  }\n",
     "  if (use_epoll) {\n    sources += [ \"message_loop/message_pump_epoll_unittest.cc\" ]\n  }\n\n"
     "  if (is_solaris) {\n    sources += [ \"message_loop/message_pump_event_port_unittest.cc\" ]\n  }\n")
+
+# FFmpeg: the illumos configuration ffmpeg.py writes (config/Chromium/solaris/x64), linked as on Linux but without
+# libz, which no store library on the link path provides and the configuration doesn't use (CONFIG_ZLIB 0).
+FF = "third_party/ffmpeg/BUILD.gn"
+sub(FF, '      libs += [\n        "m",\n        "z",\n      ]\n',
+    '      libs += [ "m" ]\n      if (!is_solaris) {\n        libs += [ "z" ]\n      }\n')

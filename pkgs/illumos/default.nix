@@ -546,7 +546,7 @@ let
     mkSrcPkg = a: srcPkgs.mkSrcPkg (a // { nativeTools = a.nativeTools ++ [ gtk.gtkTools ] ++ srcPkgs.hostTools; });
     browserInputs = let g = graphics; in rec {
       inherit (goChain) goPkg; go = goChain.go_1_26; inherit (cargo) vendorOf;
-      inherit (gtk) nodejs gperf; rust = rust199; inherit (mesaNvk) bindgen-cli;
+      inherit (gtk) nodejs gperf nasm; rust = rust199; inherit (mesaNvk) bindgen-cli;
       inherit (llvmPackages_23) clang llvm;
       inherit (srcPkgs) coreutils nss gnutar gzip pkgconf; inherit (srcPkgs.nixChain) xz;
       # What chrome links (elfdump NEEDED, measured on the host build) plus gtk3, which ui/gtk loads; pkg-config reads the
@@ -1922,6 +1922,7 @@ in
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
+  chromium = chromium.chromium;
   # Proton Mail Bridge, on goPkg with cgo (./web/protonmail-bridge.nix, a new file: no served drv moves)
   protonmail-bridge = import ./web/protonmail-bridge.nix { inherit (goChain) goPkg go_1_27; inherit gcc; gccLib = gcc.lib; gate = gate';
     inherit (web) libsecret; inherit (gtk) glib pcre2; inherit (cli) libgcrypt libgpg-error; inherit (graphics) libffi; inherit (srcPkgs) zlib; };

@@ -55,7 +55,7 @@ struct Profile {
 };
 
 // Returns the profile called `name` ("renderer", "gpu", "network",
-// "utility"), or nullptr if there is none.
+// "audio", "utility"), or nullptr if there is none.
 const Profile* FindProfile(const char* name);
 
 // Runs in the forked child just before it execs the new image: starts a new

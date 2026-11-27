@@ -30,10 +30,17 @@ namespace {
 // through descriptors the browser sends.  The GPU process keeps file_read
 // for mesa's driver and shader-cache loading (stage S7 moves that behind the
 // broker); the network service keeps the network and its profile files.
+//
+// The audio service keeps file_read and file_write for PulseAudio (which
+// pipewire-pulse serves): illumos checks read and write access to a Unix
+// socket's file on connect(), so reaching $XDG_RUNTIME_DIR/pulse/native takes
+// both, and libpulse reads its client.conf and cookie.  It needs no
+// net_access, which illumos checks only for TCP, UDP, SCTP and SDP sockets.
 constexpr const char* kNone[] = {nullptr};
 constexpr const char* kGpu[] = {PRIV_FILE_READ, nullptr};
 constexpr const char* kNetwork[] = {PRIV_NET_ACCESS, PRIV_FILE_READ,
                                     PRIV_FILE_WRITE, nullptr};
+constexpr const char* kAudio[] = {PRIV_FILE_READ, PRIV_FILE_WRITE, nullptr};
 
 // Linux gives renderers and GPU 16-64 GB by physical memory; 16 GB is its
 // floor for those types.
@@ -44,6 +51,7 @@ constexpr Profile kProfiles[] = {
     {"renderer", kNone, kDataSize, kFds},
     {"gpu", kGpu, kDataSize, kFds},
     {"network", kNetwork, kDataSize, kFds},
+    {"audio", kAudio, kDataSize, kFds},
     {"utility", kNone, kDataSize, kFds},
 };
 

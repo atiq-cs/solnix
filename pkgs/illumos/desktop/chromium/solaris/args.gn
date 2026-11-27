@@ -1,4 +1,5 @@
-# chr3: FreeBSD GN_ARGS + ungoogled flags.gn mapped to illumos (the tree carries ungoogled's patches since chr9).
+# FreeBSD's GN_ARGS mapped to illumos, for both browsers; ungoogled-chromium adds args-ungoogled.gn (its flags.gn).
+# No Google API keys in either: NixOS's chromium ships its own key, which is NixOS's to use, not ours.
 target_os = "solaris"
 host_os = "solaris"
 target_cpu = "x64"
@@ -42,18 +43,11 @@ enable_remoting = false
 chrome_pgo_phase = 0
 disable_fieldtrial_testing_config = true
 enable_hangout_services_extension = false
-enable_mdns = false
-enable_service_discovery = false
-safe_browsing_mode = 0
-enable_reporting = false
 enable_widevine = false
-exclude_unwind_tables = true
 google_api_key = ""
 google_default_client_id = ""
 google_default_client_secret = ""
 use_official_google_api_keys = false
-use_unofficial_version_number = false
-v8_drumbrake_bounds_checks = true
 enable_rust = true
 rust_sysroot_absolute = "/nix/store/d4j77srsj839ghdwq0q671kllycp2j2b-rust-1.99.1"
 rust_bindgen_root = "/var/tmp/chr3/lb"
@@ -61,11 +55,13 @@ rust_crubit_root = "//third_party/rust-toolchain"
 solaris_gate_proto = "/nix/store/mgc51cjjsk4cp0yf9c8xydwhj1rsy7l8-illumos-gate-proto"
 # nocompile tests run the compiler with -Werror; the solnix clang wrapper adds -Wl,-R, which is unused when compiling.
 enable_nocompile_tests = false
-# shortcut (S3): no illumos ffmpeg config yet (build_ffmpeg.py), no Vulkan, VR or VA-API; headless needs none of
-# them.  Generate the ffmpeg config and revisit Vulkan for S4.
-media_use_ffmpeg = false
+# FFmpeg with Chromium's open-codec configuration (solaris/ffmpeg.py): progressive <video>/<audio> and WebAudio
+# decoding.  No proprietary codecs (H.264, AAC), as NixOS's chromium without proprietaryCodecs.
+media_use_ffmpeg = true
 media_use_libvpx = true
-enable_ffmpeg_video_decoders = false
+proprietary_codecs = false
+ffmpeg_branding = "Chromium"
+# shortcut (S3): no Vulkan, VR or VA-API yet.
 enable_vr = false
 enable_openxr = false
 enable_vulkan = false

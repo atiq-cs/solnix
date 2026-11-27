@@ -45,7 +45,8 @@ namespace {
 
 using sandbox::solaris::Profile;
 
-constexpr const char* kTypes[] = {"renderer", "gpu", "network", "utility"};
+constexpr const char* kTypes[] = {"renderer", "gpu", "network", "audio",
+                                   "utility"};
 constexpr const char* kBrokered = "/etc/release";
 constexpr const char* const kBrokerAllowed[] = {kBrokered, nullptr};
 
@@ -254,7 +255,10 @@ const Op kOps[] = {
     {"dlopen libgen.so.1", true, PRIV_FILE_READ, Dlopen},
     {"fork", true, PRIV_PROC_FORK, Fork},
     {"connect tcp 127.0.0.1", true, PRIV_NET_ACCESS, ConnectTcp},
-    {"connect named unix socket", true, PRIV_NET_ACCESS, ConnectUnix},
+    // illumos checks read and write access to the socket's file on connect()
+    // (sockfs so_ux_lookup), not net_access; every profile that keeps
+    // file_write keeps file_read too.
+    {"connect named unix socket", true, PRIV_FILE_WRITE, ConnectUnix},
     {"open /proc/<browser>/as", true, PRIV_PROC_SESSION, ReadBrowserAs},
     {"kill(browser, SIGCONT)", true, PRIV_PROC_SESSION, SignalBrowser},
     {"regain proc_fork", true, nullptr, RegainFork},

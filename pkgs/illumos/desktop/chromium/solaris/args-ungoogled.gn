@@ -1,0 +1,8 @@
+# ungoogled-chromium's flags.gn values that args.gn doesn't already set, appended for the ungoogled build only.
+enable_mdns = false
+enable_service_discovery = false
+safe_browsing_mode = 0
+enable_reporting = false
+exclude_unwind_tables = true
+use_unofficial_version_number = false
+v8_drumbrake_bounds_checks = true

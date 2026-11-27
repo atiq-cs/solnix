@@ -35,6 +35,8 @@ const char* ProfileName(sandbox::mojom::Sandbox type) {
       return "gpu";
     case sandbox::mojom::Sandbox::kNetwork:
       return "network";
+    case sandbox::mojom::Sandbox::kAudio:
+      return "audio";
     case sandbox::mojom::Sandbox::kUtility:
     case sandbox::mojom::Sandbox::kService:
     case sandbox::mojom::Sandbox::kServiceWithJit:

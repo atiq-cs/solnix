@@ -61,8 +61,11 @@ in rec {
     sha256 = "4028ace0113428dd9ffb0d27f27a54af1b3c1cec9431862ea130ec7f5a74cf9f";
   };
 
-  # S6: the browser (./package.nix).  browserInputs: the toolchain and desktop libraries, from ../../default.nix.
-  ungoogled-chromium = import ./package.nix (browserInputs // {
+  # S6: the browsers (./package.nix), nixpkgs' `chromium` and `ungoogled-chromium` from one builder.  browserInputs: the
+  # toolchain and desktop libraries, from ../../default.nix.
+  chromium = import ./package.nix browserArgs;
+  ungoogled-chromium = import ./package.nix (browserArgs // { ungoogled = true; });
+  browserArgs = browserInputs // {
     inherit mkSrcPkg python3 gnupatch ninja gn clang-wrapper chromium-src ungoogled-chromium-src;
-    version = chromiumVersion; });
+    version = chromiumVersion; };
 }

@@ -20,6 +20,7 @@ expected_set() {
     renderer|utility) echo none ;;
     gpu) echo file_read ;;
     network) echo file_read,file_write,net_access ;;
+    audio) echo file_read,file_write ;;
     *) echo unknown ;;
   esac
 }
@@ -33,6 +34,7 @@ child_type() {
     *--type=renderer*) echo renderer ;;
     *--type=gpu-process*) echo gpu ;;
     *--utility-sub-type=network.mojom.NetworkService*) echo network ;;
+    *--utility-sub-type=audio.mojom.AudioService*) echo audio ;;
     *--type=utility*) echo utility ;;
     *) echo other ;;
   esac
