@@ -55,6 +55,8 @@ NF += -DCONFIG_NOUVEAU_DEBUG=5 -DCONFIG_NOUVEAU_DEBUG_DEFAULT=3 -DCONFIG_DRM_NOU
 NF += -DCONFIG_NOUVEAU_I2C_INTERNAL=1
 # PS_EXITING: OpenBSD sys/proc.h's flag, which scheduler/sched_entity.c (not in i915's build) reads.
 DF  = $(KF) -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC) -DPS_EXITING=0x00000008
+# port/nv_busdma.h: ttm_pool.c's #ifdef bus_dmamem_alloc_range path, so GTT pages may lie above 4 GB.
+DF += -include $(HERE)/port/nv_busdma.h
 
 # Symbols the module may take from the kernel: unix, genunix, and the misc modules a GPU driver depends on
 # (gfx_private for the console handover, as i915; acpica for _DSM/_PR3).
@@ -64,7 +66,8 @@ KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genun
 .PHONY: gate strict tree objs link negctl cc1
 .DEFAULT_GOAL := gate
 
-$(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch
+$(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch \
+            $(HERE)/port/ttm-tt-nocopyswap.patch
 	mkdir -p $(W)
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
@@ -78,6 +81,8 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-idrlock.patch
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-refcount.patch
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-declock.patch
+	# TTM's page limits fail the allocation instead of copying BOs into wired uao memory (nouveau only).
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/ttm-tt-nocopyswap.patch
 	# obsd-compat/obsd_vm.c defines kmap_atomic_prot/kunmap_atomic; rename OpenBSD's, as i915-driver.nix does.
 	$(SED) -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$$/obsd_orig_kunmap_atomic(void *addr)/' $(W)/obsd.new/drm_linux.c
 	test $$(grep -c '^obsd_orig_k' $(W)/obsd.new/drm_linux.c) -eq 2
@@ -106,7 +111,7 @@ define compile_list
 endef
 
 $(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nouveau_prelude.h \
-             $(HERE)/port/port-objs.txt $(wildcard $(HERE)/port/*.c)
+             $(HERE)/port/port-objs.txt $(HERE)/port/nv_busdma.h $(wildcard $(HERE)/port/*.c)
 	rm -f $(W)/obj/*.o $(W)/obj/*.rc
 	$(call compile_list,$(HERE)/port/objs.txt,$(NV),$(NF),nv-)
 	$(call compile_list,$(W)/drm-files.txt,$(OB),$(DF),drm-)

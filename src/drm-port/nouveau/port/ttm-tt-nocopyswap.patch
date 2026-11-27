@@ -1,0 +1,30 @@
+--- a/ttm/ttm_tt.c
++++ b/ttm/ttm_tt.c
+@@ -438,15 +438,18 @@
+ 					&ttm_dma32_pages_allocated);
+ 	}
+ 
+-	while (atomic_long_read(&ttm_pages_allocated) > ttm_pages_limit ||
+-	       atomic_long_read(&ttm_dma32_pages_allocated) >
+-	       ttm_dma32_pages_limit) {
+-
+-		ret = ttm_global_swapout(ctx, GFP_KERNEL);
+-		if (ret == 0)
+-			break;
+-		if (ret < 0)
+-			goto error;
++	/*
++	 * solnix: the page limits are hard.  Linux gets back under them by
++	 * swapping BOs out to shmem.  Here ttm_tt_swapout copies the pages
++	 * into a uao, which obsd-compat backs with wired kernel memory, so a
++	 * swapout frees nothing: on the A10G (2026-11-27) GTT took 97% of
++	 * memory that way and the host stopped.  Fail instead.
++	 */
++	if (atomic_long_read(&ttm_pages_allocated) > ttm_pages_limit ||
++	    atomic_long_read(&ttm_dma32_pages_allocated) >
++	    ttm_dma32_pages_limit) {
++		ret = -ENOMEM;
++		goto error;
+ 	}
+ 
+ 	if (bdev->funcs->ttm_tt_populate)

@@ -6,7 +6,7 @@
  * nouveau puts its push buffers and every GART buffer in TTM_PL_TT, and
  * OpenBSD's TTM backs those with bus_dma: ttm_sg_tt_init creates one map per
  * ttm_tt, and ttm_pool_alloc_page allocates each 2^order run with
- * bus_dmamem_alloc, loads it with bus_dmamap_load_raw and finds its pages
+ * bus_dmamem_alloc_range, loads it with bus_dmamap_load_raw and finds its pages
  * with PHYS_TO_VM_PAGE.  obsd-compat stubs those calls (obsd_glue.c), so the
  * first GART buffer failed and channel creation returned -ENOMEM.
  * port/obsd-compat-busdma.patch drops the stubs from nouveau's private copy
@@ -25,6 +25,8 @@
  * this module maps a bus_dma buffer.
  */
 #include <linux/types.h>
+
+#include "nv_busdma.h"
 
 /*
  * A map with room for maxsegs segments.  struct bus_dmamap ends in
@@ -107,10 +109,11 @@ bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
 }
 
 /*
- * size bytes of pages, as at most nsegs physically contiguous segments.
- * nsegs == 1 asks uvm_pglistalloc for one contiguous run; otherwise the
- * pages may be scattered and adjacent ones are merged into a segment.
- * Without BUS_DMA_64BIT the pages lie below 4 GB, as on OpenBSD amd64.
+ * size bytes of pages within [low, high], as at most nsegs physically
+ * contiguous segments.  nsegs == 1 asks uvm_pglistalloc for one contiguous
+ * run; otherwise the pages may be scattered and adjacent ones are merged
+ * into a segment.  TTM's page pool calls this with its own range (see
+ * nv_busdma.h): all of memory, or below 4 GB for a DMA32 pool.
  *
  * A contiguous run of more than one page never waits for memory: Linux TTM
  * asks for high orders with __GFP_NORETRY and drops to a lower order when
@@ -126,9 +129,36 @@ bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
  * back, NV_DMAMEM_TRIES times at most.  That is Linux's __GFP_RETRY_MAYFAIL,
  * which TTM's pool asks for: reclaim and retry, fail rather than wait
  * forever, and give up on a fatal signal.  The pool then returns -ENOMEM
- * to the ioctl.
+ * to the ioctl.  page_needfree() during the sleep tells pageout and the ARC
+ * how much is wanted; the ARC frees at least that much when it is set.
+ *
+ * A try also waits when the pages would take availrmem below
+ * nv_dmamem_floor(), even if the pages are there.
  */
 #define	NV_DMAMEM_TRIES	1000		/* 10 ms each: about 10 s */
+
+/*
+ * The kernel's own thresholds, declared here as obsd_vm.c declares
+ * contig_alloc: this file builds against the Linux headers, not vm/page.h.
+ */
+extern pgcnt_t pages_pp_maximum;
+extern pgcnt_t swapfs_minfree;
+extern void page_needfree(spgcnt_t);
+
+/*
+ * The availrmem that GTT pages leave to the rest of the system.  GTT pages
+ * are kmem, so each one takes a page of availrmem, as the ARC's do.  Below
+ * pages_pp_maximum, page locking (mlock, page_pp_lock) fails; below
+ * swapfs_minfree, an unprivileged process cannot reserve anon memory on a
+ * host with no swap device (lixi has none), so fork and malloc fail.  The
+ * ARC keeps above each of these; GTT stops above both together.  That is
+ * 1.1 GiB on the 16 GB A10G host, and about 1.7 GiB on 32 GB.
+ */
+static pgcnt_t
+nv_dmamem_floor(void)
+{
+	return (pages_pp_maximum + swapfs_minfree);
+}
 
 /* SIGKILL is posted or the process is exiting: stop waiting for memory. */
 static int
@@ -140,13 +170,13 @@ nv_dmamem_killed(void)
 }
 
 int
-bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
+bus_dmamem_alloc_range(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
     bus_size_t boundary, bus_dma_segment_t *segs, int nsegs, int *rsegs,
-    int flags)
+    int flags, paddr_t low, paddr_t high)
 {
-	paddr_t high = (flags & BUS_DMA_64BIT) ? (paddr_t)-1 : 0xffffffffUL;
 	struct pglist plist;
 	struct vm_page *pg, *prev = NULL;
+	spgcnt_t npages;
 	int pla = 0, n = -1, wait, tries;
 
 	(void) t;
@@ -156,12 +186,16 @@ bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
 	pla |= UVM_PLA_NOWAIT;
 	if (flags & BUS_DMA_ZERO)
 		pla |= UVM_PLA_ZERO;
+	npages = btopr(size);
 	TAILQ_INIT(&plist);
-	for (tries = 0; uvm_pglistalloc(size, 0, high, alignment, boundary,
-	    &plist, nsegs, pla) != 0; tries++) {
+	for (tries = 0; availrmem < nv_dmamem_floor() + npages ||
+	    uvm_pglistalloc(size, low, high, alignment, boundary, &plist,
+	    nsegs, pla) != 0; tries++) {
 		if (!wait || tries == NV_DMAMEM_TRIES || nv_dmamem_killed())
 			return (ENOMEM);
+		page_needfree(npages);
 		uvm_wait("nvdmamem");
+		page_needfree(-npages);
 	}
 
 	/* Merge physically adjacent pages into segments. */
@@ -181,6 +215,18 @@ bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
 	}
 	*rsegs = n + 1;
 	return (0);
+}
+
+/* Without BUS_DMA_64BIT the pages lie below 4 GB, as on OpenBSD amd64. */
+int
+bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
+    bus_size_t boundary, bus_dma_segment_t *segs, int nsegs, int *rsegs,
+    int flags)
+{
+	paddr_t high = (flags & BUS_DMA_64BIT) ? (paddr_t)-1 : 0xffffffffUL;
+
+	return (bus_dmamem_alloc_range(t, size, alignment, boundary, segs,
+	    nsegs, rsegs, flags, 0, high));
 }
 
 /* Free what bus_dmamem_alloc returned: every page of every segment. */
