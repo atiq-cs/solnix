@@ -56,6 +56,11 @@
 # 0022-tl-lowat-equals-hiwat-pollout.patch sets tl's low water mark to its high water mark, so a writer waiting for
 # POLLOUT on a full AF_UNIX stream socket wakes as soon as poll(2) would call it writable; with the gate's 256-byte
 # mark a peer that drains once leaves ~9 KB queued in tl and no wakeup comes (scripts/test-afunix-pollout.sh).
+# 0028-segvn-peek-anon-slots.patch and 0029-segvn-setprot-split-large-segment.patch stop a large PROT_NONE
+# MAP_NORESERVE reservation (V8's 1.28 TB pointer cage, one per Chromium process) from costing ~3.3 GB of kernel memory:
+# segvn's setprot, incore (pmap, /proc map and xmap), sync and swapout walks look at an anon slot before entering it, so
+# they no longer allocate the anon_map's 4 KB chunks over pages never faulted (0028), and a partial mprotect of a segment
+# over 1 GB splits it instead of giving all of its pages vpages (0029). scripts/test-segvn-reserve.sh.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
@@ -79,7 +84,9 @@
               ../../scripts/patches/0015-lx-kernel-support.patch
               ../../scripts/patches/0016-lx-brand-modules.patch
               ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch
-              ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch ]
+              ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
+              ../../scripts/patches/0028-segvn-peek-anon-slots.patch
+              ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
@@ -173,6 +180,13 @@ derivation {
       || { echo "FATAL: zfs SEEK_HOLE mmap-flush patch not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
       || { echo "FATAL: tl low-water POLLOUT patch (0022) not applied" >&2; exit 1; }
+    # segvn peeks at an anon slot before entering it in its four page walks (0028), and splits a large segment for a
+    # partial setprot (0029). Bare 4a5822399e fails both.
+    SV=usr/src/uts/common/vm/seg_vn.c
+    [ "$(grep -c 'Peek first' $SV)" = 3 ] && grep -q '^				anon_idx++;$' $SV \
+      || { echo "FATAL: segvn anon-slot peek patch (0028) not applied" >&2; exit 1; }
+    grep -q '^size_t	segvn_setprot_split_size = 1UL << 30;' $SV && grep -q '^			nseg = segvn_split_seg(seg, lo);' $SV \
+      || { echo "FATAL: segvn setprot split patch (0029) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }

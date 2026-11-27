@@ -1,0 +1,159 @@
+solnix: segvn: look before entering an anon slot, so walks over never-faulted pages allocate nothing.
+
+PROBLEM: changing the protection of, or reading the residency of, a large MAP_PRIVATE anonymous segment that has an
+anon_map allocates the anon_map's second-level array for the whole range, one 4 KB chunk per 512 pages, though no
+page there was ever faulted.  The memory stays until the segment is unmapped.  Chromium's V8 reserves a 1.28 TB
+PROT_NONE MAP_NORESERVE "pointer cage" per process; one cage-wide mprotect(2), or one pmap(1) of the process, put
+671,744 chunks (2.62 GB) in kmem_alloc_4096 per renderer.  On a 32 GB X1 Extreme (lixi) the kernel heap reached
+18.5 GB and the swap reservation ran out twice.
+
+CAUSE: segvn_setprot()'s per-page loop (szc 0), segvn_incore() (mincore(2), and /proc's map, xmap and pagedata via
+pr_getprot() and prgetxmap()), segvn_sync() (msync(2), MADV_DONTNEED) and segvn_swapout() call anon_array_enter()
+(or anon_array_try_enter()) on every page before looking at the slot.  anon_array_enter() finds the slot through
+anon_get_slot(), which kmem_zalloc()s a missing chunk, because the busy bit it sets lives in the slot.  The loops then
+use the anon pointer only if it is non-NULL (or, in setprot, only for a locked page whose protection changes).
+
+FIX: read the slot with anon_get_ptr() first, which never allocates, and enter the slot only when it holds an anon
+(setprot: only for the locked page that needs it).  An empty slot can be filled concurrently only under its slot
+lock: by a fault in this segment, which holds the segment lock as a reader, or, in a MAP_SHARED anon_map, by a fault
+in another segment that shares it or by segvn_getmemid(), neither of which holds this segment's lock.  setprot's loop
+runs only for MAP_PRIVATE, whose anon_map belongs to this segment alone, and holds the segment lock as a writer, so
+there no slot can change; the three readers report a page that appears during the walk the same way they report one
+that appears just after it.  The anon refcounts, swap reservation and vpages are untouched.  Test:
+scripts/test-segvn-reserve.sh.
+
+diff --git a/usr/src/uts/common/vm/seg_vn.c b/usr/src/uts/common/vm/seg_vn.c
+--- a/usr/src/uts/common/vm/seg_vn.c
++++ b/usr/src/uts/common/vm/seg_vn.c
+@@ -22,6 +22,7 @@
+  * Copyright (c) 1986, 2010, Oracle and/or its affiliates. All rights reserved.
+  * Copyright 2018 Joyent, Inc.
+  * Copyright 2015 Nexenta Systems, Inc.  All rights reserved.
++ * Copyright 2026 Greg Burd
+  */
+ 
+ /*	Copyright (c) 1984, 1986, 1987, 1988, 1989 AT&T	*/
+@@ -5958,14 +5959,20 @@
+ 				}
+ 				anon_idx++;
+ 			} else {
+-				if (amp != NULL) {
+-					anon_array_enter(amp, anon_idx,
+-					    &cookie);
+-					ap = anon_get_ptr(amp->ahp, anon_idx++);
+-				}
+-
++				/*
++				 * Only a locked page whose protection changes
++				 * needs its anon slot.  Entering every slot
++				 * would allocate the anon array's chunks over
++				 * pages that were never faulted.
++				 */
+ 				if (VPP_ISPPLOCK(svp) &&
+ 				    VPP_PROT(svp) != prot) {
++					if (amp != NULL) {
++						anon_array_enter(amp, anon_idx,
++						    &cookie);
++						ap = anon_get_ptr(amp->ahp,
++						    anon_idx);
++					}
+ 
+ 					if (amp == NULL || ap == NULL) {
+ 						vp = svd->vp;
+@@ -5998,8 +6005,8 @@
+ 						}
+ 					}
+ 					page_unlock(pp);
+-				} else if (amp != NULL)
+-					anon_array_exit(&cookie);
++				}
++				anon_idx++;
+ 			}
+ 			VPP_SETPROT(svp, prot);
+ 			offset += PAGESIZE;
+@@ -7116,19 +7123,22 @@
+ 		ap = NULL;
+ 		if (amp != NULL) {
+ 			ANON_LOCK_ENTER(&amp->a_rwlock, RW_READER);
+-			if (anon_array_try_enter(amp, anon_index + page,
+-			    &cookie)) {
+-				ANON_LOCK_EXIT(&amp->a_rwlock);
+-				continue;
++			/* Peek first, as segvn_incore() does. */
++			if (anon_get_ptr(amp->ahp, anon_index + page) != NULL) {
++				if (anon_array_try_enter(amp, anon_index + page,
++				    &cookie)) {
++					ANON_LOCK_EXIT(&amp->a_rwlock);
++					continue;
++				}
++				ap = anon_get_ptr(amp->ahp, anon_index + page);
++				if (ap != NULL)
++					swap_xlate(ap, &vp, &off);
++				anon_array_exit(&cookie);
+ 			}
+-			ap = anon_get_ptr(amp->ahp, anon_index + page);
+-			if (ap != NULL) {
+-				swap_xlate(ap, &vp, &off);
+-			} else {
++			if (ap == NULL) {
+ 				vp = svd->vp;
+ 				off = svd->offset + ptob(page);
+ 			}
+-			anon_array_exit(&cookie);
+ 			ANON_LOCK_EXIT(&amp->a_rwlock);
+ 		} else {
+ 			vp = svd->vp;
+@@ -7363,15 +7373,19 @@
+ 		ap = NULL;
+ 		if (amp != NULL) {
+ 			ANON_LOCK_ENTER(&amp->a_rwlock, RW_READER);
+-			anon_array_enter(amp, anon_index, &cookie);
+-			ap = anon_get_ptr(amp->ahp, anon_index++);
+-			if (ap != NULL) {
+-				swap_xlate(ap, &vp, &off);
+-			} else {
++			/* Peek first, as segvn_incore() does. */
++			if (anon_get_ptr(amp->ahp, anon_index) != NULL) {
++				anon_array_enter(amp, anon_index, &cookie);
++				ap = anon_get_ptr(amp->ahp, anon_index);
++				if (ap != NULL)
++					swap_xlate(ap, &vp, &off);
++				anon_array_exit(&cookie);
++			}
++			anon_index++;
++			if (ap == NULL) {
+ 				vp = svd->vp;
+ 				off = offset;
+ 			}
+-			anon_array_exit(&cookie);
+ 			ANON_LOCK_EXIT(&amp->a_rwlock);
+ 		} else {
+ 			vp = svd->vp;
+@@ -7513,12 +7527,22 @@
+ 		/* Grab the vnode/offset for the anon slot */
+ 		if (amp != NULL) {
+ 			ANON_LOCK_ENTER(&amp->a_rwlock, RW_READER);
+-			anon_array_enter(amp, svd->anon_index + p, &cookie);
+-			ap = anon_get_ptr(amp->ahp, svd->anon_index + p);
+-			if (ap != NULL) {
+-				swap_xlate(ap, &avp, &aoffset);
++			/*
++			 * Peek first: entering an empty slot would allocate
++			 * its anon array chunk just to report a page that
++			 * was never created.
++			 */
++			if (anon_get_ptr(amp->ahp, svd->anon_index + p) !=
++			    NULL) {
++				anon_array_enter(amp, svd->anon_index + p,
++				    &cookie);
++				ap = anon_get_ptr(amp->ahp,
++				    svd->anon_index + p);
++				if (ap != NULL) {
++					swap_xlate(ap, &avp, &aoffset);
++				}
++				anon_array_exit(&cookie);
+ 			}
+-			anon_array_exit(&cookie);
+ 			ANON_LOCK_EXIT(&amp->a_rwlock);
+ 		}
+ 		if ((avp != NULL) && page_exists(avp, aoffset)) {
