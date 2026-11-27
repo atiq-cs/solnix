@@ -1,10 +1,17 @@
-# configurations/base.nix — the minimal example solnix system.
+# configurations/base.nix -- the minimal base solnix system.
 #
-# The Phase-1 target config (roadmap P1, "minimal bootable amd64 system"). This
-# is what `solnixConfigurations.base` in flake.nix evaluates. It does NOT
-# evaluate/build yet: it needs the nixpkgs fork (pkgs.illumos.*) and the seed
-# toolchain. It fixes the SHAPE of a solnix config so the module tree has a real
-# consumer.
+# Every shipped solnix system builds on this file: cloud-ec2.nix (the published
+# EC2 image) and installer.nix (the installer media's own system) import it, as
+# do the laptops' configs, pgfarm.nix and kvm-test.nix. An installed system
+# starts from it too: solnix-generate-config writes a flake whose first module
+# is base.nix, and installer.nix carries this system's packages in its media
+# store for an offline install. solnixConfigurations.base in flake.nix is this
+# file alone, and lib/eval-host.nix evaluates it by default on an illumos host.
+#
+# It holds what every solnix machine shares: the gate's world plus the
+# from-source CLI set, sshd, DHCP on ena0 by default, and the generated
+# /etc/system. It defines no personal user, key or password; a machine config
+# or an install adds those.
 #
 # The minimal bootable service set (svc.startd, manifest-import, the milestones,
 # filesystem/*, console-login, loopback) comes from the *world's* stock manifests
