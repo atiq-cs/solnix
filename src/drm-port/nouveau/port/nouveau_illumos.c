@@ -26,7 +26,8 @@
  * (modules/config/graphics-gpu.nix).
  *
  *   devmap: mmap of a drm clone at a BO's map_handle maps the whole BO
- *     (nouveau_glue_bo_map pins and kmaps it), as i915_il_devmap does for
+ *     (nouveau_glue_bo_map pins it): a BO behind the BAR straight from
+ *     BAR1, system pages through a kernel map, as i915_il_devmap does for
  *     dumb buffers.
  *   kstat nouveau:<inst>:gsp {managed}: 1 while GSP-RM runs on the GPU and
  *     answers (nouveau_glue_gsp_managed), read live; the thermal guard's
@@ -42,6 +43,7 @@
 #include <sys/ddidevmap.h>
 #include <obsd_prelude.h>
 #include "i915_drmioc.h"
+#include "nvidia_drm_bar1.h"
 
 /* The port patch of nouveau_drm.c (nouveau-glue.patch). */
 struct drm_device;
@@ -55,8 +57,8 @@ extern void nouveau_glue_pollhead_clean(dev_t);
 extern int nouveau_glue_open_count(struct drm_device *);
 extern void nouveau_glue_drm_free(struct drm_device *);
 extern void nouveau_glue_selftest(struct drm_device *);
-extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, size_t *,
-    int *, void **);
+extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, uint64_t *,
+    size_t *, int *, void **);
 extern void nouveau_glue_bo_unmap(void *);
 extern int nouveau_glue_gsp_managed(struct drm_device *);
 extern int nouveau_glue_nvif(dev_t, void *, uint32_t);
@@ -563,15 +565,19 @@ nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 
 /*
  * devmap(9E): a drm clone maps a BO by the offset GEM_NEW or GEM_INFO
- * returned (map_handle).  nouveau_glue_bo_map pins the BO and kmaps it
- * whole; that kernel VA becomes a KMEM_NON_PAGEABLE umem cookie
- * (gfxp_umem_cookie_init), so segdev resolves each user fault with
- * hat_getpfnum on it, VRAM (BAR1) pages included.  The pin, the kmap and
- * the cookie belong to the mapping and go with its last devmap_unmap, as
- * i915_il_devmap's.
+ * returned (map_handle).  nouveau_glue_bo_map pins the BO.  A BO behind the
+ * BAR (VRAM) comes back as its BAR1 bus address, and devmap_devmem_setup
+ * maps that range of the GPU's FB BAR "reg" entry to the user,
+ * write-combined, as nvidia-drm's nvd_devmap does: no kernel mapping, so
+ * the kernel's device arena does not bound how much VRAM a process maps.
+ * A BO in system pages comes back kmapped whole; that kernel VA becomes a
+ * KMEM_NON_PAGEABLE umem cookie (gfxp_umem_cookie_init), so segdev resolves
+ * each user fault with hat_getpfnum on it.  The pin (with its BAR1 window),
+ * any kmap and the cookie belong to the mapping and go with its last
+ * devmap_unmap, as i915_il_devmap's.
  */
 struct nouveau_il_map {
-	ddi_umem_cookie_t	m_cookie;
+	ddi_umem_cookie_t	m_cookie;	/* NULL for a BAR mapping */
 	void			*m_obj;		/* nouveau_glue_bo_map's handle */
 	volatile uint32_t	m_refs;		/* devmap handles sharing it */
 };
@@ -616,7 +622,8 @@ nouveau_il_dm_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
 	}
 	if (atomic_dec_32_nv(&mp->m_refs) != 0)
 		return;
-	gfxp_umem_cookie_destroy(mp->m_cookie);
+	if (mp->m_cookie != NULL)
+		gfxp_umem_cookie_destroy(mp->m_cookie);
 	nouveau_glue_bo_unmap(mp->m_obj);
 	kmem_free(mp, sizeof (*mp));
 }
@@ -641,6 +648,45 @@ static ddi_device_acc_attr_t nouveau_il_wb_attr = {
 	.devacc_attr_dataorder = DDI_STORECACHING_OK_ACC,	/* write-back */
 };
 
+/*
+ * Where [pa, pa + len) of a BO of size bytes lies in the GPU's FB BAR: the
+ * BAR's "reg" index and the offset into it, for devmap_devmem_setup.  The
+ * BAR is the one nvidia-drm maps (nvidia_drm_bar1.h nvd_bar1_locate: the
+ * first memory BAR after the registers), which is nouveau's NVKM_BAR1_FB.
+ * 0, ENXIO (no such BAR), or ERANGE (the range is not whole pages of the
+ * BO inside the BAR).
+ */
+static int
+nouveau_il_bar1(dev_info_t *dip, uint64_t pa, size_t size, size_t len,
+    uint_t *rnumberp, offset_t *roffp)
+{
+	struct nvd_bar1 b;
+	int *reg, *aa;
+	uint_t nreg, naa;
+	uint64_t roff;
+	int err;
+
+	if (ddi_prop_lookup_int_array(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "reg", &reg, &nreg) != DDI_PROP_SUCCESS)
+		return (ENXIO);
+	if (ddi_prop_lookup_int_array(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "assigned-addresses", &aa, &naa) != DDI_PROP_SUCCESS) {
+		ddi_prop_free(reg);
+		return (ENXIO);
+	}
+	err = nvd_bar1_locate(reg, nreg, aa, naa, &b);
+	ddi_prop_free(aa);
+	ddi_prop_free(reg);
+	if (err == 0)
+		err = nvd_bar1_range(&b, pa, size, P2ROUNDUP(len, PAGESIZE),
+		    &roff);
+	if (err == 0) {
+		*rnumberp = b.rnumber;
+		*roffp = (offset_t)roff;
+	}
+	return (err);
+}
+
 static int
 nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
     size_t *maplen, uint_t model)
@@ -649,30 +695,46 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	struct nouveau_il_map *mp;
 	devmap_handle_t *h = (devmap_handle_t *)dhp;
 	void *kva, *obj;
+	uint64_t pa;
 	size_t size;
+	uint_t rnumber = 0;
+	offset_t roff = 0;
 	int wb = 0, err;
 
 	(void) model;
 	if (il == NULL)
 		return (ENXIO);
 	err = nouveau_glue_bo_map(nouveau_il_odev(il, dev), (uint64_t)off, len,
-	    &kva, &size, &wb, &obj);
+	    &kva, &pa, &size, &wb, &obj);
 	if (err != 0)
 		return (err);
 	if (len > size) {
 		nouveau_glue_bo_unmap(obj);
 		return (EINVAL);
 	}
+	if (pa != 0 &&
+	    (err = nouveau_il_bar1(il->il_dip, pa, size, len, &rnumber,
+	    &roff)) != 0) {
+		nouveau_glue_bo_unmap(obj);
+		return (err);
+	}
 	mp = kmem_zalloc(sizeof (*mp), KM_SLEEP);
 	mp->m_obj = obj;
 	mp->m_refs = 1;
-	mp->m_cookie = gfxp_umem_cookie_init(kva, size);
-	/* the umem offset is from the BO's start, not the drm fake offset */
-	err = gfxp_devmap_umem_setup(dhp, il->il_dip, &nouveau_il_dm_ops,
-	    mp->m_cookie, 0, len, PROT_ALL, 0,
-	    wb ? &nouveau_il_wb_attr : &nouveau_il_wc_attr);
+	if (pa != 0) {
+		err = devmap_devmem_setup(dhp, il->il_dip, &nouveau_il_dm_ops,
+		    rnumber, roff, len, PROT_ALL, 0, &nouveau_il_wc_attr) ==
+		    DDI_SUCCESS ? 0 : ENXIO;
+	} else {
+		mp->m_cookie = gfxp_umem_cookie_init(kva, size);
+		/* the umem offset is from the BO's start, not the drm offset */
+		err = gfxp_devmap_umem_setup(dhp, il->il_dip,
+		    &nouveau_il_dm_ops, mp->m_cookie, 0, len, PROT_ALL, 0,
+		    wb ? &nouveau_il_wb_attr : &nouveau_il_wc_attr);
+	}
 	if (err != 0) {
-		gfxp_umem_cookie_destroy(mp->m_cookie);
+		if (mp->m_cookie != NULL)
+			gfxp_umem_cookie_destroy(mp->m_cookie);
 		nouveau_glue_bo_unmap(obj);
 		kmem_free(mp, sizeof (*mp));
 		return (err);

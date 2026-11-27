@@ -42,14 +42,16 @@
 , portSrc ? builtins.path {
     path = ../../src/drm-port;
     name = "solnix-drm-port-nouveau-src";
-    # the three directories the module is built from, without objects
+    # the three directories the module is built from, without objects, and
+    # nvidia-drm's BAR1 arithmetic (the cdev's devmap of VRAM shares it)
     filter = path: type:
       let
         base = toString ../../src/drm-port;
         rel = builtins.substring (builtins.stringLength base + 1) 1000 (toString path);
         top = builtins.head (builtins.split "/" rel);
-      in (top == "nouveau" || top == "i915" || top == "obsd-compat")
-         && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null);
+      in ((top == "nouveau" || top == "i915" || top == "obsd-compat")
+          && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null))
+         || rel == "nvidia-drm" || rel == "nvidia-drm/nvidia_drm_bar1.h";
   }
 }:
 

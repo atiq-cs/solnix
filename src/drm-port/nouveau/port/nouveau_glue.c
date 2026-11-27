@@ -151,19 +151,42 @@ nouveau_glue_selftest(struct drm_device *dev)
 }
 
 /*
+ * Drop one mapping's pin, under the BO's reservation.  The last pin also
+ * gives back the I/O window (the BAR1 range of a VRAM BO), as a move or the
+ * BO's release would.  A window another pin, or nouveau's own kernel map
+ * of the BO (nvbo->kmap), still uses stays, because that still points into
+ * it.  Note that Linux's fault path puts a
+ * mapped BO on nouveau's io_reserve_lru, so a later reservation can take
+ * its window back; a devmap mapping cannot be revoked and never joins that
+ * list, so its window stays until the last pin goes.
+ */
+static void
+glue_bo_unpin_locked(struct nouveau_bo *nvbo)
+{
+	nouveau_bo_unpin_locked(nvbo);
+	if (nvbo->bo.pin_count == 0 && nvbo->kmap.virtual == NULL)
+		ttm_mem_io_free(nvbo->bo.bdev, nvbo->bo.resource);
+}
+
+/*
  * GEM mmap for the cdev's devmap(9E).  Mesa's nouveau winsys and NVK map a
  * whole BO at the offset NOUVEAU_GEM_NEW or GEM_INFO returned (map_handle,
  * the BO's drm_vma node).  OpenBSD's drm serves that offset from a uvm
  * pager fault (drm_gem_mmap, nouveau_ttm_fault); illumos has no such pager
- * for a character device, so the BO is pinned where it lives (VRAM through
- * BAR1, or GART system pages) and kmapped whole, and that kernel VA is what
- * the cdev hands to segdev as a umem cookie, as i915_drmglue.c does for
- * dumb buffers.  The pin and the kmap last until nouveau_glue_bo_unmap.
+ * for a character device, so the BO is pinned where it lives and its I/O
+ * window reserved (ttm_mem_io_reserve, what the fault path does first).
+ * A BO behind the BAR (VRAM, or tiled GART, through BAR1) gets no kernel
+ * mapping: the cdev maps its bus address straight to the user.  Note that
+ * a whole-BO kernel map of VRAM draws on the kernel's 1 GiB device arena,
+ * which a few large BOs exhaust.  Only system pages (GART) are kmapped
+ * whole, and that kernel VA is what the cdev hands to segdev as a umem
+ * cookie, as i915_drmglue.c does for dumb buffers.  The pin, the window and
+ * the kmap last until nouveau_glue_bo_unmap.
  *
- * Returns 0 and fills *kvap, *sizep, *wbp (map the user side cached) and
- * *objp (the handle for unmap), or an errno: ENXIO for a file that is not
- * open, EINVAL for an offset and length that are not one BO this file may
- * see.
+ * Returns 0 and fills *kvap (GART) or *pap (the bus address behind the
+ * BAR), *sizep, *wbp (map the user side cached) and *objp (the handle for
+ * unmap), or an errno: ENXIO for a file that is not open, EINVAL for an
+ * offset and length that are not one BO this file may see.
  */
 struct glue_bomap {
 	struct nouveau_bo	*nvbo;
@@ -172,7 +195,7 @@ struct glue_bomap {
 
 int
 nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
-    size_t *sizep, int *wbp, void **objp)
+    uint64_t *pap, size_t *sizep, int *wbp, void **objp)
 {
 	struct drm_file *fp = glue_file(odev);
 	struct drm_device *dev;
@@ -206,19 +229,29 @@ nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
 	}
 	nvbo = nouveau_gem_object(gem);
 
-	/* Pin in the placement the BO has now, then map all of it. */
+	/*
+	 * Pin in the placement the BO has now and reserve its I/O window.  A
+	 * BO behind the BAR is done; system pages are kmapped whole.
+	 */
 	m = kzalloc(sizeof (*m), GFP_KERNEL);
 	m->nvbo = nvbo;
+	*kvap = NULL;
+	*pap = 0;
 	ret = ttm_bo_reserve(&nvbo->bo, false, false, NULL);
 	if (ret == 0) {
 		domain = nvbo->bo.resource->mem_type == TTM_PL_VRAM ?
 		    NOUVEAU_GEM_DOMAIN_VRAM : NOUVEAU_GEM_DOMAIN_GART;
 		ret = nouveau_bo_pin_locked(nvbo, domain, false);
 		if (ret == 0) {
-			ret = ttm_bo_kmap(&nvbo->bo, 0,
-			    PFN_UP(nvbo->bo.base.size), &m->kmap);
+			ret = ttm_mem_io_reserve(nvbo->bo.bdev,
+			    nvbo->bo.resource);
+			if (ret == 0 && nvbo->bo.resource->bus.is_iomem)
+				*pap = nvbo->bo.resource->bus.offset;
+			else if (ret == 0)
+				ret = ttm_bo_kmap(&nvbo->bo, 0,
+				    PFN_UP(nvbo->bo.base.size), &m->kmap);
 			if (ret != 0)
-				nouveau_bo_unpin_locked(nvbo);
+				glue_bo_unpin_locked(nvbo);
 		}
 		ttm_bo_unreserve(&nvbo->bo);
 	}
@@ -228,10 +261,11 @@ nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
 		return (-ret);
 	}
 
-	/* VRAM and uncached GART pages map write-combined; cached GART, WB. */
-	*kvap = ttm_kmap_obj_virtual(&m->kmap, &iomem);
+	/* The BAR and uncached GART pages map write-combined; cached GART, WB. */
+	if (*pap == 0)
+		*kvap = ttm_kmap_obj_virtual(&m->kmap, &iomem);
 	*sizep = nvbo->bo.base.size;
-	*wbp = !iomem && nvbo->bo.ttm != NULL &&
+	*wbp = *pap == 0 && nvbo->bo.ttm != NULL &&
 	    nvbo->bo.ttm->caching == ttm_cached;
 	*objp = m;
 	return (0);
@@ -246,7 +280,7 @@ nouveau_glue_bo_unmap(void *o)
 
 	ttm_bo_kunmap(&m->kmap);
 	if (ttm_bo_reserve(&nvbo->bo, false, false, NULL) == 0) {
-		nouveau_bo_unpin_locked(nvbo);
+		glue_bo_unpin_locked(nvbo);
 		ttm_bo_unreserve(&nvbo->bo);
 	}
 	drm_gem_object_put(&nvbo->bo.base);

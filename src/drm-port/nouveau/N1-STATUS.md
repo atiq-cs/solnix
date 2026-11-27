@@ -42,8 +42,11 @@ the console stays on gfxp_fb).  GEM mmap landed with N3 (below).
 What the kernel side needed beyond N2:
 
 - GEM mmap: the cdev's devmap(9E) serves a BO at its map_handle (nouveau_glue_bo_map: the exact drm_vma lookup
-  drm_gem_mmap does, then a pin where the BO lives and a whole-BO ttm_bo_kmap) as a gfxp umem cookie, the way
-  i915_il_devmap serves dumb buffers.  VRAM through BAR1 maps write-combined, cached GART pages write-back.
+  drm_gem_mmap does, then a pin where the BO lives and ttm_mem_io_reserve).  A VRAM BO maps its BAR1 range
+  straight to the user with devmap_devmem_setup, write-combined, as nvidia-drm's nvd_devmap does (the BAR found
+  by nvidia-drm/nvidia_drm_bar1.h); no kernel mapping, so the 1 GiB kernel device arena does not bound mapped
+  VRAM.  GART BOs are kmapped whole and served as a gfxp umem cookie, the way i915_il_devmap serves dumb buffers;
+  cached GART pages map write-back.
 - The drm_sched fence pool: Linux makes it in the gpu-sched module's init, so nothing here called
   drm_sched_fence_slab_init and the first VM_BIND panicked in pool_get.  The module's _init and _fini do it now.
 - PAGE_MASK: Linux's is ~(PAGE_SIZE - 1), OpenBSD's (obsd_vm.h) is PAGE_SIZE - 1.  nouveau's ten uses are

@@ -110,7 +110,7 @@ $(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nou
 	$(call compile_list,$(W)/drm-files.txt,$(OB),$(DF),drm-)
 	$(call compile_list,$(HERE)/port/port-objs.txt,$(HERE)/port,$(NF),nvport-)
 	# The DDI attach file is a plain illumos driver file, built as i915_illumos.c is: the compat prelude only.
-	cd $(HERE)/port && { $(CC) $(KF) -I$(PORT)/i915 -I$(INC) -Wall -Werror -c nouveau_illumos.c \
+	cd $(HERE)/port && { $(CC) $(KF) -I$(PORT)/i915 -I$(PORT)/nvidia-drm -I$(INC) -Wall -Werror -c nouveau_illumos.c \
 	  -o $(W)/obj/nvport-nouveau_illumos.o > $(W)/obj/nvport-nouveau_illumos.o.log 2>&1; \
 	  echo "$$? nouveau_illumos.c" > $(W)/obj/nvport-nouveau_illumos.o.rc; }
 	cat $(W)/obj/nv-*.rc | awk '$$1==0 {print $$2}' | sort > $(R)/ok.txt
