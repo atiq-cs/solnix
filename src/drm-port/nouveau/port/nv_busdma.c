@@ -112,11 +112,33 @@ bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
  * pages may be scattered and adjacent ones are merged into a segment.
  * Without BUS_DMA_64BIT the pages lie below 4 GB, as on OpenBSD amd64.
  *
- * A contiguous run of more than one page only waits for memory when it
- * cannot fail fast: Linux TTM asks for high orders with __GFP_NORETRY and
- * drops to a lower order when one fails, and a sleeping contig_alloc can
- * wait a long time for a free 2 MB run that a lower order does not need.
+ * A contiguous run of more than one page never waits for memory: Linux TTM
+ * asks for high orders with __GFP_NORETRY and drops to a lower order when
+ * one fails, and a sleeping contig_alloc can wait a long time for a free
+ * 2 MB run that a lower order does not need.
+ *
+ * Any other wait is bounded, and ends at once for a process being killed.
+ * GTT pages are locked kernel memory, so when they are what used memory up,
+ * a sleeping allocation (KM_SLEEP, or contig_alloc's page_create_io loop)
+ * waits for memory that never comes back, and kill -9 cannot end it (the
+ * A10G, 2026-11-26).  So every try is KM_NOSLEEP, and between tries the
+ * thread sleeps 10 ms (uvm_wait) while pageout and the ARC give memory
+ * back, NV_DMAMEM_TRIES times at most.  That is Linux's __GFP_RETRY_MAYFAIL,
+ * which TTM's pool asks for: reclaim and retry, fail rather than wait
+ * forever, and give up on a fatal signal.  The pool then returns -ENOMEM
+ * to the ioctl.
  */
+#define	NV_DMAMEM_TRIES	1000		/* 10 ms each: about 10 s */
+
+/* SIGKILL is posted or the process is exiting: stop waiting for memory. */
+static int
+nv_dmamem_killed(void)
+{
+	proc_t *p = ttoproc(curthread);
+
+	return ((p->p_flag & (SKILLED | SEXITING | SEXITLWPS)) != 0);
+}
+
 int
 bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
     bus_size_t boundary, bus_dma_segment_t *segs, int nsegs, int *rsegs,
@@ -125,21 +147,22 @@ bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t size, bus_size_t alignment,
 	paddr_t high = (flags & BUS_DMA_64BIT) ? (paddr_t)-1 : 0xffffffffUL;
 	struct pglist plist;
 	struct vm_page *pg, *prev = NULL;
-	int pla = 0, n = -1;
+	int pla = 0, n = -1, wait, tries;
 
 	(void) t;
 	if (size == 0 || nsegs < 1)
 		return (EINVAL);
-	if ((flags & BUS_DMA_NOWAIT) || (nsegs == 1 && size > PAGE_SIZE))
-		pla |= UVM_PLA_NOWAIT;
-	else
-		pla |= UVM_PLA_WAITOK;
+	wait = !(flags & BUS_DMA_NOWAIT) && !(nsegs == 1 && size > PAGE_SIZE);
+	pla |= UVM_PLA_NOWAIT;
 	if (flags & BUS_DMA_ZERO)
 		pla |= UVM_PLA_ZERO;
 	TAILQ_INIT(&plist);
-	if (uvm_pglistalloc(size, 0, high, alignment, boundary, &plist, nsegs,
-	    pla) != 0)
-		return (ENOMEM);
+	for (tries = 0; uvm_pglistalloc(size, 0, high, alignment, boundary,
+	    &plist, nsegs, pla) != 0; tries++) {
+		if (!wait || tries == NV_DMAMEM_TRIES || nv_dmamem_killed())
+			return (ENOMEM);
+		uvm_wait("nvdmamem");
+	}
 
 	/* Merge physically adjacent pages into segments. */
 	TAILQ_FOREACH(pg, &plist, pageq) {
