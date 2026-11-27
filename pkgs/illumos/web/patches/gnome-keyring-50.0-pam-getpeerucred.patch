@@ -1,0 +1,22 @@
+--- a/pam/gkr-pam-client.c
++++ b/pam/gkr-pam-client.c
+@@ -104,6 +104,19 @@
+ 		        "(returned len %d/%d)\n", xuc_len, (int)sizeof (xuc));
+ 		return -1;   
+ 	}
++
++/* Solaris and illumos */
++#elif defined(HAVE_GETPEERUCRED)
++	ucred_t *uc = NULL;
++
++	if (getpeerucred (sock, &uc) == 0) {
++		uid = ucred_geteuid (uc);
++		ucred_free (uc);
++	} else {
++		syslog (GKR_LOG_ERR, "could not get gnome-keyring-daemon socket credentials: %s",
++		        strerror (errno));
++		return -1;
++	}
+ 	
+ 	
+ /* NOTE: Add more here */

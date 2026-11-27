@@ -1,0 +1,26 @@
+--- a/pam/gkr-pam-module.c
++++ b/pam/gkr-pam-module.c
+@@ -44,6 +44,7 @@
+ #include <ctype.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <grp.h>
+ #include <pwd.h>
+ #include <signal.h>
+ #include <stdbool.h>
+@@ -393,8 +394,13 @@
+ 	seteuid (getuid ());
+ 	setegid (getgid ());
+ 	
+-	/* Setup process credentials */
+-	if (setgid (pwd->pw_gid) < 0 || setuid (pwd->pw_uid) < 0 ||
++	/*
++	 * Setup process credentials. As root (a display manager opens the
++	 * session before it drops to the user), the user's supplementary groups
++	 * replace root's first: the daemon outlives the session setup.
++	 */
++	if ((getuid () == 0 && initgroups (pwd->pw_name, pwd->pw_gid) < 0) ||
++	    setgid (pwd->pw_gid) < 0 || setuid (pwd->pw_uid) < 0 ||
+ 	    setegid (pwd->pw_gid) < 0 || seteuid (pwd->pw_uid) < 0) {
+ 		syslog (GKR_LOG_ERR, "gkr-pam: couldn't setup credentials: %s", 
+ 		        strerror (errno));
