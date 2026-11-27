@@ -264,7 +264,7 @@ stress(void)
 	uint32_t *mark = calloc(npages, sizeof (uint32_t));
 	char *p = reserve(STRESS_SIZE, PROT_NONE);
 	static const int prots[] = { PROT_NONE, PROT_READ, PROT_READ | PROT_WRITE };
-	int status;
+	int status, bad;
 	pid_t pid;
 
 	srand48(20261126);
@@ -286,14 +286,14 @@ stress(void)
 	}
 	if (prot == NULL || mark == NULL)
 		exit(2);
-	if (check_pages(p, prot, mark, npages, "stress") != 0)
-		failed = 1;
+	bad = check_pages(p, prot, mark, npages, "stress");
 	if ((pid = fork()) == 0)
 		_exit(check_pages(p, prot, mark, npages, "stress, forked child"));
 	if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-		failed = 1;
-	printf("%s: split stress: %d ops, %zu pages written, parent and child agree\n", failed ? "FAIL" : "PASS",
-	    STRESS_OPS, touched);
+		bad = 1;
+	printf("%s: split stress: %d ops, %zu pages written, checked in the process and a forked child\n",
+	    bad ? "FAIL" : "PASS", STRESS_OPS, touched);
+	failed |= bad;
 	(void) munmap(p, STRESS_SIZE);
 }
 
