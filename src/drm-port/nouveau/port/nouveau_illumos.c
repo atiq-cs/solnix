@@ -19,7 +19,12 @@
  *     solnix userland uses (i915_ioc_xlate), the argument copied in and out
  *     here as OpenBSD's sys_ioctl does; poll over the drm_file's selinfo.
  *   detach: nouveau_obsd_detach (nouveau_drm_device_remove, the Linux remove
- *     path), then the drm child; refused while a file is open.
+ *     path), then the drm child; refused while a file, a devmap mapping or a
+ *     drm reference holds the device.
+ *   runtime power-off (N5, nouveau.conf runpm, default 1): the same detach
+ *     once nothing has held the device for NOUVEAU_IL_HOLDOFF_S, then PCI
+ *     D3hot; the next open of card0 or renderD128 brings the GPU back to D0
+ *     and attaches again (nouveau_il_power_off).
  *
  * NOT BOUND TO ANYTHING.  Nothing installs an alias for this driver unless a
  * system sets hardware.graphics.nvidia.driver = "nouveau"
@@ -32,6 +37,8 @@
  *   kstat nouveau:<inst>:gsp {managed}: 1 while GSP-RM runs on the GPU and
  *     answers (nouveau_glue_gsp_managed), read live; the thermal guard's
  *     "managed" test (N5).
+ *   kstat nouveau:<inst>:pm {d3, offs, ons}: 1 while the GPU is in D3hot,
+ *     and the runtime power-offs and power-ons so far.
  */
 #include <sys/types.h>
 #include <sys/modctl.h>
@@ -55,6 +62,7 @@ extern int nouveau_glue_drm_unit(struct drm_device *);
 extern int nouveau_glue_chpoll(dev_t, short, int, short *, struct pollhead **);
 extern void nouveau_glue_pollhead_clean(dev_t);
 extern int nouveau_glue_open_count(struct drm_device *);
+extern int nouveau_glue_drm_refs(struct drm_device *);
 extern void nouveau_glue_drm_free(struct drm_device *);
 extern void nouveau_glue_selftest(struct drm_device *);
 extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, uint64_t *,
@@ -77,6 +85,11 @@ extern void drm_sched_fence_slab_fini(void);
 #define	NOUVEAU_IL_MAXUNIT	4	/* obsd_glue.c OBSD_DRM_MAXUNIT */
 #define	PCI_VENDOR_NVIDIA	0x10de
 #define	PCI_CLASS_DISPLAY_BASE	0x03
+/* Linux nouveau's runtime PM autosuspend delay (nouveau_drm.c, 5000 ms). */
+#define	NOUVEAU_IL_HOLDOFF_S	5
+#define	NOUVEAU_IL_PMCSR_NSR	0x0008	/* PMCSR No_Soft_Reset */
+/* The config saved at a power-off: the command register and BARs 0-5. */
+#define	NOUVEAU_IL_NCFG		7
 
 struct nouveau_il {
 	dev_info_t		*il_dip;
@@ -88,11 +101,23 @@ struct nouveau_il {
 	struct device		il_parent;	/* the "pci" parent */
 	struct drm_device	*il_drm;	/* drm_attach_pci's device */
 	int			il_bus, il_dev, il_fn;
-	kmutex_t		il_lock;	/* drm attach, detach */
-	int			il_drm_state;	/* 0 not tried, 1 up, -1 failed */
+	kmutex_t		il_lock;	/* drm attach, detach, power */
+	int			il_drm_state;	/* 0 not up, 1 up, -1 failed */
 	int			il_drmunit;	/* drm_cd unit */
 	kstat_t			*il_intr_ks;	/* nouveau:<inst>:intr */
 	kstat_t			*il_gsp_ks;	/* nouveau:<inst>:gsp */
+	kstat_t			*il_pm_ks;	/* nouveau:<inst>:pm */
+	uint_t			il_maps;	/* live devmap pins */
+	ddi_taskq_t		*il_pmtq;	/* off task; NULL: runpm=0 */
+	kcondvar_t		il_pmcv;	/* wakes the off task */
+	int			il_off_pending;	/* off task queued or waiting */
+	int			il_pmstop;	/* detach: off task ends */
+	clock_t			il_idle_since;	/* lbolt of the idle edge */
+	int			il_pmcap;	/* PM cap offset, 0 unknown */
+	int			il_d3;		/* in D3hot (since an off) */
+	int			il_nod3_noted;	/* no-D3hot note logged */
+	uint32_t		il_cfgsave[NOUVEAU_IL_NCFG];
+	uint64_t		il_offs, il_ons;
 };
 
 /*
@@ -111,6 +136,13 @@ struct nouveau_il_intr_kstat {
  */
 struct nouveau_il_gsp_kstat {
 	kstat_named_t	gk_managed;
+};
+
+/* kstat nouveau:<inst>:pm, computed at each read (nouveau_il_pm_update). */
+struct nouveau_il_pm_kstat {
+	kstat_named_t	pk_d3;
+	kstat_named_t	pk_offs;
+	kstat_named_t	pk_ons;
 };
 
 static void *nouveau_il_state;
@@ -158,6 +190,94 @@ nouveau_il_gsp_update(kstat_t *ks, int rw)
 	    (uint32_t)nouveau_glue_gsp_managed(il->il_drm) : 0;
 	mutex_exit(&il->il_lock);
 	return (0);
+}
+
+/* ks_update for nouveau:<inst>:pm, ordered by il_lock as the gsp kstat's. */
+static int
+nouveau_il_pm_update(kstat_t *ks, int rw)
+{
+	struct nouveau_il *il = ks->ks_private;
+	struct nouveau_il_pm_kstat *pk = ks->ks_data;
+
+	if (rw == KSTAT_WRITE)
+		return (EACCES);
+	mutex_enter(&il->il_lock);
+	pk->pk_d3.value.ui32 = (uint32_t)il->il_d3;
+	pk->pk_offs.value.ui64 = il->il_offs;
+	pk->pk_ons.value.ui64 = il->il_ons;
+	mutex_exit(&il->il_lock);
+	return (0);
+}
+
+/*
+ * Move the GPU to D3hot (to_d3 1) or back to D0 (0) through its PM
+ * capability's PMCSR, with il_lock held and no drm attach up.
+ *
+ * D3hot is entered only when PMCSR reads No_Soft_Reset 1: the function
+ * then keeps its configuration (BARs, command register, Resizable BAR
+ * sizes) across D3hot -> D0, so the next attach finds the BIOS layout.
+ * A GPU without it stays in D0, and that is logged once.  On the way in,
+ * the command register and BARs are saved, and on the way back they are
+ * compared with what the GPU reads after its 10 ms D3hot -> D0 delay
+ * (PCIe 5.0 5.9); any difference is put back and logged.  Nothing powers
+ * the slot off here: the root port's _PR3 power resource is not touched.
+ */
+static void
+nouveau_il_pci_power(struct nouveau_il *il, int to_d3)
+{
+	int inst = ddi_get_instance(il->il_dip), i;
+	uint16_t pmcsr;
+	uint32_t v;
+
+	if (il->il_pmcap == 0 && pci_get_capability(&il->il_pc,
+	    il->il_pc.pc_self, PCI_CAP_PWRMGMT, &il->il_pmcap, NULL) == 0)
+		return;
+	pmcsr = pci_config_get16(il->il_cfg, il->il_pmcap + PCI_PMCSR);
+	if (to_d3) {
+		if (!(pmcsr & NOUVEAU_IL_PMCSR_NSR)) {
+			if (!il->il_nod3_noted)
+				cmn_err(CE_NOTE, "!nouveau%d: no D3hot (PMCSR "
+				    "0x%x: No_Soft_Reset 0): stays in D0 while "
+				    "detached", inst, pmcsr);
+			il->il_nod3_noted = 1;
+			return;
+		}
+		il->il_cfgsave[0] = pci_config_get32(il->il_cfg,
+		    PCI_COMMAND_STATUS_REG);
+		for (i = 1; i < NOUVEAU_IL_NCFG; i++)
+			il->il_cfgsave[i] = pci_config_get32(il->il_cfg,
+			    PCI_MAPREG_START + 4 * (i - 1));
+		pci_config_put16(il->il_cfg, il->il_pmcap + PCI_PMCSR,
+		    (pmcsr & ~PCI_PMCSR_STATE_MASK) | PCI_PMCSR_STATE_D3);
+		drv_usecwait(10000);
+		pmcsr = pci_config_get16(il->il_cfg, il->il_pmcap + PCI_PMCSR);
+		il->il_d3 =
+		    (pmcsr & PCI_PMCSR_STATE_MASK) == PCI_PMCSR_STATE_D3;
+		if (!il->il_d3)
+			cmn_err(CE_WARN, "nouveau%d: D3hot refused (PMCSR "
+			    "0x%x)", inst, pmcsr);
+		return;
+	}
+	if (!il->il_d3)
+		return;
+	pci_config_put16(il->il_cfg, il->il_pmcap + PCI_PMCSR,
+	    (pmcsr & ~PCI_PMCSR_STATE_MASK) | PCI_PMCSR_STATE_D0);
+	drv_usecwait(10000);
+	il->il_d3 = 0;
+	for (i = 1; i < NOUVEAU_IL_NCFG; i++) {
+		v = pci_config_get32(il->il_cfg,
+		    PCI_MAPREG_START + 4 * (i - 1));
+		if (v == il->il_cfgsave[i])
+			continue;
+		cmn_err(CE_WARN, "nouveau%d: BAR%d 0x%x after D3hot, was 0x%x: "
+		    "restored", inst, i - 1, v, il->il_cfgsave[i]);
+		pci_config_put32(il->il_cfg, PCI_MAPREG_START + 4 * (i - 1),
+		    il->il_cfgsave[i]);
+	}
+	v = pci_config_get32(il->il_cfg, PCI_COMMAND_STATUS_REG) & 0xffff;
+	if (v != (il->il_cfgsave[0] & 0xffff))
+		pci_config_put16(il->il_cfg, PCI_COMMAND_STATUS_REG,
+		    (uint16_t)il->il_cfgsave[0]);
 }
 
 /* PCI bus/dev/fn of the node, from the first "reg" entry's phys.hi. */
@@ -221,7 +341,12 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	il->il_dev = d;
 	il->il_fn = fn;
 	il->il_drmunit = -1;
+	/* the config-space tag the drm attach and the PM code read through */
+	il->il_pc.pc_dip = dip;
+	il->il_pc.pc_cfg = il->il_cfg;
+	il->il_pc.pc_self = pci_make_tag(NULL, bus, d, fn);
 	mutex_init(&il->il_lock, NULL, MUTEX_DRIVER, NULL);
+	cv_init(&il->il_pmcv, NULL, CV_DRIVER, NULL);
 
 	/*
 	 * The names are global (/dev/dri/<name>, devlink.tab's
@@ -240,6 +365,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    I915_IL_MINOR(inst, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS) {
 		ddi_remove_minor_node(dip, NULL);
+		cv_destroy(&il->il_pmcv);
 		mutex_destroy(&il->il_lock);
 		goto fail;
 	}
@@ -264,6 +390,27 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		il->il_gsp_ks->ks_update = nouveau_il_gsp_update;
 		kstat_install(il->il_gsp_ks);
 	}
+	il->il_pm_ks = kstat_create("nouveau", inst, "pm", "misc",
+	    KSTAT_TYPE_NAMED, sizeof (struct nouveau_il_pm_kstat) /
+	    sizeof (kstat_named_t), 0);
+	if (il->il_pm_ks != NULL) {
+		struct nouveau_il_pm_kstat *pk = il->il_pm_ks->ks_data;
+
+		kstat_named_init(&pk->pk_d3, "d3", KSTAT_DATA_UINT32);
+		kstat_named_init(&pk->pk_offs, "offs", KSTAT_DATA_UINT64);
+		kstat_named_init(&pk->pk_ons, "ons", KSTAT_DATA_UINT64);
+		il->il_pm_ks->ks_private = il;
+		il->il_pm_ks->ks_update = nouveau_il_pm_update;
+		kstat_install(il->il_pm_ks);
+	}
+	/*
+	 * "runpm=0" in nouveau.conf keeps the GPU attached from its first open
+	 * until modunload, as before N5.  Without the taskq the same holds.
+	 */
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS, "runpm",
+	    1) != 0)
+		il->il_pmtq = ddi_taskq_create(dip, "nouveau_pm", 1,
+		    TASKQ_DEFAULTPRI, 0);
 	nouveau_il_dips[inst] = dip;
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
 	    "open\n", inst, ven, pci_config_get16(il->il_cfg, PCI_ID_REG + 2));
@@ -278,9 +425,10 @@ fail:
 }
 
 /*
- * The nouveau attach, run once from the first open of card0 or renderD128
- * with il_lock held.  0, or ENXIO if it failed; a failure is final for this
- * instance, as i915's.
+ * The nouveau attach, run from the first open of card0 or renderD128 with
+ * il_lock held, and again from the first open after a runtime power-off
+ * (nouveau_il_power_off).  0, or ENXIO if it failed; a failure is final for
+ * this instance, as i915's.
  */
 static int
 nouveau_il_drm_attach(struct nouveau_il *il)
@@ -293,11 +441,9 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 
 	if (il->il_drm_state != 0)
 		return (il->il_drm_state > 0 ? 0 : ENXIO);
+	/* back from a runtime power-off: D0 first (nouveau_il_pci_power) */
+	nouveau_il_pci_power(il, 0);
 	il->il_drm_state = -1;
-	il->il_pc.pc_dip = dip;
-	il->il_pc.pc_cfg = il->il_cfg;
-	il->il_pc.pc_self = pci_make_tag(NULL, il->il_bus, il->il_dev,
-	    il->il_fn);
 	il->il_memt.bs_dip = dip;
 	il->il_iot.bs_dip = dip;
 	il->il_iot.bs_io = 1;
@@ -338,6 +484,8 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 		return (ENXIO);
 	}
 	il->il_drm_state = 1;
+	if (il->il_offs > il->il_ons)
+		il->il_ons++;
 	/*
 	 * "selftest=1" in nouveau.conf: run a fence on each kernel channel
 	 * (nouveau_glue.c) once, right after the attach.  For bring-up hosts.
@@ -346,6 +494,92 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 	    "selftest", 0) != 0)
 		nouveau_glue_selftest(il->il_drm);
 	return (0);
+}
+
+/*
+ * Whether anything still holds the attached device: a file open on it, a
+ * devmap mapping's pin (nouveau_il_map), or a drm reference beyond
+ * drm_attach()'s own (a GPU VM still being freed; a dma-buf, once nouveau
+ * can export one).  il_lock held.
+ */
+static int
+nouveau_il_held(struct nouveau_il *il)
+{
+	return (nouveau_glue_open_count(il->il_drm) > 0 || il->il_maps > 0 ||
+	    nouveau_glue_drm_refs(il->il_drm) > 0);
+}
+
+/*
+ * N5's runtime power-off, with il_lock held and nothing holding the device:
+ * the drm detach modunload runs (nouveau_obsd_detach, which shuts GSP-RM
+ * down, then the drm child), then D3hot.  il_drm_state goes back to 0, so
+ * the next open of card0 or renderD128 attaches again (nouveau_il_open).
+ * The kstats stay: gsp:managed reads 0 until then.
+ */
+static void
+nouveau_il_power_off(struct nouveau_il *il)
+{
+	nouveau_obsd_detach(il->il_drm);
+	nouveau_glue_drm_free(il->il_drm);
+	il->il_drm = NULL;
+	il->il_drmunit = -1;
+	il->il_drm_state = 0;
+	il->il_offs++;
+	nouveau_il_pci_power(il, 1);
+	cmn_err(CE_CONT, "?nouveau%d: idle for %d s: detached, %s\n",
+	    ddi_get_instance(il->il_dip), NOUVEAU_IL_HOLDOFF_S,
+	    il->il_d3 ? "D3hot" : "D0");
+}
+
+/*
+ * The off task (il_pmtq, one at a time): powers the GPU off once nothing has
+ * held it for NOUVEAU_IL_HOLDOFF_S, as Linux nouveau's runtime PM
+ * autosuspend does.  A new open ends the task (the next idle edge queues
+ * another).  A devmap pin or a drm reference without an open file restarts
+ * the hold-off: the last unmap wakes the task (nouveau_il_idle), and a drm
+ * reference's release is seen when the hold-off ends.
+ * il_pmstop (detach) ends it.
+ */
+static void
+nouveau_il_off_task(void *arg)
+{
+	struct nouveau_il *il = arg;
+	clock_t hold = drv_usectohz(NOUVEAU_IL_HOLDOFF_S * MICROSEC), now;
+
+	mutex_enter(&il->il_lock);
+	while (!il->il_pmstop && il->il_drm_state > 0 &&
+	    nouveau_glue_open_count(il->il_drm) == 0) {
+		now = ddi_get_lbolt();
+		if (nouveau_il_held(il)) {
+			il->il_idle_since = now;
+		} else if (now - il->il_idle_since >= hold) {
+			nouveau_il_power_off(il);
+			break;
+		}
+		(void) cv_reltimedwait(&il->il_pmcv, &il->il_lock,
+		    MAX(il->il_idle_since + hold - now, 1), TR_CLOCK_TICK);
+	}
+	il->il_off_pending = 0;
+	mutex_exit(&il->il_lock);
+}
+
+/*
+ * The device just stopped being held (the last close, or the last devmap
+ * unmap after it): start the hold-off, queueing the off task unless it is
+ * already waiting, which then restarts its hold-off.  il_lock held.
+ */
+static void
+nouveau_il_idle(struct nouveau_il *il)
+{
+	if (il->il_pmtq == NULL || il->il_pmstop || il->il_drm_state <= 0 ||
+	    nouveau_il_held(il))
+		return;
+	il->il_idle_since = ddi_get_lbolt();
+	if (il->il_off_pending)
+		cv_broadcast(&il->il_pmcv);
+	else if (ddi_taskq_dispatch(il->il_pmtq, nouveau_il_off_task, il,
+	    DDI_NOSLEEP) == DDI_SUCCESS)
+		il->il_off_pending = 1;
 }
 
 static int
@@ -358,25 +592,35 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		return (DDI_FAILURE);
 	mutex_enter(&il->il_lock);
 	if (il->il_drm_state < 0 ||
-	    (il->il_drm_state > 0 && nouveau_glue_open_count(il->il_drm) > 0)) {
-		/* a failed attach left state behind; open files hold the device */
+	    (il->il_drm_state > 0 && nouveau_il_held(il))) {
+		/* a failed attach left state behind; files or maps hold it */
 		mutex_exit(&il->il_lock);
 		return (DDI_FAILURE);
 	}
+	/* end the off task first: it takes il_lock and detaches the drm */
+	il->il_pmstop = 1;
+	cv_broadcast(&il->il_pmcv);
 	mutex_exit(&il->il_lock);
+	if (il->il_pmtq != NULL)
+		ddi_taskq_destroy(il->il_pmtq);
 	/* ks_update takes il_lock: delete it unlocked, before the drm goes */
 	if (il->il_gsp_ks != NULL)
 		kstat_delete(il->il_gsp_ks);
+	if (il->il_pm_ks != NULL)
+		kstat_delete(il->il_pm_ks);
 	mutex_enter(&il->il_lock);
 	if (il->il_drm_state > 0) {
 		nouveau_obsd_detach(il->il_drm);
 		nouveau_glue_drm_free(il->il_drm);
 	}
+	/* leave the GPU in D0 for whatever binds it next */
+	nouveau_il_pci_power(il, 0);
 	mutex_exit(&il->il_lock);
 	nouveau_il_dips[inst] = NULL;
 	if (il->il_intr_ks != NULL)
 		kstat_delete(il->il_intr_ks);
 	ddi_remove_minor_node(dip, NULL);
+	cv_destroy(&il->il_pmcv);
 	mutex_destroy(&il->il_lock);
 	pci_config_teardown(&il->il_cfg);
 	ddi_soft_state_free(nouveau_il_state, inst);
@@ -471,6 +715,8 @@ nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 	}
 	*devp = ndev;
 out:
+	if (err != 0)
+		nouveau_il_idle(il);	/* an attach this open made, unused */
 	mutex_exit(&il->il_lock);
 	return (err);
 }
@@ -490,6 +736,7 @@ nouveau_il_close(dev_t dev, int flag, int otyp, cred_t *cr)
 	nouveau_glue_pollhead_clean(odev);
 	err = drmclose(odev, 0, S_IFCHR, curproc);
 	id_free(nouveau_il_clones, (id_t)I915_IL_CLONE(getminor(dev)));
+	nouveau_il_idle(il);
 	mutex_exit(&il->il_lock);
 	return (err);
 }
@@ -577,6 +824,7 @@ nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
  * devmap_unmap, as i915_il_devmap's.
  */
 struct nouveau_il_map {
+	struct nouveau_il	*m_il;		/* counted in its il_maps */
 	ddi_umem_cookie_t	m_cookie;	/* NULL for a BAR mapping */
 	void			*m_obj;		/* nouveau_glue_bo_map's handle */
 	volatile uint32_t	m_refs;		/* devmap handles sharing it */
@@ -609,6 +857,7 @@ nouveau_il_dm_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
     void **npvtp2)
 {
 	struct nouveau_il_map *mp = pvtp;
+	struct nouveau_il *il;
 
 	(void) dhp; (void) off; (void) len;
 	/* a partial unmap leaves one or two pieces that keep the mapping */
@@ -624,7 +873,17 @@ nouveau_il_dm_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
 		return;
 	if (mp->m_cookie != NULL)
 		gfxp_umem_cookie_destroy(mp->m_cookie);
+	/*
+	 * Note that specfs runs close(9E) before this when a process exits
+	 * with a mapping, so the last pin, not the close, can be the device's
+	 * idle edge.
+	 */
+	il = mp->m_il;
 	nouveau_glue_bo_unmap(mp->m_obj);
+	mutex_enter(&il->il_lock);
+	il->il_maps--;
+	nouveau_il_idle(il);
+	mutex_exit(&il->il_lock);
 	kmem_free(mp, sizeof (*mp));
 }
 
@@ -740,6 +999,10 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 		return (err);
 	}
 	/* the callbacks own mp from here (i915_il_devmap says why) */
+	mp->m_il = il;
+	mutex_enter(&il->il_lock);
+	il->il_maps++;
+	mutex_exit(&il->il_lock);
 	h->dh_pvtp = mp;
 	*maplen = len;
 	return (0);

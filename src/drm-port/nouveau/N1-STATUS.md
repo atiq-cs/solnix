@@ -1,5 +1,23 @@
 # N1 STATUS: nouveau compiles against the solnix drm core
 
+## N5, coarse runtime power-off, on an EC2 g5.2xlarge (gpu4, 2026-11-27)
+
+- What it does (port/nouveau_illumos.c, nouveau.conf runpm=1): once no file, devmap mapping or extra drm
+  reference has held the GPU for 5 s (Linux nouveau's autosuspend delay), a taskq runs the same detach as
+  modunload (nouveau_obsd_detach: GSP-RM shuts down; then the drm child) and puts the GPU in PCI D3hot; the next open
+  of card0 or renderD128 brings it back to D0 and attaches again.  kstat nouveau:0:gsp:managed reads 0 while it
+  is off; nouveau:0:pm {d3, offs, ons} counts the cycles.  D3hot only when PMCSR No_Soft_Reset reads 1 (the
+  function keeps its BARs and Resizable BAR sizes); otherwise it stays in D0 and that is logged once.  The root
+  port's _PR3 power resource is not touched: cutting the slot needs the _ON, link wait and BAR/ReBAR restore of
+  nvidia-oss patches 0002/0003, which the A10G can't test (no _PR3).
+- A10G (PMCSR 0x0008 in D0, 0x000b while off): 3 x 8 open/BO/close cycles with no modunload, gsp:managed 1 open
+  and 0 after each, ::memstat Kernel flat after cycle 1 (3267-3271, 3271-3272, 3595-3596 MB), no xa_empty or
+  xapl warning.  A process holding only VRAM mappings (its drm fd closed) kept the GPU attached for all 16 s, and
+  modunload was refused meanwhile; the power-off came 4-6 s after it exited.  llama-bench (Llama 2 7B, tg128
+  72.8 then 73.4 t/s) and llama-server (Llama 3.1 8B) each ran across a forced power-off and reattach.
+- Each detach still logs `drm_dev_unplug: stub` (the unmap of user mappings OpenBSD leaves out); the detach
+  never runs under a mapping, so nothing depends on it.
+
 ## N1c, gate runs 1-3 (nvk3, 2026-11-19): links cleanly
 
 Measured on nvk3-b1 (compass m5.4xlarge, the same toolchain and proto), `gmake -f gate.mk J=16 strict`:
@@ -34,7 +52,7 @@ What N1c added:
 | AC power | power_supply_is_system_supplied: the ACPI AC adapters' _PSR (ACPI0003) |
 | orderly_poweroff, clk_get_rate | SIGPWR to init (inittab powerfail); the Tegra clock's rate |
 
-Still not done, each its own milestone: runtime PM (N5), and the fbdev console client (deliberately not set up:
+Still not done, each its own milestone: runtime PM (N5, done 2026-11-27 above), and the fbdev console client (deliberately not set up:
 the console stays on gfxp_fb).  GEM mmap landed with N3 (below).
 
 ## N3, the VM_BIND uAPI and NVK on an EC2 g5.2xlarge (nvk5, 2026-11-19)
@@ -183,7 +201,7 @@ Interfaces that are inert by design, each commented where it is defined:
 - Tegra SoC calls (regulators, Tegra IOMMU stream id, dma_*_attrs, iommu_map): only reachable from the Tegra
   platform device, which an x86 build never creates; they fail with -ENODEV like Linux's x86 stubs.
 - request_module: no i2c client modules on illumos; only pre-GSP thermal chips and NV04 TV encoders ask.
-- mmu_notifier: SVM is not built.  pm_runtime_get/autosuspend: no runtime PM until N5.
+- mmu_notifier: SVM is not built.  pm_runtime_get/autosuspend: stubs; N5's power-off is the port's own (above).
 - video_is_primary_device: false (`shortcut:` comment in nv_illumos.c), true on neither N2 target.
 - ACPI video bus EDID: none (no illumos ACPI video driver); eDP panels are read over DP AUX.
 - Platform ROM (pdev->rom): none on illumos; shadowpci's "platform" source finds nothing and the next source runs.

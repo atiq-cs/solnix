@@ -75,6 +75,17 @@ nouveau_glue_open_count(struct drm_device *dev)
 }
 
 /*
+ * References to the device beyond the one drm_attach() made: a dma-buf, a
+ * drm client, or a GPU VM still being torn down after its file closed.
+ * The detach, and N5's idle power-off, wait for 0.
+ */
+int
+nouveau_glue_drm_refs(struct drm_device *dev)
+{
+	return (kref_read(&dev->ref) - 1);
+}
+
+/*
  * chpoll(9E) for a drm clone: readable while the drm_file has events
  * queued (vblank, page flip).  The pollhead is the drm_file's selinfo, which
  * OpenBSD's drm wakes with selwakeup (pollwakeup in obsd_glue.c).
