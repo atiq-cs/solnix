@@ -32,6 +32,15 @@
 #   and RTD3 cuts the power as soon as RM shuts down (patches/0004), so the guard only logs the first reading of
 #   each unmanaged stretch and lets that sequence cool it. With EXPECT_OFF, MAXT applies only after RMWAIT
 #   (default 5, 5 s) unmanaged samples in a row, so RM init (3-4 s, GSP boot) is not judged as unmanaged.
+# DRIVER=nouveau (Linux nouveau, pkgs.solnix.nouveau-driver) changes only who counts as managing the GPU and who
+# its clients are.  "RM" below then means GSP-RM under nouveau: kstat nouveau:0:gsp:managed reads 1 while it runs
+# and answers (src/drm-port/nouveau/port/nouveau_glue.c), 0 before the first open, after a runtime power-off and
+# after a GSP RPC timeout.  GA103 under nouveau has no therm or clk subdev: the GSP firmware throttles by itself,
+# as it does under nvidia's RM, so the same limits apply.  The clients are the processes with nouveau's card or
+# renderD node open; nouveau clones a minor per open too, hence fuser -d.  The kill leads to the power-off the
+# same way: once no file or mapping holds the GPU for 5 s, nouveau detaches (GSP-RM shuts down) and puts it in
+# PCI D3hot (N5, nouveau_illumos.c nouveau_il_power_off).  D3hot keeps the slot powered: only nvidia's RTD3 cuts
+# it (pr3_sta 0), so under nouveau an idle GPU still has a reading, and the no-RM limits keep judging it.
 # - RM manages it (rm_up 1): RM throttles the GPU to its target, as on Linux, so no 80 C rule. Only the
 #   last-resort RMMAXT (default 90). The EC cut the power after GPUT readings up to 94 C (2026-10-21,
 #   scripts/patches/0005) and once let it read 95 C (2026-11-03): it cuts at about 95 C. A GPU that RM stops
@@ -57,7 +66,8 @@
 # and rm_up does not exist (no rtd3).
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin
-: "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}"
+: "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}" \
+  "${DRIVER:=nvidia}" "${DRMNODES:=/dev/dri/card0 /dev/dri/renderD128}"
 [ "$EXPECT_OFF" = 1 ] && : "${RMWAIT:=5}"; : "${RMWAIT:=1}"; [ "$RMMAXT" -ge "$MAXT" ] || RMMAXT=$MAXT
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) solnix-nvidia-guard: $*" | tee -a "$LOG"; }
 bail() {
@@ -68,13 +78,25 @@ bail() {
   exit 1
 }
 read_k() { kstat -p "dgputemp:0:ec:$1" 2>/dev/null | awk '{print $2}'; }
-read_rm() { kstat -p nvidia:0:rtd3:rm_up 2>/dev/null | awk '{print $2}'; }
+# NB: under nouveau the "rm_up" values in the log are gsp:managed's.
+case $DRIVER in
+  nouveau) read_rm() { kstat -p nouveau:0:gsp:managed 2>/dev/null | awk '{print $2}'; } ;;
+  *) read_rm() { kstat -p nvidia:0:rtd3:rm_up 2>/dev/null | awk '{print $2}'; } ;;
+esac
 # The GPU's clients: every process with a file open on the GPU or the control device (fuser prints the
 # pids on stdout).  NB: nvidia clones a minor on every open, so a client's fd never names the minor of a
 # /dev node, and plain fuser, which matches the exact minor, finds no one (2026-11-25: "0 stopped" at
 # 88 C).  -d matches any minor of the same device instance.  The bring-up's processes (site/solnix-nvidia)
 # are not clients: nvidia-up.sh keeps the cold-attach node open for the whole boot.
-clients() { fuser -d /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
+# Under nouveau: every process with a card or renderD node of nouveau's open (or mapped: fuser -d lists mappings
+# too).  DRMNODES names them (default /dev/dri/card0 /dev/dri/renderD128, nouveau.conf drm-card-base 0; a hybrid
+# laptop where i915 is card0 sets card1 and renderD129).
+if [ "$DRIVER" = nouveau ]; then
+  # shellcheck disable=SC2086 # DRMNODES is a list of nodes: split it
+  clients() { fuser -d $DRMNODES 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
+else
+  clients() { fuser -d /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm 2>/dev/null | tr -cs '0-9' '\n' | sort -un; }
+fi
 signal_clients() {  # signal_clients SIG: prints how many were signalled (DRYRUN: how many would be)
   ct=$(svcs -H -o ctid site/solnix-nvidia 2>/dev/null)
   skip=" $$ $( [ -n "$ct" ] && pgrep -c "$ct" | tr '\n' ' ') "

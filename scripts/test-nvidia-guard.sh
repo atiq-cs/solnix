@@ -15,7 +15,9 @@ printf '#!/bin/sh\necho REBOOT >> "%s/reboots"\nexit 0\n' "$T" > "$T/bin/reboot"
 # and $T/fuser.d hold what plain fuser and fuser -d print: nvidia clones a minor per open, so on the real
 # driver plain fuser prints nothing (the clients-cloned cases empty fuser.exact).
 # shellcheck disable=SC2016 # $1 belongs to the stub, not to this script
-printf '#!/bin/sh\nif [ "$1" = -d ]; then cat %s/fuser.d; else cat %s/fuser.exact; fi\n' "$T" "$T" > "$T/bin/fuser"
+# $T/fuser.nodes (nouveau cases): fuser -d answers only when asked about exactly those nodes, as the real
+# fuser finds no nouveau client through the nvidia nodes.  Every call's arguments go to $T/fuser.args.
+printf '#!/bin/sh\necho "$*" >> %s/fuser.args\nif [ "$1" = -d ]; then shift\n  if [ -f %s/fuser.nodes ] && [ "$*" != "$(cat %s/fuser.nodes)" ]; then exit 0; fi\n  cat %s/fuser.d; else cat %s/fuser.exact; fi\n' "$T" "$T" "$T" "$T" "$T" > "$T/bin/fuser"
 echo 999999 > "$T/fuser.d"; echo 999999 > "$T/fuser.exact"
 # svcs names the bring-up's contract from $T/ctid (none by default); pgrep -c lists its processes
 printf '#!/bin/sh\ncat %s/ctid 2>/dev/null\n' "$T" > "$T/bin/svcs"; printf '#!/bin/sh\necho 999998\n' > "$T/bin/pgrep"
@@ -24,6 +26,7 @@ cat > "$T/bin/kstat" <<EOF
 s=\${2##*:}; T=$T
 if [ "\$s" = gput_C ] || [ "\$s" = tmp0_C ]; then f=\$T/temp; echo \$((\$(cat \$T/n 2>/dev/null || echo 0) + 1)) > \$T/n
 elif [ "\$s" = rm_up ]; then f=\$T/rm_up  # absent unless a test sets it (a kernel without nvidia-oss patches/0005)
+elif [ "\$s" = managed ]; then f=\$T/managed  # nouveau:0:gsp:managed, absent unless a test sets it
 else f=\$T/\$s; [ -f \$f ] || [ -f \$T/seq.\$s ] || { printf '%s\\t1\\n' "\$2"; exit 0; }; fi
 n=\$(cat \$T/n 2>/dev/null || echo 1)
 if [ -f \$T/seq.\$s ]; then t=\$(sed -n "\${n}p" \$T/seq.\$s); [ -n "\$t" ] || t=\$(tail -1 \$T/seq.\$s)
@@ -178,6 +181,40 @@ printf '%s\n' 0 1 0 0 1 1 > "$T/seq.rm_up"; run rm-back-in-time ok x SAMPLES=6 E
 # RM drops at 87 C and the GPU heats: MAXT trips on the first unmanaged reading that is not falling
 printf '%s\n' -1 87 88 > "$T/seq.gput_C"; printf '%s\n' 0 1 0 > "$T/seq.rm_up"; run rm-lost-rising reboot x SAMPLES=3 EXPECT_OFF=1 RMWAIT=1
 rm -f "$T"/seq.*
+# DRIVER=nouveau: "managed" is nouveau:0:gsp:managed and the clients are nouveau's card/renderD holders.  An idle
+# GPU under nouveau is in D3hot with the slot still powered, so it has readings (psta 1, pr3_sta 1: the defaults).
+# NB: rm_up is never set in these cases, so a guard reading nvidia's kstat sees an unmanaged GPU.  nouveau clones a
+# minor per open (nouveau_illumos.c), so plain fuser finds no client, as with nvidia.
+echo "/dev/dri/card0 /dev/dri/renderD128" > "$T/fuser.nodes"; : > "$T/fuser.exact"
+printf '%s\n' 72 85 89 89 > "$T/seq.gput_C"; printf '%s\n' 1 1 1 1 > "$T/seq.managed"
+run nouveau-managed-hot   ok     x SAMPLES=4 DRIVER=nouveau
+# ... the negative control: the same GPU without DRIVER=nouveau is judged unmanaged and rebooted at MAXT (80)
+run nouveau-as-nvidia     reboot x SAMPLES=4
+# ... GSP-RM stops answering at 85 C (an RPC timeout: managed 0): the unmanaged limits are back
+printf '%s\n' 85 85 85 85 85 > "$T/seq.gput_C"; printf '%s\n' 1 0 0 0 0 > "$T/seq.managed"
+run nouveau-gsp-lost      reboot x SAMPLES=5 DRIVER=nouveau
+# ... idle and powered off by N5 (managed 0, D3hot, cool): no reboot
+printf '%s\n' 50 49 48 47 > "$T/seq.gput_C"; printf '%s\n' 0 0 0 0 > "$T/seq.managed"
+run nouveau-idle-d3hot    ok     x SAMPLES=4 DRIVER=nouveau
+# the steps under nouveau: stop at HOLDT, kill at KILLT, found through fuser -d on nouveau's nodes
+: > "$T/fuser.args"; printf '%s\n' 80 88 91 85 > "$T/seq.gput_C"; printf '%s\n' 1 1 1 1 > "$T/seq.managed"
+run nouveau-kill          ok     x SAMPLES=4 DRIVER=nouveau
+sigs nouveau-kill "STOP TERM CONT KILL "
+grep -q -- '-d /dev/dri/card0 /dev/dri/renderD128' "$T/fuser.args" || { echo "FAIL nouveau-kill: fuser args $(tr '\n' ';' < "$T/fuser.args")"; fail=1; }
+# ... the negative control: asked about the nvidia nodes (no DRIVER), fuser finds no nouveau client: nothing signalled
+printf '%s\n' 80 88 91 85 > "$T/seq.gput_C"; printf '%s\n' 1 1 1 1 > "$T/seq.rm_up"
+run nouveau-clients-nvnodes ok   x SAMPLES=4
+sigs nouveau-clients-nvnodes ""
+rm -f "$T/seq.rm_up"
+# ... a hybrid laptop where i915 is card0: DRMNODES names nouveau's card1/renderD129, and only those are asked
+echo "/dev/dri/card1 /dev/dri/renderD129" > "$T/fuser.nodes"
+printf '%s\n' 80 88 91 85 > "$T/seq.gput_C"
+run nouveau-kill-card1    ok     x SAMPLES=4 DRIVER=nouveau "DRMNODES=/dev/dri/card1 /dev/dri/renderD129"
+sigs nouveau-kill-card1 "STOP TERM CONT KILL "
+printf '%s\n' 80 88 91 85 > "$T/seq.gput_C"
+run nouveau-kill-card0-wrong ok  x SAMPLES=4 DRIVER=nouveau
+sigs nouveau-kill-card0-wrong ""
+rm -f "$T/fuser.nodes" "$T"/seq.*; echo 999999 > "$T/fuser.exact"
 # the bring-up (nvidia-up.sh) must refuse to start RM unless the guard renews OKFILE
 U=$(dirname "$G")/nvidia-up.sh
 for c in devfsadm dumpadm mdb; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done; chmod +x "$T"/bin/*
