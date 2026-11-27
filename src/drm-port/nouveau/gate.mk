@@ -6,7 +6,8 @@
 # Steps, each a target:
 #   tree     copy linux/ and the OpenBSD drm tree to $(W); apply i915's two OpenBSD patches (the module the
 #            drm core ships in), port/nouveau-glue.patch (the OS glue OpenBSD rewrites in every Linux
-#            driver it ports) and port/transform.sed to nouveau.  linux/ itself is never edited.
+#            driver it ports), port/nv50-instobj-kmap-unlock.patch (a lock fix for upstream) and
+#            port/transform.sed to nouveau.  linux/ itself is never edited.
 #   objs     compile every object of nouveau's Kbuild lists (X86 + ACPI + backlight; see port/objs.txt) and
 #            the drm core (files.drm drm + ttm + drm_sched, + drm_drv.c and drm_gpuvm.c) with the i915 flags.
 #            Writes $(W)/report/{ok,fail}.txt and one log per object.  Never fails: the counts are the result.
@@ -63,10 +64,11 @@ KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genun
 .PHONY: gate strict tree objs link negctl cc1
 .DEFAULT_GOAL := gate
 
-$(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch
+$(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch
 	mkdir -p $(W)
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
+	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nv50-instobj-kmap-unlock.patch
 	find $(W)/nouveau.new -name '*.[ch]' -exec $(SED) -i -f $(HERE)/port/transform.sed {} +
 	cp -R $(OBSD) $(W)/obsd.new && chmod -R u+w $(W)/obsd.new
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-norcu.patch
