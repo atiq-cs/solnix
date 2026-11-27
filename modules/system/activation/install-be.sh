@@ -360,6 +360,9 @@ etc_copy() {
     # tools edit it in place: libfsmgt appends to it (fs_mount_defaults.c fopen "a"),
     # libbe rewrites it on beadm create.
     vfstab) return 0 ;;
+    # kclient(8) rewrites it with cp. A copy also stays when an older generation, which
+    # has none, lays this BE again: the link would go, and with it every login.
+    pam.conf) return 0 ;;
   esac
   return 1
 }

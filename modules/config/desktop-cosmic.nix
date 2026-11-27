@@ -7,7 +7,8 @@
 # this departs from NixOS, and why (illumos has no systemd or logind):
 #   * SMF services instead of systemd units: greetd, cosmic-greeter-daemon, the
 #     system bus is illumos's own dbus service, and a seatd daemon (NixOS without logind).
-#   * PAM is illumos libpam: both services fall to the stock pam.conf "other" stack.
+#   * PAM is illumos libpam: both services use the stock pam.conf "other" stack (plus gnome-keyring's
+#     greetd lines, ./pam.nix).
 #   * /dev/dri as NixOS: renderD* 0666 for everyone (minor_perm, modules/config/wireless-iwx.nix drmPerms);
 #     card* 0600 root, opened for the compositor by seatd (root) through libseat, as logind does on NixOS.
 #   * Sound is PipeWire + WirePlumber + pipewire-pulse

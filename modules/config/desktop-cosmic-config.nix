@@ -111,9 +111,9 @@ in
       (builtins.replaceStrings [ "@out@" ] [ "${s.solnix-help}" ] (builtins.readFile ../../pkgs/illumos/desktop/help/plugin.ron));
     "greetd/config.toml" = greetdToml;
   };
-  # PAM: greetd and cosmic-greeter have no pam.conf(5) lines of their own, so illumos libpam
-  # uses the stock "other" stack (pam_authtok_get, pam_unix_auth, ...; /etc/pam.conf), the
-  # analog of NixOS's default security.pam.services entry.
+  # PAM: greetd and cosmic-greeter use the stock "other" stack (pam_authtok_get, pam_unix_auth, ...;
+  # /etc/pam.conf), the analog of NixOS's default security.pam.services entry, plus gnome-keyring's
+  # lines for greetd when services.gnome.gnome-keyring is on (./pam.nix).
 
   # NixOS (services.seatd): a `seat` group may open the seat. The greeter is in it; desktop
   # users join it with extraGroups = [ "seat" ] (the X1E5: its desktop user), as on NixOS.
