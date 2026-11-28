@@ -468,6 +468,17 @@ grep -v 'pkcs11_tpm' etc/crypto/pkcs11.conf > etc/crypto/pkcs11.conf.new && mv e
 # no /etc/hostid (NixOS writes one only when networking.hostId is set): the kernel
 # then derives the hostid from the SMBIOS UUID and system/hostid (svc-hostid)
 # persists it in the rot47-quoted form the kernel's reader expects.
+# Installs from before 03fea0d5 carry the bare line "0x1b0b57ec" the installer wrote
+# on every machine. set_soft_hostid() reads only the quoted form, so they boot with
+# hostid 0, and a BE keeps its /etc/hostid. Exactly that file is removed, so the
+# next boot derives a per-machine hostid (a shared constant would defeat multihost
+# as hostid 0 does); any other /etc/hostid is the machine's own and stays.
+drop_legacy_hostid() {
+  [ -f etc/hostid ] && [ "$(cat etc/hostid)" = 0x1b0b57ec ] || return 0
+  rm etc/hostid || die "removing the legacy bare /etc/hostid"
+  say "removed the legacy bare /etc/hostid (0x1b0b57ec): the next boot derives the hostid from SMBIOS"
+}
+drop_legacy_hostid
 
 # declared users' authorized_keys (users.users.<n>.openssh.authorizedKeys): the
 # copies laid above, root-owned and read-only as NixOS's sshd.nix makes them.
