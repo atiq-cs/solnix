@@ -322,7 +322,7 @@ driver name=pcieb alias=pciexclass,060400 alias=pciexclass,060401
 driver name=physmem perms="* 0600 root sys"
 driver name=poll perms="* 0666 root sys"
 driver name=power
-driver name=pseudo alias=zconsnex
+driver name=pseudo alias=zconsnex alias=zfdnex
 driver name=ptc perms="* 0666 root sys"
 driver name=ptsl perms="* 0666 root sys"
 driver name=ramdisk perms="* 0600 root sys" perms="ctl 0644 root sys"
