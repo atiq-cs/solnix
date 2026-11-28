@@ -137,6 +137,9 @@ derivation {
     # drmopen's minor carries the cdev's clone index (i915_il_ominor), so it must not overwrite drm_minor.index, the
     # drm_minors_xa key: drm_minor_alloc_release then erased the wrong key, and every detach leaked ids 0 and 128.
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-minorindex.patch" ) >&2
+    # jiffies is read from lbolt on each use (obsd-compat/obsd_time.c), not a variable a 10 ms ddi_periodic refreshed.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-jiffies.patch" ) >&2
+    grep -q 'obsd_jiffies()$' "$O/include/linux/jiffies.h" || { echo "FATAL: obsd-jiffies.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
     echo "obsd drm $(cat "$O/OPENBSD_REV")" >&2
@@ -249,6 +252,11 @@ derivation {
     ncol=$(grep -c . collide.txt || true)
     echo "gate: collisions vs $nall kernelNd globals=$ncol" >&2
     [ "$ncol" -eq 0 ] || { sed 's/^/  /' collide.txt >&2; echo "FATAL: name collisions" >&2; exit 1; }
+    # jiffies is lbolt read on each use (obsd-jiffies.patch): no jiffies variable, and no ddi_periodic, whose 10 ms
+    # resolution made a refreshed variable step by 10 with hz = 1000.
+    $NM -p i915 | awk '$3 == "jiffies" || $3 == "ddi_periodic_add" {print $3}' > jiffies-syms.txt
+    [ ! -s jiffies-syms.txt ] || { sed 's/^/  /' jiffies-syms.txt >&2; echo "FATAL: jiffies kept by a periodic" >&2; exit 1; }
+    $NM -p i915 | awk '$3 == "obsd_jiffies" && ($2 == "t" || $2 == "T")' | grep -q . || { echo "FATAL: no obsd_jiffies" >&2; exit 1; }
 
     # --- GATE: SIMD -------------------------------------------------------------
     SG="$P/i915/simd-gate.sh"

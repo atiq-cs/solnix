@@ -67,7 +67,7 @@ KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genun
 .DEFAULT_GOAL := gate
 
 $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch \
-            $(HERE)/port/ttm-tt-nocopyswap.patch $(PORT)/i915/obsd-minorindex.patch
+            $(HERE)/port/ttm-tt-nocopyswap.patch $(PORT)/i915/obsd-minorindex.patch $(PORT)/i915/obsd-jiffies.patch
 	mkdir -p $(W)
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
@@ -85,6 +85,8 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/ttm-tt-nocopyswap.patch
 	# drmopen leaves drm_minor.index the xarray key, so the minors leave drm_minors_xa (as i915-driver.nix).
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-minorindex.patch
+	# jiffies read from lbolt on each use (as i915-driver.nix).
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-jiffies.patch
 	# obsd-compat/obsd_vm.c defines kmap_atomic_prot/kunmap_atomic; rename OpenBSD's, as i915-driver.nix does.
 	$(SED) -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$$/obsd_orig_kunmap_atomic(void *addr)/' $(W)/obsd.new/drm_linux.c
 	test $$(grep -c '^obsd_orig_k' $(W)/obsd.new/drm_linux.c) -eq 2

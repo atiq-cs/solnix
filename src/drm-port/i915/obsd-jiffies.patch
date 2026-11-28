@@ -1,0 +1,68 @@
+--- a/include/linux/jiffies.h
++++ b/include/linux/jiffies.h
+@@ -11,7 +11,15 @@
+ 
+ #include <linux/cache.h>
+ 
+-extern volatile unsigned long jiffies;
++/*
++ * solnix: jiffies is computed on each read, not kept in a variable a tick
++ * handler updates: illumos's lbolt is gethrtime() / nsec_per_tick, the
++ * same counter at the same hz, and a ddi_periodic refreshing a variable
++ * fires at most every 10 ms, so jiffies moved in 10-tick steps with
++ * hz = 1000 (obsd_time.c).
++ */
++extern unsigned long obsd_jiffies(void);
++#define jiffies	obsd_jiffies()
+ #define jiffies_64 jiffies /* XXX */
+ #undef HZ
+ #define HZ	hz
+--- a/include/linux/processor.h
++++ b/include/linux/processor.h
+@@ -13,10 +13,8 @@
+ cpu_relax(void)
+ {
+ 	CPU_BUSY_CYCLE();
+-	if (cold) {
++	if (cold)
+ 		delay(tick);
+-		jiffies++;
+-	}
+ }
+ 
+ #ifndef CACHELINESIZE
+--- a/include/linux/workqueue.h
++++ b/include/linux/workqueue.h
+@@ -160,26 +160,26 @@
+ }
+ 
+ static inline bool
+-schedule_delayed_work(struct delayed_work *dwork, int jiffies)
++schedule_delayed_work(struct delayed_work *dwork, int jif)
+ {
+ 	dwork->tq = (struct taskq *)system_wq;
+-	return timeout_add(&dwork->to, jiffies);
++	return timeout_add(&dwork->to, jif);
+ }
+ 
+ static inline bool
+ queue_delayed_work(struct workqueue_struct *wq,
+-    struct delayed_work *dwork, int jiffies)
++    struct delayed_work *dwork, int jif)
+ {
+ 	dwork->tq = (struct taskq *)wq;
+-	return timeout_add(&dwork->to, jiffies);
++	return timeout_add(&dwork->to, jif);
+ }
+ 
+ static inline bool
+ mod_delayed_work(struct workqueue_struct *wq,
+-    struct delayed_work *dwork, int jiffies)
++    struct delayed_work *dwork, int jif)
+ {
+ 	dwork->tq = (struct taskq *)wq;
+-	return (timeout_add(&dwork->to, jiffies) == 0);
++	return (timeout_add(&dwork->to, jif) == 0);
+ }
+ 
+ static inline bool
