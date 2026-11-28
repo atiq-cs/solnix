@@ -577,6 +577,7 @@ let
     spirv-headers vulkan-headers vulkan-loader; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
     rust = rust199; inherit (cargo) cargoPkg; gate = gate'; meson = gtk.meson_1_10; inherit world; };
   llvmPackages = llvmPackages_23;
+  nvrun = import ./mesa-nvk/nvrun.nix { inherit (mesaNvk) mesa-nvk; };
   # COSMIC's fonts and icon themes on store tools only (./desktop/cosmic-data.nix). The host-PATH graphics/cosmic-data.nix is
   # deleted (wave6 rebuilds COSMIC: its fixups = ./. input moves anyway); gtk took its noto-sans 5d35mbxi from there.
   cosmicData = import ./desktop/cosmic-data.nix { fetchurl = import <nix/fetchurl.nix>; tools = hostfixTools; inherit world;
@@ -1823,6 +1824,8 @@ in
   inherit nouveau-driver nouveauFirmware;
   # NVK + zink for nouveau (./mesa-nvk, N3): its own Mesa 26.3.1, so the shipped mesa 24.0.9 does not move.
   inherit (mesaNvk) mesa-nvk tinymesa spirv-llvm-translator bindgen-cli;
+  # nvrun: a Vulkan app on NVK, its frames shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
+  inherit nvrun;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
