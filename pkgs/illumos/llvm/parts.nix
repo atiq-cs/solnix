@@ -87,6 +87,55 @@ let parts = rec {
     '';
   };
 
+  # clang-tools: clangd, clang-tidy and the rest of clang-tools-extra, as nixpkgs' llvmPackages.clang-tools.  nixpkgs builds
+  # them inside clang's tree; here they are a standalone cmake build against the llvm and clang outputs
+  # (./clang-tools-extra.cmake), so adding them moves neither.  They link libclang-cpp and libLLVM, and lib/clang is clang's
+  # resource dir.  Unlike nixpkgs' wrapper, nothing here names a compiler, so the closure carries no toolchain or gate
+  # proto: bin/clangd (./clang-tools-wrapper.sh) lets clangd query the compiler a compile command names for the system
+  # headers, as on any distribution, and the other tools take them from -- <flags> or compile_commands.json.  clang's
+  # own clang-* tools (clang-format, clang-check, ...) are linked in, as nixpkgs does.
+  clang-tools = let major = builtins.head (builtins.splitVersion version); in mkSrcPkg {
+    pname = "clang-tools"; inherit version src nativeTools;
+    deps = deps ++ [ llvm clang ];
+    build = ''
+      ${pre}
+      mkdir _cte; cp ${./clang-tools-extra.cmake} _cte/CMakeLists.txt
+      cmake -S _cte -B _b ${runpath [ llvm clang ]} -DLLVM_DIR=${llvm}/lib/cmake/llvm -DClang_DIR=${clang}/lib/cmake/clang \
+        -DCLANG_BUILD_TOOLS=ON -DLLVM_INSTALL_TOOLCHAIN_ONLY=ON -DCLANG_INCLUDE_TESTS=OFF -DCLANG_TOOLS_EXTRA_INCLUDE_DOCS=OFF
+      ${ninjaInstall}
+      ${noBuildDir}
+      for f in ${clang}/bin/clang-*; do
+        case "''${f##*/}" in clang-cl|clang-cpp|clang-[0-9]*) continue;; esac
+        ln -s "$f" "$out/bin/''${f##*/}"
+      done
+      mv "$out/bin/clangd" "$out/bin/clangd-unwrapped"
+      sed -e "s|@out@|$out|g" -e "s|@major@|${major}|" ${./clang-tools-wrapper.sh} > "$out/bin/clangd"
+      chmod 755 "$out/bin/clangd"
+      mkdir -p "$out/lib"; ln -s ${clang}/lib/clang "$out/lib/clang"
+      [ -d "$out/lib/clang/${major}/include" ] || { echo "FATAL: no resource dir" >&2; exit 1; }
+      "$out/bin/clangd" --version | grep -q "clangd version ${version}" || { echo "FATAL: clangd --version" >&2; exit 1; }
+      "$out/bin/clang-tidy" --version | grep -q "LLVM version ${version}" || { echo "FATAL: clang-tidy --version" >&2; exit 1; }
+      # clangd parses C and C++ with the system headers it queries from the compiler a compile_commands.json names
+      # (the build's store gcc, which the wrapper's --query-driver allows), and finds none without that compiler
+      cd "$TMPDIR"; mkdir ck; cd ck
+      printf '#include <stdio.h>\nint main(void){puts("c");return 0;}\n' > t.c
+      printf '#include <iostream>\nint main(){std::cout<<"c++";}\n' > t.cc
+      printf '[{"directory":"%s","command":"%s -c t.c","file":"t.c"},{"directory":"%s","command":"%s -c t.cc","file":"t.cc"}]\n' \
+        "$PWD" "${gcc}/bin/gcc" "$PWD" "${gcc}/bin/g++" > compile_commands.json
+      for f in t.c t.cc; do
+        "$out/bin/clangd" --check=$f > ck.$f 2>&1 || { echo "FATAL: clangd --check $f:" >&2; tail -5 ck.$f >&2; exit 1; }
+      done
+      printf '[{"directory":"%s","command":"/nonexistent/gcc -c t.c","file":"t.c"}]\n' "$PWD" > compile_commands.json
+      ! "$out/bin/clangd" --check=t.c > ck.neg 2>&1 && grep -q "'stdio.h' file not found" ck.neg \
+        || { echo "FATAL: clangd found stdio.h with no compiler to ask" >&2; exit 1; }
+      # an LSP initialize request on stdin gets a result with capabilities
+      b='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}'
+      printf 'Content-Length: %d\r\n\r\n%s' "''${#b}" "$b" | "$out/bin/clangd" > lsp.out 2> lsp.err || true
+      grep -q '"capabilities"' lsp.out || { echo "FATAL: clangd initialize:" >&2; tail -5 lsp.err >&2; exit 1; }
+      cd "$TMPDIR"
+    '';
+  };
+
   # clang-wrapper: what nixpkgs' cc-wrapper gives llvmPackages.clang, reduced to what illumos needs (base-src.nix
   # gccWrapper is the gcc twin): the gate proto as sysroot (headers, crt objects, libc), the from-source gcc for
   # libstdc++/libgcc/crtbegin (--gcc-toolchain), the store Solaris ld (-fuse-ld=lld picks ld.lld from lld), and a

@@ -1928,6 +1928,7 @@ in
   inherit (llvmPackages_21) llvm lld;
   inherit (llvmPackages) lldb;
   clang-unwrapped = llvmPackages.clang;   # nixpkgs' names: clang is the wrapped compiler
+  inherit (llvmPackages) clang-tools;   # clangd, clang-tidy (nixpkgs' clang-tools = llvmPackages.clang-tools)
   clang_23 = llvmPackages.clang-wrapper;
   # nixpkgs' versioned top-level names for 21.1.8 (llvm_21 = llvmPackages_21.llvm, clang_21 = its wrapped clang); no lldb_21
   llvm_21 = llvmPackages_21.llvm; lld_21 = llvmPackages_21.lld; clang_21 = llvmPackages_21.clang-wrapper;
