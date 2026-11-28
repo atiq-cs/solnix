@@ -116,9 +116,13 @@ let
     ] else finalDb1;
   # ThinkPad hotkeys (options in ./thinkpad-hotkeys.nix) after everything else, so no existing major moves.
   wantTphkey = config.hardware.thinkpad.hotkeys.enable;
-  finalDb = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
+  finalDb3 = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
+  # the USB touchscreen + pen (options in ./touchscreen-usb-digitizer.nix) after everything else, as tphkey.
+  wantDigi = config.hardware.touchscreen.usbDigitizer.enable;
+  finalDb = if wantDigi then s.mkUsbdigiDriversDb finalDb3 else finalDb3;
   tpKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
-  hkKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  hkKern0 = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  hkKern = if wantDigi then s.mkUsbdigiKernel hkKern0 else hkKern0;
   # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
   wantSof = config.hardware.audio.sofDmic.enable;
   finalKern = if wantSof then s.mkSofKernel hkKern else hkKern;
@@ -437,7 +441,8 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantDigi
+    || wantSof) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })
