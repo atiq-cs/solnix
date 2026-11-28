@@ -5,6 +5,8 @@
 { rust, gcc, gate, libc, world, gccLib, cacert, graphics, openssl, tools, python3, bash, libclang ? null, inputStack ? null, pipewire ? null }:
 let
   rtLibs = [ libc world gcc.lib ];
+  fixupFiles = [ "cosmic-comp-vendor-fixup.sh" "cosmic-comp-udev-illumos.py" "cosmic-widen-linux.py" "cosmic-apps-src-fixup.py"
+    "cosmic-data.sh" "cosmic-comp-src-fixup.py" "greetd-illumos.py" "pam-sys05-illumos.py" ];
   # the source tarball unpacked by Nix (libarchive), as cargo.nix's unpack: a solnix host's tar execs the absent gzcat.
   unpack = srcTar: derivation { name = "${srcTar.name}-unpacked"; system = "builtin"; builder = "builtin:unpack-channel";
     src = srcTar; channelName = "tree"; };
@@ -43,7 +45,11 @@ let
     inherit features prep bins wrap NO_SOFTBUFFER_KMS cargoArgs install check appFixups; REQUIRED = required;
     stubsSh = if stubs then ./cosmic-comp-stubs.sh else "";
     tsErrnoGate = ../ts-errno-gate.sh; zeroChecksum = ../zero-checksum.sh;
-    fixups = ./.;
+    # Only the files the builders read from $fixups (cosmic-build.sh, the preps in cosmic.nix and cosmic-apps.nix, and the
+    # two scripts that find a sibling by their own path), not all of graphics/: with ./. every edit under graphics/ (a mesa
+    # recipe, a libdrm patch, this file) moved every COSMIC out. A file a builder starts reading must be added here.
+    fixups = builtins.path { name = "cosmic-fixups"; path = ./.; filter = p: t:
+      builtins.elem (builtins.baseNameOf p) fixupFiles || builtins.match ".*/graphics/cosmic-comp(/.*)?" p != null; };
     args = [ ./cosmic-build.sh ];
   } // env);
   src = repo: sha256: import <nix/fetchurl.nix> {
