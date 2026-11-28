@@ -573,12 +573,19 @@ SHEBANG_OK = {"/bin/sh", "/usr/bin/sh", "/usr/bin/env"}
 # B18: a private key / secret baked into an out or image. The incident 2026-11-06: a released raw image carried the
 # maintainer's unencrypted OpenSSH private key. A marker alone is not proof (the openssh binaries carry the literal header
 # string, sshd_config names ~/.ssh/id_ed25519 as text) -> require real key MATERIAL: an OpenSSH key body (b3BlbnNzaC1rZXkt
-# is base64 "openssh-key-"), a PEM body line, an age secret, an inline sops ciphertext, or a non-root crypt hash in a
-# shadow-shaped line. Documentation (man/doc/info) that merely shows a header is allowed (DOC_RE), as for B13.
+# is base64 "openssh-key-"), a PEM body line, a PuTTY key's private lines, an age secret, an inline sops ciphertext, or a
+# non-root crypt hash in a shadow-shaped line. Documentation (man/doc/info) that merely shows a header is allowed (DOC_RE),
+# as for B13. A PuTTY match needs the file's shape: PuTTY-User-Key-File-<n>: <alg> at a line start (or after a space or tab:
+# an indented copy), then a Private-Lines: <n> line and base64 within 64 lines (a 16384-bit RSA key has it at line 48). Code
+# that writes or parses the format names the header in a string or a regex (node-forge's ssh.js, ssh2-streams'
+# keyParser.js) and does not match. The lookbehind follows the literal so the scan still starts from it (a ^ anchor made
+# it 4x slower on an 83 MB libclang-cpp.so).
 SECRET_BODY = re.compile(rb"b3BlbnNzaC1rZXkt"                                   # OpenSSH private key body (any type incl ed25519)
                          rb"|-----BEGIN (?:RSA|EC|DSA|ENCRYPTED) PRIVATE KEY-----\s*\n[A-Za-z0-9+/]{40}"  # PEM body present
                          rb"|-----BEGIN PGP PRIVATE KEY BLOCK-----\r?\n(?:[\x21-\x7e]+: [^\r\n]*\r?\n)*\r?\n[A-Za-z0-9+/]{40}"  # PGP armour + body
-                         rb"|PuTTY-User-Key-File-\d"
+                         # a PuTTY .ppk: the header at a line start, then Private-Lines: <n> and its base64 within 64 lines
+                         rb"|PuTTY-User-Key-File-(?<![^\n\t ]PuTTY-User-Key-File-)\d+: [!-~]{1,64}\r?\n"
+                         rb"(?:[^\r\n]{0,1024}\r?\n){0,64}?[ \t]*Private-Lines: \d+\r?\n[ \t]*[A-Za-z0-9+/]{16}"
                          rb"|AGE-SECRET-KEY-1[0-9A-Z]{20,}"                      # age identity (secret half)
                          rb"|ENC\[AES256_GCM,data:")                            # inline sops ciphertext
 # a crypt hash ($1$/$2a|b|y$/$5$/$6$/$y$) immediately after "<user>:" at the start of a line = a shadow entry with a set
@@ -2187,6 +2194,11 @@ def selftest_out():
               )
     good["entries"]["lib"]["entries"]["l2"] = L(".")
     PGPH, PGPE = b"-----BEGIN PGP " + b"PRIVATE KEY BLOCK-----", b"-----END PGP " + b"PRIVATE KEY BLOCK-----"
+    # a PuTTY v3 key in puttygen 0.84's layout (an ed25519 key's line counts), the key lines synthetic, not a real key; the
+    # header is split so this file does not match B18 itself
+    PPK3 = b"\r\n".join([b"PuTTY-User-" + b"Key-File-3: ssh-ed25519", b"Encryption: none", b"Comment: ed25519-key-20261128",
+                         b"Public-Lines: 2", b"AAAAC3NzaC1lZDI1NTE5" + b"Q" * 44, b"Rk" * 4, b"Private-Lines: 1",
+                         b"AAAAI" + b"Z" * 43, b"Private-MAC: " + b"0f" * 32, b""])
     GPX = b"/nix/store/4plaq66w3bg0i983s8jsx3dx61irpw4l-illumos-aarch64-gate-proto"   # B15 cases: the real aarch64 proto's path
     def mut(path, node):
         import copy
@@ -2213,6 +2225,11 @@ def selftest_out():
         ("B18 a truncated armoured PGP secret key (header, blank, body, no END): FAIL", mut("etc/k3.asc", R(PGPH + b"\n\n" + b"lQOYBF" + b"C" * 60 + b"\n")), False, "FAIL B18-secret"),
         ("B18 not hit: an armoured PGP PUBLIC key block with a body (public)", mut("share/keys/k.asc", R(b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + b"mQINBF" + b"D" * 60 + b"\n=XyZw\n-----END PGP PUBLIC KEY BLOCK-----\n")), True, None),
         ("B18 not hit: the bare PGP header in a magic table (qsv / file-format, real bytes)", mut("bin/qsv", R(b"\x7fELF\0" + b"-----BEGIN PRIVATE KEY-----" + PGPH + b"-----BEGIN PGP PUBLIC KEY BLOCK-----" + b"-----BEGIN CERTIFICATE REQUEST-----", True)), True, None),
+        ("B18 a PuTTY key (v3 layout, CRLF): FAIL", mut("home/k.ppk", R(PPK3)), False, "FAIL B18-secret"),
+        ("B18 a PuTTY key indented in a YAML value: FAIL", mut("etc/k.yaml", R(b"key: |\n" + b"".join(b"  " + l + b"\n" for l in PPK3.splitlines()))), False, "FAIL B18-secret"),
+        ("B18 not hit: node-forge ssh.js, which writes a PuTTY key (its real lines)", mut("lib/node_modules/node-forge/lib/ssh.js", R(b"  var ppk = 'PuTTY-User-Key-File-2: ' + algorithm + '\\r\\n';\n  ppk += 'Encryption: ' + encryptionAlgorithm + '\\r\\n';\n  ppk += '\\r\\nPrivate-Lines: ' + length + '\\r\\n';\n")), True, None),
+        ("B18 not hit: ssh2-streams keyParser.js, which parses one (its real regex line)", mut("lib/node_modules/ssh2-streams/lib/keyParser.js", R(b"  var regexp = /^PuTTY-User-Key-File-2: (ssh-(?:rsa|dss))\\r?\\nEncryption: (aes256-cbc|none)\\r?\\nComment: ([^\\r\\n]*)\\r?\\nPublic-Lines: \\d+\\r?\\n([\\s\\S]+?)\\r?\\nPrivate-Lines: \\d+\\r?\\n([\\s\\S]+?)\\r?\\nPrivate-MAC: ([^\\r\\n]+)/;\n")), True, None),
+        ("B18 not hit: a PuTTY header with no private lines (a public-only excerpt)", mut("share/x/k.txt", R(PPK3.split(b"Private-Lines")[0])), True, None),
         ("B18 an inline sops ciphertext: FAIL", mut("etc/x.yaml", R(b"pw: ENC[AES256_GCM,data:abcd,iv:ef]\n")), False, "FAIL B18-secret"),
         ("B18 a non-root crypt hash in a shadow file: FAIL", mut("etc/shadow", R(b"bob:$6$abc$0123456789./ABCdef:19000:::::\nroot:*LK*:1:::::\n")), False, "FAIL B18-secret"),
         ("B18 not hit: a man page that SHOWS the header as example text", mut("share/man/man1/ssh.1", R(b".TH SSH 1\nexample: -----BEGIN OPENSSH PRIVATE KEY-----\n")), True, None),
