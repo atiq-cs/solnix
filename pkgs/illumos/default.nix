@@ -1575,6 +1575,62 @@ let
     '' ];
   };
 
+  # The USB HID touchscreen + pen usbdigi binds to, by exact id (hardware.touchscreen.usbDigitizer): lixi's
+  # Wacom "Pen and multitouch sensor" (X1 Extreme Gen 5). The USB node's compatible list names the id before
+  # hid's usbif,class3, so this alias takes the sensor from hid and nothing else.
+  usbDigitizerAliases = [ "usb56a,52a3" ];
+
+  # mkUsbdigiDriversDb base -- `base` with usbdigi bound to usbDigitizerAliases. Both of its evdev minors
+  # ("event" on the USB node and on /pseudo/usbdigi@255, node type ddi_input:evdev) are root-only like
+  # ihid's (seatd opens them for the compositor), and link as /dev/input/event<N> by the devlink.tab rule
+  # mkTouchpadDriversDb adds (added here too when absent).
+  mkUsbdigiDriversDb = base: derivation {
+    name = "illumos-driver-db-usbdigi";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    db = mkDriversDbWith base [ { name = "usbdigi"; perm = null; aliases = usbDigitizerAliases; } ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"; cp "$db"/* "$out"/; chmod u+w "$out"/*
+      grep -q '^usbdigi:event ' "$out/minor_perm" || echo 'usbdigi:event 0600 root sys' >> "$out/minor_perm"
+      l=$(printf 'type=ddi_input:evdev\tinput/event\\N0')
+      touch "$out/devlink.tab.add"
+      grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+      [ "$(grep -c '^usbdigi:event 0600 root sys$' "$out/minor_perm")" -eq 1 ] || { echo "FATAL: usbdigi minor_perm" >&2; exit 1; }
+      [ "$(grep -cxF "$l" "$out/devlink.tab.add")" -eq 1 ] || { echo "FATAL: evdev devlink" >&2; exit 1; }
+    '' ];
+  };
+
+  # mkUsbdigiKernel base -- `base` (a kernel slice) with kernel/drv/amd64/usbdigi and kernel/drv/usbdigi.conf
+  # (the pen's pseudo node) from touchpad-driver laid in, the mkTphkeyKernel way.
+  mkUsbdigiKernel = base: derivation {
+    name = "illumos-kernel-usbdigi";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base;
+    module = touchpad-driver;
+    strip = [ base slices.kernel ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel touchpad-driver stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      ${stripSliceRefs}
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      mkdir -p "$out/kernel/drv/amd64"
+      [ ! -e "$out/kernel/drv/usbdigi.conf" ] || { echo "FATAL: usbdigi.conf in the tree" >&2; exit 1; }
+      cp "$module/kernel/drv/amd64/usbdigi" "$out/kernel/drv/amd64/usbdigi"; chmod 0555 "$out/kernel/drv/amd64/usbdigi"
+      cp "$module/kernel/drv/usbdigi.conf" "$out/kernel/drv/usbdigi.conf"; chmod 0444 "$out/kernel/drv/usbdigi.conf"
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
   # mkTphkeyDriversDb base -- `base` with tphkey (a pseudo driver; tphkey.conf
   # declares its one instance with ddi-forceattach). Its evdev minor ("event",
   # node type ddi_input:evdev) is root-only like ihid's and /dev/kbd (seatd opens
@@ -1844,6 +1900,8 @@ in
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
+  # its touchscreen + pen (usbdigi, built in touchpad-driver; modules/config/touchscreen-usb-digitizer.nix)
+  inherit usbDigitizerAliases mkUsbdigiDriversDb mkUsbdigiKernel;
   inherit mkSofKernel;
   inherit (inputStack) libudev-solnix libevdev mtdev libinput;
 
