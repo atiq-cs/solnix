@@ -50,7 +50,7 @@ manifest's IPC message size (384) matches the driver's SOF_IPC3_MSG_MAX.
   two code mutants.
 - kernelNdSof builds on the OI build host as nixbld1, and `--check`
   rebuilds it the same.  Against main's kernelNdSof only
-  kernel/drv/amd64/audiohd differs (sha256 e889913a..., was 089843d6...).
+  kernel/drv/amd64/audiohd differs (sha256 07d32a4c..., was 089843d6...).
 - Not run: nothing after FW_READY has ever run on a DSP.  EC2 has no SOF
   hardware, so the steps below are code review against Linux only.
 
@@ -95,7 +95,7 @@ hardware.audio.hdaIds = [ "pci8086,51c8" ]; the BE only needs the new
 solnix rev.  To check the module in the BE:
 
 ```sh
-digest -a sha256 /kernel/drv/amd64/audiohd   # e889913a62724a62...
+digest -a sha256 /kernel/drv/amd64/audiohd   # 07d32a4c19a10943...
 ```
 
 The DSP path changes nothing else, so the main audio device (speakers and

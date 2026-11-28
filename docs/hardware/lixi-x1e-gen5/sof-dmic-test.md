@@ -11,7 +11,7 @@ from sof-adl.ri v2.2, are in sof-dmic-status.md.
   replaced by kernelNdSof's (`nix build .#packages.x86_64-solaris.kernelNdSof`;
   hardware.audio.sofDmic.enable does the swap).  The module that reads the
   mailbox windows from the firmware's extended manifest has sha256
-  e889913a...; the older 089843d6... stops at "FW_READY has no mailbox
+  07d32a4c...; the older 089843d6... stops at "FW_READY has no mailbox
   windows".  It must match the BE's kernel: wave11 4a5822399e (`uname -v` =
   solnix-4a5822399e3f).  On an older BE kernel, build kernelNdSof's whole
   tree instead.
