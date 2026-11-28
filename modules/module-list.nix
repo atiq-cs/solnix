@@ -48,6 +48,7 @@
   ./config/tailscale.nix
   ./config/llama-cpp.nix
   ./config/users.nix
+  ./config/project.nix
   ./config/system-path.nix
   ./config/documentation.nix
   ./config/debug-info.nix

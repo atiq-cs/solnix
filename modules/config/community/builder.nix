@@ -172,9 +172,7 @@ in
       message = "solnix.cache.build: tickMin/busyTickMin must not exceed tickMax/busyTickMax."; }
       { assertion = cfg.evalAnchored != "on" || cfg.publish == "on";
         message = "solnix.cache.build.evalAnchored = on needs publish = on (the host's key and gates submit it)."; } ];
-    # the generation owns /etc/project: the gate's stock file (./project.stock, sha256 0b4ce25c..., = the solnix host's and the aarch64 host's) + ours
-    environment.generatedEtc.project = builtins.readFile ./project.stock
-      + "solnix-builder:4242:solnix idle queue builder::root:${cap}\n";
+    solnix.projects = [ "solnix-builder:4242:solnix idle queue builder::root:${cap}" ];
     smf.services.solnix-builder = {
       enable = true;
       category = "site";
