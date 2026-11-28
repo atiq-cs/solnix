@@ -63,8 +63,9 @@
 # over 1 GB splits it instead of giving all of its pages vpages (0029). scripts/test-segvn-reserve.sh.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
-# non-DEBUG build, plus boot/ (loader, forth, fonts) copied from the gate proto,
-# so this has the same shape as the proto subset slices.nix's kernel slice takes.
+# non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
+# the gate proto, so this has the same shape as the proto subset slices.nix's
+# kernel slice takes.
 
 { gate                    # the gate proto (headers + boot/)
 , rev ? "4a5822399e3fef44493aeafd9551614e8530b2e8"
@@ -316,6 +317,26 @@ derivation {
     [ -d "$ROOT/platform/i86pc/amd64" ] && cp -a "$ROOT/platform/i86pc/amd64/." "$out/platform/i86pc/amd64/"
     cp -a "$ROOT/usr/kernel" "$out/usr/kernel"
     cp -a "$gate/boot" "$out/boot"
+    # boot/ keeps only what a loader-booted solnix runs, so it names no host path.  The GRUB tree (its bin/grub) and
+    # symdef are ELF with RUNPATH /usr/gcc/10/lib; update_grub and create_diskmap serve only the GRUB menu (bootadm's
+    # get_grubroot()); root_archive links into a root's usr/sbin and dangles here; nothing runs symdef.  bootadm
+    # update-archive execs the other two, and their #!/bin/ksh -p becomes #!/usr/bin/env ksh, as in the stock tree:
+    # install-be keeps a BE's boot/solaris files across generations, so a store path there would outlive its world.
+    # -p only matters to a setuid ksh, and bootadm runs them as root.
+    B="$out/boot/solaris/bin"
+    find "$out/boot" -type d -exec chmod u+w {} +
+    find "$out/boot/grub" -depth -delete
+    for f in symdef update_grub create_diskmap root_archive; do rm -f "$B/$f"; done
+    for f in create_ramdisk extract_boot_filelist; do
+      [ "$(head -1 "$B/$f")" = '#!/bin/ksh -p' ] || { echo "FATAL: $B/$f does not start #!/bin/ksh -p" >&2; exit 1; }
+      chmod u+w "$B/$f"; { echo '#!/usr/bin/env ksh'; tail -n +2 "$B/$f"; } > "$WORK/sb"; cat "$WORK/sb" > "$B/$f"
+    done
+    [ "$(ls "$B" | tr '\n' ' ')" = "create_ramdisk extract_boot_filelist " ] \
+      || { echo "FATAL: boot/solaris/bin is not bootadm's two scripts: $(ls "$B")" >&2; exit 1; }
+    for f in $(find "$out/boot" -type f); do
+      if [ "$(od -An -tx1 -N4 "$f" | tr -d ' ')" = 7f454c46 ]; then echo "FATAL: an ELF left in boot/: $f" >&2; exit 1; fi
+    done
+    [ -z "$(find "$out/boot" -type l)" ] || { echo "FATAL: a symlink left in boot/" >&2; exit 1; }
     echo "=== kernel-nd: $(find "$out" -type f | wc -l | tr -d ' ') files ==="
     # cd out first: illumos rmdir(2) of the cwd fails with EINVAL
     cd /; find "$WORK" -mindepth 1 -delete || true; rmdir "$WORK" || true
