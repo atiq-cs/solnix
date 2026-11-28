@@ -691,10 +691,13 @@ let
   # before anything opens the console or the console never gets ldterm). Lives
   # as real files at these store paths inside each generation's BE
   # (docs/design-nix-managed-base.md).
+  # init (32-bit) closes a dead utmpx session through PAM (cmd/init/init.c notify_pam_dead), and patch 0019 has its libpam
+  # open modules beside itself, here, with no fallback to the system's: so the slice carries the one module the stock
+  # pam.conf's "other session" stack names (it NEEDs only libpam and libc, both already here).
   early = import ./mk-proto-slice.nix {
     gate = gate'; name = "illumos-early";
     deps = [ libc rtld srcPkgs.zlib srcPkgs.libxml2 ];
-    bins = [ "sbin/init" "sbin/sh" "sbin/zfs" "sbin/mount" "sbin/autopush" ];
+    bins = [ "sbin/init" "sbin/sh" "sbin/zfs" "sbin/mount" "sbin/autopush" "usr/lib/security/pam_unix_session.so.1" ];
     allowUnresolved = [ ];
   };
 
