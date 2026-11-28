@@ -2,16 +2,19 @@
 
 For the maintainer to run on lixi.  No agent has touched lixi.  Everything
 below uses a boot-once BE, so a hang or a panic falls back to the running BE
-on the next power cycle.
+on the next power cycle.  The current state, and the exact lines to expect
+from sof-adl.ri v2.2, are in sof-dmic-status.md.
 
 ## What goes into the test BE
 
 - The kernel of the current lixi BE, with only `kernel/drv/amd64/audiohd`
-  replaced by kernelNdSof's (pr/sof1 585feb60: `nix build
-  .#packages.x86_64-solaris.kernelNdSof`, or the module the build gate made,
-  werk /scratch/solnix-sof3/art/audiohd.sof, sha256 089843d6...).  It must
-  match the BE's kernel: wave11 4a5822399e (`uname -v` = solnix-4a5822399e3f).
-  On an older BE kernel, build kernelNdSof's whole tree instead.
+  replaced by kernelNdSof's (`nix build .#packages.x86_64-solaris.kernelNdSof`;
+  hardware.audio.sofDmic.enable does the swap).  The module that reads the
+  mailbox windows from the firmware's extended manifest has sha256
+  e889913a...; the older 089843d6... stops at "FW_READY has no mailbox
+  windows".  It must match the BE's kernel: wave11 4a5822399e (`uname -v` =
+  solnix-4a5822399e3f).  On an older BE kernel, build kernelNdSof's whole
+  tree instead.
 - `kernel/firmware/audiohd/sof-adl.ri` (sha256 294e5a51...cb30) and
   `kernel/firmware/audiohd/sof-hda-generic-2ch.tplg` (sha256 7896ab52...3c53)
   from `pkgs.solnix.sof-firmware`.
@@ -29,9 +32,9 @@ on the next power cycle.
 ## Expected log lines, in order (each has the registers to diagnose a stop)
 
 1. `sof: DSP found: PP cap 0x..., SPIB cap 0x..., ADSPCS 0x..., rom 0x...`
-2. `sof: firmware X.Y.Z ABI 0x3...... up: hostbox 0x.../N dspbox 0x.../N`
-3. `sof: DMIC pipeline 10 up: N messages, host comp 1xx`
-4. `sof: DMIC capture ready (audio device instance 100)` (instance = audiohd's + 100)
+2. `sof: firmware 2.2.0 ABI 0x3016001 up: hostbox 0xa0000/8192 dspbox 0x81000/4096`
+3. `sof: DMIC pipeline 10 up: 18 messages, host comp 100`
+4. `sof: DMIC capture ready (audio device instance 101)` (instance = audiohd's + 100; audiohd is 1 on lixi)
 
 A stop prints one `sof: ...` warning, then `sof: DSP path off; plain HDA
 continues`.  Speakers and the headset jack must work in every case: check
@@ -45,15 +48,16 @@ with `audioplay` on the first device.
 | `no ROM ack` / `ROM not INIT_DONE` | ROM handshake; the rom/error values decode by hda.h FSR_* |
 | `firmware not entered (... DPIB a of b)` | DPIB 0 = DSP DMA never ran (IOMMU arm below); DPIB = b = signature refused |
 | `no FW_READY` / `bad FW_READY` | firmware crashed or ABI != 3 |
+| `bad extended manifest` / `no mailbox windows in the extended manifest or FW_READY` | the .ri is not sof-adl.ri v2.2 (check its sha256) |
 | `pipeline message i of n (cmd 0x...) failed: error e` | the topology message the firmware refused |
 
 ## Recording
 
 ```sh
 # D = the /dev/sound entry `audioctl list-devices` shows for
-# "Intel DSP digital microphones" (instance 100; the name is not verified yet)
-audiorecord -d "$D" -c 2 -s 48000 -e linear -p mic -t 5 /tmp/mic.wav
-audioplay /tmp/mic.wav
+# "Intel DSP digital microphones": /dev/sound/audiohd:101 on lixi
+audiorecord -d "$D" -c 2 -s 48000 -e linear -t 5 -T wav /var/tmp/mic.wav
+audioplay /var/tmp/mic.wav
 # PipeWire (oss source on the second device):
 pw-record --target <the DMIC node> --rate 48000 --channels 2 /tmp/mic-pw.wav
 ```

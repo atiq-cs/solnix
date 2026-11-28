@@ -596,13 +596,50 @@ sof_ipc3_fw_ready(const uint8_t *buf, uint32_t len, sof_ipc3_ready_t *r)
 	return (0);
 }
 
+/*
+ * One struct sof_ipc_window record of at most avail bytes (its hdr.size
+ * says how many it uses): keep its UPBOX and DOWNBOX regions.  Returns 0,
+ * or SOF_IPC3_EINVAL when the record is malformed.
+ */
+static int
+window_rec(const uint8_t *rec, uint32_t avail, sof_ipc3_box_t *up,
+    sof_ipc3_box_t *down)
+{
+	struct sof_ipc_ext_data_hdr h;
+	struct sof_ipc_window_elem e;
+	uint32_t n, i, eoff;
+
+	if (avail < sizeof (h) + sizeof (n))
+		return (SOF_IPC3_EINVAL);
+	copy(&h, rec, sizeof (h));
+	if (h.hdr.size < sizeof (h) + sizeof (n) || h.hdr.size > avail)
+		return (SOF_IPC3_EINVAL);
+	copy(&n, rec + sizeof (h), sizeof (n));
+	if (n > SOF_IPC_MAX_ELEMS ||
+	    h.hdr.size < sizeof (h) + sizeof (n) + n * sizeof (e))
+		return (SOF_IPC3_EINVAL);
+	for (i = 0; i < n; i++) {
+		eoff = sizeof (h) + sizeof (n) + i * sizeof (e);
+		copy(&e, rec + eoff, sizeof (e));
+		if (e.type == SOF_IPC_REGION_UPBOX) {
+			up->id = e.id;
+			up->off = e.offset;
+			up->size = e.size;
+		} else if (e.type == SOF_IPC_REGION_DOWNBOX) {
+			down->id = e.id;
+			down->off = e.offset;
+			down->size = e.size;
+		}
+	}
+	return (0);
+}
+
 int
 sof_ipc3_ext_windows(const uint8_t *buf, uint32_t len, sof_ipc3_box_t *up,
     sof_ipc3_box_t *down)
 {
 	struct sof_ipc_ext_data_hdr h;
-	struct sof_ipc_window_elem e;
-	uint32_t off, n, i, eoff;
+	uint32_t off;
 
 	zero(up, sizeof (*up));
 	zero(down, sizeof (*down));
@@ -612,28 +649,62 @@ sof_ipc3_ext_windows(const uint8_t *buf, uint32_t len, sof_ipc3_box_t *up,
 			break;
 		if (h.hdr.size < sizeof (h) || h.hdr.size > len - off)
 			return (SOF_IPC3_EINVAL);
-		if (h.type != SOF_IPC_EXT_WINDOW)
-			continue;
-		if (h.hdr.size < sizeof (h) + sizeof (n))
+		if (h.type == SOF_IPC_EXT_WINDOW &&
+		    window_rec(buf + off, h.hdr.size, up, down) != 0)
 			return (SOF_IPC3_EINVAL);
-		copy(&n, buf + off + sizeof (h), sizeof (n));
-		if (n > SOF_IPC_MAX_ELEMS ||
-		    h.hdr.size < sizeof (h) + sizeof (n) + n * sizeof (e))
-			return (SOF_IPC3_EINVAL);
-		for (i = 0; i < n; i++) {
-			eoff = off + sizeof (h) + sizeof (n) + i * sizeof (e);
-			copy(&e, buf + eoff, sizeof (e));
-			if (e.type == SOF_IPC_REGION_UPBOX) {
-				up->id = e.id;
-				up->off = e.offset;
-				up->size = e.size;
-			} else if (e.type == SOF_IPC_REGION_DOWNBOX) {
-				down->id = e.id;
-				down->off = e.offset;
-				down->size = e.size;
-			}
-		}
 	}
+	if (up->size == 0 || down->size == 0)
+		return (SOF_IPC3_EINVAL);
+	return (0);
+}
+
+/*
+ * The extended manifest (SOF src/include/kernel/ext_manifest.h, version
+ * 1.x): a 16-byte header of four words (magic, full_size, header_size,
+ * header_version), then elements of {type, size} plus a payload, size
+ * counting the 8-byte element header.  The checks are Linux's
+ * (ipc3-loader.c sof_ipc3_fw_parse_ext_man()).
+ */
+#define	XMAN_HDR_WORDS		4
+#define	XMAN_ELEM_WINDOW	1	/* SOF_EXT_MAN_ELEM_WINDOW */
+#define	XMAN_VERSION_MAJOR	1	/* SOF_EXT_MAN_VERSION, bits 31:24 */
+
+int
+sof_ipc3_ext_man_windows(const uint8_t *img, uint32_t len, sof_ipc3_box_t *up,
+    sof_ipc3_box_t *down)
+{
+	uint32_t h[XMAN_HDR_WORDS], e[2], off, end;
+	int found = 0;
+
+	zero(up, sizeof (*up));
+	zero(down, sizeof (*down));
+	if (len < sizeof (h))
+		return (SOF_IPC3_EINVAL);
+	copy(h, img, sizeof (h));
+	if (h[0] != SOF_IPC3_XMAN_MAGIC)
+		return (SOF_IPC3_ENOENT);
+	if ((h[3] >> 24) != XMAN_VERSION_MAJOR || h[2] < sizeof (h) ||
+	    h[2] > h[1] || h[1] > len)
+		return (SOF_IPC3_EINVAL);
+
+	/* Walk the elements; together they must fill the manifest exactly. */
+	end = h[1];
+	for (off = h[2]; off < end; off += e[1]) {
+		if (end - off < sizeof (e))
+			return (SOF_IPC3_EINVAL);
+		copy(e, img + off, sizeof (e));
+		if (e[1] < sizeof (e) || e[1] > end - off)
+			return (SOF_IPC3_EINVAL);
+		if (e[0] != XMAN_ELEM_WINDOW)
+			continue;
+		/* The payload is the record FW_READY's ext data may carry. */
+		if (window_rec(img + off + sizeof (e), e[1] - sizeof (e), up,
+		    down) != 0)
+			return (SOF_IPC3_EINVAL);
+		found = 1;
+	}
+	if (!found)
+		return (SOF_IPC3_ENOENT);
 	if (up->size == 0 || down->size == 0)
 		return (SOF_IPC3_EINVAL);
 	return (0);
