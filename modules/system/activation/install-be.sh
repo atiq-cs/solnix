@@ -378,10 +378,24 @@ relink "$ETC" etc/static
   fi || { echo "install-be: FATAL: lay /etc/$f" >&2; exit 1; }
 done || die "laying the managed /etc"
 # links into etc/static that this generation no longer has (a file a previous
-# generation managed): removed, as setup-etc.pl's cleanup does.
-find etc -type l ! -name static | while read -r l; do
-  case "$(rl "$l")" in *static/"${l#etc/}") [ -e "$R$ETC/${l#etc/}" ] || [ -h "$R$ETC/${l#etc/}" ] || rm -f "$l" ;; esac
-done
+# generation managed): removed, as setup-etc.pl's cleanup does.  Where the stock
+# tree has that file, the stock file goes back in its place.  The stock tree is
+# merged only into a fresh BE (step 0), so a BE cloned from a generation that
+# replaced a stock file would otherwise lose it: lixi's lost /etc/project when the
+# queue builder went off (62h), and every non-root SMF method and the greetd login
+# failed.  The ownership pass below gives the copy its stock owner and mode.
+drop_stale_etc() {   # $1 = the generation's etc, $2 = the stock tree (both read through R)
+  find etc -type l ! -name static | while read -r l; do
+    case "$(rl "$l")" in *static/"${l#etc/}") : ;; *) continue ;; esac
+    if [ -e "$R$1/${l#etc/}" ] || [ -h "$R$1/${l#etc/}" ]; then continue; fi
+    rm -f "$l" || { echo "install-be: FATAL: remove the stale /$l" >&2; exit 1; }
+    if [ -f "$R$2/$l" ] && [ ! -h "$R$2/$l" ]; then
+      cp "$R$2/$l" "$l" && chmod u+w "$l" || { echo "install-be: FATAL: lay the stock /$l" >&2; exit 1; }
+      say "/$l: the stock file again (this generation does not generate it)"
+    fi
+  done || die "removing the stale /etc links"
+}
+drop_stale_etc "$ETC" "$STOCK"
 # system.d is the generation's (a boot-archive input, laid as real copies), so the link cleanup above never sees a
 # file an earlier generation laid there: a cloned BE kept it. Removed when this generation does not declare it. lixi
 # carried the installer media's solnix-live-arc (a 512 MB ARC cap) through every generation after its install.
