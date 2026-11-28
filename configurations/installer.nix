@@ -59,14 +59,6 @@ let
     ln -s ${generateConfig} $out/bin/solnix-generate-config
     # Linux-named wrappers over the illumos tools (docs/nixos-iso-tool-parity.md).
     ${lib.concatMapStrings (w: "ln -s ${w} $out/bin/${w.name}\n") compat}
-    # GNU coreutils names the illumos world does not have at all (shred, stat,
-    # readlink, realpath, timeout, sha256sum ...). Only these: the full set would
-    # replace ls/cp/dd/df on /usr/bin, which links to sw/bin. coreutils is already
-    # in the closure (home-manager's dependency), so this adds no bytes.
-    for t in ${lib.concatStringsSep " " gnuOnly}; do
-      [ -e ${live.coreutils}/bin/$t ] || { echo "FATAL: coreutils has no $t" >&2; exit 1; }
-      ln -s ${live.coreutils}/bin/$t $out/bin/$t
-    done
     mkdir -p $out/share/solnix
     ln -s ${liveMethods} $out/share/solnix/live-methods
     ln -s ${liveStore} $out/share/solnix/live-store
@@ -77,8 +69,6 @@ let
   readme = pkgs.writeText "solnix-installer-README" (builtins.readFile ../scripts/live/README);
   compat = map (n: pkgs.writeScript n (builtins.readFile (../scripts/live/compat + "/${n}")))
     [ "lsblk" "lspci" "lsusb" "ip" ];
-  gnuOnly = [ "shred" "stat" "readlink" "realpath" "timeout" "truncate" "nproc" "seq" "tac"
-              "sha1sum" "sha256sum" "sha512sum" "md5sum" "b2sum" "base64" "numfmt" "stdbuf" "whoami" ];
 in
 {
   imports = [ ./base.nix ];

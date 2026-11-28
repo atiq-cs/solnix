@@ -20,6 +20,21 @@
 
 { config, lib, pkgs, ... }:
 
+let
+  # The GNU coreutils names the illumos world has none of (timeout, stat, readlink, realpath, sha256sum, ...): NixOS
+  # carries coreutils on every system (requiredPackages), and scripts expect these.  Only these: the full set would
+  # replace ls/cp/dd/df on /usr/bin, which links to sw/bin, where the world's own tools must win.  coreutils is
+  # already in every system's closure (perl's dependency), so this adds no bytes.
+  gnuOnlyNames = [ "shred" "stat" "readlink" "realpath" "timeout" "truncate" "nproc" "seq" "tac"
+                   "sha1sum" "sha256sum" "sha512sum" "md5sum" "b2sum" "base64" "numfmt" "stdbuf" "whoami" ];
+  gnuOnly = pkgs.runCommand "solnix-gnu-only" { } ''
+    mkdir -p $out/bin
+    for t in ${lib.concatStringsSep " " gnuOnlyNames}; do
+      [ -e ${pkgs.solnix.coreutils}/bin/$t ] || { echo "FATAL: coreutils has no $t" >&2; exit 1; }
+      ln -s ${pkgs.solnix.coreutils}/bin/$t $out/bin/$t
+    done
+  '';
+in
 {
   # Target platform. Canonical Nix system is x86_64-solaris; "illumos" is
   # branding at the attribute layer. See docs/design-nixpkgs-illumos.md §1.
@@ -60,7 +75,7 @@
   environment.systemPackages = with pkgs.solnix; [
     openssh bash nvi less htop top
     nixChain.curl wget bsdfetch tree nano git
-  ];
+  ] ++ [ gnuOnly ];
 
   # /etc/system is generated, NixOS-style: this is its only source, so each
   # tunable is set exactly once. The emulated i8254 PIT is unreliable under some
