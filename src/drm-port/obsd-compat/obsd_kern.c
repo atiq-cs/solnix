@@ -512,7 +512,6 @@ obsd_compat_init(void)
 void
 obsd_compat_fini(void)
 {
-	obsd_sleepq_fini();
 	if (obsd_systq != NULL)
 		taskq_destroy(obsd_systq);
 	obsd_systq = NULL;
