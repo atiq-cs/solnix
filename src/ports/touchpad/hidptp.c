@@ -8,6 +8,12 @@
  * Maximum / Pad Type (0x55/0x59) and Surface/Button Switch (0x57/0x58)
  * feature fields.
  *
+ * ptp_parse_digitizer() walks a touchscreen's descriptor the same way, in
+ * the Digitizer / Touch Screen collection (0x0D/0x04), and also finds a pen
+ * in the Digitizer / Pen collection (0x0D/0x02): In Range, Tip, Barrel,
+ * Secondary Barrel, Eraser, Invert, X/Y, Tip Pressure and X/Y Tilt.  A
+ * touchscreen is a direct device: no buttons, and no Input Mode to switch.
+ *
  * ptp_input() turns one input report into evdev events, multitouch protocol
  * B with single-touch emulation, as Linux hid-multitouch and FreeBSD hmt(4)
  * do: a hybrid-mode frame (Contact Count in its first report, 0 in the
@@ -18,14 +24,22 @@
  * The frame logic follows FreeBSD sys/dev/hid/hmt.c (BSD-2-Clause,
  * Copyright (c) 2014-2020 Vladimir Kondratyev <wulf@FreeBSD.org>).
  *
- * No kernel or libc calls: the same file builds into ihid and into
- * hidptp_test.c, which runs it on lixi's real descriptor.
+ * ptp_pen_input() turns a pen report into the events Linux hid-generic
+ * emits for one: BTN_TOOL_PEN (or BTN_TOOL_RUBBER for the eraser end) while
+ * in range, BTN_TOUCH for the tip, BTN_STYLUS/BTN_STYLUS2 for the barrel
+ * buttons, ABS_X/Y, ABS_PRESSURE and ABS_TILT_X/Y.
+ *
+ * No kernel or libc calls: the same file builds into ihid and usbdigi and
+ * into hidptp_test.c (lixi's touchpad descriptor) and digi_test.c (captured
+ * Wacom touchscreen and pen descriptors).
  */
 #include "hidptp.h"
 #include "evdev/input-event-codes.h"
 
 #define	U(p, u)		(((uint32_t)(p) << 16) | (u))
 #define	TOUCHPAD	U(0x0d, 0x05)
+#define	TOUCHSCREEN	U(0x0d, 0x04)
+#define	PEN		U(0x0d, 0x02)
 #define	DEVCONFIG	U(0x0d, 0x0e)
 #define	FINGER		U(0x0d, 0x22)
 #define	NUSAGE		32
@@ -68,8 +82,76 @@ ptp_res(int32_t lmin, int32_t lmax, int32_t pmin, int32_t pmax, int e,
 	return ((int32_t)((num + den / 2) / den));
 }
 
-int
-ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
+/*
+ * Tilt units per radian from the logical and physical ranges, for a field in
+ * degrees (HID unit 0x14), as Linux hidinput_calc_abs_res(): libinput reads
+ * a nonzero ABS_TILT resolution as units per radian. 0 = not in degrees.
+ */
+static int32_t
+ptp_tilt_res(int32_t lmin, int32_t lmax, int32_t pmin, int32_t pmax, int e,
+    uint32_t unit)
+{
+	uint64_t num, den;
+
+	if (unit != 0x14 || lmax <= lmin || pmax <= pmin)
+		return (0);
+	num = (uint64_t)(lmax - lmin) * 5730;	/* x 57.30 degrees/radian */
+	den = (uint64_t)(pmax - pmin) * 100;
+	for (; e > 0; e--)
+		den *= 10;
+	for (; e < 0; e++)
+		num *= 10;
+	return ((int32_t)((num + den / 2) / den));
+}
+
+/* the pen's fields, in its application collection */
+static void
+pen_field(ptp_pen_desc_t *pen, uint32_t u, uint32_t pos, uint32_t size,
+    const int32_t *g)	/* g: lmin, lmax, pmin, pmax, uexp, unit */
+{
+	switch (u) {
+	case U(0x0d, 0x32): setloc(&pen->range, pos, size); break;
+	case U(0x0d, 0x42): setloc(&pen->tip, pos, size); break;
+	case U(0x0d, 0x44): setloc(&pen->barrel, pos, size); break;
+	case U(0x0d, 0x5a): setloc(&pen->barrel2, pos, size); break;
+	case U(0x0d, 0x45): setloc(&pen->eraser, pos, size); break;
+	case U(0x0d, 0x3c): setloc(&pen->invert, pos, size); break;
+	case U(0x0d, 0x30):
+		setloc(&pen->pressure, pos, size);
+		pen->pmax = g[1];
+		break;
+	case U(0x0d, 0x3d):
+	case U(0x0d, 0x3e):
+		setloc(u == U(0x0d, 0x3d) ? &pen->xtilt : &pen->ytilt, pos,
+		    size);
+		pen->tmin = g[0];
+		pen->tmax = g[1];
+		pen->tres = ptp_tilt_res(g[0], g[1], g[2], g[3], g[4], g[5]);
+		break;
+	case U(0x01, 0x30):
+		setloc(&pen->x, pos, size);
+		pen->xmin = g[0];
+		pen->xmax = g[1];
+		pen->xres = ptp_res(g[0], g[1], g[2], g[3], g[4], g[5]);
+		break;
+	case U(0x01, 0x31):
+		setloc(&pen->y, pos, size);
+		pen->ymin = g[0];
+		pen->ymax = g[1];
+		pen->yres = ptp_res(g[0], g[1], g[2], g[3], g[4], g[5]);
+		break;
+	}
+}
+
+/*
+ * The descriptor walk behind ptp_parse_desc() and ptp_parse_digitizer():
+ * the finger fields of application collection `want` (TOUCHPAD or
+ * TOUCHSCREEN) go in pd, the pen's in pen (if not 0), and the feature
+ * fields in pd wherever they are.  Returns -1 for a malformed descriptor.
+ */
+static int
+ptp_walk(const uint8_t *d, uint32_t len, uint32_t want, ptp_desc_t *pd,
+    ptp_pen_desc_t *pen)
 {
 	struct glob {
 		uint32_t page, unit, rsize, rcount;
@@ -87,6 +169,11 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 
 	for (k = 0; k < sizeof (*pd); k++)
 		z[k] = 0;
+	if (pen != 0) {
+		z = (uint8_t *)pen;
+		for (k = 0; k < sizeof (*pen); k++)
+			z[k] = 0;
+	}
 	z = (uint8_t *)&g;
 	for (k = 0; k < sizeof (g); k++)
 		z[k] = 0;
@@ -157,7 +244,7 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 				app = u;
 			cs[csp].usage = u;
 			cs[csp].finger = -1;
-			if (u == FINGER && app == TOUCHPAD && finger < 0 &&
+			if (u == FINGER && app == want && finger < 0 &&
 			    pd->nfingers < PTP_MAX_FINGERS)
 				finger = cs[csp].finger = pd->nfingers++;
 			csp++;
@@ -196,13 +283,25 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 				    (uint32_t)nu - 1] : 0;
 				uint32_t pos = off + n * g.rsize;
 
-				if (kind == K_IN && app == TOUCHPAD) {
+				if (kind == K_IN && app == PEN && pen != 0) {
+					int32_t gv[6] = { g.lmin, g.lmax,
+					    g.pmin, g.pmax, g.uexp,
+					    (int32_t)g.unit };
+
+					if (pen->rid == 0)
+						pen->rid = g.rid;
+					if (g.rid == pen->rid)
+						pen_field(pen, u, pos, g.rsize,
+						    gv);
+					continue;
+				}
+				if (kind == K_IN && app == want) {
 					if (pd->rid == 0)
 						pd->rid = g.rid;
 					if (g.rid != pd->rid)
 						continue;
 				}
-				if (kind == K_IN && app == TOUCHPAD &&
+				if (kind == K_IN && app == want &&
 				    finger >= 0) {
 					switch (u) {
 					case U(0x0d, 0x42):
@@ -242,7 +341,7 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 						}
 						break;
 					}
-				} else if (kind == K_IN && app == TOUCHPAD) {
+				} else if (kind == K_IN && app == want) {
 					if (u == U(0x0d, 0x54))
 						setloc(&pd->ccount, pos, g.rsize);
 					else if (u == U(0x0d, 0x56))
@@ -294,6 +393,11 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 		return (-1);
 	for (k = 0; k < (uint32_t)nrb; k++) {
 		uint16_t b = (rb[k].bits + 7) / 8;
+		if (rb[k].kind == K_IN && b + (rb[k].rid != 0) > pd->inmax)
+			pd->inmax = b + (rb[k].rid != 0);
+		if (rb[k].kind == K_IN && pen != 0 && pen->rid != 0 &&
+		    rb[k].rid == pen->rid)
+			pen->rlen = b;
 		if (rb[k].kind == K_IN && rb[k].rid == pd->rid)
 			pd->rlen = b;
 		else if (rb[k].kind == K_FEAT && rb[k].rid == pd->mode_rid)
@@ -303,13 +407,48 @@ ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
 		if (rb[k].kind == K_FEAT && rb[k].rid == pd->sel_rid)
 			pd->sel_len = b;
 	}
-	/* a touchpad: report id, finger 0 with tip and X/Y, input mode */
-	if (pd->rid == 0 || pd->nfingers == 0 || pd->f[0].tip.size == 0 ||
-	    pd->f[0].x.size == 0 || pd->f[0].y.size == 0 ||
-	    pd->mode_rid == 0 || pd->mode.size == 0 || pd->xmax <= pd->xmin ||
-	    pd->ymax <= pd->ymin)
+	return (0);
+}
+
+/* fingers: report id, finger 0 with tip and X/Y, a real X/Y range */
+static int
+ptp_fingers_ok(const ptp_desc_t *pd)
+{
+	return (pd->rid != 0 && pd->nfingers != 0 && pd->f[0].tip.size != 0 &&
+	    pd->f[0].x.size != 0 && pd->f[0].y.size != 0 &&
+	    pd->xmax > pd->xmin && pd->ymax > pd->ymin);
+}
+
+int
+ptp_parse_desc(const uint8_t *d, uint32_t len, ptp_desc_t *pd)
+{
+	/* a touchpad: the fingers, and an Input Mode to switch it to PTP */
+	if (ptp_walk(d, len, TOUCHPAD, pd, 0) != 0 || !ptp_fingers_ok(pd) ||
+	    pd->mode_rid == 0 || pd->mode.size == 0)
 		return (-1);
 	return (0);
+}
+
+/*
+ * A touchscreen and its pen. Returns 0 when either was found: pd->rid or
+ * pen->rid is 0 for the one that is missing. A touchscreen needs only the
+ * fingers; a pen needs a report id, In Range or Tip, and X/Y with a range.
+ */
+int
+ptp_parse_digitizer(const uint8_t *d, uint32_t len, ptp_desc_t *pd,
+    ptp_pen_desc_t *pen)
+{
+	if (ptp_walk(d, len, TOUCHSCREEN, pd, pen) != 0)
+		return (-1);
+	pd->direct = 1;
+	pd->nbuttons = 0;
+	if (!ptp_fingers_ok(pd))
+		pd->rid = 0;
+	if (pen->rid == 0 || (pen->range.size == 0 && pen->tip.size == 0) ||
+	    pen->x.size == 0 || pen->y.size == 0 || pen->xmax <= pen->xmin ||
+	    pen->ymax <= pen->ymin)
+		pen->rid = 0;
+	return (pd->rid != 0 || pen->rid != 0 ? 0 : -1);
 }
 
 uint32_t
@@ -394,7 +533,8 @@ static const uint16_t ptp_btn[PTP_MAX_BUTTONS] = { BTN_LEFT, BTN_RIGHT,
 
 /* frame end: touch count, tool, pointer emulation, buttons, timestamp, sync */
 static void
-frame_end(ptp_state_t *st, evb_t *b, uint32_t btns, int stamp, uint16_t scan)
+frame_end(ptp_state_t *st, evb_t *b, uint32_t btns, int stamp, uint16_t scan,
+    int direct)
 {
 	int s, n = 0, oldest = -1, was = st->ntouch;
 
@@ -408,7 +548,7 @@ frame_end(ptp_state_t *st, evb_t *b, uint32_t btns, int stamp, uint16_t scan)
 	}
 	if ((n > 0) != (was > 0))
 		emit(b, EV_KEY, BTN_TOUCH, n > 0);
-	if (was != n) {
+	if (was != n && !direct) {
 		if (was > 0)
 			emit(b, EV_KEY, ptp_tools[(was > 5 ? 5 : was) - 1], 0);
 		if (n > 0)
@@ -514,7 +654,7 @@ ptp_input(const ptp_desc_t *pd, ptp_state_t *st, const uint8_t *r,
 	for (i = 0; i < pd->nbuttons; i++)
 		btns |= (ptp_get(p, plen, pd->btn[i]) != 0) << i;
 	frame_end(st, &b, btns, pd->scantime.size != 0,
-	    ptp_get(p, plen, pd->scantime));
+	    ptp_get(p, plen, pd->scantime), pd->direct);
 	return (b.n);
 }
 
@@ -533,6 +673,115 @@ ptp_release_all(ptp_state_t *st, ptp_ev_t *ev, int max)
 		st->s[s].seen = 0;
 	}
 	st->todo = 0;
-	frame_end(st, &b, 0, 0, 0);
+	frame_end(st, &b, 0, 0, 0, st->direct);
+	return (b.n);
+}
+
+/* a pen axis: emit the value if it changed (or always, after a tool change) */
+static void
+pen_abs(evb_t *b, uint16_t code, int32_t *last, int32_t v, int force)
+{
+	if (force || *last != v)
+		emit(b, EV_ABS, code, v);
+	*last = v;
+}
+
+/* a sign-extended field (tilt: -90..90 in 8 or 16 bits) */
+static int32_t
+pen_signed(const uint8_t *p, uint32_t plen, ptp_loc_t l)
+{
+	uint32_t v = ptp_get(p, plen, l);
+
+	if (l.size > 0 && l.size < 32 && (v >> (l.size - 1)) & 1)
+		v |= ~0U << l.size;
+	return ((int32_t)v);
+}
+
+/* the in-range pen leaves: tip, buttons and pressure up, then the tool */
+static void
+pen_lift(ptp_pen_state_t *ps, evb_t *b)
+{
+	if (ps->pressure != 0)
+		emit(b, EV_ABS, ABS_PRESSURE, ps->pressure = 0);
+	if (ps->touch)
+		emit(b, EV_KEY, BTN_TOUCH, ps->touch = 0);
+	if (ps->stylus)
+		emit(b, EV_KEY, BTN_STYLUS, ps->stylus = 0);
+	if (ps->stylus2)
+		emit(b, EV_KEY, BTN_STYLUS2, ps->stylus2 = 0);
+	emit(b, EV_KEY, ps->tool, 0);
+	emit(b, EV_SYN, SYN_REPORT, 0);
+	ps->tool = 0;
+}
+
+/*
+ * One pen report, [report id][payload]. Returns the number of events put in
+ * ev, or -1 for a report that is not the pen's. While the pen is in range
+ * its tool key is down (BTN_TOOL_RUBBER when the Eraser or Invert bit says
+ * the eraser end faces the screen), its axes follow, and the tip is
+ * BTN_TOUCH. Leaving range lifts the tip and the buttons, then the tool.
+ */
+int
+ptp_pen_input(const ptp_pen_desc_t *pen, ptp_pen_state_t *ps,
+    const uint8_t *r, uint32_t len, ptp_ev_t *ev, int max)
+{
+	evb_t b = { ev, 0, max };
+	const uint8_t *p = r + 1;
+	uint32_t plen = len - 1;
+	int in, tip, er, rub, st1, st2, force;
+	uint16_t tool;
+
+	if (len < 1 || r[0] != pen->rid || plen < pen->rlen)
+		return (-1);
+	/* the eraser end down is a touch too (Eraser set, Tip clear) */
+	er = ptp_get(p, plen, pen->eraser) != 0;
+	tip = ptp_get(p, plen, pen->tip) != 0 || er;
+	rub = er || ptp_get(p, plen, pen->invert) != 0;
+	in = pen->range.size ? ptp_get(p, plen, pen->range) != 0 : tip;
+	in = in || tip;
+	tool = !in ? 0 : rub ? BTN_TOOL_RUBBER : BTN_TOOL_PEN;
+	st1 = in && ptp_get(p, plen, pen->barrel) != 0;
+	st2 = in && ptp_get(p, plen, pen->barrel2) != 0;
+	tip = tip && in;
+
+	/* a tool change first lifts the old tool, so no frame has both */
+	if (ps->tool != 0 && ps->tool != tool)
+		pen_lift(ps, &b);
+	if (tool == 0)
+		return (b.n);
+	force = ps->tool != tool;
+	if (force)
+		emit(&b, EV_KEY, tool, 1);
+	ps->tool = tool;
+	pen_abs(&b, ABS_X, &ps->x, ptp_get(p, plen, pen->x), force);
+	pen_abs(&b, ABS_Y, &ps->y, ptp_get(p, plen, pen->y), force);
+	if (pen->pressure.size)
+		pen_abs(&b, ABS_PRESSURE, &ps->pressure, tip ?
+		    ptp_get(p, plen, pen->pressure) : 0, force);
+	if (pen->xtilt.size && pen->ytilt.size) {
+		pen_abs(&b, ABS_TILT_X, &ps->xtilt,
+		    pen_signed(p, plen, pen->xtilt), force);
+		pen_abs(&b, ABS_TILT_Y, &ps->ytilt,
+		    pen_signed(p, plen, pen->ytilt), force);
+	}
+	if (tip != ps->touch)
+		emit(&b, EV_KEY, BTN_TOUCH, ps->touch = tip);
+	if (st1 != ps->stylus)
+		emit(&b, EV_KEY, BTN_STYLUS, ps->stylus = st1);
+	if (st2 != ps->stylus2)
+		emit(&b, EV_KEY, BTN_STYLUS2, ps->stylus2 = st2);
+	if (b.n > 0)
+		emit(&b, EV_SYN, SYN_REPORT, 0);
+	return (b.n);
+}
+
+/* The pen out of range (a lost report, close): one frame, or nothing. */
+int
+ptp_pen_release(ptp_pen_state_t *ps, ptp_ev_t *ev, int max)
+{
+	evb_t b = { ev, 0, max };
+
+	if (ps->tool != 0)
+		pen_lift(ps, &b);
 	return (b.n);
 }
