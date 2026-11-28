@@ -1,4 +1,4 @@
-# cli/rust-port1.nix -- Rust tools of the maintainer's floki home (lane port1, 2026-11-25), as ./rust-dd1.nix: on cargoPkg (../cargo.nix),
+# cli/rust-port1.nix -- Rust tools of the maintainer's workstation (lane port1, 2026-11-25), as ./rust-dd1.nix: on cargoPkg (../cargo.nix),
 # each source pinned by its tarball sha256, its `cargo vendor --locked` by our FOD's NAR hash (nixpkgs' cargoHash is for its own
 # fetcher). Build flags nixpkgs f4a03c0's. A new file: no served drv moves.
 { cargoPkg, chk, nix }:

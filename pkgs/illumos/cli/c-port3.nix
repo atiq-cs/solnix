@@ -1,5 +1,5 @@
-# cli/c-port3.nix -- OCaml and the OCaml tools of the maintainer's floki home (lane port3, 2026-11-26; the list is lane hm4b's
-# floki-tools-missing.md). A new file, so no served drv moves; x86 only (null gtkMeson on aarch64 drops it), as c-port1.nix.
+# cli/c-port3.nix -- OCaml and the OCaml tools of the maintainer's workstation (lane port3, 2026-11-26; the list is lane hm4b's
+# list of the workstation's missing tools). A new file, so no served drv moves; x86 only (null gtkMeson on aarch64 drops it), as c-port1.nix.
 # Store-only builds (nativeTools), each with an in-build check that runs the tool on real input. Versions, sources, patches and
 # flags are nixpkgs f4a03c0's, pinned by sha256 (equal to nixpkgs' flat or NAR hash, measured); where a recipe departs from
 # nixpkgs, the comment says why.
@@ -15,7 +15,7 @@ let
   # ocaml (LGPL-2.1 with the OCaml linking exception): the compilers (bytecode and the native amd64 backend, which upstream
   # supports on illumos: configure's x86_64-*-solaris* arm, natdynlink on), the runtime, the standard library, ocamldoc and the
   # tools. 5.4.1, nixpkgs' ocaml-ng.ocamlPackages_5_4 (its ocaml/5.4.nix through generic.nix): unison's archives and wire
-  # protocol on the maintainer's floki come from a unison built on OCaml 5.4.1, and lixi's must match it. As nixpkgs: -prefix
+  # protocol on the maintainer's workstation come from a unison built on OCaml 5.4.1, and the laptop's must match it. As nixpkgs: -prefix
   # $out, `make defaultentry` (world.opt), `make install` (installopt included), and the include/caml link. --without-zstd:
   # nixpkgs gives configure no zstd, so its .cmt/.cmi are uncompressed; say so instead of leaving it to what pkg-config finds.
   # Departs from nixpkgs where `nix-store --check`, which builds at a scratch out and rewrites only that hash string, would
@@ -89,7 +89,7 @@ let
 in {
   inherit ocaml;
 
-  # unison (GPL-3.0-or-later): the bidirectional file synchronizer, 2.54.0 on OCaml 5.4.1 (the version pair floki runs:
+  # unison (GPL-3.0-or-later): the bidirectional file synchronizer, 2.54.0 on OCaml 5.4.1 (the version pair the workstation runs:
   # `unison version 2.54.0 (ocaml 5.4.1)`). As nixpkgs' unison with enableX11 = false (the text UI, unison-fsmonitor and the
   # man page; no lablgtk3 GUI): its make, PREFIX=$out, and its fix-ocamlfind-env patch (the build's shell commands keep the
   # environment). No findlib: make_tools.ml uses ocamlfind only to find lablgtk3, and without it looks in the OCaml libdir

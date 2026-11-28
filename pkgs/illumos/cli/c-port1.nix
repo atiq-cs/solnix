@@ -1,5 +1,5 @@
-# cli/c-port1.nix -- C tools of the maintainer's floki home that solnix did not build (lane port1, 2026-11-25; the list is lane
-# hm4b's floki-tools-missing.md). A new file, so no served drv moves; x86 only (null gtkMeson on aarch64 drops it), as c-dd1.nix.
+# cli/c-port1.nix -- C tools of the maintainer's workstation that solnix did not build (lane port1, 2026-11-25; the list is lane
+# hm4b's list of the workstation's missing tools). A new file, so no served drv moves; x86 only (null gtkMeson on aarch64 drops it), as c-dd1.nix.
 # Store-only builds (nativeTools), each with an in-build check that runs the tool on real input. Versions, sources, patches and
 # flags are nixpkgs f4a03c0's, pinned by sha256 (equal to nixpkgs' flat or NAR hash, measured); where a recipe departs from
 # nixpkgs, the comment says why.
