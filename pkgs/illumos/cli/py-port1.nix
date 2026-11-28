@@ -1,4 +1,4 @@
-# cli/py-port1.nix -- Python applications of the maintainer's floki home (lane port1, 2026-11-25: trash-cli, pytest, ranger) and the
+# cli/py-port1.nix -- Python applications of the maintainer's workstation (lane port1, 2026-11-25: trash-cli, pytest, ranger) and the
 # libraries they need, on ../python.nix's buildPythonPackage, as ./py-dd1.nix: versions, sources (pinned by sha256, each equal to
 # nixpkgs f4a03c0's flat or NAR hash, measured), build-systems and dependencies are nixpkgs'; libraries carry nixpkgs' drv name
 # (python3.13-<pname>), applications their pname. The shared build-system libraries are py-dd1.nix's. A new file: no served drv moves.
