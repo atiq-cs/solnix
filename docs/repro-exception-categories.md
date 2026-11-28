@@ -218,6 +218,7 @@ The real perl pair is in the real-case run and FAILs (a), (b), (e5) and `detect`
   is required for an out whose recipe runs configure probes of the running system (perl's Configure, autoconf
   `AC_RUN_IFELSE`, anything that compiles and runs a program to learn a value).  Its NarHash must equal the other
   votes'.  A mismatch holds the out, as a suspected (f) case, until the recipe is fixed.
+  scripts/fvote-setup.sh sets that voter up on a stock OpenIndiana host, and scripts/fvote.sh casts its votes.
 - Today dixi-x1 and dixi-x2 run one BE (kernel solnix-4a5822399e3f) and differ only in CPU count and RAM (KSCAN).
   They can stand as the two votes for (a) and (b), but between them they can't detect (f): both would vote for a
   perl that no stock-kernel builder reproduces.
