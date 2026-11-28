@@ -1866,6 +1866,15 @@ in
   cosmic-settings-daemon = let a = removeAttrs cosmic.cosmic-settings-daemon.drvAttrs [ "buildKey" ] // {
       prep = "python3 ${./csd-backlight-illumos.py} $PWD"; };
     in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
+  # cosmic-session and cosmic-panel with launch-pads children on the parents stdout and stderr (./launch-pad-stdio-illumos.py
+  # says why: without it every applet, panel button and pop-launcher aborts with a core at each logout). Set here, not in
+  # graphics/, for the reason cosmic-term below is: only these two vendor launch-pad, so only they move.
+  cosmic-session = let a = removeAttrs cosmic.cosmic-session.drvAttrs [ "buildKey" ] // {
+      prep = cosmic.cosmic-session.drvAttrs.prep + "\npython3 ${./launch-pad-stdio-illumos.py} $PWD/vendor"; };
+    in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
+  cosmic-panel = let a = removeAttrs cosmic.cosmic-panel.drvAttrs [ "buildKey" ] // {
+      prep = cosmic.cosmic-panel.drvAttrs.prep + "\npython3 ${./launch-pad-stdio-illumos.py} $PWD/vendor"; };
+    in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
   # the COSMIC helper apps beyond the core set (./desktop/cosmic-extra.nix): cosmic-edit's cargoApp attrs with their own
   # source, so graphics/ and its outs do not move.
   inherit (import ./desktop/cosmic-extra.nix {
@@ -1888,7 +1897,7 @@ in
       libDeps = [ gtk.pcre2 graphics.libffi srcPkgs.zlib graphics.libdrm ]; })
     cosmic-osk cosmic-ext-calendar cosmic-ext-tweaks cosmic-ext-calculator cosmic-viewer cosmic-reader cosmic-monitor cosmic-initial-setup
     cosmic-player xdg-desktop-portal-cosmic cosmonaut-installer;
-  inherit (cosmic) cosmic-comp cosmic-session cosmic-panel cosmic-applets cosmic-launcher
+  inherit (cosmic) cosmic-comp cosmic-applets cosmic-launcher
     cosmic-app-library cosmic-notifications cosmic-osd cosmic-bg cosmic-workspaces cosmic-randr cosmic-idle
     cosmic-settings cosmic-files cosmic-edit cosmic-store cosmic-screenshot cosmic-greeter greetd;
   inherit (cosmicData) open-sans noto-sans noto-sans-mono fira-mono freefont-ttf hicolor-icon-theme pop-icon-theme cosmic-icons;
