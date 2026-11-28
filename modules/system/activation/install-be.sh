@@ -461,15 +461,19 @@ mv etc/dacf.conf.new etc/dacf.conf || die "laying /etc/dacf.conf"
 # So logindevperm keeps card* only (the seat's nodes), and a cloned BE drops its DRM shadow nodes.
 # The panel backlight's brightness node (i915, /dev/backlight/<name>/brightness) goes to the console user too,
 # still 0644: what logind's SetBrightness allows the active session on Linux. Its shadow node goes as card*'s.
+# So does the keyboard light's (tphkey, /dev/leds/<name>/brightness; '*' because logindevperm splits its device
+# list on ':', which the Linux name tpacpi::kbd_backlight carries), which UPower sets for the session on Linux.
 lay_drm_perms() {
   sed 's,/dev/dri/\*,/dev/dri/card[0-9]+,' etc/logindevperm > etc/logindevperm.new \
     && { grep -q '^/dev/vt/console_user[[:space:]].*/dev/backlight/' etc/logindevperm.new \
       || printf '/dev/vt/console_user\t0644\t/dev/backlight/*/brightness\t# panel backlight\n' >> etc/logindevperm.new; } \
+    && { grep -q '^/dev/vt/console_user[[:space:]].*/dev/leds/' etc/logindevperm.new \
+      || printf '/dev/vt/console_user\t0644\t/dev/leds/*/brightness\t# keyboard light\n' >> etc/logindevperm.new; } \
     && mv etc/logindevperm.new etc/logindevperm \
     && chown 0:3 etc/logindevperm && chmod 0644 etc/logindevperm || die "laying /etc/logindevperm"
   # only a BE dataset's own /devices (devfs's attribute store), never a mounted devfs or the running root
   if [ -z "${SOLNIX_LIVE:-}" ] && [ "$(cd "$ROOT" && pwd -P)" != / ] && [ -d devices ] && [ "$(df -n devices 2>/dev/null | awk '{print $NF}')" = zfs ]; then
-    find devices -type c \( -name '*:card[0-9]' -o -name '*:card[0-9][0-9]' -o -name '*:renderD[0-9][0-9][0-9]' -o -name 'display@*:brightness' \) \
+    find devices -type c \( -name '*:card[0-9]' -o -name '*:card[0-9][0-9]' -o -name '*:renderD[0-9][0-9][0-9]' -o -name 'display@*:brightness' -o -name 'tphkey@*:brightness' \) \
       -exec rm -f {} + || die "dropping DRM shadow nodes"
   fi
 }
