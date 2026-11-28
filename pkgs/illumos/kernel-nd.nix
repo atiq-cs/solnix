@@ -10,6 +10,8 @@
 #
 # WHAT IT BUILDS: usr/src/tools, then usr/src/uts (intel, then i86pc), in a
 # `bldenv +d` (non-DEBUG) environment -- nightly -t's order without the userland.
+# Then kmdb from usr/src/cmd/mdb (misc/kmdbmod and the kernel/kmdb dmods), so a
+# boot with -k (loader boot_kmdb=YES) loads the debugger; nothing loads it otherwise.
 # Host /opt/onbld (dmake, bldenv) and gcc 10 are BUILD tools only. Userland stays the gate proto's; the kernel does not link it.
 # The few uts modules that include $(ROOT)/usr/include get the gate proto's
 # headers (same source rev; headers do not depend on DEBUG).
@@ -138,6 +140,9 @@ derivation {
   # leaves it unset, so without this a kernel built in December differs from the same kernel built in November.
   # illumos.sh leaves RELEASE_DATE to the distribution's env file; solnix.sh sets it from this.
   SOURCE_DATE_EPOCH = sourceDateEpoch;
+  # 0017 is userland (gate.nix), but its cmd/mdb ipc.c hunk follows 0015's kshmid_t change, and the kmdb dmods built
+  # here compile that file.
+  lxUserland = ../../scripts/patches/0017-lx-userland.patch;
   patches = builtins.concatStringsSep " " (map (p: "${p}") (patches ++ extraPatches));
 
   args = [ "-c" ''
@@ -156,6 +161,11 @@ derivation {
     export HOME="$WORK/home"
     cp -a "$src/." "$GATE/"; chmod -R u+w "$GATE"; cd "$GATE"
     for p in $patches; do echo "=== patch $p"; patch -p1 --fuzz=0 < "$p"; done
+    echo "=== patch $lxUserland (cmd/mdb/common/modules/ipc/ipc.c only)"
+    awk '/^diff --git/ { keep = ($3 == "a/usr/src/cmd/mdb/common/modules/ipc/ipc.c") } keep' "$lxUserland" \
+      | patch -p1 --fuzz=0
+    grep -q 'shmid->shm_opts & SHM_PROT_MASK' usr/src/cmd/mdb/common/modules/ipc/ipc.c \
+      || { echo "FATAL: 0017's ipc dmod hunk not applied" >&2; exit 1; }
     grep -q '^int pit_is_broken = 1;' usr/src/uts/i86pc/os/tscc_pit.c \
       || { echo "FATAL: pit_is_broken default not applied" >&2; exit 1; }
     grep -q '^	tzmon_hkey_enable();' usr/src/uts/i86pc/io/tzmon/tzmon.c \
@@ -271,8 +281,10 @@ derivation {
     } >> solnix.sh
 
     ROOT="$GATE/proto/root_i386"
-    mkdir -p "$ROOT/usr"
-    cp -a "$gate/usr/include" "$ROOT/usr/include"; chmod -R u+w "$ROOT"
+    mkdir -p "$ROOT/usr/share/lib"
+    cp -a "$gate/usr/include" "$ROOT/usr/include"
+    # kmdb's terminal table is generated from the terminfo database (cmd/mdb's tigen reads $ROOT's).
+    cp -a "$gate/usr/share/lib/terminfo" "$ROOT/usr/share/lib/terminfo"; chmod -R u+w "$ROOT"
 
     # nightly -t's sequence, restricted to what the kernel needs: bootstrap +
     # install the workspace tools (this rev links with its own sgs ld at
@@ -298,6 +310,30 @@ derivation {
     # intel first (genunix + genassym prereqs, then every module), then i86pc
     cd "$SRC/uts/intel" && $M install.prereq && $M install
     cd "$SRC/uts/i86pc" && $M install
+    # kmdb: the uts build installs only the kmdb driver (drv/kmdb); the debugger itself, misc/kmdbmod, and its dmods
+    # are built in cmd/mdb.  Only their kernel halves are built: the standalone libraries they link (libumem's,
+    # libdisasm's, libsaveargs'), mdb_ks's kmod object, then kmdbmod, then each kvm dmod's kmdb copy (its $(ROOTKMOD)
+    # target; the userland .so halves need the world's libraries, which this tree does not have).  A module marked
+    # MODULE_BUILD_TYPE = mdb has no kmdb copy.  The set is the gate's own (developer/debug/mdb and the driver
+    # packages).
+    echo "=== kmdb"
+    cd "$SRC/cmd/mdb" && $M install_h
+    cd "$SRC/cmd/mdb/tools" && $M install
+    cd "$SRC/lib/libumem/amd64" && $M all.standalone
+    for l in libdisasm libsaveargs; do ( cd "$SRC/lib/$l/amd64" && $M install.standalone ); done
+    cd "$SRC/cmd/mdb/intel/amd64/mdb_ks" && $M kmod/mdb_ks
+    for d in libstand libstandctf kmdb; do ( cd "$SRC/cmd/mdb/intel/amd64/$d" && $M install ); done
+    cd "$SRC/cmd/mdb"
+    for f in $(grep -l '^MDBTGT[[:space:]]*=[[:space:]]*kvm' intel/amd64/*/Makefile intel/modules/*/amd64/Makefile \
+                 i86pc/modules/*/amd64/Makefile) intel/amd64/mdb_ds/Makefile; do
+      case $f in intel/amd64/mdb_ks/*) continue;; esac
+      grep -q '^MODULE_BUILD_TYPE[[:space:]]*=[[:space:]]*mdb' "$f" && continue
+      m=$(sed -n 's/^MODULE[[:space:]]*=[[:space:]]*\(.*\)\.so$/\1/p' "$f")
+      d="$ROOT/kernel/kmdb/amd64"
+      case $f in i86pc/*) d="$ROOT/platform/i86pc/kernel/kmdb/amd64";; esac
+      grep -q '^ROOTKMOD[[:space:]]*=[[:space:]]*$(ROOT)/usr/kernel/kmdb' "$f" && d="$ROOT/usr/kernel/kmdb/amd64"
+      ( cd "$(dirname "$f")" && $M "$d/$m" )
+    done
     EOS
     $onbld/bin/bldenv +d solnix.sh "bash $WORK/uts.sh"
 
@@ -334,6 +370,21 @@ derivation {
     # unix defines the brand int80 entry, and every lx module and its generic dependencies were built (0015, 0016)
     elfdump -s $U | awk '$NF=="brand_sys_int80" && $4=="FUNC" && $8!="UNDEF"' | grep -q . \
       || { echo "FATAL: unix does not define brand_sys_int80 (0015 not compiled in)" >&2; exit 1; }
+    # kmdb loads (misc/kmdbmod, which needs misc/ctf), and its dmods are built non-DEBUG like the kernel they read.
+    K=$ROOT/kernel/misc/amd64/kmdbmod
+    [ -f "$K" ] && [ -f "$ROOT/kernel/drv/amd64/kmdb" ] || { echo "FATAL: kmdb not built ($K)" >&2; exit 1; }
+    elfdump -d "$K" | awk '$2 == "NEEDED" {print $4}' | grep -qx misc/ctf \
+      || { echo "FATAL: $K does not NEED misc/ctf" >&2; exit 1; }
+    for m in genunix krtld zfs ip sd usba; do
+      [ -f "$ROOT/kernel/kmdb/amd64/$m" ] || { echo "FATAL: missing kmdb dmod $m" >&2; exit 1; }
+    done
+    [ -f "$ROOT/platform/i86pc/kernel/kmdb/amd64/unix" ] || { echo "FATAL: missing the unix kmdb dmod" >&2; exit 1; }
+    # the gate's own set at this rev: 49 in kernel/kmdb, 4 platform (apix pcplusmp unix uppc), 3 in usr/kernel
+    for d in kernel/kmdb/amd64:49 platform/i86pc/kernel/kmdb/amd64:4 usr/kernel/kmdb/amd64:3; do
+      n=$(ls "$ROOT/''${d%:*}" | wc -l | tr -d ' ')
+      [ "$n" = "''${d#*:}" ] || { echo "FATAL: $n kmdb dmods in ''${d%:*}, want ''${d#*:}" >&2; exit 1; }
+    done
+    echo "OK kmdb: kmdbmod and 56 dmods"
     for m in usr/kernel/brand/amd64/lx_brand usr/kernel/fs/amd64/lx_proc usr/kernel/fs/amd64/lx_sysfs \
              usr/kernel/fs/amd64/lx_devfs usr/kernel/fs/amd64/lx_cgroup usr/kernel/fs/amd64/lxautofs \
              usr/kernel/drv/amd64/lx_ptm usr/kernel/drv/amd64/lx_systrace kernel/socketmod/amd64/lx_netlink \
