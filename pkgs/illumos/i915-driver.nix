@@ -134,6 +134,9 @@ derivation {
     # context still used it (the test laptop's vmdump.5: uvm_obj_wire on the freed uao).
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-declock.patch" ) >&2
     grep -q 'if (atomic_add_unless(v, -1, 1))' "$O/include/linux/spinlock.h" || { echo "FATAL: obsd-declock.patch not applied" >&2; exit 1; }
+    # drmopen's minor carries the cdev's clone index (i915_il_ominor), so it must not overwrite drm_minor.index, the
+    # drm_minors_xa key: drm_minor_alloc_release then erased the wrong key, and every detach leaked ids 0 and 128.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-minorindex.patch" ) >&2
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
     echo "obsd drm $(cat "$O/OPENBSD_REV")" >&2

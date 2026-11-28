@@ -1,4 +1,4 @@
-drm_drv.c: keep drm_minor index as the xarray key (illumos port; see gate.mk)
+drm_drv.c: keep drm_minor index as the xarray key (illumos; see i915-driver.nix)
 
 --- a/drm_drv.c
 +++ b/drm_drv.c
