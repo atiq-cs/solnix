@@ -61,6 +61,9 @@
 # segvn's setprot, incore (pmap, /proc map and xmap), sync and swapout walks look at an anon slot before entering it, so
 # they no longer allocate the anon_map's 4 KB chunks over pages never faulted (0028), and a partial mprotect of a segment
 # over 1 GB splits it instead of giving all of its pages vpages (0029). scripts/test-segvn-reserve.sh.
+# 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
+# forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
+# scripts/test-forbidnullmap-pie.sh.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -87,7 +90,8 @@
               ../../scripts/patches/0021-mmap-hint-stock-choose-addr.patch
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
-              ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch ]
+              ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
@@ -188,6 +192,8 @@ derivation {
       || { echo "FATAL: segvn anon-slot peek patch (0028) not applied" >&2; exit 1; }
     grep -q '^size_t	segvn_setprot_split_size = 1UL << 30;' $SV && grep -q '^			nseg = segvn_split_seg(seg, lo);' $SV \
       || { echo "FATAL: segvn setprot split patch (0029) not applied" >&2; exit 1; }
+    grep -q '^				bigwad->exenv.ex_brkbase = lowbrk;' usr/src/uts/common/exec/elf/elf.c \
+      || { echo "FATAL: PIE brk above forbidnullmap patch (0030) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
