@@ -34,6 +34,26 @@ let
       ln -s ${pkgs.solnix.coreutils}/bin/$t $out/bin/$t
     done
   '';
+  # gzip, gunzip, zcat and gzcat in /usr/bin, from pkgs.solnix.gzip: NixOS's system path carries gzip too, and the
+  # world has none.  illumos tar(1) runs /usr/bin/gzcat (x or t of a gzip file), /usr/bin/gzip (z on create) and
+  # /usr/bin/zcat (a .Z file) by absolute path, so `tar xzf` failed on every solnix system.  GNU gzip ignores its
+  # argv[0] (a gzcat link to it compresses), and its gunzip and zcat are scripts that run `gzip` from PATH, which tar's
+  # caller may not have; so they are GNU's scripts with that gzip made absolute, and gzcat (Solaris's name) is zcat.
+  # GNU zcat also reads .Z files, so it can stand in for the world's zcat.
+  # NB: bootadm's create_ramdisk gzips the boot archive when /usr/bin/gzip exists, as it does on OpenIndiana; the
+  # loader reads either form.
+  gzipUsrBin = pkgs.runCommand "solnix-gzip-usrbin" { inherit (pkgs.solnix) gzip; } ''
+    set -eu
+    mkdir -p $out/bin $out/share/man/man1
+    ln -s $gzip/bin/gzip $out/bin/gzip
+    sed 's,^exec gzip -d ,exec '$gzip'/bin/gzip -d ,' $gzip/bin/gunzip > $out/bin/gunzip
+    sed 's,^exec gzip -cd ,exec '$gzip'/bin/gzip -cd ,' $gzip/bin/zcat > $out/bin/zcat
+    cp $out/bin/zcat $out/bin/gzcat
+    chmod 555 $out/bin/gunzip $out/bin/zcat $out/bin/gzcat
+    grep -q "^exec $gzip/bin/gzip -d " $out/bin/gunzip && grep -q "^exec $gzip/bin/gzip -cd " $out/bin/zcat \
+      || { echo "FATAL: gzip's gunzip/zcat no longer end in 'exec gzip -d'/'exec gzip -cd'" >&2; exit 1; }
+    for m in gzip gunzip zcat; do ln -s $gzip/share/man/man1/$m.1 $out/share/man/man1/$m.1; done
+  '';
 in
 {
   # Target platform. Canonical Nix system is x86_64-solaris; "illumos" is
@@ -72,10 +92,15 @@ in
   # documentation.man.cache.enable, off by default there; on here because getting help is a requirement).
   documentation.man.cache.enable = lib.mkDefault true;
 
-  environment.systemPackages = with pkgs.solnix; [
-    openssh bash nvi less htop top
-    nixChain.curl wget bsdfetch tree nano git
-  ] ++ [ gnuOnly ];
+  environment.systemPackages = lib.mkMerge [
+    (with pkgs.solnix; [
+      openssh bash nvi less htop top
+      nixChain.curl wget bsdfetch tree nano git
+    ] ++ [ gnuOnly ])
+    # Last, so its gunzip, zcat and zcat.1 win over every other package's: the installer's live.gzip (GNU's own
+    # scripts, which run gzip from PATH) and the world's zcat page (illumos's LZW zcat).
+    (lib.mkAfter [ gzipUsrBin ])
+  ];
 
   # /etc/system is generated, NixOS-style: this is its only source, so each
   # tunable is set exactly once. The emulated i8254 PIT is unreliable under some
