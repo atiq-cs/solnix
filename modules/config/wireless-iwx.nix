@@ -120,9 +120,13 @@ let
   # fingerprint readers bound to ugen (services.fprintd.usbIds, ./fprintd.nix): ugen has a major and no stock aliases.
   ugenIds = if config.services.fprintd.enable then config.services.fprintd.usbIds else [ ];
   wantUgen = ugenIds != [ ];
-  finalDb = if wantUgen then s.mkDriversDbWith finalDb3 [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3;
+  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3 [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3;
+  # the USB touchscreen + pen (options in ./touchscreen-usb-digitizer.nix) after everything else, as tphkey.
+  wantDigi = config.hardware.touchscreen.usbDigitizer.enable;
+  finalDb = if wantDigi then s.mkUsbdigiDriversDb finalDb4 else finalDb4;
   tpKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
-  hkKern = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  hkKern0 = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  hkKern = if wantDigi then s.mkUsbdigiKernel hkKern0 else hkKern0;
   # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
   wantSof = config.hardware.audio.sofDmic.enable;
   finalKern = if wantSof then s.mkSofKernel hkKern else hkKern;
@@ -441,7 +445,8 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof || wantUgen) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof || wantUgen
+    || wantDigi) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })

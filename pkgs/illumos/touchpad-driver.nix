@@ -18,7 +18,12 @@
 # with the iwx negative controls: >= 40 undefined refs, and one bogus extern
 # linked into a copy must come out as exactly one more unresolved symbol.
 #
-# OUTPUT: $out/kernel/drv/amd64/{dwiic,ihid}, $out/.touchpad-gate
+# usbdigi (the USB HID touchscreen and pen beside the touchpad, hardware.touchscreen.usbDigitizer) builds
+# here too, from the same parser (hidptp.c), with the same gate against misc/usba.  Before any module is
+# linked, the parser's two userland tests run: hidptp_test on lixi's ELAN touchpad descriptor and digi_test
+# on the captured Wacom descriptors in scripts/hidparser-test/corpus.
+#
+# OUTPUT: $out/kernel/drv/amd64/{dwiic,ihid,usbdigi}, $out/kernel/drv/usbdigi.conf, $out/.touchpad-gate
 
 { gate                       # the gate proto (usr/include + reference kernel)
 , kernelNd                   # the shipped non-DEBUG kernel
@@ -33,13 +38,15 @@
     name = "solnix-touchpad-src";
     filter = path: type:
       let b = baseNameOf path;
-      in !(type == "regular" && (b == "dwiic" || b == "ihid" || builtins.match ".*\\.o" b != null));
+      in !(type == "regular" && (b == "dwiic" || b == "ihid" || b == "usbdigi" || b == "hidptp_test"
+        || b == "digi_test" || builtins.match ".*\\.o" b != null));
   }
+, corpus ? ../../scripts/hidparser-test/corpus
 }:
 
 derivation {
   name = "touchpad-driver"; pname = "touchpad-driver";
-  inherit system gate kernelNd solnixDev ld tpSrc;
+  inherit system gate kernelNd solnixDev ld tpSrc corpus;
   utsSrc = "${kernelNdSrcPatched}/usr/src/uts";
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
@@ -59,6 +66,11 @@ derivation {
     WORK=$(mktemp -d "''${TMPDIR:-/tmp}"/touchpad-driver.XXXXXX)
     cp -r "$tpSrc" "$WORK/tp"; chmod -R u+w "$WORK/tp"; cd "$WORK/tp"
 
+    # the parser's userland tests first: the ELAN touchpad (hex in the tree), then the Wacom corpus
+    gmake -f Makefile.illumos test RDESC=elan-04f3-320d.rdesc.hex > test.log 2>&1 \
+      && gmake -f Makefile.illumos digitest CORPUS="$corpus" >> test.log 2>&1 \
+      || { cat test.log >&2; echo "FATAL: hidptp tests" >&2; exit 1; }
+    [ "$(grep -c '^PASS: ' test.log)" = 2 ] || { cat test.log >&2; echo "FATAL: hidptp tests did not both pass" >&2; exit 1; }
     gmake -f Makefile.illumos UTSINC="$UTSINC" UTSSRC="$utsSrc" LD="$LDBIN" >build.log 2>&1 \
       || { echo "FATAL: touchpad build failed" >&2; tail -40 build.log >&2; exit 1; }
 
@@ -69,9 +81,11 @@ derivation {
     undef() { $NM -p "$1" | awk '$2=="U" {print $3}' | sort -u; }
     refs() { echo "$1/platform/i86pc/kernel/amd64/unix $1/kernel/amd64/genunix $1/kernel/drv/amd64/i2cnex" \
       "$1/kernel/misc/amd64/acpica $1/kernel/misc/amd64/hidparser"; }
-    gate_one() {   # gate_one <module> <exports regex> [extra reference module]
-      m=$1; want=$2; extra=''${3:-}
-      defs $(refs "$gate") $extra > $m.ref-proto; defs $(refs "$kernelNd") $extra > $m.ref-nd
+    # gate_one <module> <exports regex> [extra reference module] [extra kernel module, relative to each kernel]
+    gate_one() {
+      m=$1; want=$2; extra=''${3:-}; kmod=''${4:-}
+      defs $(refs "$gate") $extra ''${kmod:+$gate/$kmod} > $m.ref-proto
+      defs $(refs "$kernelNd") $extra ''${kmod:+$kernelNd/$kmod} > $m.ref-nd
       undef $m > $m.undef; nu=$(grep -c . $m.undef || true)
       [ "$nu" -ge 40 ] || { echo "FATAL: $m: only $nu undefined syms (nm produced too few)" >&2; exit 1; }
       printf 'extern int tp_gate_negctl_nosuch(void);\nint tp_gate_negctl(void) { return tp_gate_negctl_nosuch(); }\n' > negctl.c
@@ -90,12 +104,14 @@ derivation {
     }
     gate_one dwiic '_init|_fini|_info|dwiic_xfer'
     gate_one ihid '_init|_fini|_info' "$PWD/dwiic"
+    gate_one usbdigi '_init|_fini|_info' "" kernel/misc/amd64/usba
 
     mkdir -p "$out/kernel/drv/amd64"
-    cp dwiic ihid "$out/kernel/drv/amd64/"; chmod 0555 "$out/kernel/drv/amd64/"*
+    cp dwiic ihid usbdigi "$out/kernel/drv/amd64/"; chmod 0555 "$out/kernel/drv/amd64/"*
+    cp usbdigi.conf "$out/kernel/drv/usbdigi.conf"; chmod 0444 "$out/kernel/drv/usbdigi.conf"
     # Names, not store paths, as iwx-driver.nix: a path here would make the driver reference both kernels.
-    { cat gate.txt; echo "reference-kernels=''${gate#/nix/store/*-} ''${kernelNd#/nix/store/*-}"; } > "$out/.touchpad-gate"
+    { grep '^PASS: ' test.log; cat gate.txt; echo "reference-kernels=''${gate#/nix/store/*-} ''${kernelNd#/nix/store/*-}"; } > "$out/.touchpad-gate"
     cd /; rm -rf "$WORK" || true
-    echo "=== touchpad-driver: dwiic + ihid built, gate green ===" >&2
+    echo "=== touchpad-driver: dwiic + ihid + usbdigi built, tests and gate green ===" >&2
   '' ];
 }
