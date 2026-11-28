@@ -1,7 +1,7 @@
 /*
  * obsd_time.c -- OpenBSD's sleep queue on illumos kmutex/kcondvar:
  * sleep_setup/sleep_finish, tsleep/msleep/rwsleep (+ _nsec), wakeup,
- * wakeup_n, wakeup_proc and unsleep, and the jiffies counter. hz is the
+ * wakeup_n, wakeup_proc and unsleep, and obsd_jiffies(). hz is the
  * illumos kernel variable and ticks reads ddi_get_lbolt() (obsd_kern.h).
  *
  * Model (the one OpenBSD kern_synch.c uses): a thread about to sleep is put
@@ -58,18 +58,17 @@ static TAILQ_HEAD(obsd_slpque, proc) obsd_slpque[OBSD_SLPQ_SIZE];
 
 #ifndef OBSD_USERTEST
 /*
- * jiffies: lbolt sampled once per clock tick, so it advances hz times a
- * second like OpenBSD's. Starting it at lbolt (not 0) keeps time_after()
- * comparisons valid across a module reload.
+ * jiffies (linux/jiffies.h, i915/obsd-jiffies.patch): illumos lbolt, read
+ * on every use.  lbolt counts clock ticks since boot, hz a second, as
+ * OpenBSD's jiffies and HZ (= hz) assume, and is the same counter the
+ * "ticks" macro reads for timeouts.  A variable refreshed by a ddi_periodic
+ * advanced only every 10 ms, ddi_periodic's resolution, so with hz = 1000
+ * it moved in steps of 10.
  */
-volatile unsigned long jiffies;
-static ddi_periodic_t obsd_jiffies_periodic;
-
-static void
-obsd_jiffies_tick(void *arg)
+unsigned long
+obsd_jiffies(void)
 {
-	(void) arg;
-	jiffies = (unsigned long)ddi_get_lbolt();
+	return ((unsigned long)ddi_get_lbolt());
 }
 #endif
 
@@ -81,23 +80,7 @@ obsd_sleepq_init(void)
 	mutex_init(&obsd_sched_lock, NULL, MUTEX_DRIVER, NULL);
 	for (i = 0; i < OBSD_SLPQ_SIZE; i++)
 		TAILQ_INIT(&obsd_slpque[i]);
-#ifndef OBSD_USERTEST
-	jiffies = (unsigned long)ddi_get_lbolt();
-	obsd_jiffies_periodic = ddi_periodic_add(obsd_jiffies_tick, NULL,
-	    (hrtime_t)nsec_per_tick, DDI_IPL_0);
-#endif
 }
-
-#ifndef OBSD_USERTEST
-/* Called from the driver's _fini path, after the last user is gone. */
-void
-obsd_sleepq_fini(void)
-{
-	if (obsd_jiffies_periodic != NULL)
-		ddi_periodic_delete(obsd_jiffies_periodic);
-	obsd_jiffies_periodic = NULL;
-}
-#endif
 
 /* Take p off its queue. Caller holds SCHED_LOCK. Does not wake it. */
 void

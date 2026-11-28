@@ -13,7 +13,6 @@
 /* Called once from the driver's _init (obsd_kern.c). */
 extern void obsd_compat_init(void);
 extern void obsd_sleepq_init(void);	/* obsd_time.c */
-extern void obsd_sleepq_fini(void);
 extern void obsd_compat_fini(void);
 extern void obsd_glue_init(void);	/* obsd_glue.c */
 struct device;
@@ -403,13 +402,12 @@ USEC_TO_TIMEVAL(uint64_t us, struct timeval *tv)
 /* OpenBSD tick = microseconds per hardclock tick; ticks = tick counter. */
 #define tick		usec_per_tick
 #define ticks		((int)ddi_get_lbolt())
-/* jiffies (REAL): linux/jiffies.h declares "extern volatile unsigned long
- * jiffies", an OpenBSD kernel variable that hardclock() increments hz times
- * a second. obsd_time.c defines it and a ddi_periodic at the tick rate
- * copies illumos lbolt (the same counter at the same rate) into it. It has
- * to be a variable, not a macro over ddi_get_lbolt(): linux/processor.h
- * does jiffies++ and inline helpers use "jiffies" as a parameter name
- * (measured: a macro broke 379/391 files). */
+/* jiffies (REAL): OpenBSD's linux/jiffies.h declares a kernel variable
+ * that hardclock() increments hz times a second.  i915/obsd-jiffies.patch
+ * makes it a macro over obsd_jiffies() (obsd_time.c), which reads illumos
+ * lbolt, the same counter at the same rate, on every use.  The patch also
+ * renames workqueue.h's "jiffies" parameters and drops processor.h's
+ * cold-boot jiffies++ (cold is 0 here), which a macro would break. */
 /* OpenBSD cold is 1 until the scheduler runs; a DDI driver never attaches
  * that early (MAP, the iwx port makes the same choice). */
 #define cold		0
