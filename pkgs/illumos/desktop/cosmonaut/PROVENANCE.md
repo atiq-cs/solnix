@@ -20,7 +20,7 @@ vendored here; this directory holds only the solnix changes, applied in the buil
 No System76 libcosmic installer exists (Pop!_OS ships the GTK 3 pop-os/installer).  cosmonaut-installer is
 a libcosmic wizard with a root D-Bus daemon and a CLI, so it fits the COSMIC desktop solnix already builds.
 Its engine is Linux-only (sgdisk, mkfs, LUKS, bootc, BLS) and is replaced; its GUI, daemon and CLI are kept.
-The maintainer chose it (option B) on 2026-11-23; the comparison is in werk /scratch/solnix-img8/GUI-DESIGN.md.
+The maintainer chose it (option B) on 2026-11-23; the comparison is in the img8 lane's GUI-DESIGN.md, kept outside the tree.
 
 ## What solnix changes
 
