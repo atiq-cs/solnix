@@ -14,7 +14,8 @@
  *  1. finds the DSP: the processing-pipe capability in BAR0 and BAR4;
  *  2. boots sof-adl.ri through the ROM's code loader (an HDA output
  *     stream borrowed for the copy, plus the ICCMAX capture stream);
- *  3. reads FW_READY and the mailbox windows;
+ *  3. reads FW_READY, and the mailbox windows from the image's extended
+ *     manifest or, failing that, from FW_READY's extended data;
  *  4. sends the IPC3 messages of the DMIC pipeline of
  *     sof-hda-generic-2ch.tplg, built by sof_tplg.c and sof_ipc3.c;
  *  5. registers an audio device with one input engine (2 ch, 48 kHz,
@@ -473,8 +474,9 @@ sof_copy_fw(audiohd_sof_t *s, uint32_t size)
 }
 
 /*
- * Read the firmware, strip SOF's extended manifest (the "XMan" header,
- * ipc3-loader.c ipc3_fw_ext_man_size()), and boot it.  The ICCMAX
+ * Read the firmware, take the mailbox windows from SOF's extended manifest
+ * (the "XMan" header, ipc3-loader.c sof_ipc3_fw_parse_ext_man()), strip
+ * the manifest (ipc3_fw_ext_man_size()), and boot the rest.  The ICCMAX
  * capture stream is set up first and released after, as tgl.c's
  * hda_dsp_cl_boot_firmware_iccmax() does, with the LTR guard band at
  * 95 us during the boot.
@@ -483,6 +485,7 @@ static int
 sof_boot(audiohd_sof_t *s)
 {
 	sof_dma_t fw = { 0 }, fwbdl = { 0 }, ic = { 0 }, icbdl = { 0 };
+	sof_ipc3_box_t up, down;
 	firmware_handle_t fh;
 	uint8_t *img = NULL, gb;
 	size_t len = 0;
@@ -509,9 +512,24 @@ sof_boot(audiohd_sof_t *s)
 		goto out;
 	}
 	(void) firmware_close(fh);
+	/* SOF 2.x cAVS firmware puts the windows only here, not in FW_READY. */
+	switch (sof_ipc3_ext_man_windows(img, (uint32_t)len, &up, &down)) {
+	case 0:
+		s->dspbox = SOF_SRAM_WINDOW(up.id) + up.off;
+		s->dspbox_size = up.size;
+		s->hostbox = SOF_SRAM_WINDOW(down.id) + down.off;
+		s->hostbox_size = down.size;
+		break;
+	case SOF_IPC3_ENOENT:
+		break;
+	default:
+		dev_err(s->dip, CE_WARN, "!sof: %s: bad extended manifest",
+		    SOF_FW_FILE);
+		goto out;
+	}
 	bcopy(img, &magic, sizeof (magic));
 	bcopy(img + 4, &full, sizeof (full));
-	if (magic == 0x6e614d58U) {	/* EXT_MAN_MAGIC_NUMBER */
+	if (magic == SOF_IPC3_XMAN_MAGIC) {
 		if (full >= len) {
 			dev_err(s->dip, CE_WARN, "!sof: %s: bad manifest size",
 			    SOF_FW_FILE);
@@ -653,8 +671,11 @@ sof_ipc(audiohd_sof_t *s, const uint8_t *msg, uint32_t len, int32_t *err)
 }
 
 /*
- * Wait for FW_READY in the uplink mailbox (ipc3.c ipc3_fw_ready()), check
- * the ABI, and map the mailboxes from the extended window data.
+ * Wait for FW_READY in the uplink mailbox (ipc3.c ipc3_fw_ready()) and
+ * check the ABI.  The mailboxes are the extended manifest's (sof_boot());
+ * windows in FW_READY's extended data stand in for them when the image
+ * had none, and are only reported when they differ, as Linux does
+ * (ipc3.c sof_ipc3_get_ext_windows(), whose error ipc3_fw_ready() drops).
  */
 static int
 sof_fw_ready(audiohd_sof_t *s)
@@ -662,7 +683,7 @@ sof_fw_ready(audiohd_sof_t *s)
 	uint8_t *buf;
 	sof_ipc3_ready_t rd;
 	sof_ipc3_box_t up, down;
-	uint32_t v;
+	uint32_t v, dspbox, hostbox;
 	int rv = EINVAL;
 
 	if (sof_poll(s, B_TRUE, SOF_IPC_HIPCTDR, SOF_IPC_BUSY, SOF_IPC_BUSY,
@@ -683,15 +704,25 @@ sof_fw_ready(audiohd_sof_t *s)
 		goto out;
 	}
 	if (sof_ipc3_ext_windows(buf + sizeof (struct sof_ipc_fw_ready),
-	    SOF_PAGE - sizeof (struct sof_ipc_fw_ready), &up, &down) != 0) {
-		dev_err(s->dip, CE_WARN, "!sof: FW_READY has no mailbox "
-		    "windows");
+	    SOF_PAGE - sizeof (struct sof_ipc_fw_ready), &up, &down) == 0) {
+		dspbox = SOF_SRAM_WINDOW(up.id) + up.off;
+		hostbox = SOF_SRAM_WINDOW(down.id) + down.off;
+		if (s->hostbox_size == 0) {
+			s->dspbox = dspbox;
+			s->dspbox_size = up.size;
+			s->hostbox = hostbox;
+			s->hostbox_size = down.size;
+		} else if (dspbox != s->dspbox || up.size != s->dspbox_size ||
+		    hostbox != s->hostbox || down.size != s->hostbox_size) {
+			dev_err(s->dip, CE_WARN, "!sof: FW_READY mailbox "
+			    "windows differ from the extended manifest's; "
+			    "using the manifest's");
+		}
+	} else if (s->hostbox_size == 0) {
+		dev_err(s->dip, CE_WARN, "!sof: no mailbox windows in the "
+		    "extended manifest or FW_READY");
 		goto out;
 	}
-	s->dspbox = SOF_SRAM_WINDOW(up.id) + up.off;
-	s->dspbox_size = up.size;
-	s->hostbox = SOF_SRAM_WINDOW(down.id) + down.off;
-	s->hostbox_size = down.size;
 	s->fw_major = rd.major;
 	s->fw_minor = rd.minor;
 	s->fw_micro = rd.micro;

@@ -6,13 +6,17 @@
  * sof_tplg_test.c -- run sof_tplg.c and sof_ipc3.c on a real topology
  * (argv[1], sof-hda-generic-2ch.tplg from sof-bin v2025.12.2) and check
  * the DMIC capture pipeline and the IPC3 messages built from it.  Then
- * feed the parser damaged copies (negative controls).  Exit 0 = all passed.
+ * feed the parser damaged copies (negative controls).  With a second
+ * argument (sof-adl.ri from sof-bin v2.2), find the mailbox windows in the
+ * firmware's extended manifest, and refuse damaged and stripped copies.
+ * Exit 0 = all passed.
  *
  *   cc -Iinclude -I. -o sof_tplg_test sof_tplg_test.c sof_tplg.c sof_ipc3.c
- *   ./sof_tplg_test sof-hda-generic-2ch.tplg
+ *   ./sof_tplg_test sof-hda-generic-2ch.tplg [sof-adl.ri]
  *
- * The expected values were read from the same file with an independent
- * Python dumper (werk /scratch/solnix-sof1/tplgdump.py).
+ * The expected values were read from the same files with independent
+ * Python dumpers (werk /scratch/solnix-sof1/tplgdump.py, and
+ * werk /scratch/solnix-fanout1/mic1/xman.py for the manifest).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -334,6 +338,73 @@ check_windows(void)
 	    "record past the buffer refused");
 }
 
+/* Overwrite the 32-bit little-endian word at byte off of c. */
+static void
+put32(uint8_t *c, uint32_t off, uint32_t v)
+{
+	memcpy(c + off, &v, sizeof (v));
+}
+
+/*
+ * The windows in sof-adl.ri v2.2's extended manifest: full_size 0x300,
+ * the WINDOW element at 0x10 (size 0x1a0, 7 regions; region i at
+ * 0x28 + 24 * i), UPBOX (region 1) in window 0 at 0x1000, 4 KiB, and
+ * DOWNBOX (region 2) in window 1 at 0, 8 KiB.  Then damaged copies.
+ */
+static void
+check_ext_man(const uint8_t *d, uint32_t n)
+{
+	sof_ipc3_box_t up, dn;
+	uint8_t *c = malloc(n);
+	uint32_t full, cut;
+	int r;
+
+	r = sof_ipc3_ext_man_windows(d, n, &up, &dn);
+	CHECK(r == 0 && up.id == 0 && up.off == 0x1000 && up.size == 0x1000 &&
+	    dn.id == 1 && dn.off == 0 && dn.size == 0x2000,
+	    "manifest windows: %d up %u/%#x/%#x down %u/%#x/%#x", r, up.id,
+	    up.off, up.size, dn.id, dn.off, dn.size);
+	memcpy(&full, d + 4, sizeof (full));
+	CHECK(full == 0x300, "full_size %#x", full);
+
+	/* The image after the manifest (what the DSP gets) has none. */
+	CHECK(sof_ipc3_ext_man_windows(d + full, n - full, &up, &dn) ==
+	    SOF_IPC3_ENOENT, "stripped image: manifest found");
+	/* FW_READY's ext data in a cleared window, as v2.2 leaves it. */
+	memset(c, 0, 4096);
+	CHECK(sof_ipc3_ext_windows(c, 4096, &up, &dn) == SOF_IPC3_EINVAL,
+	    "windows found in zeroed FW_READY ext data");
+	for (cut = 0; cut < full; cut += 7)
+		CHECK(sof_ipc3_ext_man_windows(d, cut, &up, &dn) ==
+		    SOF_IPC3_EINVAL, "manifest cut at %u accepted", cut);
+
+	memcpy(c, d, n);
+	put32(c, 0x10, 99);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_ENOENT,
+	    "no WINDOW element: windows found");
+	memcpy(c, d, n);
+	put32(c, 0x14, 0x1000);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_EINVAL,
+	    "element past the manifest accepted");
+	memcpy(c, d, n);
+	put32(c, 0x14, 4);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_EINVAL,
+	    "element smaller than its header accepted");
+	memcpy(c, d, n);
+	put32(c, 0x0c, 0x02000000);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_EINVAL,
+	    "manifest version 2 accepted");
+	memcpy(c, d, n);
+	put32(c, 0x24, SOF_IPC_MAX_ELEMS + 1);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_EINVAL,
+	    "too many regions accepted");
+	memcpy(c, d, n);
+	put32(c, 0x28 + 24 * 2 + 4, SOF_IPC_REGION_TRACE);
+	CHECK(sof_ipc3_ext_man_windows(c, n, &up, &dn) == SOF_IPC3_EINVAL,
+	    "no DOWNBOX accepted");
+	free(c);
+}
+
 /* Repeated tokens (one tuple set per PDM controller) and a short array. */
 static void
 check_tuples(void)
@@ -382,26 +453,40 @@ check_damage(const uint8_t *d, uint32_t n)
 	free(c);
 }
 
+/* Read a whole file into a malloc'd buffer; NULL on any failure. */
+static uint8_t *
+slurp(const char *path, long *n)
+{
+	FILE *f = fopen(path, "rb");
+	uint8_t *d = NULL;
+
+	if (f == NULL)
+		return (NULL);
+	if (fseek(f, 0, SEEK_END) == 0 && (*n = ftell(f)) > 0) {
+		rewind(f);
+		d = malloc(*n);
+		if (d != NULL && fread(d, 1, *n, f) != (size_t)*n) {
+			free(d);
+			d = NULL;
+		}
+	}
+	fclose(f);
+	return (d);
+}
+
 int
 main(int argc, char **argv)
 {
-	FILE *f;
-	uint8_t *d;
-	long n;
+	uint8_t *d, *ri;
+	long n, rn;
 	sof_tplg_pipe_t tp;
 	int r;
 
-	if (argc != 2 || (f = fopen(argv[1], "rb")) == NULL) {
-		fprintf(stderr, "usage: sof_tplg_test file.tplg\n");
+	if (argc < 2 || argc > 3 || (d = slurp(argv[1], &n)) == NULL ||
+	    (argc == 3 && (ri = slurp(argv[2], &rn)) == NULL)) {
+		fprintf(stderr, "usage: sof_tplg_test file.tplg [file.ri]\n");
 		return (2);
 	}
-	fseek(f, 0, SEEK_END);
-	n = ftell(f);
-	rewind(f);
-	d = malloc(n);
-	if (fread(d, 1, n, f) != (size_t)n)
-		return (2);
-	fclose(f);
 
 	r = sof_tplg_parse(d, (uint32_t)n, "DMIC", &tp);
 	CHECK(r == 0, "parse: %d", r);
@@ -413,6 +498,10 @@ main(int argc, char **argv)
 	check_windows();
 	check_tuples();
 	check_damage(d, (uint32_t)n);
+	if (argc == 3) {
+		check_ext_man(ri, (uint32_t)rn);
+		free(ri);
+	}
 	printf("%s: %d failure(s)\n", fails ? "FAIL" : "PASS", fails);
 	free(d);
 	return (fails != 0);
