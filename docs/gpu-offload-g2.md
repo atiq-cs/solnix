@@ -1,0 +1,89 @@
+# G2: an app on the NVIDIA dGPU, shown in COSMIC through the CPU
+
+G2 is the second of the three display steps in gpu1's plan for the dGPU (G1 headless, G2 copy through the CPU, G3 real
+PRIME).  An app renders on the NVIDIA GPU with NVK (Mesa's Vulkan driver for nouveau), and Mesa's Vulkan WSI copies
+each finished frame into a wl_shm buffer.  COSMIC shows that buffer like any shared-memory client.  No dma-buf crosses
+from nouveau to i915, so it needs no change to cosmic-comp, i915 or the drm core.  The price is a copy of every frame
+through system memory.
+
+Measured on an A10G (g5.xlarge, nouveau 83e9c2e9 = main's nouveau-driver, mesa-nvk 26.3.1 lfp9n1wb), 2026-11-28.
+Evidence: werk /home/gburd/solnix-bank-nvx1 (= floki /scratch/solnix-bank/nvx1-20261128).
+
+## How to run an app with it
+
+```sh
+nvrun vkcube --wsi wayland
+```
+
+nvrun (pkgs.solnix.nvrun; add it to environment.systemPackages) sets two variables and execs the command:
+
+| variable | value | why |
+|---|---|---|
+| VK_DRIVER_FILES | mesa-nvk's nouveau_icd.x86_64.json | NVK is the only Vulkan driver the app sees.  A COSMIC session sets this to the Intel ICD (desktop-cosmic-config.nix), so without nvrun the app runs on anv, or fails. |
+| MESA_VK_WSI_DEBUG | sw | the WSI presents through wl_shm (Mesa wsi_common.c:80, wsi_common_wayland.c:3946) |
+
+It also unsets VK_ADD_DRIVER_FILES and VK_ICD_FILENAMES, so no other ICD gets in.  Without MESA_VK_WSI_DEBUG=sw, NVK
+needs the compositor's linux-dmabuf, and it doesn't fail cleanly.  On both g5 compositors (neither offers linux-dmabuf)
+vkcube died with SIGSEGV in wsi_GetSwapchainImagesKHR.
+
+This needs a BE with nouveau bound to the GPU.  No such BE exists for lixi yet: hardware.graphics.nvidia.driver =
+"nouveau" still refuses to build (graphics-gpu.nix), and gpu1's PLAN section 4 safety gates come first.  The A10G ran on a
+hand-made BE (gpu4's `gt.ksh be`).  The app holds the GPU while it runs, and N5 powers it off 5 s after the app exits; the first open after that costs
+about 2 s (the GSP boot).
+
+## What it costs
+
+NVK in Mesa 26.3.1 has no VK_EXT_external_memory_host, so the WSI takes its SHM_MEMCPY path.  The GPU blits each frame
+into a linear host-visible buffer, and the app's thread then memcpys it into the wl_shm buffer (wsi_common_wayland.c:3381).
+That memcpy is the app's CPU cost, 8 MB per frame at 1080p.  Each run is the difference of two runs (N1 and N2 frames),
+so start-up cancels.  CPU is user + sys from ptime.
+
+vkcube, 1920x1080, NVK, MESA_VK_WSI_DEBUG=sw, compositor weston 15 with pixman:
+
+| present mode | fps (3 runs) | app CPU per frame | compositor CPU per frame |
+|---|---|---|---|
+| MAILBOX (uncapped) | 199.6, 205.9, 202.5 | 0.56-0.64 ms | 0.50-0.56 ms |
+| FIFO (vsync, 60 Hz output) | 60.0, 59.7, 60.0 | 0.72-0.75 ms | 1.75 ms |
+| MAILBOX at 3840x2160 | 52.0 | 2.10 ms | 2.11 ms |
+| MAILBOX at 320x240 (control) | 1709 | 0.11 ms | 0.27 ms |
+
+Uncapped, a 1080p frame takes 5 ms but only 0.6 ms of it is CPU.  The rest scales with the frame size (the 320x240
+control takes 0.6 ms a frame) and is spent waiting: on the GPU's blit, its fence, and the compositor's buffer release.
+I did not break that down further.
+
+The same app in a COSMIC session: a nested cosmic-comp 1.11 (the shipped binary, run with LD_LIBRARY_PATH=mesa-nvk and
+GALLIUM_DRIVER=zink so it composites with Zink on NVK, a stand-in for lixi's iris), vkcube in a COSMIC window (852x496, the size COSMIC gave it), MAILBOX 152-156 fps, FIFO 50 fps.  Per frame, vkcube used 0.2-0.3 ms
+of CPU and cosmic-comp 2.5-3.3 ms.  The screenshot (grim, the COSMIC output) is the bank's e2e-pos.png: `nvrun vkcube`
+in a COSMIC window.  A cosmic-comp on the shipped Mesa 24.0.9 software GL (softpipe; the g5 has no iGPU) managed 2 fps
+and used a whole core idle.  That's the g5's renderer, not G2: on lixi cosmic-comp composites on iris.
+
+What G2 is good for, then: a 1080p window at 60 Hz costs about 0.7 ms of CPU per frame in the app plus the compositor's
+upload of an 8 MB buffer, and tops out near 200 fps.  That covers tools, viewers, light 3D and older games at 1080p.  It
+doesn't cover 4K: 52 fps uncapped at 2.1 ms of app CPU per frame, and 1.7 GB/s of readback.  That needs G3's PRIME.
+Not measured: the i915 side on lixi (cosmic-comp's shm upload on iris) and the copy over the laptop's own PCIe link.
+
+## OpenGL apps (Zink): not through nvrun yet
+
+gpu1's PLAN guessed that Zink's GL windows take the same path through kopper.  They can, but no setting of
+environment variables alone gets there on a compositor without linux-dmabuf.  Measured with a small GLES2 EGL Wayland
+client on weston-pixman and on the nested COSMIC:
+
+| environment | result |
+|---|---|
+| none, or MESA_LOADER_DRIVER_OVERRIDE=zink | eglInitialize fails: EGL's Wayland drm path needs linux-dmabuf or wl_drm, and mesa-nvk has no swrast to fall back to |
+| GALLIUM_DRIVER=zink | GL runs on NVK ("zink Vulkan 1.4(NVIDIA A10G (NVK GA102))") but the window is black.  EGL takes its wl_shm platform with plain drisw, and drisw_swap_buffers hands the frame to zink_flush_frontbuffer, which returns at once (the back buffer is not a kopper swapchain), so nothing is copied into the wl_shm buffer (dtrace counts and a pixel census, against a softpipe control on the same compositor).  Its fps numbers are meaningless. |
+| LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=zink MESA_VK_WSI_DEBUG=sw | EGL takes the wl_shm platform with Zink, that is kopper, the right path, but Zink then reads LIBGL_ALWAYS_SOFTWARE too and demands a CPU Vulkan device: "ZINK: CPU device requested but none found" |
+
+With a test shim that hides LIBGL_ALWAYS_SOFTWARE from libgallium alone, the third row works: correct pixels in COSMIC,
+1080p MAILBOX 192 fps, FIFO 60 fps, 0.6-0.9 ms of app CPU per frame.  So kopper over the WSI's wl_shm path is G2 for GL
+as well; what is missing is a supported way to select it.  The next step is a mesa-nvk patch to EGL's
+fallback (src/egl/main/eglapi.c:707): when MESA_LOADER_DRIVER_OVERRIDE=zink asked for Zink and the drm path fails, keep
+Zink while falling back to the wl_shm platform, where it clears it today.  That gives the state the shim measured, with
+LIBGL_ALWAYS_SOFTWARE unset, so Zink picks NVK, the only device VK_DRIVER_FILES offers.  Not built or tested.  nvrun can set MESA_LOADER_DRIVER_OVERRIDE=zink once that patch is in.
+
+On lixi the session composites on iris and may advertise linux-dmabuf, and then EGL takes its drm path with Zink and
+might try to hand NVK buffers to i915.  nouveau exports no dma-buf today, and i915's import of a foreign one is the
+`notyet` panic path (docs/x1-gpu-runtime-audit.md).  So don't run Zink GL apps on lixi until a g5 run with a
+dma-buf-capable compositor shows which path they take.  nvrun's Vulkan path is safe there: MESA_VK_WSI_DEBUG=sw never
+offers the compositor a dma-buf.  Note that GALLIUM_DRIVER=zink gives black windows; don't use it.
+Xwayland's glxgears path does not exist: mesa-nvk and Xwayland are built without GLX.
