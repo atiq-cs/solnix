@@ -1,5 +1,6 @@
 /*
- * hidptp_test.c -- run hidptp.c on a real report descriptor (argv[1]) and
+ * hidptp_test.c -- run hidptp.c on a real report descriptor (argv[1], raw,
+ * or hex bytes when the name ends in ".hex") and
  * check it against hand-built reports. Exit 0 = all checks passed.
  *   cc -I. -o hidptp_test hidptp_test.c hidptp.c && ./hidptp_test rdesc.bin
  * Expected on lixi's ELAN 04f3:320d: report 4, 11 bytes, 1 finger per report
@@ -80,7 +81,14 @@ main(int argc, char **argv)
 		fprintf(stderr, "usage: hidptp_test rdesc.bin\n");
 		return (2);
 	}
-	dl = fread(d, 1, sizeof (d), f);
+	if (strstr(argv[1], ".hex") != NULL) {
+		unsigned int b;
+
+		for (dl = 0; dl < sizeof (d) && fscanf(f, "%2x", &b) == 1; dl++)
+			d[dl] = (uint8_t)b;
+	} else {
+		dl = fread(d, 1, sizeof (d), f);
+	}
 	fclose(f);
 
 	CHECK(ptp_parse_desc(d, dl, &pd) == 0, "descriptor does not parse");
