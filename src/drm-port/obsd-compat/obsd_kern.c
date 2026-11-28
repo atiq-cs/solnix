@@ -12,6 +12,7 @@
 #include <sys/x86_archext.h>
 #include <sys/firmload.h>
 #include <sys/callo.h>		/* CALLOUT_FLAG_ABSOLUTE */
+#include <sys/modctl.h>		/* mod_containing_pc */
 #include <obsd_prelude.h>
 /* This file implements the OpenBSD names ON the illumos ones, so the
  * prelude's call-site redirections must not apply inside it. */
@@ -599,12 +600,23 @@ void
 pool_init(struct pool *pp, size_t size, u_int align, int ipl, int flags,
     const char *wchan, void *palloc)
 {
+	char name[32];		/* kmem copies the name, up to 31 chars */
+
 	(void) ipl;
 	(void) flags;
 	(void) palloc;
 	pp->pr_size = size;
 	pp->pr_wchan = wchan;
-	pp->pr_cache = kmem_cache_create((char *)wchan, size,
+	/*
+	 * kmem names each cache's kstat after the cache ("unix" module), and
+	 * every driver linking this layer (i915, nvidia_drm, nouveau) creates
+	 * the same pools ("idrpl", "xapl", "gpubb"), so the second driver's
+	 * caches got no kstats ("namespace collision").  Name them after the
+	 * module this copy of pool_init() is linked into, e.g. "i915_idrpl".
+	 */
+	(void) snprintf(name, sizeof (name), "%s_%s",
+	    mod_containing_pc((caddr_t)pool_init), wchan);
+	pp->pr_cache = kmem_cache_create(name, size,
 	    align ? align : 8, NULL, NULL, NULL, NULL, NULL, 0);
 }
 
