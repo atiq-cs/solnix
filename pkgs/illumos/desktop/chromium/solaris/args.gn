@@ -79,3 +79,7 @@ use_system_libdrm = true
 use_system_libffi = true
 # ANGLE: illumos has no libpci; GPU info comes from elsewhere (S4).
 use_libpci = false
+# No on-device model service (Gemini Nano), as ungoogled-chromium builds it: an unbranded build has no model library
+# (optimization_guide_internal is Google's), so the service would only run its fake backend, and it has no illumos
+# sandbox profile.
+use_on_device_model_service = false
