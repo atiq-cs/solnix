@@ -1,0 +1,57 @@
+solnix: exec: start a PIE's brk heap above the range FORBIDNULLMAP refuses.
+
+PROBLEM: every position-independent executable that grows its heap with brk(2) fails under security-flags
+FORBIDNULLMAP: brk() returns ENOMEM and malloc(3C) returns NULL.  Measured on solnix 4a5822399e3f (dixi-x2,
+2026-11-28) with a clang + lld PIE: sbrk(0) = 0x1000 and malloc NULL under forbidnullmap and under
+aslr,forbidnullmap; with no flags sbrk(0) is 0x1d000 and malloc works.  Non-PIE (ET_EXEC) programs are unaffected.
+Chromium's binaries are PIE, so its illumos sandbox cannot set forbidnullmap on a child.
+
+CAUSE: elfexec() sets ex_brkbase and ex_bssbase of an ET_DYN executable that has an interpreter to PAGESIZE ("don't
+use the first page", unchanged since the OpenSolaris launch), and libc's sbrk heap grows from there.  FORBIDNULLMAP
+(added later) makes valid_usr_range() refuse any mapping at or below forbidden_null_mapping_sz (64 KB on i86pc), so
+the first brk() past the initial page fails.  The two rules were never reconciled.
+
+FIX: start that break at max(PAGESIZE, the first page above forbidden_null_mapping_sz).  This keeps the intent of the
+original line (a low heap clear of page zero, the same layout as before for everything but the first 64 KB) and works
+with the flag on or off.  Placing the break after the object's highest segment, as for ET_EXEC, would move a PIE's
+heap next to its image, a larger layout change than the fix needs.  ASLR's brk skew applies only to ET_EXEC
+(mapelfexec's brkbase), so an ET_DYN heap starts at the same low address with or without aslr, also unchanged.
+
+Applies after 0015 with patch -p1 --fuzz=0 (0015 moves elf.c's line numbers only).  Kernel only.  Not upstream yet
+(report draft kept outside the tree).  Test: scripts/test-forbidnullmap-pie.sh.
+
+diff --git a/usr/src/uts/common/exec/elf/elf.c b/usr/src/uts/common/exec/elf/elf.c
+--- a/usr/src/uts/common/exec/elf/elf.c
++++ b/usr/src/uts/common/exec/elf/elf.c
+@@ -80,6 +80,7 @@
+ 
+ extern int at_flags;
+ extern volatile size_t aslr_max_brk_skew;
++extern uintptr_t forbidden_null_mapping_sz;
+ 
+ #define	ORIGIN_STR	"ORIGIN"
+ #define	ORIGIN_STR_SIZE	6
+@@ -869,9 +870,20 @@
+ 		 */
+ 		if (uphdr) {
+ 			if (ehdrp->e_type == ET_DYN) {
+-				/* don't use the first page */
+-				bigwad->exenv.ex_brkbase = (caddr_t)PAGESIZE;
+-				bigwad->exenv.ex_bssbase = (caddr_t)PAGESIZE;
++				/*
++				 * A position-independent executable: its heap
++				 * starts low, above the first page and above
++				 * the range FORBIDNULLMAP refuses to map
++				 * (valid_usr_range() refuses an address equal
++				 * to forbidden_null_mapping_sz too), so brk()
++				 * works with that flag set.
++				 */
++				caddr_t lowbrk = (caddr_t)MAX(PAGESIZE,
++				    P2ROUNDUP(forbidden_null_mapping_sz + 1,
++				    PAGESIZE));
++
++				bigwad->exenv.ex_brkbase = lowbrk;
++				bigwad->exenv.ex_bssbase = lowbrk;
+ 			} else {
+ 				bigwad->exenv.ex_bssbase = bssbase;
+ 				bigwad->exenv.ex_brkbase = brkbase;
