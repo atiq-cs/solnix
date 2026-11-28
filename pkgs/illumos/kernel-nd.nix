@@ -74,6 +74,7 @@
 , rev ? "4a5822399e3fef44493aeafd9551614e8530b2e8"
 , srcHash ? "1iiixk6ycn4g1q4vxkni5lc2lwf05v5ylb29sngnmidqd9sg39h7"  # nix-prefetch-url --unpack
 , tarHash ? "a747ba208318cdb5c9a732118489e9924864abe318a7c5e4b8879f43c60332e2" # sha256 of the .tar.gz
+, sourceDateEpoch ? 1794860723  # the rev's committer time (git show -s --format=%ct): bump it with rev
 , patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
               ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
               ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
@@ -126,6 +127,12 @@ derivation {
     sha256 = tarHash; narHash = srcHash;
   };
   inherit gate rev onbld gcc perlVersion perlVariant buildRoot kernelVersion;
+  # The build's clock, from the source pin as nixpkgs does it (SOURCE_DATE_EPOCH = the newest mtime in the source,
+  # and every entry of GitHub's tarball carries the commit's committer time).  bldenv fills RELEASE_DATE, which the
+  # .comment of every module names ("@(#)illumos <VERSION> <RELEASE_DATE>"), from `date +"%B %Y"` when the env file
+  # leaves it unset, so without this a kernel built in December differs from the same kernel built in November.
+  # illumos.sh leaves RELEASE_DATE to the distribution's env file; solnix.sh sets it from this.
+  SOURCE_DATE_EPOCH = sourceDateEpoch;
   patches = builtins.concatStringsSep " " (map (p: "${p}") (patches ++ extraPatches));
 
   args = [ "-c" ''
@@ -242,6 +249,7 @@ derivation {
     cp usr/src/tools/env/illumos.sh solnix.sh
     sed -i '/^export SHADOW_CCS=gcc14/d; /^export SHADOW_CCCS=gcc14/d; /^export ON_CLOSED_BINS=/d' solnix.sh
     sed -i "s,^export CODEMGR_WS=.*,export CODEMGR_WS=\"$GATE\"," solnix.sh
+    RELEASE_DATE=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" +'%B %Y')
     {
       # no t: bldenv re-reads NIGHTLY_OPTIONS after `+t` and a `t` there would
       # point CTFCONVERT/CTFMERGE at the (unbuilt) workspace tools proto.
@@ -251,6 +259,7 @@ derivation {
       echo "export PERL_VERSION=$perlVersion PERL_VARIANT=$perlVariant"
       echo "export STAFFER=$LOGNAME MAILTO=$LOGNAME"
       echo "export VERSION=$kernelVersion"
+      echo "export RELEASE_DATE='$RELEASE_DATE'"
       echo "export GNUC_ROOT=$gcc"
       # no -k: the first error fails the build instead of scrolling past
       echo 'export MAKEFLAGS=e'
@@ -291,6 +300,8 @@ derivation {
     U=$ROOT/platform/i86pc/kernel/amd64/unix; G=$ROOT/kernel/amd64/genunix
     S=$ROOT/kernel/fs/amd64/sockfs
     for f in $U $G $S; do [ -f "$f" ] || { echo "FATAL: missing $f" >&2; exit 1; }; done
+    mcs -p $G | grep -qx "@(#)illumos $kernelVersion $RELEASE_DATE" \
+      || { echo "FATAL: genunix .comment does not name $kernelVersion $RELEASE_DATE" >&2; exit 1; }
     # strings -a, not grep: illumos grep counts 0 in the DEBUG gate genunix too
     # (measured), so a grep check could never fail. logsubr.c prints this only #ifdef DEBUG.
     if [ "$(strings -a $G | grep -c 'DEBUG enabled')" != 0 ]; then echo "FATAL: genunix is DEBUG" >&2; exit 1; fi
