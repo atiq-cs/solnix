@@ -66,6 +66,9 @@
 # scripts/test-forbidnullmap-pie.sh.
 # 0026-vmem-create-shift-uts.patch is the kernel half of the libumem series' 0026 (gate.nix takes the whole file):
 # vmem_create_common() no longer shifts 1UL by 64 bits.  No behaviour change; every arena's freelist heads are the same.
+# 0031-hidparser-push-pop.patch lets hidparser accept a Push or Pop item before a Main item (FIRST(Items) lacked them),
+# so hid(4D) no longer refuses Wacom pen descriptors (12 of 39 captured Lenovo ones), and fails a Pop with nothing
+# pushed instead of dereferencing NULL.  kernel-src-patched.nix runs scripts/test-hidparser-push-pop.sh on both trees.
 # 0032-usbvc-chpoll.patch gives usbvc a poll entry (it had nochpoll: poll(2) and event ports got ENXIO, so no V4L2
 # consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
 # device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
@@ -100,6 +103,7 @@
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
               ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
               ../../scripts/patches/0026-vmem-create-shift-uts.patch
+              ../../scripts/patches/0031-hidparser-push-pop.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
               ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)

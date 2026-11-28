@@ -1,0 +1,63 @@
+solnix: hidparser: accept Push and Pop before a main item; fail a Pop with nothing pushed.
+
+PROBLEM: hid(4D) refuses every HID report descriptor that has a Push or Pop item just before a Main item, so the
+device gets no driver.  Wacom's pen descriptors push the globals before the Stylus collection and pop them after
+it, so lixi's "Pen and multitouch sensor" (056a:52a3, the X1 Extreme Gen 5 touchscreen and pen) stays unattached:
+cfgadm shows "connected unconfigured" and hid logs "Invalid Report Descriptor" ten times (L1, hidden by
+hid_errlevel=0).  Of 110 Lenovo Wacom descriptors captured by linuxwacom/wacom-hid-descriptors (39 distinct), the
+gate parser rejects 35 (12 distinct), every one with "Invalid MAIN item 0xa4".
+
+CAUSE: hidparser_Items() loops while the token is in first_Items[], the FIRST set of the Items rule, and that set
+leaves out R_ITEM_PUSH and R_ITEM_POP although hidparser_GlobalItem() handles both.  A Push ends the item list,
+hidparser_MainItem() gets 0xa4, and hidparser_ItemList() fails the descriptor.
+
+FIX: add R_ITEM_PUSH and R_ITEM_POP to first_Items[].  That makes the Push/Pop code in hidparser_GlobalItem()
+reachable for the first time, and it has two faults a device could hit: a Pop with an empty stack dereferences
+NULL (scan_ifp->hidparser_head), and a Push with no Pop leaves the pushed lists allocated when hidparser_main()
+returns.  A Pop with nothing pushed now reports an error and keeps the current globals, as a Pop with a data
+field already does, and hidparser_main() frees what is still pushed.  Test: the gate's hidparser.c compiled in
+userland (scripts/test-hidparser-push-pop.sh) over the 39 captured descriptors: unpatched 12 fail, patched 0;
+a Pop-first and a Push-only descriptor run clean under AddressSanitizer with the patch, and the Pop-first one
+segfaults without the Pop check.
+
+--- a/usr/src/uts/common/io/usb/clients/hidparser/hidparser.c
++++ b/usr/src/uts/common/io/usb/clients/hidparser/hidparser.c
+@@ -188,7 +188,7 @@
+ 	R_ITEM_USAGE_PAGE, R_ITEM_LOGICAL_MINIMUM, R_ITEM_LOGICAL_MAXIMUM, \
+ 	R_ITEM_PHYSICAL_MINIMUM, R_ITEM_PHYSICAL_MAXIMUM, R_ITEM_UNIT, \
+ 	R_ITEM_EXPONENT, R_ITEM_REPORT_SIZE, R_ITEM_REPORT_COUNT, \
+-	R_ITEM_REPORT_ID, \
++	R_ITEM_REPORT_ID, R_ITEM_PUSH, R_ITEM_POP, \
+ 	R_ITEM_USAGE, R_ITEM_USAGE_MIN, R_ITEM_USAGE_MAX, \
+ 	R_ITEM_DESIGNATOR_INDEX, \
+ 	R_ITEM_DESIGNATOR_MIN, R_ITEM_STRING_INDEX, R_ITEM_STRING_MIN, \
+@@ -1480,6 +1480,15 @@
+ 		hidparser_free_attribute_list(
+ 		    scan_ifp->hidparser_tok_litem_head);
+ 	}
++
++	/* and the global item lists still pushed (a Push with no Pop) */
++	while (scan_ifp->hidparser_head != NULL) {
++		entity_attribute_stack_t *elem = scan_ifp->hidparser_head;
++
++		scan_ifp->hidparser_head = elem->next;
++		hidparser_free_attribute_list(elem->list);
++		kmem_free(elem, sizeof (entity_attribute_stack_t));
++	}
+ 	kmem_free(scan_ifp->hidparser_tok_text, HIDPARSER_TEXT_LENGTH);
+ 	kmem_free(scan_ifp, sizeof (hidparser_tok_t));
+ 
+@@ -1935,6 +1944,13 @@
+ 				    scan_ifp->hidparser_tok_token,
+ 				    0,
+ 				    "Data Field size should be zero");
++			} else if (scan_ifp->hidparser_head == NULL) {
++				hidparser_report_err(
++				    HIDPARSER_ERR_ERROR,
++				    HIDPARSER_ERR_STANDARD,
++				    scan_ifp->hidparser_tok_token,
++				    1,
++				    "Pop without a Push");
+ 			} else {
+ 				/* Free the current global list */
+ 				hidparser_free_attribute_list(scan_ifp->
