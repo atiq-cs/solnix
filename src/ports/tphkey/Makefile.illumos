@@ -9,7 +9,7 @@ KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
 	  -fstack-protector-strong -fno-strict-aliasing -fno-common -nostdinc \
 	  -Wall -Werror -Wno-unknown-pragmas
 CC	= gcc $(KFLAGS) $(KDEFS) -I. -I$(UTSINC) -idirafter $(UTSSRC)/intel -idirafter $(UTSSRC)/common
-HDRS	= tphkey_map.h ../touchpad/evdev/input.h ../touchpad/evdev/input-event-codes.h
+HDRS	= tphkey_map.h tphkey_attr.h ../touchpad/evdev/input.h ../touchpad/evdev/input-event-codes.h
 
 tphkey: tphkey.o tphkey_map.o tphkey.mapfile
 	$(LD) -r -Breduce -M tphkey.mapfile -o $@ tphkey.o tphkey_map.o -dy -N misc/acpica
@@ -17,7 +17,13 @@ tphkey: tphkey.o tphkey_map.o tphkey.mapfile
 %.o: %.c $(HDRS)
 	$(CC) -c -o $@ $<
 
-# userland check of the key map: gmake test
-test: tphkey_map_test.c tphkey_map.c tphkey_map.h
+# userland checks of the key map and the attribute encode/decode, plus the attribute test's
+# negative control (TPHKEY_ATTR_SABOTAGE must fail it): gmake test
+test: tphkey_map_test.c tphkey_map.c tphkey_map.h tphkey_attr_test.c tphkey_attr.h
 	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o tphkey_map_test tphkey_map_test.c tphkey_map.c
 	./tphkey_map_test
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o tphkey_attr_test tphkey_attr_test.c
+	./tphkey_attr_test
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -DTPHKEY_ATTR_SABOTAGE -o tphkey_attr_neg tphkey_attr_test.c
+	! ./tphkey_attr_neg > /dev/null
+	@echo "tphkey_attr_test: negative control fails, as it must"
