@@ -18,6 +18,9 @@ derivation {
   inherit (kernelNd) src patches;
   kernel = kernelNd;
   check = ./kernel-layout-check.sh;
+  # 0031's regression test: the tree's own hidparser.c, built as a userland program, on 39 captured descriptors
+  hidparserTest = ../../scripts/test-hidparser-push-pop.sh;
+  hidparserCases = ../../scripts/hidparser-test;
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
   args = [ "-c" ''
@@ -34,5 +37,7 @@ derivation {
     rc=0; /usr/bin/bash "$check" "$G" "$src/usr/src/uts" || rc=$?
     [ "$rc" = 1 ] || { echo "FATAL: the unpatched tree gave layout-check rc $rc, not 1 (a mismatch)" >&2; exit 1; }
     echo "negative control: the unpatched tree mismatches, as it must"
+    HPH_DIR="$hidparserCases" /usr/bin/bash "$hidparserTest" "$out"
+    HPH_DIR="$hidparserCases" /usr/bin/bash "$hidparserTest" "$src" --expect-unpatched
   '' ];
 }

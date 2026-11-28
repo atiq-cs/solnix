@@ -64,6 +64,9 @@
 # 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
 # forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
 # scripts/test-forbidnullmap-pie.sh.
+# 0031-hidparser-push-pop.patch lets hidparser accept a Push or Pop item before a Main item (FIRST(Items) lacked them),
+# so hid(4D) no longer refuses Wacom pen descriptors (12 of 39 captured Lenovo ones), and fails a Pop with nothing
+# pushed instead of dereferencing NULL.  kernel-src-patched.nix runs scripts/test-hidparser-push-pop.sh on both trees.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -92,7 +95,8 @@
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
-              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
+              ../../scripts/patches/0031-hidparser-push-pop.patch ]
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
