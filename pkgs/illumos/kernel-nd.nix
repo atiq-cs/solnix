@@ -101,6 +101,15 @@
 }:
 
 let
+  # The kernel's build identity in `uname -v`: solnix-<gate rev, 12 hex>-<patch set, 8 hex>.  The patch-set part is the
+  # first 8 hex digits of the sha256 of the patch files' contents, concatenated in apply order, so it changes when the
+  # kernel's source does and with nothing else (a build tool or the gate proto moves the drv, not this).  Without it a
+  # 4a5822399e kernel without the lx patches printed the same string as one with them, though they answer
+  # sysconf(_SC_SIGRT_MAX) differently (docs/repro-exception-categories.md).  The gate proto keeps solnix-<rev12>
+  # (gate.nix): its userland answers no kernel probe, and changing it would move the whole world.
+  patchSetId = builtins.substring 0 8
+    (builtins.hashString "sha256" (builtins.concatStringsSep "" (map builtins.readFile (patches ++ extraPatches))));
+  kernelVersion = "solnix-${builtins.substring 0 12 rev}-${patchSetId}";
   # kernelNdSof's extra check that 0018 applied; empty (no drv change) without it.
   sofCheck = if extraPatches == [ ] then "" else "\n" + ''
     grep -q '^	(void) audiohd_sof_attach(statep);' usr/src/uts/common/io/audio/drv/audiohd/audiohd.c \
@@ -116,7 +125,7 @@ derivation {
     url = "https://github.com/illumos/illumos-gate/archive/${rev}.tar.gz";
     sha256 = tarHash; narHash = srcHash;
   };
-  inherit gate rev onbld gcc perlVersion perlVariant buildRoot;
+  inherit gate rev onbld gcc perlVersion perlVariant buildRoot kernelVersion;
   patches = builtins.concatStringsSep " " (map (p: "${p}") (patches ++ extraPatches));
 
   args = [ "-c" ''
@@ -241,7 +250,7 @@ derivation {
       echo 'unset ON_CLOSED_BINS'
       echo "export PERL_VERSION=$perlVersion PERL_VARIANT=$perlVariant"
       echo "export STAFFER=$LOGNAME MAILTO=$LOGNAME"
-      echo "export VERSION=solnix-$(echo "$rev" | cut -c1-12)"
+      echo "export VERSION=$kernelVersion"
       echo "export GNUC_ROOT=$gcc"
       # no -k: the first error fails the build instead of scrolling past
       echo 'export MAKEFLAGS=e'
