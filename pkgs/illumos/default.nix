@@ -1946,6 +1946,9 @@ in
   # dd1: Node.js tools from their published npm bundles on the store node (./cli/node-dd1.nix, a new file)
   inherit (import ./cli/node-dd1.nix { tools = hostfixTools; inherit world; inherit (gtk) nodejs; }) pyright prettier typescript-language-server
     bash-language-server yaml-language-server markdownlint-cli;
+  # lsp2: the Lua language server (./cli/lua-language-server.nix, a new file)
+  inherit (import ./cli/lua-language-server.nix { inherit (srcPkgs) mkSrcPkg hostTools; inherit world; inherit (cli) fmt;
+    inherit (gtk) ninja; }) lua-language-server;
   # dd1: ShellCheck and its Hackage closure (./haskell/hs-dd1.nix, a new file)
   inherit (import ./haskell/hs-dd1.nix { tools = hostfixTools;
     hsPkg = import ./haskell/haskell-pkg-dd1.nix { inherit ghc world; inherit (srcPkgs) gccWrapper binutils; tools = hostfixTools;
