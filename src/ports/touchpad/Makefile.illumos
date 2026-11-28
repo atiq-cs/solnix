@@ -1,4 +1,5 @@
-# Native illumos build of dwiic and ihid (lixi touchpad). UTSINC = gate proto usr/include.
+# Native illumos build of dwiic and ihid (lixi touchpad) and usbdigi (its touchscreen and pen).
+# UTSINC = gate proto usr/include.
 UTSINC	?= /usr/include
 LD	?= /usr/bin/ld
 KDEFS	= -D_KERNEL -D_SYSCALL32 -D_SYSCALL32_IMPL -D_ELF64 -D_DDI_STRICT -Dsun -D__sun -D__SVR4
@@ -12,7 +13,7 @@ KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
 UTSSRC	?= /nonexistent
 CC	= gcc $(KFLAGS) $(KDEFS) -I. -I$(UTSINC) -idirafter $(UTSSRC)/intel -idirafter $(UTSSRC)/common
 
-all: dwiic ihid
+all: dwiic ihid usbdigi
 
 dwiic: dwiic.o drv.mapfile
 	$(LD) -r -Breduce -M drv.mapfile -o $@ dwiic.o -dy -N drv/i2cnex
@@ -21,6 +22,10 @@ dwiic: dwiic.o drv.mapfile
 ihid: ihid.o hidptp.o ihid.mapfile
 	$(LD) -r -Breduce -M ihid.mapfile -o $@ ihid.o hidptp.o -dy -N drv/i2cnex -N drv/dwiic -N misc/acpica -N misc/hidparser
 
+# usbdigi: a USB client (usba), the same parser
+usbdigi: usbdigi.o hidptp.o ihid.mapfile
+	$(LD) -r -Breduce -M ihid.mapfile -o $@ usbdigi.o hidptp.o -dy -N misc/usba
+
 %.o: %.c dwiic.h hidptp.h evdev/input.h evdev/input-event-codes.h
 	$(CC) -c -o $@ $<
 
@@ -28,3 +33,11 @@ ihid: ihid.o hidptp.o ihid.mapfile
 test: hidptp_test.c hidptp.c hidptp.h
 	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o hidptp_test hidptp_test.c hidptp.c
 	./hidptp_test $(RDESC)
+
+# userland check of the touchscreen and pen paths: gmake digitest CORPUS=<dir of captured descriptors>
+# (scripts/hidparser-test/corpus): the X1 Extreme 2nd's 056a:51a0 and the 52E1 in full, every one parsed
+DIGI_FULL = 8f8fd9fa93129ba91410125c7a4850b84c19f299cfb1dbc2273b21dc233f2951 \
+	    0eb75ce546be3e2f900f0ebc7c9619f52165057b8bfde23b862471b791a4ff67
+digitest: digi_test.c hidptp.c hidptp.h
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o digi_test digi_test.c hidptp.c
+	./digi_test $(DIGI_FULL:%=$(CORPUS)/%.bin) -- $(CORPUS)/*.bin
