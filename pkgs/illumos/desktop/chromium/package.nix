@@ -188,9 +188,10 @@ mkSrcPkg {
       [ -f "$i" ] || continue
       mkdir -p "$out/share/icons/hicolor/''${n}x$n/apps"; cp "$i" "$out/share/icons/hicolor/''${n}x$n/apps/${name}.png"
     done
+    # StartupWMClass is the Wayland app id (CHROME_DESKTOP's base name): a dock matches windows to entries by it.
     printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Name=Chromium' 'GenericName=Web Browser' 'Comment=Access the Internet' \
       "Exec=$out/bin/${name} %U" 'Icon=${name}' 'Terminal=false' 'Type=Application' \
-      'Categories=Network;WebBrowser;' 'StartupWMClass=chromium-browser' \
+      'Categories=Network;WebBrowser;' 'StartupWMClass=${name}' \
       'MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;' \
       > "$out/share/applications/${name}.desktop"
 

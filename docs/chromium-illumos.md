@@ -268,6 +268,18 @@ demuxer and parser lists equal the Linux x64 ones; config.h differs only in what
 arc4random_buf, no getauxval).  Without it, any non-MSE `<video src>` or `<audio src>` fails with
 `DEMUXER_ERROR_PROGRESSIVE_DISABLED` (MSE playback, YouTube's, has its own parsers).
 
+Neither build has the on-device model service (`use_on_device_model_service = false`), as ungoogled-chromium's own
+patches already set it.  The service runs Gemini Nano and the other on-device models through Google's closed
+`optimization_guide_internal` library, which an unbranded build doesn't have, so it could only run its fake backend;
+it also has no row in the policy table, and in `chromium` the performance classifier started it three minutes after
+launch and it died at `InitializeSandbox()` (sandbox type 6, `kOnDeviceModelExecution`).
+
+Each desktop file's `StartupWMClass` is the browser's own name.  The wrapper sets `CHROME_DESKTOP=<name>.desktop`, and
+Chromium makes the Wayland app id from that file's base name, so `chromium` and `ungoogled-chromium` windows carry
+different app ids and a dock (COSMIC's picks the first entry whose `StartupWMClass` matches) tells them apart.  nixpkgs
+installs both browsers as `bin/chromium` and `chromium-browser.desktop` with `StartupWMClass=chromium-browser`, so
+there the two can't be installed side by side.
+
 GN's executable config links with `--disable-new-dtags`, so executables would carry DT_RPATH, and mk-src-pkg rewrites
 any run path that is not a store-only DT_RUNPATH with elfedit, which chrome's `.dynstr` has no room for.  On illumos
 the link wrapper therefore links with DT_RUNPATH and appends `SOLNIX_RUNPATH`, which the package sets to mk-src-pkg's
