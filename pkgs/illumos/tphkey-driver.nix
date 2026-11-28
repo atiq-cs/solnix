@@ -1,7 +1,7 @@
 # pkgs.solnix.tphkey-driver -- ThinkPad HKEY hotkeys (mic-mute, brightness, display, airplane, F9-F12,
 # Fn+PrtSc) as an evdev keyboard, src/ports/tphkey, built the dgputemp.nix / touchpad-driver.nix way
 # against kernelNdSrcPatched (the tree kernelNd was built from; its own build runs kernel-layout-check.sh).
-# GATE (fail closed): the key-map unit test passes; unresolved = 0 against kernelNd (unix + genunix +
+# GATE (fail closed): the key-map and attribute unit tests pass (and the attribute test's negative control fails); unresolved = 0 against kernelNd (unix + genunix +
 # misc/acpica); exports exactly _init/_fini/_info; no SIMD/x87; and a negative control (one bogus extern
 # must come out as exactly one more unresolved symbol).
 # OUTPUT: $out/kernel/drv/amd64/tphkey, $out/kernel/drv/tphkey.conf, $out/.tphkey-gate
@@ -11,7 +11,7 @@
     filter = path: type: let r = builtins.substring (builtins.stringLength (toString ../../src/ports) + 1) (-1) (toString path); in
       builtins.elem r [ "tphkey" "touchpad" "touchpad/evdev" ]
       || (type == "regular" && builtins.match "(tphkey|touchpad/evdev)/[^/]+" r != null
-          && builtins.match ".*\\.o" r == null && !(builtins.elem r [ "tphkey/tphkey" "tphkey/tphkey_map_test" ])); }
+          && builtins.match ".*\\.o" r == null && !(builtins.elem r [ "tphkey/tphkey" "tphkey/tphkey_map_test" "tphkey/tphkey_attr_test" "tphkey/tphkey_attr_neg" ])); }
 }:
 
 derivation {
@@ -29,7 +29,9 @@ derivation {
     W=$(mktemp -d "''${TMPDIR:-/tmp}"/tphkey.XXXXXX); cp -r "$src" "$W/s"; chmod -R u+w "$W/s"; cd "$W/s/tphkey"
     mk() { gmake -f Makefile.illumos UTSINC="$gate/usr/include" UTSSRC="$utsSrc" LD="$LDBIN" "$@"; }
     mk test > test.log 2>&1 || { cat test.log >&2; echo "FATAL: tphkey key-map test" >&2; exit 1; }
-    tail -1 test.log >&2
+    grep -qx 'tphkey_attr_test: all checks passed' test.log && grep -q 'negative control fails' test.log \
+      || { cat test.log >&2; echo "FATAL: tphkey attribute test or its negative control" >&2; exit 1; }
+    tail -3 test.log >&2
     mk > build.log 2>&1 || { tail -30 build.log >&2; echo "FATAL: tphkey build" >&2; exit 1; }
     NM=$(command -v nm || echo /usr/bin/nm)
     for d in $kernelNd/platform/i86pc/kernel/amd64/unix $kernelNd/kernel/amd64/genunix $kernelNd/kernel/misc/amd64/acpica; do
@@ -49,7 +51,7 @@ derivation {
     mkdir -p "$out/kernel/drv/amd64"
     cp tphkey "$out/kernel/drv/amd64/tphkey"; chmod 0555 "$out/kernel/drv/amd64/tphkey"
     cp tphkey.conf "$out/kernel/drv/tphkey.conf"; chmod 0444 "$out/kernel/drv/tphkey.conf"
-    echo "tphkey: $(tail -1 test.log); undefined=$nu unresolved=0 exports=$g simd=0 negctl=1 kernel-nd=$kernelNd" > "$out/.tphkey-gate"
+    echo "tphkey: $(grep -h 'all checks passed' test.log | tr '\n' ' ')attr-negctl=1; undefined=$nu unresolved=0 exports=$g simd=0 negctl=1 kernel-nd=$kernelNd" > "$out/.tphkey-gate"
     cd /; find "$W" -depth -delete
   '' ];
 }

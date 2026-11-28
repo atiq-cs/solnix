@@ -1600,6 +1600,11 @@ let
   # node type ddi_input:evdev) is root-only like ihid's and /dev/kbd (seatd opens
   # it for the compositor), and links as /dev/input/event<N> by the same
   # devlink.tab rule mkTouchpadDriversDb adds (added here too when absent).
+  # Its attribute minors (src/ports/tphkey/tphkey_attr.h) are 0644 root, as the
+  # sysfs files: the keyboard light as /dev/leds/tpacpi::kbd_backlight/<attr>
+  # (Linux /sys/class/leds/tpacpi::kbd_backlight), whose brightness logindevperm
+  # hands to the console user (install-be.sh lay_drm_perms), and the charge
+  # thresholds as /dev/power_supply/BAT0/<attr>.
   mkTphkeyDriversDb = base: derivation {
     name = "illumos-driver-db-tphkey";
     system = "x86_64-solaris";
@@ -1615,6 +1620,15 @@ let
       grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
       [ "$(grep -c '^tphkey:event 0600 root sys$' "$out/minor_perm")" -eq 1 ] || { echo "FATAL: tphkey minor_perm" >&2; exit 1; }
       [ "$(grep -cxF "$l" "$out/devlink.tab.add")" -eq 1 ] || { echo "FATAL: evdev devlink" >&2; exit 1; }
+      for m in brightness max_brightness charge_control_start_threshold charge_control_end_threshold; do
+        grep -qxF "tphkey:$m 0644 root sys" "$out/minor_perm" || printf 'tphkey:%s 0644 root sys\n' "$m" >> "$out/minor_perm"
+      done
+      for l in "$(printf 'type=ddi_tphkey:kbd_backlight\tleds/tpacpi::kbd_backlight/\\M0')" \
+               "$(printf 'type=ddi_tphkey:battery\tpower_supply/BAT0/\\M0')"; do
+        grep -qxF "$l" "$out/devlink.tab.add" || printf '%s\n' "$l" >> "$out/devlink.tab.add"
+        [ "$(grep -cxF "$l" "$out/devlink.tab.add")" -eq 1 ] || { echo "FATAL: tphkey attribute devlink" >&2; exit 1; }
+      done
+      [ "$(grep -c '^tphkey:[a-z_]* 0644 root sys$' "$out/minor_perm")" -eq 4 ] || { echo "FATAL: tphkey attribute minor_perm" >&2; exit 1; }
     '' ];
   };
 

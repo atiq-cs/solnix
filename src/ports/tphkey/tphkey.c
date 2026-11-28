@@ -29,6 +29,11 @@
  *     follow from the evdev codes through xkb, as on Linux.
  *   - The F4 LED follows the mic-mute key (HKEY.MMTS: 2 on, 0 off, the values
  *     thinkpad_acpi uses). It starts off at attach.
+ *   - Text attribute nodes, the sysfs files thinkpad_acpi adds, for the
+ *     keyboard light (HKEY.MLCG/MLCS) and the battery's charge thresholds
+ *     (HKEY.BCTG/BCCS, BCSG/BCSS): tphkey_attr.h has the names, the text
+ *     format and the HKEY argument layout. Each node is made only when the
+ *     firmware reports the feature, as thinkpad_acpi registers them.
  *
  * Clients: each open of "event" clones a minor of its own, like ihid, so
  * libinput and an evcat-style debugging reader can share the device. Opens
@@ -63,6 +68,7 @@
 #undef	BUS_ISA
 #include "../touchpad/evdev/input.h"
 #include "tphkey_map.h"
+#include "tphkey_attr.h"
 
 #define	TPHKEY_MAX_CLIENTS	8
 #define	TPHKEY_QLEN		256	/* events per client */
@@ -91,6 +97,28 @@ static bool		tphkey_micled;	/* F4 LED state */
 static kmutex_t		tphkey_mutex;
 static kcondvar_t	tphkey_cv;
 static tphkey_client_t	tphkey_cl[TPHKEY_MAX_CLIENTS];
+static kmutex_t		tphkey_attr_mutex;	/* orders the HKEY attr calls */
+
+/*
+ * The attribute nodes (tphkey_attr.h), in minor order: the minor name,
+ * the node type devlink.tab links by (pkgs/illumos/default.nix,
+ * mkTphkeyDriversDb), and the HKEY methods that read and write it.
+ */
+static const struct tphkey_attr {
+	const char	*a_name;
+	const char	*a_type;
+	char		*a_get;
+	char		*a_set;		/* NULL: read-only */
+} tphkey_attrs[] = {
+	[TPHKEY_A_KBD] = { "brightness", "ddi_tphkey:kbd_backlight",
+	    "MLCG", "MLCS" },
+	[TPHKEY_A_KBD_MAX] = { "max_brightness", "ddi_tphkey:kbd_backlight",
+	    "MLCG", NULL },
+	[TPHKEY_A_START] = { "charge_control_start_threshold",
+	    "ddi_tphkey:battery", "BCTG", "BCCS" },
+	[TPHKEY_A_STOP] = { "charge_control_end_threshold",
+	    "ddi_tphkey:battery", "BCSG", "BCSS" },
+};
 
 /*
  * Queue one key press and release, each followed by SYN_REPORT, to every
@@ -150,6 +178,70 @@ tphkey_call2(char *method, int argc, int a, int b)
 	args.Count = argc;
 	args.Pointer = arg;
 	return (AcpiEvaluateObject(tphkey_hkey, method, &args, NULL));
+}
+
+/*
+ * Call HKEY.<method>(arg) and return its integer result in *ret. Every
+ * attribute method takes one argument (MLCG and the battery gets ignore
+ * it or take the battery number), as thinkpad_acpi calls them.
+ */
+static int
+tphkey_call1(char *method, uint32_t arg, uint32_t *ret)
+{
+	ACPI_OBJECT in, out;
+	ACPI_OBJECT_LIST args = { 1, &in };
+	ACPI_BUFFER rb = { sizeof (out), &out };
+
+	in.Type = ACPI_TYPE_INTEGER;
+	in.Integer.Value = arg;
+	if (ACPI_FAILURE(AcpiEvaluateObjectTyped(tphkey_hkey, method, &args,
+	    &rb, ACPI_TYPE_INTEGER)))
+		return (EIO);
+	*ret = (uint32_t)out.Integer.Value;
+	return (0);
+}
+
+/* The current value of attribute a (tphkey_attr.h's decode). */
+static int
+tphkey_attr_get(uint32_t a, uint32_t *val)
+{
+	uint32_t ret;
+	int e;
+
+	if (a == TPHKEY_A_KBD_MAX) {
+		*val = TPHKEY_KBD_MAX;
+		return (0);
+	}
+	if ((e = tphkey_call1(tphkey_attrs[a].a_get,
+	    a == TPHKEY_A_KBD ? 0 : TPHKEY_BAT_PRIMARY, &ret)) != 0)
+		return (e);
+	return (a == TPHKEY_A_KBD ? tphkey_kbd_decode(ret, val) :
+	    tphkey_bat_decode(a, ret, val));
+}
+
+/*
+ * Set attribute a to val. A threshold is checked against the other one's
+ * current value, so the pair can never cross, and the attr mutex keeps two
+ * writers from passing that check together.
+ */
+static int
+tphkey_attr_set(uint32_t a, uint32_t val)
+{
+	uint32_t other = 0, arg, ret;
+	int e;
+
+	mutex_enter(&tphkey_attr_mutex);
+	if (a == TPHKEY_A_KBD) {
+		e = tphkey_kbd_encode(val, &arg);
+	} else if ((e = tphkey_attr_get(a == TPHKEY_A_START ? TPHKEY_A_STOP :
+	    TPHKEY_A_START, &other)) == 0) {
+		e = tphkey_bat_encode(a, val, other, &arg);
+	}
+	if (e == 0 && (e = tphkey_call1(tphkey_attrs[a].a_set, arg,
+	    &ret)) == 0 && (ret & TPHKEY_ACPI_ERR) != 0)
+		e = EIO;
+	mutex_exit(&tphkey_attr_mutex);
+	return (e);
 }
 
 static void
@@ -273,6 +365,33 @@ tphkey_hkey_fini(void)
 	tphkey_hkey = NULL;
 }
 
+/*
+ * Make the attribute nodes the firmware supports: a node whose get
+ * method is missing or reports no support is left out (logged), as
+ * thinkpad_acpi registers only what kbdlight_init() and
+ * tpacpi_battery_probe() find. A failure here costs that node only.
+ */
+static void
+tphkey_attr_init(dev_info_t *dip)
+{
+	uint32_t a, v;
+	int e;
+
+	for (a = TPHKEY_A_KBD; TPHKEY_A_IS(a); a++) {
+		if ((e = tphkey_attr_get(a == TPHKEY_A_KBD_MAX ? TPHKEY_A_KBD :
+		    a, &v)) != 0) {
+			cmn_err(CE_NOTE, "!tphkey: no %s (%s: %d)",
+			    tphkey_attrs[a].a_name, tphkey_attrs[a].a_get, e);
+			continue;
+		}
+		if (ddi_create_minor_node(dip, (char *)tphkey_attrs[a].a_name,
+		    S_IFCHR, a, (char *)tphkey_attrs[a].a_type, 0) !=
+		    DDI_SUCCESS)
+			cmn_err(CE_WARN, "tphkey: cannot make the %s node",
+			    tphkey_attrs[a].a_name);
+	}
+}
+
 static int
 tphkey_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -295,6 +414,7 @@ tphkey_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		tphkey_hkey_fini();
 		return (DDI_FAILURE);
 	}
+	tphkey_attr_init(dip);
 	/* what the solnix libudev reports for the node */
 	(void) ddi_prop_update_string_array(DDI_DEV_T_NONE, dip,
 	    "udev-properties", props, 2);
@@ -365,7 +485,13 @@ tphkey_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 {
 	int c;
 
-	if (otyp != OTYP_CHR || getminor(*devp) != 0)
+	if (otyp != OTYP_CHR)
+		return (ENXIO);
+	/* an attribute: no clone; the node's mode decides who opens it */
+	if (TPHKEY_A_IS(getminor(*devp)))
+		return ((flag & FWRITE) != 0 &&
+		    tphkey_attrs[getminor(*devp)].a_set == NULL ? EACCES : 0);
+	if (getminor(*devp) != 0)
 		return (ENXIO);
 	if (drv_priv(cr) != 0)
 		return (EPERM);
@@ -403,6 +529,55 @@ tphkey_close(dev_t dev, int flag, int otyp, cred_t *cr)
 }
 
 /*
+ * read(9E) of an attribute: "<value>\n" from the file offset, then EOF,
+ * as a sysfs file reads.
+ */
+static int
+tphkey_attr_read(uint32_t a, struct uio *uio)
+{
+	char buf[TPHKEY_TEXTMAX];
+	uint32_t v;
+	size_t n;
+	offset_t off = uio->uio_loffset;
+	int e;
+
+	if ((e = tphkey_attr_get(a, &v)) != 0)
+		return (e);
+	n = tphkey_format(v, buf);
+	if (off < 0)
+		return (EINVAL);
+	if ((size_t)off >= n)
+		return (0);
+	return (uiomove(buf + off, MIN(n - (size_t)off, uio->uio_resid),
+	    UIO_READ, uio));
+}
+
+/*
+ * write(9E) of an attribute: the whole value in one write, decimal, as
+ * sysfs's kstrtoul parses it. EINVAL for bad text or a value out of
+ * range, EIO when the firmware refuses it.
+ */
+/*ARGSUSED*/
+static int
+tphkey_write(dev_t dev, struct uio *uio, cred_t *cr)
+{
+	char buf[TPHKEY_TEXTMAX];
+	size_t n = uio->uio_resid;
+	uint32_t a = getminor(dev), v;
+	int e;
+
+	if (!TPHKEY_A_IS(a) || tphkey_attrs[a].a_set == NULL)
+		return (ENXIO);
+	if (n == 0 || n >= sizeof (buf))
+		return (EINVAL);
+	if ((e = uiomove(buf, n, UIO_WRITE, uio)) != 0)
+		return (e);
+	if ((e = tphkey_parse(buf, n, &v)) != 0)
+		return (e);
+	return (tphkey_attr_set(a, v));
+}
+
+/*
  * Whole input_events only. Blocks for the first event unless the open was
  * non-blocking (libinput's is), as evdev does.
  */
@@ -414,6 +589,8 @@ tphkey_read(dev_t dev, struct uio *uio, cred_t *cr)
 	struct input_event ie;
 	int e = 0;
 
+	if (TPHKEY_A_IS(getminor(dev)))
+		return (tphkey_attr_read(getminor(dev), uio));
 	if (cl == NULL)
 		return (ENXIO);
 	if (uio->uio_resid < sizeof (ie))
@@ -551,7 +728,7 @@ tphkey_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 
 static struct cb_ops tphkey_cb_ops = {
 	tphkey_open, tphkey_close, nodev, nodev, nodev,
-	tphkey_read, nodev, tphkey_ioctl, nodev, nodev, nodev,
+	tphkey_read, tphkey_write, tphkey_ioctl, nodev, nodev, nodev,
 	tphkey_chpoll, ddi_prop_op, NULL, D_NEW | D_MP, CB_REV,
 	nodev, nodev
 };
@@ -576,9 +753,11 @@ _init(void)
 	int e;
 
 	mutex_init(&tphkey_mutex, NULL, MUTEX_DRIVER, NULL);
+	mutex_init(&tphkey_attr_mutex, NULL, MUTEX_DRIVER, NULL);
 	cv_init(&tphkey_cv, NULL, CV_DRIVER, NULL);
 	if ((e = mod_install(&tphkey_modlinkage)) != 0) {
 		cv_destroy(&tphkey_cv);
+		mutex_destroy(&tphkey_attr_mutex);
 		mutex_destroy(&tphkey_mutex);
 	}
 	return (e);
@@ -591,6 +770,7 @@ _fini(void)
 
 	if ((e = mod_remove(&tphkey_modlinkage)) == 0) {
 		cv_destroy(&tphkey_cv);
+		mutex_destroy(&tphkey_attr_mutex);
 		mutex_destroy(&tphkey_mutex);
 	}
 	return (e);
