@@ -74,7 +74,7 @@
 , protoHash ? "0kwwxrba17b35lm6y4icfcdfgl5wjj1n979s24hdjfvr1ac4arv8"
   # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
   # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), 0017, 0019, 0020, and
-  # the libumem series 0024..0027 (userland, plus 0026's uts hunk, which kernel-nd takes on its own).
+  # the libumem series 0024..0027 (userland, plus 0026's uts hunk, which kernel-nd takes on its own), and 0034 (sed).
   # 0017 is userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
   # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it. 0019 and 0020 are userland too (libc and the
   # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.
@@ -98,7 +98,8 @@
               ../../scripts/patches/0024-libumem-x86-guard-ptc.patch
               ../../scripts/patches/0025-umem-free-null.patch
               ../../scripts/patches/0026-vmem-create-shift.patch
-              ../../scripts/patches/0027-libumem-small-magazines.patch ]
+              ../../scripts/patches/0027-libumem-small-magazines.patch
+              ../../scripts/patches/0034-sed-inplace-s_isreg.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -265,6 +266,11 @@ derivation ({
         && grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/lib/libumem/common/vmem.c \
         && grep -q '{ 3,	16,	1024,	32768	}' usr/src/lib/libumem/common/umem.c \
         || { echo "FATAL: libumem series (0024..0027) not applied" >&2; exit 1; } ;;
+    esac
+    # 0034: sed -i refuses a symbolic link (S_ISREG, not the S_IFREG bit).
+    case " $patches " in *-sed-inplace-s_isreg.patch*)
+      grep -q 'if (!S_ISREG(sb.st_mode))' usr/src/cmd/sed/main.c \
+        || { echo "FATAL: sed in-place S_ISREG patch (0034) not applied" >&2; exit 1; } ;;
     esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="
