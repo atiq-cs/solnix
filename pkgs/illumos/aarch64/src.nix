@@ -20,17 +20,22 @@ in
 rec {
   inherit mkSrcPkg plain;
 
-  # as ../base-src.nix zlib (OI symbol-version mapfile), LP64 only. --libdir first: zlib's
-  # configure is not autoconf and rejects the --build that mk-src-pkg adds after "./configure --prefix=".
+  # as ../base-src.nix zlib (OI symbol-version mapfile, 1.4, zlib's own `make test`), LP64 only. --libdir first: zlib's
+  # configure is not autoconf and rejects the --build that mk-src-pkg adds after "./configure --prefix=". The seed's
+  # zlib (seed-main) stays 1.3.2.
   zlib = mkSrcPkg {
-    pname = "zlib"; version = "1.3.2";
-    src = { url = "https://zlib.net/fossils/zlib-1.3.2.tar.gz";
-            sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"; };
+    pname = "zlib"; version = "1.4";
+    src = { url = "https://zlib.net/fossils/zlib-1.4.tar.gz";
+            sha256 = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"; };
     build = ''
       CFLAGS="-O2 -fPIC" LDSHARED="$CC -shared -Wl,-h,libz.so.1 -Wl,-M,${../patches/zlib-illumos.mapfile}" \
         ./configure --libdir="$out/$LIBSUB" --prefix="$out" --sharedlibdir="$out/$LIBSUB" --includedir="$out/include"
-      gmake -j8 libz.so.1.3.2
+      gmake -j8 libz.so.1.4
       gmake install
+      gmake test > "$TMPDIR/zlib-test.out" 2>&1 || { cat "$TMPDIR/zlib-test.out" >&2; echo "FATAL: zlib make test failed" >&2; exit 1; }
+      for t in "zlib test OK" "zlib shared test OK"; do
+        grep -qF "*** $t ***" "$TMPDIR/zlib-test.out" || { cat "$TMPDIR/zlib-test.out" >&2; echo "FATAL: zlib make test: no '$t'" >&2; exit 1; }
+      done
     '';
   };
 
