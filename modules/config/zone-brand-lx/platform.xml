@@ -47,6 +47,12 @@
 	    opt="ro,nodevices,nosub" type="lofs" />
 	<global_mount special="/sbin" directory="/native/sbin"
 	    opt="ro,nodevices,nosub" type="lofs" />
+	<!--
+	    The global /nix/store, where lx_brand.so.1's interpreter lives:
+	    the world's own ld.so.1, as /native/nix/store/<world>/lib/ld.so.1.
+	-->
+	<global_mount special="/nix/store" directory="/native/nix/store"
+	    opt="ro,nodevices,nosub" type="lofs" />
 
 	<global_mount special="/usr/lib/brand/lx/etc_default_nfs"
 	    directory="/native/etc/default/nfs" type="lofs" opt="ro" />
