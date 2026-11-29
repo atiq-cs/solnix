@@ -64,6 +64,10 @@
 # 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
 # forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
 # scripts/test-forbidnullmap-pie.sh.
+# 0032-usbvc-chpoll.patch gives usbvc a poll entry (it had nochpoll: poll(2) and event ports got ENXIO, so no V4L2
+# consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
+# device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
+# (PipeWire's spa-v4l2 skips a format whose sizes it cannot enumerate).  scripts/test-usbvc-v4l2.sh.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -92,7 +96,9 @@
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
-              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
+              ../../scripts/patches/0032-usbvc-chpoll.patch
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -211,6 +217,11 @@ derivation {
       || { echo "FATAL: segvn setprot split patch (0029) not applied" >&2; exit 1; }
     grep -q '^				bigwad->exenv.ex_brkbase = lowbrk;' usr/src/uts/common/exec/elf/elf.c \
       || { echo "FATAL: PIE brk above forbidnullmap patch (0030) not applied" >&2; exit 1; }
+    V=usr/src/uts/common/io/usb/clients/video/usbvc
+    grep -q '^	usbvc_chpoll,		/\* poll \*/' $V/usbvc.c \
+      || { echo "FATAL: usbvc chpoll patch (0032) not applied" >&2; exit 1; }
+    grep -q '^usbvc_v4l2_enum_framesizes(' $V/usbvc_v4l2.c && grep -q 'VIDIOC_ENUM_FRAMESIZES' usr/src/uts/common/sys/videodev2.h \
+      || { echo "FATAL: usbvc V4L2 frame enumeration patch (0033) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
