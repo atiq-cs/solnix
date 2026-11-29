@@ -12,24 +12,23 @@ let
   # the source tarball unpacked by Nix (libarchive), as go.nix's srcTree: host tar on a solnix system execs the absent gzcat.
   unpack = srcTar: derivation { name = "${srcTar.name}-unpacked"; system = "builtin"; builder = "builtin:unpack-channel";
     src = srcTar; channelName = "tree"; };
-  # localTree name dir: an in-repo source dir as the unpacked tarball's shape ($src/tree), store tools only (a copy of a
-  # builtins.path: a source path, no builder). cargo-build.sh and vendorOf read "$src/tree".
-  localTree = name: dir: derivation { name = "${name}-src"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
-    PATH = "${tools}/bin"; dir = builtins.path { path = dir; name = "${name}-src-dir";
-      filter = p: t: !(builtins.elem (baseNameOf p) [ "target" "vendor" ".cargo" ]); };
-    args = [ "-c" "set -eu; mkdir -p $out; cp -RP $dir $out/tree" ]; };
+  # localTree name dir: an in-repo source dir as a path source (a filtered builtins.path), as NixOS takes a local src: an
+  # input every evaluating builder already has, with no derivation of its own to build or publish. Its files sit at the
+  # top of the store path, where an unpacked tarball's sit under tree/: srcSub tells cargo-build.sh and vendorOf which.
+  localTree = name: dir: builtins.path { path = dir; name = "${name}-src";
+    filter = p: t: !(builtins.elem (baseNameOf p) [ "target" "vendor" ".cargo" ]); };
 in rec {
   # rustOnPath: put rust199's rustc on PATH (crates whose lockfile load runs `rustc -vV`, e.g. a
   # rust-version/rust-toolchain pin). Off by default: the text stays cosmic.nix's byte for byte.
   vendorOf = { pname, src, narHash, rustOnPath ? false, tree ? null }: derivation {
     name = "${pname}-vendor"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
-    src = if tree == null then unpack src else tree; inherit rust;
+    src = if tree == null then unpack src else tree; srcSub = if tree == null then "tree" else "."; inherit rust;
     SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
     PATH = (if rustOnPath then "${rust}/bin:" else "") + "${tools}/bin:${world}/bin:${world}/usr/bin";
     outputHashMode = "recursive"; outputHashAlgo = "sha256"; outputHash = narHash;
     args = [ "-c" ''
       set -eu; export HOME=$PWD CARGO_HOME=$PWD/ch
-      cp -RP "$src/tree" s; find s ! -type l -exec chmod u+w {} +; cd s   # unpacked by Nix (no host tar/gzcat)
+      cp -RP "$src/$srcSub" s; find s ! -type l -exec chmod u+w {} +; cd s   # unpacked by Nix (no host tar/gzcat), or a path source
       "$rust/bin/cargo" vendor --locked "$out" > config.toml
       # a lock with no dependency: cargo prints "There is no dependency to vendor in this project", makes no $out and writes no
       # config. An empty vendor dir with the usual source replacement builds offline (cargo metadata --frozen --offline, measured).
@@ -57,7 +56,7 @@ in rec {
         withKey = a: derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); }); in
     withKey {
       name = "${pname}-${version}"; inherit pname version; system = "x86_64-solaris"; builder = "/usr/bin/bash";
-      src = srcTree; inherit tools python3; vendor = vendorOf { pname = "${pname}-${version}"; src = srcTar; narHash = vendorHash; rustOnPath = true;
+      src = srcTree; srcSub = if src ? dir then "." else "tree"; inherit tools python3; vendor = vendorOf { pname = "${pname}-${version}"; src = srcTar; narHash = vendorHash; rustOnPath = true;
                                                                 tree = if src ? dir then srcTree else null; };
       inherit rust gate world; gcc = gcc; gccLibDir = "${gccLib}/lib";
       libDirs = builtins.concatStringsSep " " (map (d: "${d}") (libs ++ rtLibs));

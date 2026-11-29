@@ -36,7 +36,7 @@ export CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER=$W/w/cc
 export PKG_CONFIG_PATH="${PCD#:}" PKG_CONFIG_LIBDIR="${PCD#:}"
 # unpack into its own dir: $W also holds w/ and home/, so `ls -d */ | head -1` there can pick
 # home/ (ripgrep/sd: "vendor FOD is for another Cargo.lock", measured).
-mkdir -p "$W/src"; cp -RP "$src/tree" "$W/src/s"; find "$W/src/s" ! -type l -exec chmod u+w {} +; cd "$W/src/s"   # unpacked by Nix (cargo.nix srcTree)
+mkdir -p "$W/src"; cp -RP "$src/$srcSub" "$W/src/s"; find "$W/src/s" ! -type l -exec chmod u+w {} +; cd "$W/src/s"   # cargo.nix srcTree: $srcSub is tree (unpacked by Nix) or . (a path source)
 # into its own dir: some crates commit a vendor/ of their own (atuin: bash-preexec), and
 # `cp -r $vendor vendor` would then nest the FOD inside it (measured).
 V=.nix-cargo-vendor; cp -a "$vendor" $V; find $V ! -type l -exec chmod u+w {} +
