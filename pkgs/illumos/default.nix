@@ -528,6 +528,9 @@ let
     bzip2Bin = cli.bzip2-bin; };
   nix234 = import ./nix234.nix { inherit (srcPkgs) mkSrcPkg nixChain zlib openssl pkgconf hostTools; deps234 = nix234Deps; inherit (cli) cmake gnupatch
     bison flex gtest; meson = gtk.meson_1_10; inherit (graphics) samurai; inherit (gtk) gtkTools; };
+  nixd234 = import ./nixd.nix { inherit (srcPkgs) mkSrcPkg pkgconf hostTools nixChain openssl zlib; nix = nix234; deps234 = nix234Deps;
+    inherit (srcPkgs.nixChain) nlohmann_json; inherit (cli) cmake gtest python3; meson = gtk.meson_1_10; inherit (graphics) samurai;
+    inherit (gtk) gtkTools; llvm = llvmSets.llvmSupportRtti_21; };
   # libtorrent-rasterbar + solnix-torrent, the community seeder's BitTorrent client (./solnix-torrent.nix).
   torrent = import ./solnix-torrent.nix {
     inherit (srcPkgs) mkSrcPkg openssl pkgconf gccWrapper binutils hostTools; inherit (srcPkgs.nixChain) boost; inherit (cli) cmake;
@@ -2021,6 +2024,8 @@ in
   # nix.package stays nixSrc.
   inherit (nix234Deps) boost189 libblake3 libgit2_19 toml11_4 rapidcheck;
   nix_2_34 = nix234;
+  inherit (llvmSets) llvmSupportRtti_21;
+  inherit (nixd234) nixf nixt nixd;
   gate = gate';
   inherit (toolchains) gcc14 clang;   # gdb: from source, cli/c-dev.nix (reaches here through // cli)
   # the CORE-OS slices, each with a computed DT_NEEDED closure (./slices.nix).
