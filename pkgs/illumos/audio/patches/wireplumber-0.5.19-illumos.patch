@@ -49,7 +49,7 @@ diff -ruN wireplumber-0.5.19/src/config/wireplumber.conf wpb/src/config/wireplum
 diff -ruN wireplumber-0.5.19/src/scripts/monitors/oss.lua wpb/src/scripts/monitors/oss.lua
 --- wireplumber-0.5.19/src/scripts/monitors/oss.lua	1969-12-31 19:00:00.000000000 -0500
 +++ wpb/src/scripts/monitors/oss.lua	2026-11-15 18:13:51.139028708 -0500
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,47 @@
 +-- WirePlumber (solnix illumos): monitors/oss.lua -- the illumos audio(4I) OSS monitor. illumos has no ALSA or udev; the
 +-- kernel mixes every open of /dev/dsp in software, so one playback node and one capture node on the primary device (/dev/dsp
 +-- -> /dev/sound/N) are the whole topology, as fallback-sink.lua creates its null sink. PipeWire's spa/plugins/oss makes them.
@@ -62,11 +62,11 @@ diff -ruN wireplumber-0.5.19/src/scripts/monitors/oss.lua wpb/src/scripts/monito
 +config.path = Conf.get_section_as_properties ("monitor.oss.properties", {})["api.oss.path"] or "/dev/dsp"
 +nodes = {}
 +
-+function createNode (factory, direction, description)
++function createNode (factory, direction, description, path, priority)
 +  local properties = {}
 +  properties["factory.name"] = factory
-+  properties["api.oss.path"] = config.path
-+  properties["node.name"] = "oss_" .. direction .. "." .. config.path:gsub ("/", "_")
++  properties["api.oss.path"] = path
++  properties["node.name"] = "oss_" .. direction .. "." .. path:gsub ("[/:]", "_")
 +  properties["node.description"] = description
 +  properties["node.nick"] = description
 +  properties["media.class"] = (direction == "output") and "Audio/Sink" or "Audio/Source"
@@ -75,13 +75,25 @@ diff -ruN wireplumber-0.5.19/src/scripts/monitors/oss.lua wpb/src/scripts/monito
 +  properties["audio.position"] = "FL,FR"
 +  properties["device.api"] = "oss"
 +  properties["monitor.channel-volumes"] = "true"
-+  properties["priority.session"] = (direction == "output") and 1000 or 900
-+  properties["priority.driver"] = (direction == "output") and 1000 or 900
++  properties["priority.session"] = priority
++  properties["priority.driver"] = priority
 +  local node = LocalNode ("adapter", properties)
 +  node:activate (Feature.Proxy.BOUND)
 +  log:info ("created " .. properties["node.name"])
 +  return node
 +end
 +
-+nodes.sink = createNode ("api.oss.pcm.sink", "output", "Built-in Audio")
-+nodes.source = createNode ("api.oss.pcm.source", "input", "Built-in Microphone")
++nodes.sink = createNode ("api.oss.pcm.sink", "output", "Built-in Audio", config.path, 1000)
++nodes.source = createNode ("api.oss.pcm.source", "input", "Built-in Microphone", config.path, 900)
++
++-- The audio DSP's digital microphones (hardware.audio.sofDmic) are a second, capture-only device that audiohd registers
++-- with its controller's instance plus 100 (SOF_INST_OFF in src/ports/audio/sof/audiohd_sof.c), so they are never
++-- /dev/dsp.  The sandbox has no io library to read /dev/sndstat, so probe those device paths.  The name is Linux UCM's
++-- for the same microphones, and the priority above the codec's input makes them the default source, as on Linux.
++for n = 100, 115 do
++  local path = "/dev/sound/audiohd:" .. n .. "dsp"
++  if GLib.access (path, "r") then
++    nodes.dmic = createNode ("api.oss.pcm.source", "input", "Digital Microphone", path, 1000)
++    break
++  end
++end
