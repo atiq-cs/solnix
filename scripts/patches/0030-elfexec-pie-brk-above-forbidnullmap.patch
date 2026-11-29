@@ -1,8 +1,8 @@
 solnix: exec: start a PIE's brk heap above the range FORBIDNULLMAP refuses.
 
 PROBLEM: every position-independent executable that grows its heap with brk(2) fails under security-flags
-FORBIDNULLMAP: brk() returns ENOMEM and malloc(3C) returns NULL.  Measured on solnix 4a5822399e3f (dixi-x2,
-2026-11-28) with a clang + lld PIE: sbrk(0) = 0x1000 and malloc NULL under forbidnullmap and under
+FORBIDNULLMAP: brk() returns ENOMEM and malloc(3C) returns NULL.  Measured on solnix 4a5822399e3f (a build
+host, 2026-11-28) with a clang + lld PIE: sbrk(0) = 0x1000 and malloc NULL under forbidnullmap and under
 aslr,forbidnullmap; with no flags sbrk(0) is 0x1d000 and malloc works.  Non-PIE (ET_EXEC) programs are unaffected.
 Chromium's binaries are PIE, so its illumos sandbox cannot set forbidnullmap on a child.
 
