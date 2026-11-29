@@ -41,20 +41,21 @@ in rec {
   # nixpkgs' buildGoModule reduced -- `go mod vendor` as a fixed-output derivation, then an
   # offline -mod=vendor build on go_1_26 (./go-pkg-build.sh). vendorHash = null: no vendor dir.
   # storeOnly: accepted and ignored (main's recipes2 flag): in wave6 every goPkg builds on store tools (./go-pkg-build.sh, path-gated).
-  # tree: instead of src, an in-repo source dir or an unpacked tarball drv (its tree/), copied to $out/tree (cargo.nix localTree's
-  # shape); treeFix runs in the copy. tree = null keeps every existing drv's text.
+  # tree: instead of src, an in-repo source dir (a path source, as NixOS takes a local src) or an unpacked tarball drv (its
+  # tree/). treeFix runs in go-pkg-build.sh's copy of the source, in the build itself (and in the vendor FOD), as a nixpkgs
+  # patchPhase does, so no separate source-copy derivation needs building or publishing.
   goPkg = { pname, version, src ? null, tree ? null, treeFix ? "", vendorHash, subPkgs ? ".", check, ldflags ? "", prep ? "", man ? "", goPkgs ? go_1_26, storeOnly ? true }:
     let
       srcTar = import <nix/fetchurl.nix> { inherit (src) url sha256; };
       # unpacked by Nix (libarchive, in the daemon), as fetch-tarball.nix does: host `tar xzf` on a solnix
       # system is illumos tar, which execs the absent /usr/bin/gzcat and exits 0 with nothing extracted.
-      srcTree = if tree != null then derivation { name = "${pname}-${version}-src"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
-        PATH = "${tools}/bin"; inherit treeFix;
-        dir = if builtins.isPath tree then builtins.path { path = tree; name = "${pname}-src-dir"; } else "${tree}/tree";
-        args = [ "-c" "set -eu; mkdir -p $out; cp -RP $dir $out/tree; find $out/tree ! -type l -exec chmod u+w {} +; cd $out/tree; eval \"$treeFix\"" ]; }
+      local = tree != null && builtins.isPath tree;
+      srcTree = if local then builtins.path { path = tree; name = "${pname}-${version}-src"; }
+      else if tree != null then tree
       else derivation { name = "${pname}-${version}-src"; system = "builtin"; builder = "builtin:unpack-channel";
         src = srcTar; channelName = "tree"; };
-      common = { system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = srcTree; go = goPkgs; inherit tools python3 world; pathGate = ./path-gate.sh; illumosBin = ./illumos-bin.sh;
+      common = { system = "x86_64-solaris"; builder = "/usr/bin/bash"; src = srcTree; srcSub = if local then "." else "tree"; inherit treeFix;
+        go = goPkgs; inherit tools python3 world; pathGate = ./path-gate.sh; illumosBin = ./illumos-bin.sh;
         inherit rp; storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; args = [ ./go-pkg-build.sh ]; };
       vend = derivation (common // { name = "${pname}-${version}-go-vendor"; vendorOnly = "1";
         goVendor = ""; subPkgs = ""; check = ""; ldflags = ""; prep = ""; man = "";

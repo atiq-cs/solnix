@@ -7,10 +7,12 @@ export PATH="$tools/bin:$world/usr/bin:$world/usr/sbin:$world/bin:$world/sbin"  
 /usr/bin/bash "$pathGate"; . "$illumosBin"
 W=$NIX_BUILD_TOP; cd "$W"
 export HOME=$W GOCACHE=$W/cache GOPATH=$W/gopath CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=${GOPROXY:-off}
-# $src is the tree go.nix unpacked (builtin:unpack-channel puts the single top-level dir at tree/).
+# $src/$srcSub is the source: tree/ of a tarball go.nix unpacked (builtin:unpack-channel puts the single top-level dir
+# there), or . of a path source.  It is copied to $W/src/tree, where treeFix (go.nix tree) runs and may move dirs about.
 # illumos cp lchowns copied symlinks to root and warns EPERM as nixbld (exit 0); drop just that line.
-mkdir -p "$W/src"; cp -RP "$src/tree" "$W/src/s" 2> "$W/cp.err" || { cat "$W/cp.err" >&2; exit 1; }
-grep -v 'cannot change owner and group of' "$W/cp.err" >&2 || :; find "$W/src/s" ! -type l -exec chmod u+w {} +; cd "$W/src/s"
+mkdir -p "$W/src"; cp -RP "$src/$srcSub" "$W/src/tree" 2> "$W/cp.err" || { cat "$W/cp.err" >&2; exit 1; }
+grep -v 'cannot change owner and group of' "$W/cp.err" >&2 || :; find "$W/src/tree" ! -type l -exec chmod u+w {} +
+cd "$W/src/tree"; eval "$treeFix"; cd "$W/src/tree"
 [ -f go.mod ] || { echo "FATAL: no go.mod at the top of the unpacked source" >&2; exit 1; }
 if [ -n "$vendorOnly" ]; then
   export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org SSL_CERT_FILE
