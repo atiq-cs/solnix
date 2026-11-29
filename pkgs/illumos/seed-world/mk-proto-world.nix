@@ -242,9 +242,11 @@ derivation {
       "$(find . -type f ! -path './lib-*' | wc -l | tr -d ' ')" "$(grep -c . .world/drop.expected | tr -d ' ')" \
       "$(wc -l < .world/setuid | tr -d ' ')" > .world/summary
     cat .world/summary >&2
-    # The lx brand's two libraries go to their own output: lx_brand.so.1 is loaded inside an lx zone, so its PT_INTERP is
-    # /native/lib{,/64}/ld.so.1, which the content gate's S2 refuses in out.  Infra's 200500 decision accepts the form
-    # /native/nix/store/<hash>-.../lib/ld.so.1 in these two files only.  Until that lands, `lx` is never published.
+    # The lx brand's two libraries go to their own output: lx_brand.so.1 is loaded inside an lx zone, where the gate's link
+    # line made its PT_INTERP /native/lib{,/64}/ld.so.1, the global zone's /lib.  The interpreter becomes this world's own
+    # loader as the zone sees it: platform.xml lofs-mounts the global /nix/store at /native/nix/store.  That is the one form
+    # the content gate's S2 accepts here (infra's 200500 decision), in these two files only.  elfedit rewrites the
+    # interpreter in place (the new string goes in .dynstr's SUNW_STRPAD reserve).
     mkdir -p "$lx/usr/lib/amd64"
     for f in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do
       [ -f "$f" ] || { echo "FATAL: the world lacks $f (patch 0017)" >&2; exit 1; }
@@ -252,6 +254,14 @@ derivation {
       # link_flat linked it into lib-32 or lib-64; the link would dangle in out.
       rm -f "lib-32/lx_brand.so.1" "lib-64/lx_brand.so.1"
     done
+    lxinterp() {
+      [ -x "$out/$2" ] || { echo "FATAL: the world has no $2 for $1's interpreter" >&2; exit 1; }
+      chmod u+w "$lx/$1"; /usr/bin/elfedit -e "phdr:interp /native$out/$2" "$lx/$1" || { echo "FATAL: elfedit interp $1" >&2; exit 1; }
+      [ "$(/usr/bin/elfdump -i "$lx/$1" 2>/dev/null | /usr/bin/nawk 'NF == 1 && $1 ~ /^\// { print $1 }')" = "/native$out/$2" ] \
+        || { echo "FATAL: $1's PT_INTERP is not /native$out/$2" >&2; exit 1; }
+    }
+    lxinterp usr/lib/lx_brand.so.1 lib/ld.so.1
+    lxinterp usr/lib/amd64/lx_brand.so.1 lib/64/ld.so.1
   '' + (if fixups then ''
     /usr/bin/bash ${./world-fixups.sh} "$out"
     /usr/bin/bash ${./world-links.sh} "$out"
