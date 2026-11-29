@@ -19,7 +19,7 @@ cache locked (the deadlock poll.c's "Deadlock avoidance" comment describes).
 close() cleans the pollhead (pollhead_clean), also outside the mutex.  The
 pollhead lives in the soft state, as usbvc's device is exclusive-open.
 
-Test: werk /scratch/solnix-fanout1/cam1/tools/harness.sh, which compiles the
+Test: scripts/test-usbvc-v4l2.sh, which compiles the
 tree's own usbvc_chpoll() against userland mocks: 9/9 on this patch; on a
 stock tree the poll entry is nochpoll and 8 of the 9 checks fail.
 
