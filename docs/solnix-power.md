@@ -22,6 +22,18 @@ The kstats are read every 10 s; a change sends PropertiesChanged for what COSMIC
 TimeToEmpty, Online, IconName). State is 1 charging, 2 discharging, 4 fully charged, or 5 (pending charge) on AC while
 not charging below 99%.
 
+## The keyboard light
+
+On a ThinkPad whose firmware has one, tphkey serves the keyboard light as /dev/leds/tpacpi::kbd_backlight/brightness and
+max_brightness (Linux's sysfs names; services.thinkpad-hotkeys).  When both nodes are there at start, solnix-power
+serves org.freedesktop.UPower.KbdBacklight at /org/freedesktop/UPower/KbdBacklight, the path and interface COSMIC's
+battery applet slider and cosmic-osd use: GetMaxBrightness (2), GetBrightness, SetBrightness, and the signals
+BrightnessChanged and BrightnessChangedWithSource.  As in UPower, SetBrightness refuses a negative value, clamps the rest
+to the maximum, writes the level and announces it with source "external", and anyone on the bus may call it.  A change
+made elsewhere (Fn+Space, which the EC handles itself, or thinkpad-kbd-light) is read once a second and announced with
+source "internal", which is what brings up cosmic-osd's keyboard OSD.  With no light the object is absent, so COSMIC
+hides its keyboard controls, as it does on Linux without one.
+
 ## Changing the power mode
 
 Setting ActiveProfile rewrites only the cpupm line of /etc/power.conf (every other line kept, its mode kept) and runs
@@ -33,8 +45,8 @@ Until a change is asked for, solnix-power writes nothing.
 
 ## Not in this version
 
-The lid state (LidIsClosed is always false; the lid node is acpi_drv's ioctl, not a kstat), keyboard backlight,
-charge thresholds, history and statistics, and devices other than the system battery and AC. Whether power-saver
+The lid state (LidIsClosed is always false; the lid node is acpi_drv's ioctl, not a kstat), charge thresholds,
+history and statistics, and devices other than the system battery and AC. Whether power-saver
 (poll-mode) saves measurable power on lixi is not yet measured; read bst_rate on battery per profile.
 
 ## Tests
@@ -43,6 +55,11 @@ charge thresholds, history and statistics, and devices other than the system bat
   battery), the power.conf rewrite, and the D-Bus side with a recorder backend. Every object's GetAll answers and the
   reads match the kstats; a seat member's power-saver rewrites the cpupm line once; a plain user gets AccessDenied and
   power.conf is unchanged. Sabotaging the caller check fails the last test.
+- The keyboard light over a fake LED directory (two text files, as tphkey serves them): reads, a set writes "1\n" and
+  announces it (both signals, source "external"), a level above the maximum is clamped, a negative one is refused
+  and writes nothing, a change written by someone else is announced once as "internal" and an unchanged poll
+  announces nothing, and a failed write or read is an error, not a level.  Dropping the clamp, announcing on every
+  poll, or a wrong source each fail a test.
 - Read-only on lixi (private bus, as root): COSMIC's own client calls (upower_dbus at the rev cosmic-settings pins)
   find the power-profiles backend (balanced), a present battery at 74.3%, pending charge, the
   battery-level-70-charging icon, and AC online; /etc/power.conf is unchanged after. With no daemon the same calls fail

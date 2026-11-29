@@ -24,7 +24,8 @@ in
       category = "site";
       description = "solnix-power: UPower and power profiles on the system bus (acpi_drv, cpupm)";
       model = "contract";
-      requires = [ "svc:/system/dbus:default" "svc:/system/power:default" ];
+      # milestone/devices: the keyboard light is looked for once, at start, so devfsadm must have linked /dev/leds.
+      requires = [ "svc:/system/dbus:default" "svc:/system/power:default" "svc:/milestone/devices:default" ];
       environment.PATH = "/usr/sbin:/usr/bin:/sbin:/bin";
       start.exec = "${pw}/bin/solnix-power &";
       stop.exec = ":kill";
