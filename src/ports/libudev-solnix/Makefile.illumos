@@ -13,8 +13,9 @@ udevtest: udevtest.c libudev.h libudev.so.1
 	$(CC) -std=gnu11 -Wall -Werror -I. -o $@ udevtest.c -L. -l:libudev.so.1 2>/dev/null || \
 	  { ln -sf libudev.so.1 libudev.so; $(CC) -std=gnu11 -Wall -Werror -I. -o $@ udevtest.c -L. -ludev; }
 
-# The build host has no touchpad, so only the negative control runs here (no node -> "touchpad no", exit 1). The
-# positive check (ID_INPUT_TOUCHPAD=1 from ihid's devinfo prop) runs on lixi: udevtest with the node present.
+# The build host has no touchpad and no camera, so only the negative controls run here (no node -> "touchpad no", exit 1). The
+# positive checks (ID_INPUT_TOUCHPAD=1 from ihid's devinfo prop; udevtest -v naming 04f2:b74f) run on lixi.
 check: udevtest
 	LD_LIBRARY_PATH=. LIBUDEV_SOLNIX_INPUT_DIR=/nonexistent ./udevtest; test $$? -eq 1
-	@echo "negative controls: 1/1"
+	LD_LIBRARY_PATH=. LIBUDEV_SOLNIX_VIDEO_DIR=/nonexistent ./udevtest -v; test $$? -eq 1
+	@echo "negative controls: 2/2"
