@@ -93,6 +93,7 @@
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
               ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+, tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"
@@ -124,7 +125,7 @@ derivation {
   PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";
   src = import ./fetch-tarball.nix {
     url = "https://github.com/illumos/illumos-gate/archive/${rev}.tar.gz";
-    sha256 = tarHash; narHash = srcHash;
+    sha256 = tarHash; narHash = srcHash; inherit tools;
   };
   inherit gate rev onbld gcc perlVersion perlVariant buildRoot kernelVersion;
   # The build's clock, from the source pin as nixpkgs does it (SOURCE_DATE_EPOCH = the newest mtime in the source,

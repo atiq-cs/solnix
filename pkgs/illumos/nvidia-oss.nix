@@ -78,6 +78,7 @@
     url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/822ece714e0a118e1861bdbdacae81dcbeac4f2a.tar.gz";
     sha256 = "a8106727a6eb774771000f10d318a077ad5ded93848a0edef93452536c05d92b";
     narHash = "1864xfpgnz55sqvzaxsblarznv8q2ffznchib58hii8s8d0q2wcn";
+    tools = kmodPath;   # store-only fetcher (gate A1/A4), as home-manager's hmSrc; null (the seed instance) = /usr/bin
   }
 , patchDir ? ../../src/drm-port/nvidia-oss/patches
 , binutils ? null            # GNU binutils slice (gld/gobjcopy). null => host g*.
