@@ -73,7 +73,8 @@
 , protoTarHash ? "ce8072e43eb1ab6ff5361c7ca89c4bc7bbbe6d5dcd8abdfaf882c21d19b0d239"
 , protoHash ? "0kwwxrba17b35lm6y4icfcdfgl5wjj1n979s24hdjfvr1ac4arv8"
   # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
-  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), 0017, 0019 and 0020.
+  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), 0017, 0019, 0020, and
+  # the libumem series 0024..0027 (userland, plus 0026's uts hunk, which kernel-nd takes on its own).
   # 0017 is userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
   # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it. 0019 and 0020 are userland too (libc and the
   # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.
@@ -93,7 +94,11 @@
               ../../scripts/patches/0016-lx-brand-modules.patch
               ../../scripts/patches/0017-lx-userland.patch
               ../../scripts/patches/0019-store-relative-module-paths.patch
-              ../../scripts/patches/0020-rtld-one-libc-per-link-map.patch ]
+              ../../scripts/patches/0020-rtld-one-libc-per-link-map.patch
+              ../../scripts/patches/0024-libumem-x86-guard-ptc.patch
+              ../../scripts/patches/0025-umem-free-null.patch
+              ../../scripts/patches/0026-vmem-create-shift.patch
+              ../../scripts/patches/0027-libumem-small-magazines.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -252,6 +257,14 @@ derivation ({
     case " $patches " in *-rtld-one-libc-per-link-map.patch*)
       grep -q 'A process has one libc per link-map list' usr/src/cmd/sgs/rtld/common/analyze.c \
         || { echo "FATAL: one libc per link-map (0020) not applied" >&2; exit 1; } ;;
+    esac
+    # 0024..0027: the libumem series (the _x86 guard, umem_free(NULL, size), the vmem_create shift, cr magazines).
+    case " $patches " in *-libumem-small-magazines.patch*)
+      grep -q '^#if !defined(__x86)' usr/src/lib/libumem/common/malloc.c \
+        && grep -q '^	if (buf == NULL)$' usr/src/lib/libumem/common/umem.c \
+        && grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/lib/libumem/common/vmem.c \
+        && grep -q '{ 3,	16,	1024,	32768	}' usr/src/lib/libumem/common/umem.c \
+        || { echo "FATAL: libumem series (0024..0027) not applied" >&2; exit 1; } ;;
     esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="
