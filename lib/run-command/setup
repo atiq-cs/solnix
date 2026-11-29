@@ -1,0 +1,9 @@
+# $stdenv/setup for default.nix's runCommand, which nix-shell sources too: put each input's bin
+# directory on PATH, the inputs ahead of initialPath, as nixpkgs' stdenv/setup orders them.
+__solnix_path=
+for __solnix_i in $nativeBuildInputs $buildInputs $initialPath; do
+  [ -d "$__solnix_i/bin" ] && __solnix_path="$__solnix_path${__solnix_path:+:}$__solnix_i/bin"
+done
+PATH="$__solnix_path${PATH:+:$PATH}"
+export PATH
+unset __solnix_path __solnix_i
