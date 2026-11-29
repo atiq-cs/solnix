@@ -1,0 +1,49 @@
+solnix: libumem: small-object magazines start at 95 rounds, not 3-15.
+
+PROBLEM: umem_magtype[] is kmem's table, so caches up to 1 KB start at 3-15 rounds.  When one thread frees what
+another allocates, the freeing CPU's magazines fill and the allocating CPU's empty every few operations, so nearly
+every 15th operation takes the depot lock and the slab layer's cache_lock until umem_cache_magazine_resize() has walked
+down the table, one row per 10 s update after a contended interval: minutes.  The per-thread cache does not help: it
+serves same-thread reuse, and these buffers change threads.
+
+FIX: raise mt_minbuf to 1024 on the 3- to 63-round rows, so caches of 1 KB and under start at 95 rounds (still able
+to grow to 143 below 512 bytes).  Caches over 1 KB start where they did; kmem's table is untouched.  Measured on two
+EC2 hosts: xmalloc 64 B 9.5-9.7x, xmalloc mixed +13-14%, larson 32T +13%, umem batch +8.9% (1T) and 13-16x (16T),
+no regression on 14 workloads, RSS within spread.  It needs 0025 under it (its copyright line).
+
+SOURCE: the maintainer's illumos libumem series (wip/alloc4-r2, patch 4 of 4, 1e3d72be9d), for upstream; the illumos
+issue is not filed yet.  Drop at the pin bump that integrates it.
+
+diff --git a/usr/src/lib/libumem/common/umem.c b/usr/src/lib/libumem/common/umem.c
+index aac6ee29db..7e1e8ac7da 100644
+--- a/usr/src/lib/libumem/common/umem.c
++++ b/usr/src/lib/libumem/common/umem.c
+@@ -674,14 +674,22 @@ static int umem_alloc_sizes[] = {
+ };
+ #define	NUM_ALLOC_SIZES (sizeof (umem_alloc_sizes) / sizeof (*umem_alloc_sizes))
+ 
++/*
++ * A cache starts at the first row whose mt_minbuf is below its chunk size, and
++ * umem_cache_magazine_resize() moves it down one row per contended update
++ * interval.  Caches of 1K and under start at 95 rounds rather than 3-15: when
++ * one thread frees what another allocates, a small magazine sends nearly every
++ * 15th operation to the depot lock for the minutes the resize takes to catch
++ * up.  The rows and the 143-round ceiling are unchanged.
++ */
+ static umem_magtype_t umem_magtype[] = {
+ 	{ 1,	8,	3200,	65536	},
+-	{ 3,	16,	256,	32768	},
+-	{ 7,	32,	64,	16384	},
+-	{ 15,	64,	0,	8192	},
+-	{ 31,	64,	0,	4096	},
+-	{ 47,	64,	0,	2048	},
+-	{ 63,	64,	0,	1024	},
++	{ 3,	16,	1024,	32768	},
++	{ 7,	32,	1024,	16384	},
++	{ 15,	64,	1024,	8192	},
++	{ 31,	64,	1024,	4096	},
++	{ 47,	64,	1024,	2048	},
++	{ 63,	64,	1024,	1024	},
+ 	{ 95,	64,	0,	512	},
+ 	{ 143,	64,	0,	0	},
+ };
