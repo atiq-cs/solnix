@@ -38,13 +38,13 @@ TPROG
     "$CC" -I"$out/include" "$W/t.c" -L"$out/lib/amd64" ${libs} -Wl,-R,"$out/lib/amd64" -o "$W/t"
   '';
 in rec {
-  # packages.nix's perl 5.42.0 (the queue's sparcv9 target) with cli/c-big.nix's store-only recipe: nixpkgs' no-sys-dirs, neutral
+  # perl 5.42.2 (the served x86 row's version) with cli/c-big.nix's store-only recipe: nixpkgs' no-sys-dirs, neutral
   # host facts, and no build-host dir in the recorded configuration. A build tool here (openssl's Configure, autoconf, automake).
   # The gate's libs are in lib/sparcv9; -m64 is gcc's default for sparcv9, but Configure's hint still wants it on the shared link.
   perl = mkSrcPkg {
-    pname = "perl"; version = "5.42.0";
-    src = { url = "https://www.cpan.org/src/5.0/perl-5.42.0.tar.gz";
-            sha256 = "e093ef184d7f9a1b9797e2465296f55510adb6dab8842b0c3ed53329663096dc"; };
+    pname = "perl"; version = "5.42.2";
+    src = { url = "https://www.cpan.org/src/5.0/perl-5.42.2.tar.gz";
+            sha256 = "9384e8deb75b7b1695e5637971b752281aaecd025a3d5d4734d33c1d0adfee47"; };
     nativeTools = withTools [ seed.gnupatch ];
     build = ''
       # hints/solaris_2.sh picks gcc vs Sun cc by "gcc" in the compiler's NAME (cli/c-big.nix). Configure and its UU scripts run
@@ -73,7 +73,7 @@ OVER
         || { tail -60 "$W/cfg.log" >&2; echo "FATAL: perl Configure" >&2; exit 1; }
       gmake -j2; gmake install
       ${scrub}
-      ${chk ''"$out/bin/perl" -v'' "v5\\.42\\.0"}
+      ${chk ''"$out/bin/perl" -v'' "v5\\.42\\.2"}
       ${chk ''"$out/bin/perl" -V:myhostname'' "^myhostname=.localhost.;$"}
       for v in libpth glibpth loclibpth locincpth xlibpth ldflags lddlflags perl5 libspath; do   # + sparcv9's /usr/lib/sparcv9
         "$out/bin/perl" -V:$v | grep -qE "[ '=]/usr/lib/sparcv9|-L/usr/lib/sparcv9" && { echo "FATAL: perl Config $v names /usr/lib/sparcv9: $("$out/bin/perl" -V:$v)" >&2; exit 1; }
@@ -86,19 +86,19 @@ OVER
     '';
   };
 
-  # openssl 3.4.0 (the queue's sparcv9 target; ../aarch64/src.nix's version): openssl's own solaris64-sparcv9-gcc target, libc only,
+  # openssl 3.4.8 (the queue's sparcv9 target; ../aarch64/bumps.nix's version): openssl's own solaris64-sparcv9-gcc target, libc only,
   # as base-src.nix's. Its Configure runs the perl above. The check round-trips a SHA-256 and an AES-256 encryption through the CLI.
   openssl = mkSrcPkg {
-    pname = "openssl"; version = "3.4.0";
-    src = { url = "https://github.com/openssl/openssl/releases/download/openssl-3.4.0/openssl-3.4.0.tar.gz";
-            sha256 = "e15dda82fe2fe8139dc2ac21a36d4ca01d5313c75f99f46c4e8a27709b7294bf"; };
+    pname = "openssl"; version = "3.4.8";
+    src = { url = "https://github.com/openssl/openssl/releases/download/openssl-3.4.8/openssl-3.4.8.tar.gz";
+            sha256 = "9de9ce2f29e584044ae07ab93fc601637be01fdc91d109c5a655ec7419e6022b"; };
     nativeTools = withTools [ perl ];
     build = ''
       ./Configure solaris64-sparcv9-gcc --prefix="$out" --libdir=lib/amd64 --openssldir=/etc/openssl \
         shared no-tests no-docs
       gmake -j2 build_sw
       gmake install_sw
-      ${chk ''"$out/bin/openssl" version'' "^OpenSSL 3\\.4\\.0 "}
+      ${chk ''"$out/bin/openssl" version'' "^OpenSSL 3\\.4\\.8 "}
       ${chk ''printf abc | "$out/bin/openssl" dgst -sha256'' "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad$"}
       printf solnix > "$W/p"
       ${chk ''"$out/bin/openssl" enc -aes-256-cbc -pbkdf2 -k k -in "$W/p" | "$out/bin/openssl" enc -d -aes-256-cbc -pbkdf2 -k k'' "^solnix$"}
@@ -106,25 +106,25 @@ OVER
     '';
   };
 
-  # cli/c-big.nix's autoconf 2.72 (the served aarch64 seed's text) and automake 1.18.1, on the perl above and SV5's m4
+  # cli/c-big.nix's autoconf 2.73 and automake 1.20, on the perl above and SV5's m4
   autoconf = mkSrcPkg {
-    pname = "autoconf"; version = "2.72";
-    src = { url = "https://mirrors.kernel.org/gnu/autoconf/autoconf-2.72.tar.xz";
-            sha256 = "ba885c1319578d6c94d46e9b0dceb4014caafe2490e437a0dbca3f270a223f5a"; };
+    pname = "autoconf"; version = "2.73";
+    src = { url = "https://mirrors.kernel.org/gnu/autoconf/autoconf-2.73.tar.xz";
+            sha256 = "9fd672b1c8425fac2fa67fa0477b990987268b90ff36d5f016dae57be0d6b52e"; };
     deps = [ perl m4 ];
     build = ''
       MAKEINFO=true ./configure --prefix="$out" M4=${m4}/bin/m4 PERL=${perl}/bin/perl
       gmake -j2 MAKEINFO=true; gmake install MAKEINFO=true
       ${dropDocs}
-      ${chk ''"$out/bin/autoconf" --version'' "^autoconf \\(GNU Autoconf\\) 2\\.72"}
+      ${chk ''"$out/bin/autoconf" --version'' "^autoconf \\(GNU Autoconf\\) 2\\.73"}
       T=$(mktemp -d /var/tmp/ac.XXXXXX); printf 'AC_INIT([t],[1])\nAC_PROG_CC\nAC_OUTPUT\n' > "$T/configure.ac"
       (cd "$T" && "$out/bin/autoconf" && ./configure >/dev/null) || { echo "FATAL: autoconf functional" >&2; exit 1; }
     '';
   };
   automake = mkSrcPkg {
-    pname = "automake"; version = "1.18.1";
-    src = { url = "https://mirrors.kernel.org/gnu/automake/automake-1.18.1.tar.xz";
-            sha256 = "168aa363278351b89af56684448f525a5bce5079d0b6842bd910fdd3f1646887"; };
+    pname = "automake"; version = "1.20";
+    src = { url = "https://mirrors.kernel.org/gnu/automake/automake-1.20.tar.xz";
+            sha256 = "f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248"; };
     deps = [ perl autoconf ];
     # configure wants a "sturdy" POSIX shell on PATH for its testsuite: SV5's bash, as cli/c-big.nix's base.bash
     nativeTools = withTools [ sv5.bash ];
@@ -133,20 +133,20 @@ OVER
       MAKEINFO=true ./configure --prefix="$out" PERL=${perl}/bin/perl
       gmake -j2 MAKEINFO=true; gmake install MAKEINFO=true
       ${dropDocs}
-      ${chk ''"$out/bin/automake" --version'' "^automake \\(GNU automake\\) 1\\.18\\.1"}
+      ${chk ''"$out/bin/automake" --version'' "^automake \\(GNU automake\\) 1\\.20"}
     '';
   };
 
-  # packages.nix's socat 1.8.0.3 (the queue's sparcv9 target) with cli/c-net.nix's recipe, on the openssl above
+  # socat 1.8.1.2 (the served x86 row's version) with cli/c-net.nix's recipe, on the openssl above
   socat = mkSrcPkg {
-    pname = "socat"; version = "1.8.0.3";
-    src = { url = "http://www.dest-unreach.org/socat/download/socat-1.8.0.3.tar.gz";
-            sha256 = "a9f9eb6cfb9aa6b1b4b8fe260edbac3f2c743f294db1e362b932eb3feca37ba4"; };
+    pname = "socat"; version = "1.8.1.2";
+    src = { url = "http://www.dest-unreach.org/socat/download/socat-1.8.1.2.tar.gz";
+            sha256 = "daeb9eed37a99424cd14877208706e93745c91cb86fb917a355635f4df5c8499"; };
     deps = [ openssl readline ncurses ];
     build = ''
       CFLAGS="-O2 -D__EXTENSIONS__" ./configure --prefix="$out" --disable-libwrap
       gmake -j2; gmake install
-      ${chk ''"$out/bin/socat" -V'' "socat version 1\\.8\\.0\\.3"}
+      ${chk ''"$out/bin/socat" -V'' "socat version 1\\.8\\.1\\.2"}
       ${chk ''echo hlcli | "$out/bin/socat" - -'' "^hlcli$"}
       /usr/bin/elfdump -d "$out/bin/socat" | grep -q 'NEEDED.*libssl' || { echo "FATAL: socat without openssl" >&2; exit 1; }
     '';

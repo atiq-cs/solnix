@@ -159,11 +159,11 @@ printf("ok %d\n", m == sizeof s && !memcmp(s, d, m)); return 0; }'' "-lzstd"}
       ${chk ''mkdir -p "$W/x" && cd "$W/x" && "$out/bin/cpio" -id < "$W/a.cpio" 2>/dev/null && cat d/f'' "^cpio-ok$"}
     '';
   };
-  # packages.nix's libevent 2.1.12 (base-src.nix's flags); libsendfile is the gate's, not the libc slice's
+  # base-src.nix's libevent 2.1.13 (and its flags); libsendfile is the gate's, not the libc slice's
   libevent = mkSrcPkg {
-    pname = "libevent"; version = "2.1.12";
-    src = { url = "https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz";
-            sha256 = "92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb"; };
+    pname = "libevent"; version = "2.1.13";
+    src = { url = "https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz";
+            sha256 = "f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c"; };
     build = ''
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-samples \
         --disable-openssl --disable-libevent-regress --disable-debug-mode ac_cv_search_sendfile=no
@@ -339,15 +339,15 @@ int rc; while ((rc = mpg123_read(m, b, sizeof b, &d)) == MPG123_OK || rc == MPG1
   # configure still looks for aclsort in -lsec and links it when found (measured: the closure gate failed on libsec), so that
   # probe is answered no
   rsync = mkSrcPkg {
-    pname = "rsync"; version = "3.4.1";
-    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.4.1.tar.gz";
-            sha256 = "2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52"; };
+    pname = "rsync"; version = "3.5.0";
+    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.5.0.tar.gz";
+            sha256 = "c7ffd1ef653e99540f661e47cb00b7f9cad1ee6b972399b16f93d672656e0d33"; };
     build = ''
       ./configure --prefix="$out" --with-included-popt --with-included-zlib --disable-openssl \
         --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man --disable-debug --disable-acl-support --disable-xattr-support \
         ac_cv_lib_sec_aclsort=no
       gmake -j2; gmake install
-      ${chk ''"$out/bin/rsync" --version'' "^rsync  *version 3\\.4\\.1"}
+      ${chk ''"$out/bin/rsync" --version'' "^rsync  *version 3\\.5\\.0"}
       mkdir -p "$W/a/d"; echo rsync-ok > "$W/a/d/f"
       ${chk ''"$out/bin/rsync" -a "$W/a/" "$W/b/" && cat "$W/b/d/f"'' "^rsync-ok$"}
     '';
@@ -512,7 +512,7 @@ int rc; while ((rc = mpg123_read(m, b, sizeof b, &d)) == MPG123_OK || rc == MPG1
       ${chk ''"$out/bin/nnn" -V'' "^5\\.3$"}
     '';
   };
-  # base-src.nix's tmux on packages.nix's libevent 2.1.12 (the x86 row's). libxnet is the gate's, not the libc slice's.
+  # base-src.nix's tmux on the libevent above. libxnet is the gate's, not the libc slice's.
   tmux = mkSrcPkg {
     pname = "tmux"; version = "3.5a";
     src = { url = "https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz";
@@ -544,11 +544,11 @@ printf("ok %d\n", op > 0); return op <= 0; }'' "-I${xorgproto}/include -lICE"}
       ${chk ''"$W/t"'' "^ok 1$"}
     '';
   };
-  # cli/c-big.nix's libtool, at the queue's 2.5.4, on this batch's m4 (libtoolize's extract-trace finds GNU m4 only by name or M4)
+  # cli/c-big.nix's libtool 2.6.2, on this batch's m4 (libtoolize's extract-trace finds GNU m4 only by name or M4)
   libtool = mkSrcPkg {
-    pname = "libtool"; version = "2.5.4";
-    src = { url = "https://mirrors.kernel.org/gnu/libtool/libtool-2.5.4.tar.xz";
-            sha256 = "f81f5860666b0bc7d84baddefa60d1cb9fa6fceb2398cc3baca6afaa60266675"; };
+    pname = "libtool"; version = "2.6.2";
+    src = { url = "https://mirrors.kernel.org/gnu/libtool/libtool-2.6.2.tar.xz";
+            sha256 = "2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e"; };
     nativeTools = withTools [ m4 ];
     build = ''
       export M4=${m4}/bin/m4
@@ -556,9 +556,9 @@ printf("ok %d\n", op > 0); return op <= 0; }'' "-I${xorgproto}/include -lICE"}
       gmake -j2 MAKEINFO=true; gmake install MAKEINFO=true
       ${scrub}
       ${dropDocs}
-      ${chk ''"$out/bin/libtool" --version'' "GNU libtool\\) 2\\.5\\.4"}
+      ${chk ''"$out/bin/libtool" --version'' "GNU libtool\\) 2\\.6\\.2"}
       # libtoolize is `#! /usr/bin/env sh`, and the store-only PATH has no sh
-      ${chk ''/bin/sh "$out/bin/libtoolize" --version'' "^libtoolize \\(GNU libtool\\) 2\\.5\\.4"}
+      ${chk ''/bin/sh "$out/bin/libtoolize" --version'' "^libtoolize \\(GNU libtool\\) 2\\.6\\.2"}
     '';
   };
 }
