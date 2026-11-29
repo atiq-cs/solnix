@@ -58,7 +58,7 @@ in
     vulkanDrivers = lib.mkOption {
       type = t.listOf t.str;
       default = [ ];
-      example = lib.literalExpression ''[ "''${pkgs.solnix.mesa-nvk}/share/vulkan/icd.d/nouveau_icd.x86_64.json" ]'';
+      example = lib.literalExpression ''[ "''${pkgs.solnix.mesa}/share/vulkan/icd.d/nouveau_icd.x86_64.json" ]'';
       description = "Vulkan ICD JSON files for the server (VK_DRIVER_FILES).  Empty: the Vulkan loader's default search.";
     };
     environment = lib.mkOption {
