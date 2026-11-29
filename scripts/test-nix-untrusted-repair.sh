@@ -21,8 +21,12 @@ case $EXPECT in refused|allowed) ;; *) echo "expect must be refused or allowed" 
 TAG=solnix-repair-test-$$-$(date +%s)
 EXPR="builtins.toFile \"$TAG\" \"$TAG\""
 
+# illumos su without "-" keeps root's HOME, and nix warns on stderr when HOME isn't the caller's, so the user's
+# own HOME is set.  Callers that need the error text add 2>&1 themselves.
+UHOME=$(getent passwd "$U" | cut -d: -f6)
+[ -n "$UHOME" ] || { echo "no passwd entry for $U" >&2; exit 2; }
 as_user() {
-  su "$U" -c "NIX_REMOTE=daemon nix-instantiate --eval --read-write-mode $1 -E '$EXPR'" 2>&1
+  su "$U" -c "HOME=$UHOME NIX_REMOTE=daemon nix-instantiate --eval --read-write-mode $1 -E '$EXPR'"
 }
 
 # Step 1: the untrusted user adds the file without repair; that must work.
@@ -31,7 +35,7 @@ case $P in /nix/store/*-"$TAG") ;; *) echo "FAIL: plain add as $U printed: $P"; 
 H0=$(nix-store --query --hash "$P")
 
 # Step 2: the same request with --repair, as the untrusted user.
-OUT=$(as_user "--repair") && RC=0 || RC=$?
+OUT=$(as_user "--repair" 2>&1) && RC=0 || RC=$?
 case $EXPECT in
   refused)
     if [ "$RC" -eq 0 ] || ! printf '%s\n' "$OUT" | grep -q "not privileged to repair"; then
