@@ -245,7 +245,9 @@ in
   # builder inputs, which the next world wave rewords (HOLD-next-wave.md, scrub1). The identity gate's S4-CHAN check
   # rejects any image whose channel copy names one, so restore it (drop these two lines) only after that wave.
   nix.channel.enable = false;
-  nix.nixPath = [ ];   # the default names the same source copy (solnix=, nixpkgs=)
+  # <nixpkgs> and <solnix> through the flake registry instead, as NixOS's nixpkgs.flake.setNixPath default
+  # (nixpkgs=flake:nixpkgs): the edition's source, fetched on first use, with no copy in the image.
+  nix.nixPath = [ "nixpkgs=flake:nixpkgs" "solnix=flake:solnix" ];
 
   # No automatic GC on the media. The ramdisk runs with ~44 MB free, below the
   # 128 MB min-free first-boot-defaults.nix sets, so the first nix command at boot
