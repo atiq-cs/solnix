@@ -143,18 +143,25 @@ in
     };
 
     # NixOS writes /root/.nix-channels with a tmpfiles `f` rule (create if
-    # absent, never overwrite). install-be does the same from this file.
+    # absent, never overwrite). install-be does the same from this file. Both
+    # names channelTree installs are subscribed: nix-channel --update replaces
+    # the whole channels profile with the subscribed channels, so a name left
+    # out here (the NixOS manual's `nixos`) vanishes at the first update.
     environment.generatedEtc."solnix/root-nix-channels" =
-      mkIf cfg.channel.enable "${config.system.defaultChannel} solnix\n";
+      mkIf cfg.channel.enable "${config.system.defaultChannel} nixos\n${config.system.defaultChannel} solnix\n";
 
     # nix-env -iA reads ~/.nix-defexpr, not NIX_PATH: its top-level attributes are
     # the channels in root's channels profile (~/.nix-defexpr/channels_root, which
     # nix creates for every user). NixOS puts the system's own nixpkgs there
     # (installer/cd-dvd/channel.nix's nix-channel-init, nixos-install's channel
     # copy), so `nix-env -iA nixos.hello` works before any nix-channel --update.
-    # The same here, once per system: install the channel expression into root's
-    # channels profile as `solnix`, so `nix-env -iA solnix.htop` works for root and
-    # every user. Never repeated, so an admin's nix-channel --update wins.
+    # The same here: install the channel expression into root's channels profile as
+    # `nixos` and `solnix`, so `nix-env -iA nixos.htop` works for root and every user.
+    # Unlike NixOS's downloaded channel, this one is the generation's own source copy,
+    # so it follows the generation: each start re-installs it while the profile still
+    # holds only a tree this service put there (the stamp marks the first install).
+    # nix-channel --update names its elements after the channels, so once an admin
+    # runs it, the service leaves the profile alone.
     smf.services.solnix-channel-init = mkIf cfg.channel.enable {
       enable = true;
       category = "system";
@@ -165,12 +172,16 @@ in
         #!/sbin/sh
         . /lib/svc/share/smf_include.sh
         stamp=/var/lib/solnix/did-channel-init
-        [ -e "$stamp" ] && exit $SMF_EXIT_OK
         P=/nix/var/nix/profiles/per-user/root
+        NE=${cfg.package}/bin/nix-env
+        if [ -e "$stamp" ]; then
+          [ "$($NE -p "$P/channels" -q 2>/dev/null)" = solnix-channel-tree ] || exit $SMF_EXIT_OK
+          [ "$($NE -p "$P/channels" -q --out-path --no-name 2>/dev/null)" = ${channelTree} ] && exit $SMF_EXIT_OK
+        fi
         mkdir -p "$P" /var/lib/solnix || exit $SMF_EXIT_ERR_FATAL
         # a channel is a directory named for the channel holding the expression
         # (nix-channel --update unpacks the same shape).
-        ${cfg.package}/bin/nix-env -p "$P/channels" -i ${channelTree} --quiet \
+        $NE -p "$P/channels" -i ${channelTree} --quiet \
           --option build-use-substitutes false 2>&1 || exit $SMF_EXIT_ERR_FATAL
         mkdir -p /root/.nix-defexpr && chmod 0700 /root/.nix-defexpr
         [ -h /root/.nix-defexpr/channels ] || ln -s "$P/channels" /root/.nix-defexpr/channels
