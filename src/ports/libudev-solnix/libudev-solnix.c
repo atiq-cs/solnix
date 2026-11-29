@@ -11,6 +11,12 @@
  * SUBSYSTEM. Read with libdevinfo (no open of the node: an evdev open
  * switches the touchpad's mode).
  *
+ * Video devices (subsystem video4linux): every /dev/video<N> link (usbvc),
+ * for PipeWire's spa-v4l2.  Their ID_VENDOR_ID, ID_MODEL_ID, ID_VENDOR,
+ * ID_MODEL and ID_SERIAL come from the usb-* devinfo properties of the USB
+ * device node above the usbvc node (the interface node has none), and
+ * ID_V4L_CAPABILITIES is ":capture:", as udev's v4l_id says for a camera.
+ *
  * Enumeration filters on subsystem, sysname and property. A monitor is a
  * pipe that never becomes readable (no hotplug, as the illumos smithay udev
  * arm). hwdb, sysattr writes and the rest return NULL / -ENOSYS (STUB).
@@ -36,6 +42,9 @@
 #define	EV_DIR	"/dev/input"
 /* tests point this at a scratch dir (the negative control: no node there) */
 #define	EV_DIR_ENV	"LIBUDEV_SOLNIX_INPUT_DIR"
+#define	VIDEO_DIR	"/dev"
+/* tests point this at a scratch dir holding video<N> links */
+#define	VIDEO_DIR_ENV	"LIBUDEV_SOLNIX_VIDEO_DIR"
 #define	NPROP	16
 
 struct udev {
@@ -51,6 +60,7 @@ struct udev_device {
 	int			refs;
 	struct udev		*udev;
 	char			*syspath, *devnode, *sysname, *devpath;
+	const char		*subsys;	/* "input" or "video4linux" */
 	dev_t			devnum;
 	struct udev_list_entry	*props;
 	struct udev_device	*parent;	/* lazily: none, ever */
@@ -180,7 +190,50 @@ devinfo_props(const char *devpath, struct udev_list_entry **props)
 	di_fini(root);
 }
 
-/* build a device from a /dev/input/event<N> path */
+/*
+ * The usb-* properties of the nearest ancestor of a video node that has them
+ * (the USB device node; usbvc binds an interface node below it).
+ */
+static void
+usb_props(const char *devpath, struct udev_list_entry **props)
+{
+	di_node_t root, node;
+	char *p, path[PATH_MAX], buf[64];
+	int *iv;
+
+	(void) strlcpy(path, devpath, sizeof (path));
+	if ((p = strrchr(path, ':')) != NULL)	/* minor name */
+		*p = '\0';
+	if ((root = di_init("/", DINFOSUBTREE | DINFOPROP)) == DI_NODE_NIL)
+		return;
+	for (;;) {
+		node = di_lookup_node(root, path);
+		if (node != DI_NODE_NIL && di_prop_lookup_ints(DDI_DEV_T_ANY, node,
+		    "usb-vendor-id", &iv) == 1)
+			break;
+		if ((p = strrchr(path, '/')) == NULL || p == path) {
+			di_fini(root);
+			return;
+		}
+		*p = '\0';
+	}
+	(void) snprintf(buf, sizeof (buf), "%04x", iv[0] & 0xffff);
+	(void) list_add(props, "ID_VENDOR_ID", buf);
+	if (di_prop_lookup_ints(DDI_DEV_T_ANY, node, "usb-product-id", &iv) == 1) {
+		(void) snprintf(buf, sizeof (buf), "%04x", iv[0] & 0xffff);
+		(void) list_add(props, "ID_MODEL_ID", buf);
+	}
+	if (di_prop_lookup_strings(DDI_DEV_T_ANY, node, "usb-vendor-name", &p) == 1)
+		(void) list_add(props, "ID_VENDOR", p);
+	if (di_prop_lookup_strings(DDI_DEV_T_ANY, node, "usb-product-name", &p) == 1)
+		(void) list_add(props, "ID_MODEL", p);
+	if (di_prop_lookup_strings(DDI_DEV_T_ANY, node, "usb-serialno", &p) == 1)
+		(void) list_add(props, "ID_SERIAL", p);
+	(void) list_add(props, "ID_BUS", "usb");
+	di_fini(root);
+}
+
+/* build a device from a /dev/input/event<N> or /dev/video<N> path */
 static struct udev_device *
 dev_from_node(struct udev *u, const char *devnode)
 {
@@ -189,7 +242,9 @@ dev_from_node(struct udev *u, const char *devnode)
 	const char *base = strrchr(devnode, '/');
 	struct stat st;
 
-	if (base == NULL || strncmp(base + 1, "event", 5) != 0 ||
+	int video = base != NULL && strncmp(base + 1, "video", 5) == 0;
+
+	if (base == NULL || (!video && strncmp(base + 1, "event", 5) != 0) ||
 	    stat(devnode, &st) != 0 || !S_ISCHR(st.st_mode))
 		return (NULL);
 	if ((rp = realpath(devnode, sp)) == NULL || strncmp(rp, "/devices/", 9))
@@ -203,9 +258,15 @@ dev_from_node(struct udev *u, const char *devnode)
 	d->devnode = strdup(devnode);
 	d->sysname = strdup(base + 1);
 	d->devnum = st.st_rdev;
-	devinfo_props(rp + 8, &d->props);
-	prop_set(&d->props, "ID_INPUT=1");
-	(void) list_add(&d->props, "SUBSYSTEM", "input");
+	d->subsys = video ? "video4linux" : "input";
+	if (video) {
+		usb_props(rp + 8, &d->props);
+		(void) list_add(&d->props, "ID_V4L_CAPABILITIES", ":capture:");
+	} else {
+		devinfo_props(rp + 8, &d->props);
+		prop_set(&d->props, "ID_INPUT=1");
+	}
+	(void) list_add(&d->props, "SUBSYSTEM", d->subsys);
 	(void) list_add(&d->props, "DEVNAME", devnode);
 	(void) snprintf(num, sizeof (num), "%lu", (ulong_t)major(st.st_rdev));
 	(void) list_add(&d->props, "MAJOR", num);
@@ -221,21 +282,27 @@ dev_from_node(struct udev *u, const char *devnode)
 static int
 each_node(int (*fn)(const char *, void *), void *arg)
 {
-	const char *dn = getenv(EV_DIR_ENV) != NULL ? getenv(EV_DIR_ENV) : EV_DIR;
-	DIR *dir = opendir(dn);
+	const char *dirs[2], *pfx[2] = { "event", "video" };
+	DIR *dir;
 	struct dirent *de;
 	char p[PATH_MAX];
-	int r = 0;
+	int i, r = 0;
 
-	if (dir == NULL)
-		return (0);
-	while (r == 0 && (de = readdir(dir)) != NULL) {
-		if (strncmp(de->d_name, "event", 5) != 0)
+	dirs[0] = getenv(EV_DIR_ENV) != NULL ? getenv(EV_DIR_ENV) : EV_DIR;
+	dirs[1] = getenv(VIDEO_DIR_ENV) != NULL ? getenv(VIDEO_DIR_ENV) :
+	    VIDEO_DIR;
+	for (i = 0; r == 0 && i < 2; i++) {
+		if ((dir = opendir(dirs[i])) == NULL)
 			continue;
-		(void) snprintf(p, sizeof (p), "%s/%s", dn, de->d_name);
-		r = fn(p, arg);
+		while (r == 0 && (de = readdir(dir)) != NULL) {
+			if (strncmp(de->d_name, pfx[i], 5) != 0)
+				continue;
+			(void) snprintf(p, sizeof (p), "%s/%s", dirs[i],
+			    de->d_name);
+			r = fn(p, arg);
+		}
+		(void) closedir(dir);
 	}
-	(void) closedir(dir);
 	return (r);
 }
 
@@ -314,7 +381,8 @@ udev_device_new_from_subsystem_sysname(struct udev *u, const char *subsys,
 	struct find f = { u, 0, NULL, sysname, NULL };
 
 	if (u == NULL || subsys == NULL || sysname == NULL ||
-	    strcmp(subsys, "input") != 0) {
+	    (strcmp(subsys, "input") != 0 &&
+	    strcmp(subsys, "video4linux") != 0)) {
 		errno = ENODEV;
 		return (NULL);
 	}
@@ -399,7 +467,7 @@ udev_device_get_devpath(struct udev_device *d)
 const char *
 udev_device_get_subsystem(struct udev_device *d)
 {
-	return (d == NULL ? NULL : "input");
+	return (d == NULL ? NULL : d->subsys);
 }
 
 const char *
@@ -738,7 +806,7 @@ scan_cb(const char *node, void *arg)
 	if (d == NULL)
 		return (0);
 	for (i = 0, ok = e->nsubsys == 0; i < e->nsubsys; i++)
-		ok |= strcmp(e->subsys[i], "input") == 0;
+		ok |= strcmp(e->subsys[i], d->subsys) == 0;
 	if (ok && e->nsysname > 0) {
 		for (i = 0, ok = 0; i < e->nsysname; i++)
 			ok |= fnmatch_simple(e->sysname[i], d->sysname);

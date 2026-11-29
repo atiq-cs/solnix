@@ -2,6 +2,8 @@
  * udevtest.c -- check libudev-solnix the way its two callers use it.
  *   udevtest            libinput path backend + cosmic-settings
  *                       system_has_touchpad() on /dev/input
+ *   udevtest -v         PipeWire spa-v4l2's camera enumeration; exit 0 =
+ *                       at least one video4linux device
  * Prints "touchpad yes|no"; exit 0 = yes. Negative control:
  *   LIBUDEV_SOLNIX_INPUT_DIR=/nonexistent udevtest  -> "touchpad no", exit 1
  */
@@ -97,11 +99,49 @@ same_syspath(const char *node)
 	return (ok);
 }
 
+/*
+ * PipeWire spa-v4l2 v4l2-udev.c enum_devices(): subsystem video4linux, then
+ * each device from its syspath.  Prints each camera; returns how many.
+ */
+static int
+cameras(void)
+{
+	struct udev *u = udev_new();
+	struct udev_enumerate *e = udev_enumerate_new(u);
+	struct udev_list_entry *l;
+	int n = 0;
+
+	(void) udev_enumerate_add_match_subsystem(e, "video4linux");
+	(void) udev_enumerate_scan_devices(e);
+	udev_list_entry_foreach(l, udev_enumerate_get_list_entry(e)) {
+		struct udev_device *d = udev_device_new_from_syspath(u,
+		    udev_list_entry_get_name(l));
+		const char *v, *m;
+
+		if (d == NULL)
+			continue;
+		v = udev_device_get_property_value(d, "ID_VENDOR_ID");
+		m = udev_device_get_property_value(d, "ID_MODEL_ID");
+		printf("camera %s subsystem %s ID_VENDOR_ID=%s ID_MODEL_ID=%s "
+		    "ID_MODEL=%s\n", udev_device_get_devnode(d),
+		    udev_device_get_subsystem(d), v ? v : "(none)",
+		    m ? m : "(none)", udev_device_get_property_value(d,
+		    "ID_MODEL") ?: "(none)");
+		n += strcmp(udev_device_get_subsystem(d), "video4linux") == 0;
+		udev_device_unref(d);
+	}
+	udev_enumerate_unref(e);
+	udev_unref(u);
+	return (n);
+}
+
 int
 main(int argc, char **argv)
 {
 	int y;
 
+	if (argc > 1 && strcmp(argv[1], "-v") == 0)	/* cameras */
+		return (cameras() > 0 ? 0 : 1);
 	if (argc > 1)		/* opens the node: run as root */
 		return (same_syspath(argv[1]) == 1 ? 0 : 1);
 	path_backend("/dev/input/event0");
