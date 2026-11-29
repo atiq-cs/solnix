@@ -147,6 +147,15 @@ bounded() {	# bounded [-f] <secs> <cmd...>: run it, TERM it after <secs> (illumo
 		print -r -- "solnix-builder: killed a hung download ($bdx): running the step once more"
 	done
 }
+# dnorm: `nix derivation show` JSON as nix 2.24 prints it (stdin to stdout).  Nix 2.34 wraps the drvs in .derivations, names
+# them and their outputs without /nix/store/, keeps the input drvs in .inputs.drvs, and gives a fixed output no hashAlgo;
+# every jq here reads the 2.24 shape, so the 2.34 one is rewritten to it and the 2.24 one passes through unchanged.
+# NB: a fixed output under 2.34 may carry no path; only fixed-ness is read from those.
+DNORM='if has("derivations") then .derivations | with_entries(.key |= (if startswith("/") then . else "/nix/store/" + . end) | .value |= (
+	  .inputDrvs = ((.inputs.drvs // {}) | with_entries(.key |= (if startswith("/") then . else "/nix/store/" + . end)))
+	  | .outputs |= with_entries(.value |= (if has("path") and (.path | startswith("/") | not) then .path = "/nix/store/" + .path else . end)
+	      | if has("hash") and (has("hashAlgo") | not) then .hashAlgo = "sha256" else . end))) else . end'
+dnorm() { jq -c "$DNORM"; }
 fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illumos can hang a builtin:fetchurl child for good: its
 	# curl worker deadlocks in FileTransfer::download after the fork, and stalled-download-timeout never fires (a solnix build host's
 	# pre-submit --check sat 56 min to 4 h 51 min on a URL that answers 200, 2026-11-18). Every BUILDER_FETCH_POLL s it looks at each
@@ -462,14 +471,14 @@ cand() {	# cand <out> <drv>^<output> <rev> [root], run in $(...): rc 0 and the s
 	[[ -s $BUILDER_STATE/pub/${1##*/} ]] && pubok && { print first; return 0; }
 	[[ $h == first ]] && refused "$m" "$1" && { print -r -- "$(<"$m.pub")"; return 3; }
 	# the dry run covers the leaf AND its inputs: a dry run of a substitutable leaf alone lists nothing to build
-	bounded 300 nix derivation show "${d%^*}" > "$J/drv.json" 2>&1 && ins=$(jq -r '.[].inputDrvs | to_entries[] |
+	bounded 300 nix derivation show "${d%^*}" > "$J/drv.raw" 2>&1 && dnorm < "$J/drv.raw" > "$J/drv.json" && ins=$(jq -r '.[].inputDrvs | to_entries[] |
 	    .key + "^" + ((if (.value|type) == "array" then .value else .value.outputs end) | join(","))' "$J/drv.json") &&
 	    bounded 600 nix build --dry-run --no-link "$d" $ins > "$y" 2>&1 || { print -r -- "dry run of $d failed ($y)"; return $e; }
 	# fixed-output inputs (source tarballs, vendor dirs) may build here: their outputs are checked against the pinned
 	# hash, so where they are fetched does not matter (NixOS fetches them on any builder). Any other input must substitute.
 	x=0; for f in $(nawk -v d="${d%^*}" '/will be built/ {b=1; next} /will be fetched/ {b=0} b && $1 ~ /\.drv$/ && $1 != d {print $1}' "$y"); do
 		# a builtin:unpack-channel drv (go.nix srcTree) only unpacks its one FOD input in the daemon: as fetchable as that FOD
-		bounded 120 nix derivation show "$f" 2> /dev/null | jq -e '[.[] | ([.outputs[] | has("hash") or has("hashAlgo")] | all) or
+		bounded 120 nix derivation show "$f" 2> /dev/null | dnorm | jq -e '[.[] | ([.outputs[] | has("hash") or has("hashAlgo")] | all) or
 		    (.builder == "builtin:unpack-channel" and (.inputDrvs | length) <= 1)] | all' > /dev/null || { x=$((x + 1)) xl="$xl $f"; }
 	done
 	(( x == 0 )) && { print -r -- "$h"; return 0; }
@@ -480,7 +489,7 @@ cand() {	# cand <out> <drv>^<output> <rev> [root], run in $(...): rc 0 and the s
 	# the closure of such a drv (nix substitutes it once that is published; its own cand says whether IT may be built): else this
 	# out needs it built here and no served row names it, a plain decline (it waits) naming it, never built here.
 	t=$J/tb-${3:0:12}; print -r -- "$xl" | tr ' ' '\n' | sed '/^$/d' > "$t"; : > "$t.c"
-	for xd in $xl; do bounded 120 nix derivation show "$xd" 2> /dev/null | jq -r --arg d "$xd" '.[].outputs | to_entries[] | select(.value.path) | .value.path + " " + $d + "^" + .key'
+	for xd in $xl; do bounded 120 nix derivation show "$xd" 2> /dev/null | dnorm | jq -r --arg d "$xd" '.[].outputs | to_entries[] | select(.value.path) | .value.path + " " + $d + "^" + .key'
 	done | while read -r xo xd; do rowed "$xo" || continue
 		nix-store -qR "${xd%^*}" 2> /dev/null | nawk 'NR == FNR {t[$1]; next} $1 in t' "$t" - > "$t.1"; cat "$t.1" >> "$t.c"
 		print -r -- "$(nawk 'END {print NR}' "$t.1") $xo $xd"
@@ -526,7 +535,7 @@ started() { grep -qF -e "building '${2%^*}'" -e "checking outputs of '${2%^*}'" 
 unserved() { [[ -s $BUILDER_STATE/pub/${1##*/} ]] || ! served "$1" > /dev/null; }	# not served, or our submission of it is pending
 wsw() {	# wsw <pname> <drv>: sweep that drv's fixed W (/var/tmp/<kind>-<buildKey>) by its key, unless its owner runs a process (root,
 	# BUILDER_WSWEEP); $wk = the key (empty: none)
-	wk=$(bounded 120 nix derivation show "$2" 2> /dev/null | jq -r '.[].env.buildKey // empty'); [[ $wk == +([0-9a-f]) ]] || wk=
+	wk=$(bounded 120 nix derivation show "$2" 2> /dev/null | dnorm | jq -r '.[].env.buildKey // empty'); [[ $wk == +([0-9a-f]) ]] || wk=
 	[[ -n $wk && -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" 0 "$wk" | while read -r l; do log "$1: $l"; done
 	return 0
 }
@@ -760,7 +769,7 @@ fdep() {	# fdep <pname> <ref>: may firsts() first-publish <ref>, an unserved ref
 	typeset xv xo xc; fdv=	# x*: name() functions share the caller's scope (fverify has an fo)
 	rowed "$2" && xv=$(nix-store -q --deriver "$2" 2> /dev/null) && [[ $xv == /nix/store/*.drv && -e $xv ]] || return 1
 	xc=$(memrow "$2") && { log "$1: its reference $2: $xc: never built here (it waits)"; return 1; }
-	xo=$(bounded 120 nix derivation show "$xv" 2> /dev/null | jq -r --arg p "$2" '.[].outputs | to_entries[] | select(.value.path == $p) | .key') && [[ -n $xo ]] || return 1
+	xo=$(bounded 120 nix derivation show "$xv" 2> /dev/null | dnorm | jq -r --arg p "$2" '.[].outputs | to_entries[] | select(.value.path == $p) | .key') && [[ -n $xo ]] || return 1
 	xc=$(cand "$2" "$xv^$xo" "dep-${2:11:12}" "root-dep.${2:11:32}"); case $? in
 	# shortcut: only a reference valid here (built here as the waiter's input) gets this far; one that is not makes the waiter's dry
 	# run build it (cand rc 2: it waits). Deps first on the drv graph (publish the input before the dry run) if that is ever needed.
