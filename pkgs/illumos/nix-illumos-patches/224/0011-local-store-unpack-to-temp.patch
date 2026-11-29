@@ -2,9 +2,9 @@ Subject: libstore: unpack to a temporary location in LocalStore::addToStore
 
 Backport of upstream b97f0b8617cad45b383fcd4ad47b587ffa325805 (2.34.9; also
 b9b5015 in 2.28.8; master a2f331c868adc6cb8ea51e6003058e3b676c81b6) to
-2.24.15, plus the one-line upstream a3215e7 / 0e3412a93f43 ("Make temporary
-in-store directory not world-readable", in 2.28.7 and 2.34.5) that it relies
-on. Hardening for GHSA-jwvx-xq5j-gc56 (CVE-2026-110450).
+2.24.15, plus the one-line upstream "Make temporary in-store directory not
+world-readable" that it relies on (a3215e7 in 2.28.6, 2f13ee6dc in 2.34.5,
+0e3412a9 in 2.35.0). Hardening for GHSA-jwvx-xq5j-gc56 (CVE-2026-110450).
 
 addToStore unpacked the NAR at the path's real location and checked
 narHash, narSize and the content address afterwards, so a failed check
