@@ -117,14 +117,15 @@ let
   };
 
   # sys — the kernel. sun4u platform unix + sparcv9 genunix + the sun4u kernel
-  # module tree. Kernel objects are NOT userland ELF (no SONAME/NEEDED/RUNPATH),
-  # so the relocation loop skips them and CTF survives cp -a verbatim.
+  # module tree. Kernel modules carry NEEDED (their depends_on list) but must get
+  # no RUNPATH: kernelObjects skips them in the relocation loop and checks the
+  # result, and CTF survives cp -a verbatim.
   # unix is at platform/sun4u/kernel/sparcv9/unix (the Ultra 45 = sun4u class);
   # genunix at platform/sun4u/kernel/sparcv9/genunix.
   sys = mkIllumosComponent {
     name = "sys";
-    originParts = [ "$ORIGIN" ]; # cosmetic: kernel ELF has no RUNPATH so the
-                                 # relocation loop skips every object anyway.
+    originParts = [ "$ORIGIN" ]; # cosmetic: kernelObjects skips every object.
+    kernelObjects = true;
     files = [
       "platform/sun4u/kernel" # unix + platform kernel modules (sun4u = Ultra 45)
       "kernel"                # shared kernel module tree
