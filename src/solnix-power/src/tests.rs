@@ -98,3 +98,93 @@ async fn plain_user_is_refused_and_nothing_is_written() {
     assert!(rec.applied.lock().unwrap().is_empty(), "nothing applied");
     assert_eq!(*rec.conf.lock().unwrap(), STOCK, "power.conf unchanged");
 }
+
+// ---- org.freedesktop.UPower.KbdBacklight over a fake LED node (two text files, as tphkey serves them) ---------------
+
+/// A fake /dev/leds/tpacpi::kbd_backlight: brightness and max_brightness files in a fresh directory.
+fn fake_led(tag: &str, level: &str, max: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("solnix-power-kbd-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("brightness"), level).unwrap();
+    std::fs::write(d.join("max_brightness"), max).unwrap();
+    d
+}
+
+/// The KbdBacklight object over `dir` on a private session bus; returns it, the server connection, a client connection
+/// and the server's bus name.
+async fn kbd_daemon(tag: &str, dir: &std::path::Path) -> (Arc<kbd::Kbd>, Connection, Connection, String) {
+    let conn = zbus::connection::Builder::session().unwrap().build().await.expect("a session bus: run under dbus-run-session");
+    let k = kbd::Kbd::new(Box::new(kbd::Led { dir: dir.to_path_buf() }));
+    conn.object_server().at(kbd::KBD, kbd::KbdIface(k.clone())).await.unwrap();
+    let name = format!("org.solnix.powertest.k{}{}", std::process::id(), tag);
+    conn.request_name(name.as_str()).await.unwrap();
+    (k, conn, zbus::connection::Builder::session().unwrap().build().await.unwrap(), name)
+}
+
+/// The next signal on `s` as (value, source), source "" for BrightnessChanged; None after 2 s.
+async fn next_sig(s: &mut zbus::proxy::SignalStream<'_>) -> Option<(String, i32, String)> {
+    use zbus::export::futures_core::Stream;
+    let m = tokio::time::timeout(Duration::from_secs(2), std::future::poll_fn(|cx| std::pin::Pin::new(&mut *s).poll_next(cx)))
+        .await.ok()??;
+    let member = m.header().member().unwrap().to_string();
+    let (v, src) = if member == "BrightnessChanged" { (m.body().deserialize::<i32>().unwrap(), String::new()) }
+                   else { m.body().deserialize::<(i32, String)>().unwrap() };
+    Some((member, v, src))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn kbd_reads_sets_and_announces() {
+    let dir = fake_led("set", "2\n", "2\n");
+    let (_k, _srv, c, d) = kbd_daemon("set", &dir).await;
+    let p = zbus::Proxy::new(&c, d.clone(), kbd::KBD, "org.freedesktop.UPower.KbdBacklight").await.unwrap();
+    assert_eq!(p.call::<_, _, i32>("GetMaxBrightness", &()).await.unwrap(), 2);
+    assert_eq!(p.call::<_, _, i32>("GetBrightness", &()).await.unwrap(), 2);
+    let mut s1 = p.receive_signal("BrightnessChanged").await.unwrap();
+    let mut s2 = p.receive_signal("BrightnessChangedWithSource").await.unwrap();
+    p.call::<_, _, ()>("SetBrightness", &(1i32)).await.expect("anyone may set it, as with UPower");
+    assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "1\n", "one decimal value and a newline");
+    assert_eq!(next_sig(&mut s1).await, Some(("BrightnessChanged".into(), 1, String::new())));
+    assert_eq!(next_sig(&mut s2).await, Some(("BrightnessChangedWithSource".into(), 1, "external".into())));
+    // above the maximum: clamped, as UPower does
+    p.call::<_, _, ()>("SetBrightness", &(7i32)).await.unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "2\n");
+    assert_eq!(next_sig(&mut s1).await.map(|x| x.1), Some(2));
+    // negative: refused, nothing written, nothing announced
+    let e = p.call::<_, _, ()>("SetBrightness", &(-1i32)).await.expect_err("negative must be refused");
+    assert!(e.to_string().contains("InvalidArgs"), "{e}");
+    assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "2\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn kbd_poll_announces_a_change_made_elsewhere_once() {
+    let dir = fake_led("poll", "0\n", "2\n");
+    let (k, srv, c, d) = kbd_daemon("poll", &dir).await;
+    let p = zbus::Proxy::new(&c, d.clone(), kbd::KBD, "org.freedesktop.UPower.KbdBacklight").await.unwrap();
+    let mut s = p.receive_signal("BrightnessChangedWithSource").await.unwrap();
+    kbd::poll(&k, &srv).await;   // the first read only records the level
+    std::fs::write(dir.join("brightness"), "2\n").unwrap();   // Fn+Space: the EC changes the light
+    kbd::poll(&k, &srv).await;
+    assert_eq!(next_sig(&mut s).await, Some(("BrightnessChangedWithSource".into(), 2, "internal".into())));
+    kbd::poll(&k, &srv).await;   // unchanged: no signal (the negative control)
+    assert_eq!(next_sig(&mut s).await, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn kbd_write_failure_is_an_error() {
+    let dir = fake_led("fail", "1\n", "2\n");
+    std::fs::remove_file(dir.join("brightness")).unwrap();
+    std::fs::create_dir(dir.join("brightness")).unwrap();   // a write to a directory fails, even as root
+    let (_k, _srv, c, d) = kbd_daemon("fail", &dir).await;
+    let p = zbus::Proxy::new(&c, d.clone(), kbd::KBD, "org.freedesktop.UPower.KbdBacklight").await.unwrap();
+    let e = p.call::<_, _, ()>("SetBrightness", &(1i32)).await.expect_err("a failed write must fail the call");
+    assert!(e.to_string().contains("error writing brightness 1"), "{e}");
+    assert!(p.call::<_, _, i32>("GetBrightness", &()).await.is_err(), "an unreadable node is an error, not a level");
+    // a node that went away: an error, and no regular file appears in its place (the daemon runs as root in /dev)
+    std::fs::remove_dir(dir.join("brightness")).unwrap();
+    assert!(p.call::<_, _, ()>("SetBrightness", &(1i32)).await.is_err());
+    assert!(!dir.join("brightness").exists(), "a set must not create the node");
+    let _ = std::fs::remove_dir_all(&dir);
+}

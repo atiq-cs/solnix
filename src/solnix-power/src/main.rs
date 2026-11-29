@@ -2,6 +2,8 @@
 //! COSMIC 1.11 (Settings > Power, the battery applet, cosmic-settings-daemon, cosmic-idle), over illumos acpi_drv
 //! kstats and /etc/power.conf. What COSMIC reads and why: docs/solnix-power.md. Read-only until a client sets
 //! ActiveProfile, which only root or a member of the seat group may do (may_change). MIT. Runs as root under SMF.
+//! On a ThinkPad with tphkey's keyboard light it also serves org.freedesktop.UPower.KbdBacklight (kbd.rs).
+mod kbd;
 mod sys;
 #[cfg(test)]
 mod tests;
@@ -255,8 +257,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Arc::new(Ctx { p: Mutex::new(power), profile: Mutex::new(profile), conn: conn.clone(), be: Box::new(be),
                              console_gid: group_gid(&std::env::var("SOLNIX_POWER_GROUP").unwrap_or("seat".into())) });
     serve(&ctx, n).await?;
+    let kbd_dir = std::path::PathBuf::from(std::env::var("SOLNIX_POWER_KBD_DIR").unwrap_or(kbd::LED_DIR.into()));
+    let kbd = kbd::present(&kbd_dir).then(|| kbd::Kbd::new(Box::new(kbd::Led { dir: kbd_dir })));
+    if let Some(k) = &kbd {
+        conn.object_server().at(kbd::KBD, kbd::KbdIface(k.clone())).await?;
+        kbd::poll(k, &conn).await;
+    }
     conn.request_name("org.freedesktop.UPower").await?;
     conn.request_name("org.freedesktop.UPower.PowerProfiles").await?;
-    eprintln!("solnix-power: on the bus as org.freedesktop.UPower and org.freedesktop.UPower.PowerProfiles ({n} batteries)");
-    loop { tokio::time::sleep(Duration::from_secs(10)).await; poll(&ctx).await; }
+    eprintln!("solnix-power: on the bus as org.freedesktop.UPower and org.freedesktop.UPower.PowerProfiles ({n} batteries, \
+               keyboard light {})", if kbd.is_some() { "yes" } else { "no" });
+    // shortcut: tphkey's light has no change notification, so it is polled once a second and an Fn+Space OSD can lag
+    // by up to 1 s; upgrade when tphkey makes the brightness node poll-able (Linux's brightness_hw_changed).
+    let mut tick = 0u64;
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        tick += 1;
+        if let Some(k) = &kbd { kbd::poll(k, &conn).await; }
+        if tick.is_multiple_of(10) { poll(&ctx).await; }
+    }
 }
