@@ -45,7 +45,7 @@ in rec {
       gmake -j2; gmake install
       grep -q '#define CURL_CA_BUNDLE "${cacert}/etc/ssl/certs/ca-bundle.crt"' lib/curl_config.h \
         || { echo "FATAL: curl CA bundle default is not the store cacert" >&2; exit 1; }
-      ${chk ''"$out/bin/curl" --version'' "^curl 8\\.23\\.0 .*OpenSSL/3\\.4\\.0"}
+      ${chk ''"$out/bin/curl" --version'' "^curl 8\\.23\\.0 .*OpenSSL/3\\.4\\.8"}
       printf 'solnix-curl\n' > "$W/f.txt"
       ${chk ''"$out/bin/curl" -s "file://$W/f.txt"'' "^solnix-curl$"}
       [ -f "$out/share/man/man1/curl.1" ] || { echo "FATAL: curl ships no man page" >&2; exit 1; }
