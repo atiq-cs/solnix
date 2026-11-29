@@ -64,7 +64,7 @@ in rec {
         sed -i 's/extern char \* *getlocalename_l/extern const char *getlocalename_l/;s/^char \* *getlocalename_l/const char *getlocalename_l/' "$f"
       done
       # no -D_XOPEN_SOURCE_EXTENDED=1 (x86's): with it the sparcv9 gate's feature_tests.h selects XPG4v2, which hides wmemchr and
-      # wmemcpy, and gnulib's wmempcpy.c fails to compile (measured on lixu)
+      # wmemcpy, and gnulib's wmempcpy.c fails to compile (measured in the sparcv9 build zone)
       CFLAGS="''${CFLAGS:-} -D__EXTENSIONS__ -D_XOPEN_SOURCE=600" \
       CPPFLAGS="''${CPPFLAGS:-} -D__EXTENSIONS__ -D_XOPEN_SOURCE=600 -I${openssl}/include" \
       LDFLAGS="''${LDFLAGS:-} -L${openssl}/lib/amd64 -R${openssl}/lib/amd64 -L${zlib}/lib/amd64 -R${zlib}/lib/amd64" \

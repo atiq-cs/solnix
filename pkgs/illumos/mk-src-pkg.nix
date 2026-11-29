@@ -458,7 +458,7 @@ let
         true
       done < "$W/hits"
     done
-    # illumos /usr/bin has no readlink(1) (measured on dixi-x1), so a host-PATH build falls back to ls -l, as out-host-refs.sh.
+    # illumos /usr/bin has no readlink(1) (measured on a solnix build host), so a host-PATH build falls back to ls -l, as out-host-refs.sh.
     find "$out" $(for o in $docOutputsArg; do eval "echo \$$o"; done) -type l | while read -r f; do
       t=$(readlink "$f" 2>/dev/null || ls -l "$f" | sed 's/.* -> //')
       [ -n "$t" ] || { echo "$f: cannot read the symlink's target" >> "$W/fail"; continue; }

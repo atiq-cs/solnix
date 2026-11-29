@@ -3,7 +3,7 @@
 # sv6-pkgs.nix. Sources and hashes are the served x86 rows' for the same (pname, version); each recipe is x86's (file named per
 # recipe) without the world and the x86-only flags. mk-src-pkg's closure gate fails any build that NEEDs a library outside the
 # libc slice and these inputs. Not here: bdwgc 8.2.8 (and w3m on it): 5 of its own 16 tests (gctest, cordtest, staticrootstest,
-# disclaim_*) die with a memory fault on sparcv9 (lixu, 2026-11-24), so the GC needs a port first.
+# disclaim_*) die with a memory fault on sparcv9 (the sparcv9 build zone, 2026-11-24), so the GC needs a port first.
 { mkSrcPkg, seed, zlib, sv3, sv5 }:
 let
   inherit (sv3) ncurses readline;
@@ -57,7 +57,7 @@ in rec {
       printf '%s\n' 'myuname="solnix"' 'myhostname="localhost"' 'mydomain=""' 'cf_by="nixbld"' 'cf_email=""' \
         'perladmin="root@localhost"' 'cf_time="Tue Jan  1 00:00:00 UTC 1980"' > config.over
       # On sparc, hints/solaris_2.sh's use64bitall branch puts the host's /usr/lib/sparcv9 in loclibpth, and Configure records it as
-      # -L in ldflags/lddlflags and in libpth/libspath (publish-gate B15, lixu); x86's branch has no such line. config.over runs last:
+      # -L in ldflags/lddlflags and in libpth/libspath (publish-gate B15, the sparcv9 build zone); x86's branch has no such line. config.over runs last:
       # drop it. (libc='/usr/lib/sparcv9/libc.so' stays: the hint's sanity check for the 64-bit libc, a name, not a search dir.)
       cat >> config.over <<'OVER'
 for v in libpth libspath ldflags lddlflags loclibpth; do
