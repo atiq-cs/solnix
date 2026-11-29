@@ -7,8 +7,8 @@ let
   ioctl = f: "${python3}/bin/python3 ${../go-ioctl-fixup.py} ${f} terminal 'const ioctlReadTermios = unix.TCGETS; const ioctlWriteTermios = unix.TCSETS'";
   survey = ioctl "vendor/github.com/AlecAivazis/survey/v2/terminal/runereader_posix.go";
 in {
-  git-lfs = goPkg { pname = "git-lfs"; version = "3.7.1"; src = gh "git-lfs/git-lfs" "v3.7.1" "0e83566a9e2477e03627e7fd6bf81f01fadbf93dcaf6abd2686fca90f6bac7dd"; vendorHash = "sha256-95QUAZ6Bwicc8PUJYm8agdHhRfmBLfM+MlymaUvVCfM=";
-    subPkgs = "."; ldflags = "-X github.com/git-lfs/git-lfs/v3/config.Vendor=3.7.1"; check = chk ''"$out/bin/git-lfs" version'' "^git-lfs/3\\.7\\.1"; };
+  git-lfs = goPkg { pname = "git-lfs"; version = "3.8.1"; src = gh "git-lfs/git-lfs" "v3.8.1" "6ab3e7ffa03014f3ca574f06c1df835ccf9e8c079a3c5c1134b95bdff9c106c0"; vendorHash = "sha256-up1l/XZSVFHemEbza4VjTu7i9s7gulsfx2Z/t0gwlnM=";
+    subPkgs = "."; ldflags = "-X github.com/git-lfs/git-lfs/v3/config.Vendor=3.8.1"; check = chk ''"$out/bin/git-lfs" version'' "^git-lfs/3\\.8\\.1"; };
   dasel = goPkg { pname = "dasel"; version = "3.8.1"; src = gh "TomWright/dasel" "v3.8.1" "92711ddecfad9a1e97a41011d12ea88e9bb3c37827e5d5a718c3a8e8eaa88eaa"; vendorHash = "sha256-b5fbsSWPY4z4a6MWlQHgTZdK2B5a+hLUar6G9YiuD1s=";
     subPkgs = "./cmd/dasel"; ldflags = "-X github.com/tomwright/dasel/v3/internal.Version=v3.8.1"; check = chk ''echo '{"a":{"b":7}}' | "$out/bin/dasel" -i json 'a.b' '' "^7$"; };
   # duf: no illumos backend upstream (mounts_*.go: linux/bsd/darwin/windows); ./go-fixups/duf-illumos.go reads mnttab(5) + statvfs(2).
