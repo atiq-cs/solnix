@@ -4,7 +4,7 @@ PROBLEM: changing the protection of, or reading the residency of, a large MAP_PR
 anon_map allocates the anon_map's second-level array for the whole range, one 4 KB chunk per 512 pages, though no
 page there was ever faulted.  The memory stays until the segment is unmapped.  Chromium's V8 reserves a 1.28 TB
 PROT_NONE MAP_NORESERVE "pointer cage" per process; one cage-wide mprotect(2), or one pmap(1) of the process, put
-671,744 chunks (2.62 GB) in kmem_alloc_4096 per renderer.  On a 32 GB X1 Extreme (lixi) the kernel heap reached
+671,744 chunks (2.62 GB) in kmem_alloc_4096 per renderer.  On a 32 GB X1 Extreme the kernel heap reached
 18.5 GB and the swap reservation ran out twice.
 
 CAUSE: segvn_setprot()'s per-page loop (szc 0), segvn_incore() (mincore(2), and /proc's map, xmap and pagedata via
