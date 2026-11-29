@@ -22,6 +22,14 @@ rec {
       chmod u+w Configure hints/solaris_2.sh; patch -p1 < ${../patches/perl-no-sys-dirs.patch}
       sed -i 's|^set `echo $glibpth |set X `echo $glibpth |; s|^\(set X `echo $glibpth .*`\)$|\1; shift|' hints/solaris_2.sh
       grep -q '^set X `echo $glibpth .*`; shift$' hints/solaris_2.sh || { echo "FATAL: solaris_2.sh glibpth line not patched" >&2; exit 1; }
+      # Configure compiles and runs a program that prints each SIG* name's value, and illumos's SIGRTMIN/SIGRTMAX are
+      # sysconf() calls, so the signal table recorded the BUILDER'S running kernel (73 on stock illumos, 74 with the lx
+      # patches) against headers that say 74.  That program takes the headers' _SIGRTMIN/_SIGRTMAX instead.
+      awk '/^: generate a few handy files for later$/ { r = 1 } /^: generate list of signal names$/ { r = 0 } { print }
+        r && /^#include <signal.h>$/ { print "#ifdef _SIGRTMAX"; print "#undef SIGRTMIN"; print "#undef SIGRTMAX"
+          print "#define SIGRTMIN _SIGRTMIN"; print "#define SIGRTMAX _SIGRTMAX"; print "#endif" }' Configure > Configure.sig
+      mv Configure.sig Configure
+      [ "$(grep -c '^#define SIGRTMAX _SIGRTMAX$' Configure)" = 2 ] || { echo "FATAL: perl Configure signal.c anchors moved" >&2; exit 1; }
       # Configure records the build time, host name, domain, user and uname -a (Config_heavy.pl, config.h, perlbug). Pinned to
       # neutral values (solnix.io policy: no build-host facts in a NAR), as nixpkgs interpreter.nix does; cf_time = SOURCE_DATE_EPOCH.
       printf '%s\n' 'myuname="solnix"' 'myhostname="localhost"' 'mydomain=""' 'cf_by="nixbld"' 'cf_email=""' \
@@ -53,6 +61,11 @@ rec {
       done
       ''}
       ${chk ''"$out/bin/perl" -MPOSIX -MSocket -MDigest::SHA=sha1_hex -e "print sha1_hex(q(abc)),qq(\\n)"'' "^a9993e364706816aba3e25717850c26c9cd0d89d$"}
+      # the recorded table names RTMAX at the headers' _SIGRTMAX, whatever kernel ran the build
+      hm=$(awk '$1 == "#define" && $2 == "_SIGRTMAX" { print $3 }' "$gate/usr/include/sys/iso/signal_iso.h")
+      pm=$("$out/bin/perl" -MConfig -e '@n = split " ", $Config{sig_name}; @v = split " ", $Config{sig_num};
+        for (0 .. $#n) { print "$v[$_]\n" if $n[$_] eq "RTMAX" }')
+      [ -n "$hm" ] && [ "$pm" = "$hm" ] || { echo "FATAL: perl records RTMAX as '$pm', the headers' _SIGRTMAX is '$hm'" >&2; exit 1; }
       [ -f "$out/share/man/man1/perl.1" ] || { echo "FATAL: no perl.1" >&2; exit 1; }
     '';
   };
