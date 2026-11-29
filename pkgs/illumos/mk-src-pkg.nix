@@ -61,6 +61,8 @@
                              # so they stay out of the runtime closure (boost headers, json)
 , docOutputs ? [ ]           # "man" "info" "doc": move share/<x> into its own output, the nixpkgs layout (environment.
                              # extraOutputsToInstall finds them). A declared output whose dir is missing or empty FAILS the build.
+                             # "dev" (nixpkgs' outputDev): include/ and the pkg-config and cmake dirs move there after install (a
+                             # recipe points --includedir at $dev/include so its .pc files agree). A dev without include/ FAILS.
 , hostPathAllow ? ""         # grep -E of documented exceptions for ./host-path-scan.sh (a recipe's own, rare)
 , buildOnlyRefs ? [ ]        # build-time-only store paths (header-only libs: nix's boost/json/toml11) that no shipped file, $debug
                              # included, may name: the gate/compiler guard below covers them too (nixpkgs disallowedReferences)
@@ -121,6 +123,10 @@ let
     # split DWARF into $debug by build-id, then strip (./aarch64/split-debug-od.sh; NixOS separateDebugInfo, for every package here)
     /usr/bin/bash ${./aarch64/split-debug-od.sh} "$out" "$debug" "$buildKey" "$BU" "$W/fail"
   '';
+  # "dev" (nixpkgs' moveToOutput include/pkgconfig/cmake): only interpolated when asked for, so no other drv's text moves.
+  devCase = if !(builtins.elem "dev" docOutputs) then "" else ''dev) for s in include lib/amd64/pkgconfig lib/pkgconfig share/pkgconfig lib/amd64/cmake lib/cmake; do
+          [ -d "$out/$s" ] || continue; mkdir -p "$dev/$s"; (cd "$out/$s" && tar cf - .) | (cd "$dev/$s" && tar xf -); find "$out/$s" -depth -delete; done
+        [ -d "$dev/include" ] || { echo "FATAL: output dev has no include/" >&2; exit 1; }; continue;; '';
   stripLoop = ''
     # split DWARF into $debug by build-id, then strip (./split-debug.sh; NixOS separateDebugInfo, for every package here)
     /usr/bin/bash ${./split-debug.sh} "$out" "$debug" "$buildKey" "$BU" "$W/fail"
@@ -377,7 +383,7 @@ let
     /usr/bin/bash ${./out-host-refs.sh} "$out" || exit 1   # no symlink / #! to the host at run time (recipes1: quilt awk)'' else ""}
     # man/info/doc outputs (nixpkgs multiple-outputs.sh's moveToOutput share/man "$man"); info's dir file is per-profile.
     for o in $docOutputsArg; do
-      case "$o" in man) s=share/man;; info) s=share/info; rm -f "$out/share/info/dir";; doc) s=share/doc;;
+      case "$o" in ${devCase}man) s=share/man;; info) s=share/info; rm -f "$out/share/info/dir";; doc) s=share/doc;;
         *) echo "FATAL: unknown doc output $o" >&2; exit 1;; esac
       eval "d=\$$o"
       [ -d "$out/$s" ] && [ -n "$(ls -A "$out/$s")" ] || { echo "FATAL: output $o declared but $out/$s is missing or empty" >&2; exit 1; }
