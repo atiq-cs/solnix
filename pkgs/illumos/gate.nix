@@ -77,7 +77,9 @@
   # the libumem series 0024..0027 (userland, plus 0026's uts hunk, which kernel-nd takes on its own), and 0034 (sed).
   # 0017 is userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
   # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it. 0019 and 0020 are userland too (libc and the
-  # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.
+  # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.  0032 and 0033 (usbvc poll and V4L2
+  # frame enumeration) are kernel patches that kernel-nd takes too; the proto takes them for 0033's sys/videodev2.h,
+  # which userland V4L2 software (PipeWire, GStreamer) builds against.
 , patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
               ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
               ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
@@ -99,6 +101,8 @@
               ../../scripts/patches/0025-umem-free-null.patch
               ../../scripts/patches/0026-vmem-create-shift.patch
               ../../scripts/patches/0027-libumem-small-magazines.patch
+              ../../scripts/patches/0032-usbvc-chpoll.patch
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
               ../../scripts/patches/0034-sed-inplace-s_isreg.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
@@ -254,6 +258,10 @@ derivation ({
     case " $patches " in *-store-relative-module-paths.patch*)
       grep -q 'selfpath_resolve' usr/src/lib/libc/port/gen/iconv.c \
         || { echo "FATAL: store-relative module paths (0019) not applied" >&2; exit 1; } ;;
+    esac
+    case " $patches " in *-usbvc-v4l2-frame-enum.patch*)
+      grep -q 'VIDIOC_ENUM_FRAMESIZES' usr/src/uts/common/sys/videodev2.h \
+        || { echo "FATAL: videodev2.h frame enumeration (0033) not applied" >&2; exit 1; } ;;
     esac
     case " $patches " in *-rtld-one-libc-per-link-map.patch*)
       grep -q 'A process has one libc per link-map list' usr/src/cmd/sgs/rtld/common/analyze.c \
