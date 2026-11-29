@@ -1085,12 +1085,13 @@ let
     args = [ "-c" ''
       set -eu
       export PATH="$solnixDev/bin:${tp}"
-      ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}"}
+      ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}; . ${./illumos-bin.sh}"}
       mkdir -p "$out/bin"
       I="-I$rm/kernel-open/common/inc -I$rm/src/common/sdk/nvidia/inc -I$rm/src/nvidia/arch/nvalloc/unix/include -I$rm/src/common/inc"
       cp "$src" nvprobe.c; gcc -O2 -Wall -Werror $I -Wl,-R,${libc}/lib/amd64 -o "$out/bin/nvidia-probe" nvprobe.c
       # no GPU at build time: it must fail at the first step, not succeed
       "$out/bin/nvidia-probe" > /dev/null 2>&1 && { echo "FATAL: nvidia-probe passed without a GPU" >&2; exit 1; } || true
+      : > zc; /usr/bin/bash ${./zero-checksum.sh} "$out" zc; [ ! -s zc ] || { cat zc >&2; exit 1; }
     '' ];
   };
   # mkNvidiaBootDb base -- `base` with the devlink.tab lines of the nvidia
