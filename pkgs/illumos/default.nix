@@ -1785,10 +1785,9 @@ let
     '' ];
   };
 
-  # nix (pkgs.solnix.nix) — the classic Nix 2.3.16 the host runs, ingested so it
-  # ships on the image (design §C). First cut = host /nix-tools ingest; see the
-  # TODO in ./nix.nix for the proper mk-illumos-component slice.
-  nix = import ./nix.nix { };
+  # nix: the shipped Nix (nix.package's default), as nixpkgs' pkgs.nix.  Flake
+  # outputs already name it nix (flake.nix's renamed); this makes <nixpkgs> agree.
+  nix = srcPkgs.nixChain.nix;
 
   # nix224 is retired: it was a fetchClosure of a cache path nobody can rebuild
   # bit-for-bit, and the infra team hid it in the 10-05 cache retirement. The
