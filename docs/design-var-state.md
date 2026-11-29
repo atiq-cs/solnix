@@ -68,8 +68,10 @@ Choices that differ from NixOS, and why:
   that ever generates crontabs would have to write them into this directory, the
   way NixOS writes /etc/crontab.
 * **/var/lib/solnix/did-channel-init is shared**. NixOS's channel.nix keeps
-  /var/lib/nixos/did-channel-init across switches too, so the channel is installed
-  once per system, not once per BE.
+  /var/lib/nixos/did-channel-init across switches too.  It marks the first install
+  only: the channel is the generation's own source copy, so solnix-channel-init
+  re-installs it whenever the profile still holds an older copy of its own, and
+  leaves alone a profile that nix-channel --update wrote.
 * **var/adm/utmpx is shared** although it is runtime data. svc.startd clears the
   dead entries and writes the boot record at every boot (specials.c
   utmpx_clear_old/utmpx_write_boottime), so a copy left over from another BE is
