@@ -64,6 +64,9 @@
 # 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
 # forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
 # scripts/test-forbidnullmap-pie.sh.
+# 0035-audiohd-alc287-thinkpad-i2s-spk.patch gives audiohd the Realtek ALC287 (lixi's codec) Linux's init for it:
+# no GPIO writes, the EAPD coefficients and EAPD pins, and for ThinkPads whose only speaker pin is 0x17 (Linux's
+# ALC287_FIXUP_THINKPAD_I2S_SPK pin quirk) pin 0x14 off and headphone auto-mute through the speaker amp.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -92,7 +95,8 @@
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
-              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
+              ../../scripts/patches/0035-audiohd-alc287-thinkpad-i2s-spk.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -211,6 +215,8 @@ derivation {
       || { echo "FATAL: segvn setprot split patch (0029) not applied" >&2; exit 1; }
     grep -q '^				bigwad->exenv.ex_brkbase = lowbrk;' usr/src/uts/common/exec/elf/elf.c \
       || { echo "FATAL: PIE brk above forbidnullmap patch (0030) not applied" >&2; exit 1; }
+    grep -q '"Realtek ALC287", (NO_GPIO)' usr/src/uts/common/io/audio/drv/audiohd/audiohd.c \
+      || { echo "FATAL: audiohd ALC287 patch (0035) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
