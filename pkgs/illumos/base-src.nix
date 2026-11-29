@@ -297,9 +297,9 @@ let
   # git, for flake inputs fetched over git and for users. NixOS ships it as a
   # normal package; nix itself fetches flakes with libgit2 and does not need it.
   git = mkSrcPkg {
-    pname = "git"; version = "2.54.0";
-    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz";
-            sha256 = "f689162364c10de79ef89aa8dbf48731eb057e34edbbd20aca510ce0154681a3"; };
+    pname = "git"; version = "2.54.1";
+    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz";
+            sha256 = "ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c"; };
     deps = [ zlib openssl nixChain.curl ];
     nativeTools = hostTools;   # store-only PATH (wave4: INSTALL=/usr/gnu/bin/install did not exist on a solnix host): GNU install + tar from the store
     build = ''
