@@ -450,9 +450,9 @@ let
       # cfitsio (+ cmakePP), heatshrink: CMakeLists.txt's find_library(m) takes the gcc sysroot's libm (the aarch64 gate proto, $gate/usr/lib/libm.so),
       # and the exported <p>Targets.cmake then names the proto, so the served outs referenced it (a64x 4plaq66w; arch5). libm is the libc
       # slice's: the bare name -lm, as x86's world libm. Typed STRING: an untyped -DM_LIB=m on a find_library (FILEPATH) cache entry
-      # becomes <srcdir>/m. mk-src-pkg's guard checks $gate in ELF files only, so check every file here.
-      cfitsio = { build = noGateText "cfitsio" (rep1 "cfitsio" "-DUSE_BZIP2=ON" "-DUSE_BZIP2=ON -DM_LIB:STRING=m" cmakePP.build); };
-      heatshrink = { build = noGateText "heatshrink" (rep1 "heatshrink" "-DCMAKE_SKIP_RPATH=ON" "-DCMAKE_SKIP_RPATH=ON -DMATH_LIBRARY:STRING=m" args.build); };
+      # becomes <srcdir>/m. mk-src-pkg's guard fails a build whose out names the gate proto in any file.
+      cfitsio = { build = rep1 "cfitsio" "-DUSE_BZIP2=ON" "-DUSE_BZIP2=ON -DM_LIB:STRING=m" cmakePP.build; };
+      heatshrink = { build = rep1 "heatshrink" "-DCMAKE_SKIP_RPATH=ON" "-DCMAKE_SKIP_RPATH=ON -DMATH_LIBRARY:STRING=m" args.build; };
       flamegraph = { build = args.build + ''
         for f in "$out"/bin/*.pl "$out"/bin/*.awk; do chmod u+w "$f"
           sed -i -e '1s|^#! */usr/bin/perl|#!${homePkgs.cliSet.perl}/bin/perl|' -e '1s|^#! */usr/bin/awk|#!${a64.illumosTools}/bin/awk|' "$f"; done
@@ -466,10 +466,6 @@ let
       # a64x: the a64h path exports CMAKE_PREFIX_PATH ';'-joined, which cmake splits on ':' on Unix, so find_package sees no store dep
       # (game-music-emu: "ZLib library not found", the aarch64 host). x86's cmakeX joins with ':'; per recipe here, so no served aarch64 drv moves.
       cmakePP = { build = "export CMAKE_PREFIX_PATH=\"\${CMAKE_PREFIX_PATH//;/:}\"\n" + args.build; };
-      noGateText = what: b: b + "\n" + ''
-        grep -rlF "$gate" "$out" > "$W/gatehits" || true
-        [ ! -s "$W/gatehits" ] || { echo "FATAL: ${what}: the out names the gate proto: $(head -3 "$W/gatehits")" >&2; exit 1; }
-      '';
       a64Tool = t: if (t.pname or "") == "bison" then final.bison else if (t.pname or "") == "autoconf-archive" then final.autoconf-archive else t;
       rep1 = what: a: b: s: let r = builtins.replaceStrings [ a ] [ b ] s; in if r == s then throw "a64w ${what}: anchor not found: ${a}" else r;
       # a64t: the security/version bumps (./bumps.nix), on top of the fixes above (they see the recipe as fixed here)
