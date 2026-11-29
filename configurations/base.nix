@@ -96,6 +96,9 @@ in
     (with pkgs.solnix; [
       openssh bash nvi less htop top
       nixChain.curl wget bsdfetch tree nano git
+      # NixOS puts xz on every system (requiredPackages) and perl in its defaultPackages; the world has neither.
+      # Both are already in every system's closure (nix links liblzma, coreutils needs perl), so this adds no bytes.
+      xz perl
     ] ++ [ gnuOnly ])
     # Last, so its gunzip, zcat and zcat.1 win over every other package's: the installer's live.gzip (GNU's own
     # scripts, which run gzip from PATH) and the world's zcat page (illumos's LZW zcat).
