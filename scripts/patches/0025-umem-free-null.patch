@@ -1,0 +1,226 @@
+solnix: libumem: umem_free(NULL, size) and umem_free_align(NULL, size) are no-ops for every size.
+
+PROBLEM: umem_free() returns early on a NULL buffer only when size is also 0.  With a non-zero size the NULL goes to
+_umem_cache_free(): it is stored in a magazine (the next umem_alloc() of that size on that CPU slot returns NULL with
+errno unchanged, or, with UMEM_NOFAIL, the nofail callback exits the process with 255), or umem_slab_free() aborts on
+"buf != NULL", or with UMEM_DEBUG=default the free faults reading the tag at address 0.  umem_free_align() is the same.
+
+FIX: return early on a NULL buffer whatever the size, and say so in umem_alloc(3MALLOC).  One compare: -0.24% on a
+bare single-threaded umem_alloc/umem_free pair, nothing on any other workload.  Adds libc-tests' umem_free_null
+(fails on stock, passes patched, 32 and 64 bit, plain and with UMEM_DEBUG=default).
+
+SOURCE: the maintainer's illumos libumem series (wip/alloc4-r2, patch 2 of 4, d6015964a0), for upstream; the illumos
+issue is not filed yet.  Drop at the pin bump that integrates it.
+
+diff --git a/usr/src/lib/libumem/common/umem.c b/usr/src/lib/libumem/common/umem.c
+index ab94abb4f0..aac6ee29db 100644
+--- a/usr/src/lib/libumem/common/umem.c
++++ b/usr/src/lib/libumem/common/umem.c
+@@ -27,6 +27,7 @@
+ /*
+  * Copyright (c) 2019 Joyent, Inc.
+  * Copyright (c) 2015 by Delphix. All rights reserved.
++ * Copyright 2026 Greg Burd
+  */
+ 
+ /*
+@@ -2224,6 +2225,14 @@ _umem_free(void *buf, size_t size)
+ {
+ 	size_t index = (size - 1) >> UMEM_ALIGN_SHIFT;
+ 
++	/*
++	 * Freeing NULL is a no-op for any size.  Otherwise a NULL buf with a
++	 * small size would be stored in a magazine, and a later umem_alloc()
++	 * of that size would take it as an allocation failure.
++	 */
++	if (buf == NULL)
++		return;
++
+ 	if (index < UMEM_MAXBUF >> UMEM_ALIGN_SHIFT) {
+ 		umem_cache_t *cp = umem_alloc_table[index];
+ 		if (cp->cache_flags & UMF_BUFTAG) {
+@@ -2250,8 +2259,6 @@ _umem_free(void *buf, size_t size)
+ 		}
+ 		_umem_cache_free(cp, buf);
+ 	} else {
+-		if (buf == NULL && size == 0)
+-			return;
+ 		vmem_free(umem_oversize_arena, buf, size);
+ 	}
+ }
+@@ -2260,7 +2267,7 @@ _umem_free(void *buf, size_t size)
+ void
+ _umem_free_align(void *buf, size_t size)
+ {
+-	if (buf == NULL && size == 0)
++	if (buf == NULL)
+ 		return;
+ 	vmem_xfree(umem_memalign_arena, buf, size);
+ }
+diff --git a/usr/src/man/man3malloc/umem_alloc.3malloc b/usr/src/man/man3malloc/umem_alloc.3malloc
+index 7bdf3a862a..38dd7decde 100644
+--- a/usr/src/man/man3malloc/umem_alloc.3malloc
++++ b/usr/src/man/man3malloc/umem_alloc.3malloc
+@@ -1,10 +1,11 @@
+ '\" te
+ .\" Copyright (c) 2008 Sun Microsystems, Inc. All Rights Reserved.
+ .\" Copyright (c) 2012 Joyent, Inc. All Rights Reserved.
++.\" Copyright 2026 Greg Burd
+ .\" The contents of this file are subject to the terms of the Common Development and Distribution License (the "License").  You may not use this file except in compliance with the License.
+ .\" You can obtain a copy of the license at usr/src/OPENSOLARIS.LICENSE or http://www.opensolaris.org/os/licensing.  See the License for the specific language governing permissions and limitations under the License.
+ .\" When distributing Covered Code, include this CDDL HEADER in each file and include the License file at usr/src/OPENSOLARIS.LICENSE.  If applicable, add the following below this CDDL HEADER, with the fields enclosed by brackets "[]" replaced with your own identifying information: Portions Copyright [yyyy] [name of copyright owner]
+-.TH UMEM_ALLOC 3MALLOC "Dec 9, 2017"
++.TH UMEM_ALLOC 3MALLOC "Nov 25, 2026"
+ .SH NAME
+ umem_alloc, umem_zalloc, umem_free, umem_nofail_callback \- fast, scalable
+ memory allocation
+@@ -125,7 +126,8 @@ callbacks are expected to perform their own concurrency management.
+ .sp
+ .LP
+ The function call \fBumem_alloc\fR(0, \fIflag\fR) always returns \fINULL\fR.
+-The function call \fBumem_free\fR(\fINULL\fR, 0) is allowed.
++The function call \fBumem_free\fR(\fINULL\fR, \fIsize\fR) is allowed for any
++\fIsize\fR, and does nothing.
+ .sp
+ .LP
+ The \fBumem_zalloc()\fR function has the same semantics as \fBumem_alloc()\fR,
+diff --git a/usr/src/pkg/manifests/system-test-libctest.p5m b/usr/src/pkg/manifests/system-test-libctest.p5m
+index 26f9f9fae1..a6af0ecbea 100644
+--- a/usr/src/pkg/manifests/system-test-libctest.p5m
++++ b/usr/src/pkg/manifests/system-test-libctest.p5m
+@@ -237,6 +237,8 @@ file path=opt/libc-tests/tests/timespec_getres.32 mode=0555
+ file path=opt/libc-tests/tests/timespec_getres.64 mode=0555
+ file path=opt/libc-tests/tests/uchar.32 mode=0555
+ file path=opt/libc-tests/tests/uchar.64 mode=0555
++file path=opt/libc-tests/tests/umem_free_null.32 mode=0555
++file path=opt/libc-tests/tests/umem_free_null.64 mode=0555
+ file path=opt/libc-tests/tests/utimes.32 mode=0555
+ file path=opt/libc-tests/tests/utimes.64 mode=0555
+ file path=opt/libc-tests/tests/wcsftime.32 mode=0555
+diff --git a/usr/src/test/libc-tests/runfiles/default.run b/usr/src/test/libc-tests/runfiles/default.run
+index cd111fb8cb..4e13b12400 100644
+--- a/usr/src/test/libc-tests/runfiles/default.run
++++ b/usr/src/test/libc-tests/runfiles/default.run
+@@ -207,6 +207,8 @@ user = root
+ [/opt/libc-tests/tests/timespec_getres.64]
+ [/opt/libc-tests/tests/uchar.32]
+ [/opt/libc-tests/tests/uchar.64]
++[/opt/libc-tests/tests/umem_free_null.32]
++[/opt/libc-tests/tests/umem_free_null.64]
+ [/opt/libc-tests/tests/utimes.32]
+ [/opt/libc-tests/tests/utimes.64]
+ [/opt/libc-tests/tests/wcsftime.32]
+diff --git a/usr/src/test/libc-tests/tests/Makefile b/usr/src/test/libc-tests/tests/Makefile
+index bd66da9daf..e1235fcb00 100644
+--- a/usr/src/test/libc-tests/tests/Makefile
++++ b/usr/src/test/libc-tests/tests/Makefile
+@@ -85,6 +85,7 @@ PROGS = \
+ 	wcsncasecmp-7344 \
+ 	wcsncasecmp-7350 \
+ 	uchar \
++	umem_free_null \
+ 	utimes
+ 
+ SCRIPTS = \
+@@ -110,6 +111,8 @@ aligned_alloc.32 :=	LDLIBS += -lproc
+ aligned_alloc.64 :=	LDLIBS64 += -lproc
+ posix_memalign.32 :=	LDLIBS += -lproc
+ posix_memalign.64 :=	LDLIBS64 += -lproc
++umem_free_null.32 :=	LDLIBS += -lumem
++umem_free_null.64 :=	LDLIBS64 += -lumem
+ 
+ asprintf-14933.32 :=	CSTD=$(CSTD_GNU17)
+ asprintf-14933.64 :=	CSTD=$(CSTD_GNU17)
+diff --git a/usr/src/test/libc-tests/tests/umem_free_null.c b/usr/src/test/libc-tests/tests/umem_free_null.c
+new file mode 100644
+index 0000000000..727be4b5ba
+--- /dev/null
++++ b/usr/src/test/libc-tests/tests/umem_free_null.c
+@@ -0,0 +1,87 @@
++/*
++ * This file and its contents are supplied under the terms of the
++ * Common Development and Distribution License ("CDDL"), version 1.0.
++ * You may only use this file in accordance with the terms of version
++ * 1.0 of the CDDL.
++ *
++ * A full copy of the text of the CDDL should have accompanied this
++ * source.  A copy of the CDDL is also available via the Internet at
++ * http://www.illumos.org/license/CDDL.
++ */
++
++/*
++ * Copyright 2026 Greg Burd
++ */
++
++/*
++ * umem_free(NULL, size) and umem_free_align(NULL, size) must do nothing for
++ * every size.  A NULL handed to the magazine layer would otherwise come back
++ * out of a later umem_alloc() of the same size as a spurious failure: a NULL
++ * return for UMEM_DEFAULT, or the nofail callback for UMEM_NOFAIL.
++ *
++ * Each size is exercised twice: first with an empty magazine layer and then
++ * after a round of allocations and frees has loaded the per-CPU magazines,
++ * which is the state in which a stored NULL is handed straight back.
++ */
++
++#include <err.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/sysmacros.h>
++#include <umem.h>
++
++#define	NBUFS	64
++
++static const size_t sizes[] = { 1, 8, 64, 1000, 8192, 128 * 1024, 1 << 20 };
++
++static int
++check_size(size_t size)
++{
++	void *bufs[NBUFS];
++	uint_t i, pass;
++	int ret = EXIT_SUCCESS;
++
++	for (pass = 0; pass < 2; pass++) {
++		if (pass == 1) {
++			for (i = 0; i < NBUFS; i++)
++				bufs[i] = umem_alloc(size, UMEM_NOFAIL);
++			for (i = 0; i < NBUFS; i++)
++				umem_free(bufs[i], size);
++		}
++
++		umem_free(NULL, size);
++		umem_free_align(NULL, size);
++
++		for (i = 0; i < NBUFS; i++) {
++			bufs[i] = umem_alloc(size, UMEM_DEFAULT);
++			if (bufs[i] == NULL) {
++				warnx("TEST FAILED: umem_alloc(%zu) returned "
++				    "NULL after umem_free(NULL, %zu) (pass %u, "
++				    "allocation %u)", size, size, pass, i);
++				ret = EXIT_FAILURE;
++				break;
++			}
++		}
++		while (i-- > 0)
++			umem_free(bufs[i], size);
++	}
++
++	return (ret);
++}
++
++int
++main(void)
++{
++	int ret = EXIT_SUCCESS;
++	uint_t i;
++
++	for (i = 0; i < ARRAY_SIZE(sizes); i++) {
++		if (check_size(sizes[i]) != EXIT_SUCCESS)
++			ret = EXIT_FAILURE;
++	}
++
++	if (ret == EXIT_SUCCESS)
++		(void) printf("All tests passed successfully\n");
++
++	return (ret);
++}
