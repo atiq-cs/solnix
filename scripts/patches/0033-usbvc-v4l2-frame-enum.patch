@@ -1,0 +1,746 @@
+solnix: videodev2.h and usbvc: frame sizes and intervals, TRY_FMT, frame timestamps.
+
+PROBLEM: sys/videodev2.h is a 2008 snapshot of Linux's V4L2 header, and usbvc
+answers only 22 VIDIOCs.  Today's V4L2 software needs more of both.
+PipeWire's spa-v4l2 asks VIDIOC_ENUM_FRAMESIZES for every pixel format and
+skips the format on ENOTTY (v4l2-utils.c spa_v4l2_enum_format), so with
+usbvc it offers no format at all.  It also uses VIDIOC_TRY_FMT,
+VIDIOC_ENUM_FRAMEINTERVALS, the capability's device_caps, v4l2_pix_format's
+colorimetry fields, V4L2_BUF_FLAG_ERROR and the buffer timestamp (as the
+frame's pts).  usbvc leaves timestamp and sequence zero.  The missing types,
+ioctls and constants also stop it, GStreamer's v4l2src and Chromium's V4L2
+capture from compiling against this header.
+
+FIX, header: add the types and ioctls with Linux's names and layouts, so V4L2
+software builds unchanged: v4l2_frmsizeenum, v4l2_frmivalenum,
+v4l2_exportbuffer, v4l2_selection and v4l2_query_ext_ctrl with their ioctls
+(VIDIOC_ENUM_FRAMESIZES, _ENUM_FRAMEINTERVALS, _EXPBUF, _G_SELECTION,
+_QUERY_EXT_CTRL; the numbers use this system's _IOWR encoding, like every
+other VIDIOC here), the colorimetry enums, more pixel formats, the newer
+control types, IDs and flags, V4L2_MEMORY_DMABUF and a dmabuf fd in
+v4l2_buffer's m union.  Two existing structs grow Linux's fields without
+changing their size: v4l2_capability's device_caps takes reserved[0], and
+v4l2_pix_format's four new words sit inside v4l2_format's 200-byte union.
+v4l2_buffer keeps this header's layout (its 64-bit timeval differs from
+Linux's); only usbvc implements it here, so nothing else depends on it.
+V4L2_CID_LASTP1 moves to Linux's value, so control enumeration past HUE
+works as on Linux; usbvc's control lookup does not use it.
+
+FIX, usbvc: VIDIOC_ENUM_FRAMESIZES reports each of a format's UVC frame
+descriptors as one discrete size.  VIDIOC_ENUM_FRAMEINTERVALS reports a
+frame's discrete intervals, or its continuous range as one stepwise entry,
+in the 100 ns units UVC uses.  VIDIOC_TRY_FMT returns what VIDIOC_S_FMT would
+pick (the nearest frame size, as usbvc_match_image_size() chooses), without
+a probe/commit to the device.  QUERYCAP sets device_caps.  Both format paths
+fill the colorimetry fields with "default".  A finished frame gets a
+sequence number (restarted at VIDIOC_STREAMON) and a gethrtime() timestamp,
+flagged V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC, and a frame that ended without
+EOF is flagged V4L2_BUF_FLAG_ERROR, as Linux's uvcvideo does.  Not done:
+VIDIOC_EXPBUF (no dmabuf in illumos), G_SELECTION and QUERY_EXT_CTRL; they
+still return ENOTTY, which spa-v4l2 handles by falling back.
+
+Test: the harness of 0032 also runs these functions from the tree against a
+two-format camera (YUYV 640x480 discrete + 1280x720 continuous, MJPEG
+1920x1080): 25/25, including the error cases and the struct sizes against
+Linux's on x86_64.
+
+diff -ruN a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
+--- a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
++++ b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
+@@ -183,6 +183,7 @@
+ static int	usbvc_devmap(dev_t, devmap_cookie_t, offset_t,
+ 		    size_t, size_t *, uint_t);
+ static int	usbvc_chpoll(dev_t, short, int, short *, struct pollhead **);
++static void	usbvc_stamp_frame(usbvc_stream_if_t *, usbvc_buf_t *);
+ 
+ /* pm and cpr */
+ static int	usbvc_power(dev_info_t *, int, int);
+@@ -3212,6 +3213,25 @@
+ /* callbacks for receiving video data (isco in transfer) */
+ 
+ /*ARGSUSED*/
++/*
++ * usbvc_stamp_frame:
++ *	Give a frame that has just finished filling its v4l2_buffer sequence
++ *	number and its capture time.  The time is gethrtime(), the monotonic
++ *	clock that V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC names; consumers compare
++ *	it with clock_gettime(CLOCK_MONOTONIC).  Called with usbvc_mutex held.
++ */
++static void
++usbvc_stamp_frame(usbvc_stream_if_t *strm_if, usbvc_buf_t *buf)
++{
++	hrtime_t	now = gethrtime();
++
++	ASSERT(strm_if != NULL);
++	buf->v4l2_buf.timestamp.tv_sec = now / NANOSEC;
++	buf->v4l2_buf.timestamp.tv_usec = (now % NANOSEC) / (NANOSEC / MICROSEC);
++	buf->v4l2_buf.sequence = strm_if->frame_seq++;
++}
++
++
+ /* Isoc transfer callback, get video data */
+ static void
+ usbvc_isoc_cb(usb_pipe_handle_t ph, usb_isoc_req_t *isoc_req)
+@@ -3269,6 +3289,8 @@
+ 			    bufgrp->buf_filling->status == USBVC_BUF_DONE)) {
+ 
+ 				/* Move the buf to the full list */
++				usbvc_stamp_frame(usbvcp->usbvc_curr_strm,
++				    bufgrp->buf_filling);
+ 				list_insert_tail(&bufgrp->uv_buf_done,
+ 				    bufgrp->buf_filling);
+ 
+diff -ruN a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
+--- a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
++++ b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
+@@ -49,6 +49,14 @@
+ static int usbvc_v4l2_set_ctrl(usbvc_state_t *, struct v4l2_control *);
+ static int usbvc_v4l2_set_parm(usbvc_state_t *, struct v4l2_streamparm *);
+ static int usbvc_v4l2_get_parm(usbvc_state_t *, struct v4l2_streamparm *);
++static void usbvc_v4l2_pix_defaults(struct v4l2_pix_format *);
++static usbvc_format_group_t *usbvc_v4l2_find_fmtgrp(usbvc_stream_if_t *,
++    uint32_t);
++static int usbvc_v4l2_enum_framesizes(usbvc_state_t *,
++    struct v4l2_frmsizeenum *);
++static int usbvc_v4l2_enum_frameintervals(usbvc_state_t *,
++    struct v4l2_frmivalenum *);
++static int usbvc_v4l2_try_format(usbvc_state_t *, struct v4l2_format *);
+ /* Video controls that supported by usbvc driver */
+ static usbvc_v4l2_ctrl_map_t usbvc_v4l2_ctrls[] = {
+ 	{
+@@ -127,8 +135,9 @@
+ 		(void) strncpy((char *)&caps.bus_info, "usb",
+ 		    sizeof (caps.bus_info));
+ 		caps.version = 1;
+-		caps.capabilities = V4L2_CAP_VIDEO_CAPTURE
++		caps.device_caps = V4L2_CAP_VIDEO_CAPTURE
+ 		    | V4L2_CAP_STREAMING | V4L2_CAP_READWRITE;
++		caps.capabilities = caps.device_caps | V4L2_CAP_DEVICE_CAPS;
+ 		USBVC_COPYOUT(caps);
+ 
+ 		break;
+@@ -488,6 +497,7 @@
+ 		}
+ 		strm_if->start_polling = 1;
+ 		strm_if->stream_on = 1; /* the only place to set this value */
++		strm_if->frame_seq = 0;
+ 
+ 		mutex_exit(&usbvcp->usbvc_mutex);
+ 
+@@ -697,6 +707,39 @@
+ 
+ 		break;
+ 	}
++	case VIDIOC_ENUM_FRAMESIZES:
++	{
++		struct v4l2_frmsizeenum	fsize;
++
++		USBVC_COPYIN(fsize);
++		if ((rv = usbvc_v4l2_enum_framesizes(usbvcp, &fsize)) != 0)
++			break;
++		USBVC_COPYOUT(fsize);
++
++		break;
++	}
++	case VIDIOC_ENUM_FRAMEINTERVALS:
++	{
++		struct v4l2_frmivalenum	fival;
++
++		USBVC_COPYIN(fival);
++		if ((rv = usbvc_v4l2_enum_frameintervals(usbvcp, &fival)) != 0)
++			break;
++		USBVC_COPYOUT(fival);
++
++		break;
++	}
++	case VIDIOC_TRY_FMT:
++	{
++		struct v4l2_format	fmt;
++
++		USBVC_COPYIN(fmt);
++		if ((rv = usbvc_v4l2_try_format(usbvcp, &fmt)) != 0)
++			break;
++		USBVC_COPYOUT(fmt);
++
++		break;
++	}
+ 	/* These ioctls are for analog video standards. */
+ 	case VIDIOC_G_STD:
+ 	case VIDIOC_S_STD:
+@@ -1007,6 +1050,7 @@
+ 	format->fmt.pix.colorspace = fmtgrp->v4l2_color;
+ 	format->fmt.pix.field = V4L2_FIELD_NONE;
+ 	format->fmt.pix.priv = 0;
++	usbvc_v4l2_pix_defaults(&format->fmt.pix);
+ 
+ 	LE_TO_UINT16(frame->descr->wWidth, 0, w);
+ 	LE_TO_UINT16(frame->descr->wHeight, 0, h);
+@@ -1054,6 +1098,7 @@
+ 	}
+ 	format->fmt.pix.colorspace = fmtgrp->v4l2_color;
+ 	format->fmt.pix.priv = 0;
++	usbvc_v4l2_pix_defaults(&format->fmt.pix);
+ 	format->fmt.pix.pixelformat = fmtgrp->v4l2_pixelformat;
+ 
+ 	LE_TO_UINT16(fmtgrp->cur_frame->descr->wWidth, 0, w);
+@@ -1258,7 +1303,10 @@
+ 	 * value to locate the mapped memory
+ 	 */
+ 	bcopy(&buf_done->v4l2_buf, buf, sizeof (struct v4l2_buffer));
+-	buf->flags |= V4L2_BUF_FLAG_DONE | V4L2_BUF_FLAG_MAPPED;
++	buf->flags |= V4L2_BUF_FLAG_DONE | V4L2_BUF_FLAG_MAPPED |
++	    V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
++	if (buf_done->status == USBVC_BUF_ERR)
++		buf->flags |= V4L2_BUF_FLAG_ERROR;
+ 	buf->bytesused = buf_done->filled;
+ 	USB_DPRINTF_L4(PRINT_MASK_IOCTL, usbvcp->usbvc_log_handle,
+ 	    "usbvc_v4l2_dequeue_buffer: bytesused=%d, idx=%x, status=%d",
+@@ -1761,3 +1809,199 @@
+ 	/* Always success for current support of this command */
+ 	return (USB_SUCCESS);
+ }
++
++
++/*
++ * usbvc_v4l2_pix_defaults:
++ *	Fill the v4l2_pix_format fields that this driver has no device data
++ *	for.  Zero is each enum's "default for the pixel format", which is
++ *	what a UVC camera without a color matching descriptor means.
++ */
++static void
++usbvc_v4l2_pix_defaults(struct v4l2_pix_format *pix)
++{
++	pix->flags = 0;
++	pix->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	pix->quantization = V4L2_QUANTIZATION_DEFAULT;
++	pix->xfer_func = V4L2_XFER_FUNC_DEFAULT;
++}
++
++
++/*
++ * usbvc_v4l2_find_fmtgrp:
++ *	The parsed format group of the current stream interface for a V4L2
++ *	pixel format, or NULL.  The same match usbvc_v4l2_set_format() makes.
++ *	Called with usbvc_mutex held.
++ */
++static usbvc_format_group_t *
++usbvc_v4l2_find_fmtgrp(usbvc_stream_if_t *strm_if, uint32_t pixelformat)
++{
++	usbvc_format_group_t	*fmtgrp;
++	uint8_t			type, i;
++
++	for (i = 0; i < strm_if->fmtgrp_cnt; i++) {
++		fmtgrp = &strm_if->format_group[i];
++		if (!fmtgrp->v4l2_pixelformat || fmtgrp->frame_cnt == 0)
++			continue;
++		type = fmtgrp->format->bDescriptorSubType;
++		if ((type == VS_FORMAT_MJPEG ||
++		    type == VS_FORMAT_UNCOMPRESSED) &&
++		    fmtgrp->v4l2_pixelformat == pixelformat)
++			return (fmtgrp);
++	}
++
++	return (NULL);
++}
++
++
++/*
++ * usbvc_v4l2_enum_framesizes:
++ *	VIDIOC_ENUM_FRAMESIZES.  A UVC format's frame descriptors each give
++ *	one discrete size, so index N is the Nth frame descriptor of the
++ *	format.  EINVAL past the last one, or for a format the device lacks.
++ */
++static int
++usbvc_v4l2_enum_framesizes(usbvc_state_t *usbvcp, struct v4l2_frmsizeenum *fs)
++{
++	usbvc_format_group_t	*fmtgrp;
++	usbvc_frame_descr_t	*descr;
++	uint32_t		w, h;
++
++	mutex_enter(&usbvcp->usbvc_mutex);
++	fmtgrp = usbvc_v4l2_find_fmtgrp(usbvcp->usbvc_curr_strm,
++	    fs->pixel_format);
++	if (fmtgrp == NULL || fs->index >= fmtgrp->frame_cnt ||
++	    (descr = fmtgrp->frames[fs->index].descr) == NULL) {
++		mutex_exit(&usbvcp->usbvc_mutex);
++
++		return (EINVAL);
++	}
++	LE_TO_UINT16(descr->wWidth, 0, w);
++	LE_TO_UINT16(descr->wHeight, 0, h);
++	mutex_exit(&usbvcp->usbvc_mutex);
++
++	fs->type = V4L2_FRMSIZE_TYPE_DISCRETE;
++	fs->discrete.width = w;
++	fs->discrete.height = h;
++	bzero(fs->reserved, sizeof (fs->reserved));
++
++	return (0);
++}
++
++
++/*
++ * usbvc_v4l2_enum_frameintervals:
++ *	VIDIOC_ENUM_FRAMEINTERVALS for one format and frame size.  UVC frame
++ *	intervals are in 100 ns units (USBVC_FRAME_INTERVAL_DENOMINATOR).
++ *	A frame descriptor lists bFrameIntervalType discrete intervals, or,
++ *	when that is zero, a continuous min/max/step range, which is
++ *	reported once, at index 0, as V4L2_FRMIVAL_TYPE_STEPWISE.
++ */
++static int
++usbvc_v4l2_enum_frameintervals(usbvc_state_t *usbvcp,
++    struct v4l2_frmivalenum *fi)
++{
++	usbvc_format_group_t	*fmtgrp;
++	usbvc_frames_t		*frame = NULL;
++	uint32_t		w, h, ival, min, max, step;
++	uint8_t			i, nival;
++
++	mutex_enter(&usbvcp->usbvc_mutex);
++	fmtgrp = usbvc_v4l2_find_fmtgrp(usbvcp->usbvc_curr_strm,
++	    fi->pixel_format);
++	for (i = 0; fmtgrp != NULL && i < fmtgrp->frame_cnt; i++) {
++		if (fmtgrp->frames[i].descr == NULL)
++			continue;
++		LE_TO_UINT16(fmtgrp->frames[i].descr->wWidth, 0, w);
++		LE_TO_UINT16(fmtgrp->frames[i].descr->wHeight, 0, h);
++		if (w == fi->width && h == fi->height) {
++			frame = &fmtgrp->frames[i];
++			break;
++		}
++	}
++	if (frame == NULL) {
++		mutex_exit(&usbvcp->usbvc_mutex);
++
++		return (EINVAL);
++	}
++	nival = frame->descr->bFrameIntervalType;
++	if (nival > 0 && fi->index < nival) {
++		LE_TO_UINT32(frame->dwFrameInterval, fi->index * 4, ival);
++		mutex_exit(&usbvcp->usbvc_mutex);
++		fi->type = V4L2_FRMIVAL_TYPE_DISCRETE;
++		fi->discrete.numerator = ival;
++		fi->discrete.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++	} else if (nival == 0 && fi->index == 0) {
++		min = frame->dwMinFrameInterval;
++		max = frame->dwMaxFrameInterval;
++		step = frame->dwFrameIntervalStep;
++		mutex_exit(&usbvcp->usbvc_mutex);
++		fi->type = V4L2_FRMIVAL_TYPE_STEPWISE;
++		fi->stepwise.min.numerator = min;
++		fi->stepwise.max.numerator = max;
++		fi->stepwise.step.numerator = step;
++		fi->stepwise.min.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++		fi->stepwise.max.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++		fi->stepwise.step.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++	} else {
++		mutex_exit(&usbvcp->usbvc_mutex);
++
++		return (EINVAL);
++	}
++	bzero(fi->reserved, sizeof (fi->reserved));
++
++	return (0);
++}
++
++
++/*
++ * usbvc_v4l2_try_format:
++ *	VIDIOC_TRY_FMT: the format VIDIOC_S_FMT would set, without telling
++ *	the device.  The frame is the nearest size usbvc_match_image_size()
++ *	picks; the sizes come from the frame descriptor and the frame's
++ *	dwMaxVideoFrameBufferSize, since no probe/commit is done.  An
++ *	unknown pixel format is replaced by the device's first one, as the
++ *	V4L2 specification asks.
++ */
++static int
++usbvc_v4l2_try_format(usbvc_state_t *usbvcp, struct v4l2_format *format)
++{
++	usbvc_stream_if_t	*strm_if;
++	usbvc_format_group_t	*fmtgrp;
++	usbvc_frames_t		*frame;
++	uint32_t		w, h, size;
++	uint8_t			i;
++
++	if (format->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
++		return (EINVAL);
++
++	mutex_enter(&usbvcp->usbvc_mutex);
++	strm_if = usbvcp->usbvc_curr_strm;
++	fmtgrp = usbvc_v4l2_find_fmtgrp(strm_if, format->fmt.pix.pixelformat);
++	for (i = 0; fmtgrp == NULL && i < strm_if->fmtgrp_cnt; i++) {
++		fmtgrp = usbvc_v4l2_find_fmtgrp(strm_if,
++		    strm_if->format_group[i].v4l2_pixelformat);
++	}
++	if (fmtgrp == NULL || (frame = usbvc_match_image_size(
++	    format->fmt.pix.width, format->fmt.pix.height, fmtgrp)) == NULL) {
++		mutex_exit(&usbvcp->usbvc_mutex);
++
++		return (EINVAL);
++	}
++	LE_TO_UINT16(frame->descr->wWidth, 0, w);
++	LE_TO_UINT16(frame->descr->wHeight, 0, h);
++	LE_TO_UINT32(frame->descr->dwMaxVideoFrameBufferSize, 0, size);
++	format->fmt.pix.pixelformat = fmtgrp->v4l2_pixelformat;
++	format->fmt.pix.colorspace = fmtgrp->v4l2_color;
++	format->fmt.pix.bytesperline = fmtgrp->v4l2_bpp * w;
++	mutex_exit(&usbvcp->usbvc_mutex);
++
++	format->fmt.pix.width = w;
++	format->fmt.pix.height = h;
++	format->fmt.pix.field = V4L2_FIELD_NONE;
++	format->fmt.pix.sizeimage = size;
++	format->fmt.pix.priv = 0;
++	usbvc_v4l2_pix_defaults(&format->fmt.pix);
++
++	return (0);
++}
+diff -ruN a/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h b/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
+--- a/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
++++ b/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
+@@ -134,6 +134,7 @@
+ 	uint8_t		stream_on;
+ 
+ 	uchar_t		fid;		/* the MJPEG FID bit */
++	uint32_t	frame_seq;	/* v4l2_buffer sequence of the next frame */
+ 	usbvc_buf_grp_t	buf_read;	/* buf used for read I/O */
+ 	uint8_t			buf_read_num; /* desired buf num for read I/O */
+ 	usbvc_buf_grp_t	buf_map;	/* buf used for mmap I/O */
+diff -ruN a/usr/src/uts/common/sys/videodev2.h b/usr/src/uts/common/sys/videodev2.h
+--- a/usr/src/uts/common/sys/videodev2.h
++++ b/usr/src/uts/common/sys/videodev2.h
+@@ -77,6 +77,7 @@
+ #define	v4l2_fourcc(a, b, c, d) \
+ 	(((uint32_t)(a)<<0) | ((uint32_t)(b)<<8) | \
+ 	((uint32_t)(c)<<16)|((uint32_t)(d)<<24))
++#define	v4l2_fourcc_be(a, b, c, d)	(v4l2_fourcc(a, b, c, d) | (1U << 31))
+ 
+ /*
+  *	E N U M S
+@@ -136,7 +137,10 @@
+ 	V4L2_CTRL_TYPE_MENU		= 3,
+ 	V4L2_CTRL_TYPE_BUTTON		= 4,
+ 	V4L2_CTRL_TYPE_INTEGER64	= 5,
+-	V4L2_CTRL_TYPE_CTRL_CLASS	= 6
++	V4L2_CTRL_TYPE_CTRL_CLASS	= 6,
++	V4L2_CTRL_TYPE_STRING		= 7,
++	V4L2_CTRL_TYPE_BITMASK		= 8,
++	V4L2_CTRL_TYPE_INTEGER_MENU	= 9
+ };
+ 
+ enum v4l2_tuner_type {
+@@ -148,11 +152,15 @@
+ enum v4l2_memory {
+ 	V4L2_MEMORY_MMAP	= 1,
+ 	V4L2_MEMORY_USERPTR	= 2,
+-	V4L2_MEMORY_OVERLAY	= 3
++	V4L2_MEMORY_OVERLAY	= 3,
++	V4L2_MEMORY_DMABUF	= 4
+ };
+ 
+ /* see also http: vektor.theorem.ca/graphics/ycbcr/ */
+ enum v4l2_colorspace {
++	/* the driver's default for the pixel format */
++	V4L2_COLORSPACE_DEFAULT		= 0,
++
+ 	/* ITU-R 601 -- broadcast NTSC/PAL */
+ 	V4L2_COLORSPACE_SMPTE170M	= 1,
+ 
+@@ -177,7 +185,40 @@
+ 	V4L2_COLORSPACE_JPEG		= 7,
+ 
+ 	/* For RGB colourspaces, this is probably a good start. */
+-	V4L2_COLORSPACE_SRGB		= 8
++	V4L2_COLORSPACE_SRGB		= 8,
++	V4L2_COLORSPACE_OPRGB		= 9,
++	V4L2_COLORSPACE_BT2020		= 10,
++	V4L2_COLORSPACE_RAW		= 11,
++	V4L2_COLORSPACE_DCI_P3		= 12
++};
++
++enum v4l2_xfer_func {
++	V4L2_XFER_FUNC_DEFAULT		= 0,
++	V4L2_XFER_FUNC_709		= 1,
++	V4L2_XFER_FUNC_SRGB		= 2,
++	V4L2_XFER_FUNC_OPRGB		= 3,
++	V4L2_XFER_FUNC_SMPTE240M	= 4,
++	V4L2_XFER_FUNC_NONE		= 5,
++	V4L2_XFER_FUNC_DCI_P3		= 6,
++	V4L2_XFER_FUNC_SMPTE2084	= 7
++};
++
++enum v4l2_ycbcr_encoding {
++	V4L2_YCBCR_ENC_DEFAULT		= 0,
++	V4L2_YCBCR_ENC_601		= 1,
++	V4L2_YCBCR_ENC_709		= 2,
++	V4L2_YCBCR_ENC_XV601		= 3,
++	V4L2_YCBCR_ENC_XV709		= 4,
++	V4L2_YCBCR_ENC_SYCC		= 5,
++	V4L2_YCBCR_ENC_BT2020		= 6,
++	V4L2_YCBCR_ENC_BT2020_CONST_LUM	= 7,
++	V4L2_YCBCR_ENC_SMPTE240M	= 8
++};
++
++enum v4l2_quantization {
++	V4L2_QUANTIZATION_DEFAULT	= 0,
++	V4L2_QUANTIZATION_FULL_RANGE	= 1,
++	V4L2_QUANTIZATION_LIM_RANGE	= 2
+ };
+ 
+ enum v4l2_priority {
+@@ -210,7 +251,8 @@
+ 	uint8_t		bus_info[32];	/* "PCI:" + pci_name(pci_dev) */
+ 	uint32_t	version;	/* should use KERNEL_VERSION() */
+ 	uint32_t	capabilities;	/* Device capabilities */
+-	uint32_t	reserved[4];
++	uint32_t	device_caps;	/* this node's, when V4L2_CAP_DEVICE_CAPS */
++	uint32_t	reserved[3];
+ };
+ 
+ /* Values for 'capabilities' field */
+@@ -244,6 +286,7 @@
+ #define	V4L2_CAP_READWRITE		0x01000000  /* read/write systemcalls */
+ #define	V4L2_CAP_ASYNCIO		0x02000000  /* async I/O */
+ #define	V4L2_CAP_STREAMING		0x04000000  /* streaming I/O ioctls */
++#define	V4L2_CAP_DEVICE_CAPS		0x80000000  /* device_caps is set */
+ 
+ /*
+  *	V I D E O   I M A G E	F O R M A T
+@@ -258,6 +301,10 @@
+ 	uint32_t		sizeimage;
+ 	enum v4l2_colorspace	colorspace;
+ 	uint32_t		priv; /* private data, depends on pixelformat */
++	uint32_t		flags;		/* V4L2_PIX_FMT_FLAG_* */
++	uint32_t		ycbcr_enc;	/* enum v4l2_ycbcr_encoding */
++	uint32_t		quantization;	/* enum v4l2_quantization */
++	uint32_t		xfer_func;	/* enum v4l2_xfer_func */
+ };
+ 
+ /*	Pixel format		FOURCC			depth Description */
+@@ -311,6 +358,61 @@
+ 
+ /* Motion-JPEG */
+ #define	V4L2_PIX_FMT_MJPEG	v4l2_fourcc('M', 'J', 'P', 'G')
++
++/* More formats, as Linux defines them */
++#define	V4L2_PIX_FMT_ABGR32	v4l2_fourcc('A', 'R', '2', '4')
++#define	V4L2_PIX_FMT_ARGB32	v4l2_fourcc('B', 'A', '2', '4')
++#define	V4L2_PIX_FMT_ARGB555	v4l2_fourcc('A', 'R', '1', '5')
++#define	V4L2_PIX_FMT_ARGB555X	v4l2_fourcc_be('A', 'R', '1', '5')
++#define	V4L2_PIX_FMT_BGR666	v4l2_fourcc('B', 'G', 'R', 'H')
++#define	V4L2_PIX_FMT_H263	v4l2_fourcc('H', '2', '6', '3')
++#define	V4L2_PIX_FMT_H264	v4l2_fourcc('H', '2', '6', '4')
++#define	V4L2_PIX_FMT_H264_MVC	v4l2_fourcc('M', '2', '6', '4')
++#define	V4L2_PIX_FMT_H264_NO_SC	v4l2_fourcc('A', 'V', 'C', '1')
++#define	V4L2_PIX_FMT_M420	v4l2_fourcc('M', '4', '2', '0')
++#define	V4L2_PIX_FMT_MPEG1	v4l2_fourcc('M', 'P', 'G', '1')
++#define	V4L2_PIX_FMT_MPEG2	v4l2_fourcc('M', 'P', 'G', '2')
++#define	V4L2_PIX_FMT_MPEG4	v4l2_fourcc('M', 'P', 'G', '4')
++#define	V4L2_PIX_FMT_NV12M	v4l2_fourcc('N', 'M', '1', '2')
++#define	V4L2_PIX_FMT_NV12MT	v4l2_fourcc('T', 'M', '1', '2')
++#define	V4L2_PIX_FMT_NV12MT_16X16	v4l2_fourcc('V', 'M', '1', '2')
++#define	V4L2_PIX_FMT_NV16	v4l2_fourcc('N', 'V', '1', '6')
++#define	V4L2_PIX_FMT_NV16M	v4l2_fourcc('N', 'M', '1', '6')
++#define	V4L2_PIX_FMT_NV21M	v4l2_fourcc('N', 'M', '2', '1')
++#define	V4L2_PIX_FMT_NV24	v4l2_fourcc('N', 'V', '2', '4')
++#define	V4L2_PIX_FMT_NV42	v4l2_fourcc('N', 'V', '4', '2')
++#define	V4L2_PIX_FMT_NV61	v4l2_fourcc('N', 'V', '6', '1')
++#define	V4L2_PIX_FMT_NV61M	v4l2_fourcc('N', 'M', '6', '1')
++#define	V4L2_PIX_FMT_PAL8	v4l2_fourcc('P', 'A', 'L', '8')
++#define	V4L2_PIX_FMT_PJPG	v4l2_fourcc('P', 'J', 'P', 'G')
++#define	V4L2_PIX_FMT_RGB444	v4l2_fourcc('R', '4', '4', '4')
++#define	V4L2_PIX_FMT_SGBRG8	v4l2_fourcc('G', 'B', 'R', 'G')
++#define	V4L2_PIX_FMT_SGRBG8	v4l2_fourcc('G', 'R', 'B', 'G')
++#define	V4L2_PIX_FMT_SRGGB8	v4l2_fourcc('R', 'G', 'G', 'B')
++#define	V4L2_PIX_FMT_UV8	v4l2_fourcc('U', 'V', '8', ' ')
++#define	V4L2_PIX_FMT_VC1_ANNEX_G	v4l2_fourcc('V', 'C', '1', 'G')
++#define	V4L2_PIX_FMT_VC1_ANNEX_L	v4l2_fourcc('V', 'C', '1', 'L')
++#define	V4L2_PIX_FMT_VP8	v4l2_fourcc('V', 'P', '8', '0')
++#define	V4L2_PIX_FMT_VYUY	v4l2_fourcc('V', 'Y', 'U', 'Y')
++#define	V4L2_PIX_FMT_XBGR32	v4l2_fourcc('X', 'R', '2', '4')
++#define	V4L2_PIX_FMT_XRGB32	v4l2_fourcc('B', 'X', '2', '4')
++#define	V4L2_PIX_FMT_XRGB555	v4l2_fourcc('X', 'R', '1', '5')
++#define	V4L2_PIX_FMT_XRGB555X	v4l2_fourcc_be('X', 'R', '1', '5')
++#define	V4L2_PIX_FMT_XVID	v4l2_fourcc('X', 'V', 'I', 'D')
++#define	V4L2_PIX_FMT_Y10	v4l2_fourcc('Y', '1', '0', ' ')
++#define	V4L2_PIX_FMT_Y10BPACK	v4l2_fourcc('Y', '1', '0', 'B')
++#define	V4L2_PIX_FMT_Y12	v4l2_fourcc('Y', '1', '2', ' ')
++#define	V4L2_PIX_FMT_Y16	v4l2_fourcc('Y', '1', '6', ' ')
++#define	V4L2_PIX_FMT_Y16_BE	v4l2_fourcc_be('Y', '1', '6', ' ')
++#define	V4L2_PIX_FMT_Y4	v4l2_fourcc('Y', '0', '4', ' ')
++#define	V4L2_PIX_FMT_Y6	v4l2_fourcc('Y', '0', '6', ' ')
++#define	V4L2_PIX_FMT_YUV32	v4l2_fourcc('Y', 'U', 'V', '4')
++#define	V4L2_PIX_FMT_YUV420M	v4l2_fourcc('Y', 'M', '1', '2')
++#define	V4L2_PIX_FMT_YUV444	v4l2_fourcc('Y', '4', '4', '4')
++#define	V4L2_PIX_FMT_YUV555	v4l2_fourcc('Y', 'U', 'V', 'O')
++#define	V4L2_PIX_FMT_YUV565	v4l2_fourcc('Y', 'U', 'V', 'P')
++#define	V4L2_PIX_FMT_YVU420M	v4l2_fourcc('Y', 'M', '2', '1')
++#define	V4L2_PIX_FMT_YVYU	v4l2_fourcc('Y', 'V', 'Y', 'U')
+ #define	V4L2_PIX_FMT_JPEG	v4l2_fourcc('J', 'P', 'E', 'G') /* JFIF JPEG */
+ #define	V4L2_PIX_FMT_DV		v4l2_fourcc('d', 'v', 's', 'd') /* 1394 */
+ #define	V4L2_PIX_FMT_MPEG	v4l2_fourcc('M', 'P', 'E', 'G') /* MPEG-1/2/4 */
+@@ -532,6 +634,7 @@
+ 	union {
+ 		uint32_t	   offset;
+ 		uint64_t   userptr;
++		int32_t	   fd;	/* V4L2_MEMORY_DMABUF */
+ 	} m;
+ 	/* memory location */
+ 	enum v4l2_memory	memory;
+@@ -549,6 +652,10 @@
+ #define	V4L2_BUF_FLAG_BFRAME	0x0020	/* Image is a B-frame */
+ #define	V4L2_BUF_FLAG_TIMECODE	0x0100	/* timecode field is valid */
+ #define	V4L2_BUF_FLAG_INPUT	0x0200	/* input field is valid */
++#define	V4L2_BUF_FLAG_ERROR	0x0040	/* the frame is damaged */
++#define	V4L2_BUF_FLAG_TIMESTAMP_MASK		0xe000
++#define	V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN		0x0000
++#define	V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC	0x2000	/* gethrtime() */
+ 
+ /*
+  *	O V E R L A Y	P R E V I E W
+@@ -842,6 +949,10 @@
+ /*  Values for ctrl_class field */
+ #define	V4L2_CTRL_CLASS_USER 0x00980000	/* Old-style 'user' controls */
+ #define	V4L2_CTRL_CLASS_MPEG 0x00990000	/* MPEG-compression controls */
++#define	V4L2_CTRL_CLASS_CAMERA 0x009a0000	/* Camera class controls */
++#define	V4L2_CID_CAMERA_CLASS_BASE	(V4L2_CTRL_CLASS_CAMERA | 0x900)
++#define	V4L2_CID_EXPOSURE_AUTO		(V4L2_CID_CAMERA_CLASS_BASE+1)
++#define	V4L2_CID_EXPOSURE_ABSOLUTE	(V4L2_CID_CAMERA_CLASS_BASE+2)
+ 
+ #define	V4L2_CTRL_ID_MASK	  (0x0fffffff)
+ #define	V4L2_CTRL_ID2CLASS(id)	  ((id) & 0x0fff0000UL)
+@@ -880,6 +991,7 @@
+ 
+ /*  Query flag, to be ORed with the control ID */
+ #define	V4L2_CTRL_FLAG_NEXT_CTRL	0x80000000
++#define	V4L2_CTRL_FLAG_NEXT_COMPOUND	0x40000000
+ 
+ /*  User-class control IDs defined by V4L2 */
+ #define	V4L2_CID_BASE			(V4L2_CTRL_CLASS_USER | 0x900)
+@@ -912,7 +1024,11 @@
+ #define	V4L2_CID_VFLIP			(V4L2_CID_BASE+21)
+ #define	V4L2_CID_HCENTER		(V4L2_CID_BASE+22)
+ #define	V4L2_CID_VCENTER		(V4L2_CID_BASE+23)
+-#define	V4L2_CID_LASTP1			(V4L2_CID_BASE+24) /* last CID + 1 */
++#define	V4L2_CID_POWER_LINE_FREQUENCY	(V4L2_CID_BASE+24)
++#define	V4L2_CID_HUE_AUTO		(V4L2_CID_BASE+25)
++#define	V4L2_CID_WHITE_BALANCE_TEMPERATURE	(V4L2_CID_BASE+26)
++#define	V4L2_CID_SHARPNESS		(V4L2_CID_BASE+27)
++#define	V4L2_CID_LASTP1			(V4L2_CID_BASE+44) /* last CID + 1, as Linux */
+ 
+ /*  MPEG-class control IDs defined by V4L2 */
+ #define	V4L2_CID_MPEG_BASE			(V4L2_CTRL_CLASS_MPEG | 0x900)
+@@ -1403,6 +1519,113 @@
+ #define	VIDIOC_S_EXT_CTRLS	_IOWR('V', 72, struct v4l2_ext_controls)
+ #define	VIDIOC_TRY_EXT_CTRLS	_IOWR('V', 73, struct v4l2_ext_controls)
+ 
++/*
++ * Frame sizes and intervals, buffer export, selection and extended control
++ * queries.  These types and ioctls have the layouts and names of Linux's
++ * <linux/videodev2.h>, so V4L2 software builds against this header
++ * unchanged; the ioctl numbers use this system's encoding, like the rest.
++ */
++enum v4l2_frmsizetypes {
++	V4L2_FRMSIZE_TYPE_DISCRETE	= 1,
++	V4L2_FRMSIZE_TYPE_CONTINUOUS	= 2,
++	V4L2_FRMSIZE_TYPE_STEPWISE	= 3
++};
++
++struct v4l2_frmsize_discrete {
++	uint32_t	width;
++	uint32_t	height;
++};
++
++struct v4l2_frmsize_stepwise {
++	uint32_t	min_width;
++	uint32_t	max_width;
++	uint32_t	step_width;
++	uint32_t	min_height;
++	uint32_t	max_height;
++	uint32_t	step_height;
++};
++
++struct v4l2_frmsizeenum {
++	uint32_t	index;		/* frame size number */
++	uint32_t	pixel_format;
++	uint32_t	type;		/* enum v4l2_frmsizetypes */
++	union {
++		struct v4l2_frmsize_discrete	discrete;
++		struct v4l2_frmsize_stepwise	stepwise;
++	};
++	uint32_t	reserved[2];
++};
++
++enum v4l2_frmivaltypes {
++	V4L2_FRMIVAL_TYPE_DISCRETE	= 1,
++	V4L2_FRMIVAL_TYPE_CONTINUOUS	= 2,
++	V4L2_FRMIVAL_TYPE_STEPWISE	= 3
++};
++
++struct v4l2_frmival_stepwise {
++	struct v4l2_fract	min;
++	struct v4l2_fract	max;
++	struct v4l2_fract	step;
++};
++
++struct v4l2_frmivalenum {
++	uint32_t	index;		/* frame interval number */
++	uint32_t	pixel_format;
++	uint32_t	width;
++	uint32_t	height;
++	uint32_t	type;		/* enum v4l2_frmivaltypes */
++	union {
++		struct v4l2_fract		discrete;
++		struct v4l2_frmival_stepwise	stepwise;
++	};
++	uint32_t	reserved[2];
++};
++
++struct v4l2_exportbuffer {
++	uint32_t	type;		/* enum v4l2_buf_type */
++	uint32_t	index;
++	uint32_t	plane;
++	uint32_t	flags;		/* open(2) flags for fd */
++	int32_t		fd;
++	uint32_t	reserved[11];
++};
++
++#define	V4L2_SEL_TGT_CROP		0x0000
++#define	V4L2_SEL_TGT_CROP_DEFAULT	0x0001
++#define	V4L2_SEL_TGT_CROP_BOUNDS	0x0002
++
++struct v4l2_selection {
++	uint32_t		type;
++	uint32_t		target;
++	uint32_t		flags;
++	struct v4l2_rect	r;
++	uint32_t		reserved[9];
++};
++
++#define	V4L2_CTRL_MAX_DIMS	4
++
++struct v4l2_query_ext_ctrl {
++	uint32_t	id;
++	uint32_t	type;
++	char		name[32];
++	int64_t		minimum;
++	int64_t		maximum;
++	uint64_t	step;
++	int64_t		default_value;
++	uint32_t	flags;
++	uint32_t	elem_size;
++	uint32_t	elems;
++	uint32_t	nr_of_dims;
++	uint32_t	dims[V4L2_CTRL_MAX_DIMS];
++	uint32_t	reserved[32];
++};
++
++#define	VIDIOC_EXPBUF		_IOWR('V', 16, struct v4l2_exportbuffer)
++#define	VIDIOC_ENUM_FRAMESIZES	_IOWR('V', 74, struct v4l2_frmsizeenum)
++#define	VIDIOC_ENUM_FRAMEINTERVALS _IOWR('V', 75, struct v4l2_frmivalenum)
++#define	VIDIOC_G_SELECTION	_IOWR('V', 94, struct v4l2_selection)
++#define	VIDIOC_QUERY_EXT_CTRL	_IOWR('V', 103, struct v4l2_query_ext_ctrl)
++
+ #ifdef __OLD_VIDIOC_
+ /* for compatibility, will go away some day */
+ #define	VIDIOC_OVERLAY_OLD	_IOWR('V', 14, int)
