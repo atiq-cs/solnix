@@ -109,17 +109,17 @@ if(onig_search(r,s,s+9,s,s+9,g,ONIG_OPTION_NONE)<0) return 1; printf("%d %d\n",g
   gcc = gccSrc;
   # as ../aarch64/src.nix's zlib (OI symbol-version mapfile), LP64 only; --libdir first: zlib's configure is not autoconf
   zlib = mkSrcPkg {
-    pname = "zlib"; version = "1.3.2";
-    src = { url = "https://zlib.net/fossils/zlib-1.3.2.tar.gz";
-            sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"; };
+    pname = "zlib"; version = "1.4";
+    src = { url = "https://zlib.net/fossils/zlib-1.4.tar.gz";
+            sha256 = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"; };
     build = ''
       CFLAGS="-O2 -fPIC" LDSHARED="$CC -shared -Wl,-h,libz.so.1 -Wl,-M,${../patches/zlib-illumos.mapfile}" \
         ./configure --libdir="$out/$LIBSUB" --prefix="$out" --sharedlibdir="$out/$LIBSUB" --includedir="$out/include"
       # GNU ar (gnu-binutils 2.46.1) bus-errors on sparcv9 archives of this size (15 objects: 6/6 in the zone; 3 small ones pass);
       # illumos ar is fine (lixu3 2026-11-10; sparc-nix224-setup.sh FIX C). A seed host tool, like gstrip.
-      gmake -j2 AR=/usr/bin/ar libz.so.1.3.2
+      gmake -j2 AR=/usr/bin/ar libz.so.1.4
       gmake AR=/usr/bin/ar install
-      /usr/bin/elfdump -e "$out/$LIBSUB/libz.so.1.3.2" | grep -q 'EM_SPARCV9' || { echo "FATAL: libz is not sparcv9" >&2; exit 1; }
+      /usr/bin/elfdump -e "$out/$LIBSUB/libz.so.1.4" | grep -q 'EM_SPARCV9' || { echo "FATAL: libz is not sparcv9" >&2; exit 1; }
     '';
   };
 }; sv3 = import ./sv3-pkgs.nix { inherit (sv9) mkSrcPkg seed; inherit (top) zlib; };
