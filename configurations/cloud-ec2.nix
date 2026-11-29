@@ -31,7 +31,9 @@
   # an exact-line allowlist can't match. NixOS's amazon image ships a channel; restore it (drop these two lines) once the
   # next world wave scrubs those comments (HOLD-next-wave.md, img7 and scrub1).
   nix.channel.enable = false;
-  nix.nixPath = [ ];   # the default names the same source copy (solnix=, nixpkgs=)
+  # <nixpkgs> and <solnix> through the flake registry instead, as NixOS's nixpkgs.flake.setNixPath default
+  # (nixpkgs=flake:nixpkgs): the edition's source, fetched on first use, with no copy in the image.
+  nix.nixPath = [ "nixpkgs=flake:nixpkgs" "solnix=flake:solnix" ];
 
   # MTU self-raise + reboot: OFF for cloud images (reboot-loop hazard above).
   solnix.mtu.enable = false;
