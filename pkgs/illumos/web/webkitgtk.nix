@@ -98,8 +98,11 @@ mkSrcPkg {
     # -Wl,--no-undefined is GNU ld's spelling (illumos ld: -z defs, which the mk-src-pkg wrapper's link already implies)
     grep -q -- '-Wl,--no-undefined ' Source/cmake/WebKitCompilerFlags.cmake || { echo "FATAL: --no-undefined anchor" >&2; exit 1; }
     sed -i 's/-Wl,--no-undefined /-Wl,-z,defs /' Source/cmake/WebKitCompilerFlags.cmake
+    # No precompiled headers (CMake's switch; WebKit's DEVELOPER_MODE sets it too): a gcc .gch is a dump of the compiler's
+    # heap and differs between runs, and every unit compiled against it inherits that in its debug info, so -debug did
+    # not reproduce under --check (w12i, 4 distinct .gch from 30 rebuilds of ANGLE's).
     cmake -S . -B _b -G Ninja -DCMAKE_INSTALL_PREFIX="$out" -DCMAKE_INSTALL_LIBDIR=lib/amd64 -DCMAKE_INSTALL_LIBEXECDIR=libexec \
-      -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=ON \
+      -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=ON -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
       "-DCMAKE_SHARED_LINKER_FLAGS=-lsocket -lnsl" "-DCMAKE_EXE_LINKER_FLAGS=-lsocket -lnsl" \
       -DCMAKE_IGNORE_PREFIX_PATH="/usr;/usr/local;/opt" -DCMAKE_IGNORE_PATH="/usr/lib/64;/usr/lib/amd64;/lib/64" \
       -DPORT=GTK -DUSE_GTK4=ON -DENABLE_INTROSPECTION=ON -DENABLE_DOCUMENTATION=OFF -DENABLE_MINIBROWSER=OFF -DENABLE_WEBDRIVER=OFF \
