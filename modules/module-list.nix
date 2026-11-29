@@ -61,6 +61,7 @@
   ./config/dbus.nix
   ./config/xdg-portal.nix
   ./config/gnome-keyring.nix
+  ./config/fprintd.nix
   ./config/pam.nix
   ./config/shell-environment.nix
   ./config/nix.nix

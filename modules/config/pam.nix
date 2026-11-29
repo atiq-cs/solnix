@@ -1,6 +1,6 @@
 { config, lib, pkgs, ... }:
 # modules/config/pam.nix -- security.pam.services (NixOS's option, nixos/modules/security/pam.nix) and the
-# /etc/pam.conf it lands in. Only enableGnomeKeyring is modelled.
+# /etc/pam.conf it lands in. enableGnomeKeyring and fprintAuth are modelled.
 #
 # illumos libpam reads one file, /etc/pam.conf (pam_impl.h PAM_CONFIG): there is no pam.d. A service with no lines
 # of its own uses the "other" stack, and a service that has lines for one module type (auth, account, session,
@@ -20,6 +20,16 @@
 #     one of them, so the display manager's own service (greetd) gets the lines.
 #   * No password line, through which NixOS's passwd(1) changes the keyring's password too: there is no 64-bit
 #     passwd. After a password change the daemon asks for the old keyring password once.
+#
+# fprintAuth puts pam_fprintd.so in the auth stack as "sufficient", before the password prompt, as NixOS does: a matched
+# finger ends the stack with success; no reader, no enrolled print, a remote session or a failed scan returns an error that
+# libpam passes over, and the password modules below run as before. pam_unix_cred goes first, ahead of it: libpam ends the
+# pam_setcred() pass at a "sufficient" module too (pam_framework.c run_stack), and pam_fprintd's setcred always succeeds,
+# so pam_unix_cred (the user's privileges and audit context) would never run. Its authenticate is a no-op (PAM_IGNORE).
+# The modules after pam_fprintd lose their setcred: of "other"'s, pam_dhkeys (secure RPC keys, unused here). A finger login
+# also skips pam_gnome_keyring's auth line (no password typed), so the keyring stays locked, as on NixOS. It departs from
+# NixOS as enableGnomeKeyring does (64-bit services only, so greetd; NixOS also defaults it on for every service once
+# services.fprintd is enabled, here it is set per service).
 #   * A BE booted from an older generation, whose install-be predates this module, keeps this pam.conf copy, and with
 #     it this generation's module path. Once a garbage collection removes that path, greetd's auth stack cannot load
 #     the module and fails; ssh and the console use other services and still work.
@@ -28,6 +38,7 @@ let
   cfg = config.security.pam.services;
   stock = builtins.readFile ./pam.conf.stock;
   module = "${pkgs.solnix.gnome-keyring}/lib/amd64/security/pam_gnome_keyring.so";
+  fprintModule = "${config.services.fprintd.package}/lib/amd64/security/pam_fprintd.so";
   # Every service a 32-bit program opens: the pam_start() names in the gate's usr/src/cmd, checked with file(1) on
   # solnix-4a5822399e3f, and "other", which every service without lines of its own uses.
   refused = [ "other" "login" "su" "embedded_su" "passwd" "cron" "rlogin" "krlogin" "rsh" "krsh" "rexec" "telnet"
@@ -44,15 +55,26 @@ let
     if linesOf svc type != [ ] then ""
     else concatMapStrings (l: "${svc}${lib.removePrefix "other" l}\n") (linesOf "other" type);
 
-  # The lines one service adds: auth and session stacks with the keyring module last in each.
-  serviceLines = svc: ''
+  # The auth lines a fprintAuth service starts with: pam_unix_cred, pam_fprintd, then the rest of its auth stack.
+  credLine = l: builtins.match ".*[ \t]pam_unix_cred\\.so\\.1([ \t].*)?" l != null;
+  fprintAuthLines = svc:
+    let base = lib.splitString "\n" (lib.removeSuffix "\n" (baseLines svc "auth")); in
+    concatMapStrings (l: l + "\n") (builtins.filter credLine base)
+    + "${svc}\tauth sufficient\t${fprintModule}\n"
+    + concatMapStrings (l: l + "\n") (builtins.filter (l: !(credLine l)) base);
+  # The lines one service adds: pam_fprintd before the password prompt, the keyring module last in auth and session.
+  serviceLines = svc: let s = cfg.${svc}; in ''
     #
-    # security.pam.services.${svc}.enableGnomeKeyring (modules/config/pam.nix)
+    # ${lib.concatMapStringsSep " " (o: "security.pam.services.${svc}.${o}")
+         (lib.optional s.enableGnomeKeyring "enableGnomeKeyring" ++ lib.optional s.fprintAuth "fprintAuth")} (modules/config/pam.nix)
     #
-  '' + baseLines svc "auth" + "${svc}\tauth optional\t\t${module}\n"
-    + baseLines svc "session" + "${svc}\tsession optional\t${module} auto_start\n";
+  '' + (if s.fprintAuth then fprintAuthLines svc else baseLines svc "auth")
+    + lib.optionalString s.enableGnomeKeyring ("${svc}\tauth optional\t\t${module}\n"
+      + baseLines svc "session" + "${svc}\tsession optional\t${module} auto_start\n");
 
   keyringServices = attrNames (filterAttrs (_: s: s.enableGnomeKeyring) cfg);
+  fprintServices = attrNames (filterAttrs (_: s: s.fprintAuth) cfg);
+  services = attrNames (filterAttrs (_: s: s.enableGnomeKeyring || s.fprintAuth) cfg);
 in
 {
   options.security.pam.services = mkOption {
@@ -66,13 +88,30 @@ in
           separately after login. Only for a service whose program is 64-bit.
         '';
       };
+      options.fprintAuth = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          If set, fingerprint reader will be used (if exists and your fingerprints are enrolled). Needs services.fprintd.
+          Only for a service whose program is 64-bit (greetd); off unless set, where NixOS defaults it to
+          services.fprintd.enable.
+        '';
+      };
     });
     default = { };
     description = "PAM services with lines of their own in /etc/pam.conf; the rest use its \"other\" stack.";
   };
 
   config = {
-    assertions = lib.concatMap (svc: [
+    assertions = map (svc: {
+        assertion = linesOf svc "auth" == [ ];
+        message = "security.pam.services.${svc}.fprintAuth: ${svc} has auth lines of its own in the stock pam.conf; only a service that uses \"other\"'s is modelled.";
+      }) fprintServices
+      ++ map (svc: {
+        assertion = config.services.fprintd.enable;
+        message = "security.pam.services.${svc}.fprintAuth: needs services.fprintd.enable (the daemon pam_fprintd asks).";
+      }) fprintServices
+      ++ lib.concatMap (svc: [
       {
         assertion = builtins.match "[A-Za-z0-9_.-]+" svc != null;
         message = "security.pam.services.\"${svc}\": a pam.conf(5) service name is one word of [A-Za-z0-9_.-].";
@@ -80,13 +119,13 @@ in
       {
         assertion = !(builtins.elem (lib.toLower svc) refused);
         message = ''
-          security.pam.services.${svc}.enableGnomeKeyring: 32-bit programs authenticate through the ${svc}
-          service on illumos, and pam_gnome_keyring.so is 64-bit, so libpam would fail them. Set it on the
-          display manager's service instead (greetd, which services.desktopManager.cosmic uses).
+          security.pam.services.${svc}: 32-bit programs authenticate through the ${svc} service on illumos, and
+          pam_gnome_keyring.so and pam_fprintd.so are 64-bit, so libpam would fail them. Set enableGnomeKeyring and
+          fprintAuth on the display manager's service instead (greetd, which services.desktopManager.cosmic uses).
         '';
       }
-    ]) keyringServices;
+    ]) services;
 
-    environment.generatedEtc."pam.conf" = stock + concatMapStrings serviceLines keyringServices;
+    environment.generatedEtc."pam.conf" = stock + concatMapStrings serviceLines services;
   };
 }
