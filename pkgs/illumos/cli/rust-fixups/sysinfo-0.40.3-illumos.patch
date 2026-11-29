@@ -2,7 +2,9 @@ sysinfo 0.40.3: the illumos backend of sysinfo PR #1741 (https://github.com/Guil
 notpeter/sysinfo dfcd8a2c, MIT; its src/ hunks less one doc comment), ported to the 0.40.3 API: the Network link speed
 (the link kstat's ifspeed), read_sockaddr without sa_len, no md_doc/is_supported.md. Applied by
 pkgs/illumos/cli/rust-extra.nix (bottom). Drop it when a sysinfo release has an illumos backend. solnix addition: Components also
-lists the temperatures drivers publish as kstats (dgputemp's EC sensors), since the ksensor nodes are root-only.
+lists the temperatures drivers publish as kstats (dgputemp's EC sensors), since the ksensor nodes are root-only. solnix
+addition: a ZFS Disk's I/O is its own dataset's logical bytes, from its file system's unix:0:vopstats_<fsid> kstat
+(read_bytes/write_bytes; fsid = the mnttab dev= option), as OpenZFS's per-dataset objset kstats count on Linux.
 
 diff -ruN a/src/common/component.rs b/src/common/component.rs
 --- a/src/common/component.rs
@@ -629,7 +631,7 @@ diff -ruN a/src/unix/illumos/cpu.rs b/src/unix/illumos/cpu.rs
 diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 --- a/src/unix/illumos/disk.rs
 +++ b/src/unix/illumos/disk.rs
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,539 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::{CStr, CString, OsStr, OsString};
@@ -651,10 +653,19 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +const REMOVABLE_PROPERTY: &CStr = c"removable-media";
 +
 +#[derive(Debug)]
-+struct IoSource {
-+    module: CString,
-+    instance: i32,
-+    name: CString,
++enum IoSource {
++    /// A block device's I/O kstat (`KSTAT_TYPE_IO`): the bytes the device moved.
++    Device {
++        module: CString,
++        instance: i32,
++        name: CString,
++    },
++    /// A mounted file system's `unix:0:vopstats_<fsid>` kstat: the logical bytes read and written
++    /// through it (`VOP_READ`/`VOP_WRITE`, before caching and compression). A ZFS dataset has no
++    /// device of its own, and its pool's I/O kstat covers every dataset in the pool, so a dataset
++    /// reports its own file system's counters, which is what OpenZFS's per-dataset `objset-*`
++    /// kstats count on Linux and FreeBSD. The kstat exists while the file system is mounted.
++    FileSystem { fsid: u32, name: CString },
 +}
 +
 +#[derive(Debug)]
@@ -801,8 +812,8 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +    }
 +
 +    pub(crate) fn refresh_specifics(&mut self, refresh_kind: DiskRefreshKind) -> bool {
-+        // ZFS kstats describe an entire pool, while each `Disk` represents a mounted dataset.
-+        // Associating pool counters with every dataset would duplicate and mislabel the I/O.
++        // A ZFS dataset has no device: its I/O source is its file system's vopstats, which the
++        // mnttab scan sets (`vopstats_source`). Its pool's kstats would mislabel the I/O.
 +        let is_zfs = self.file_system.as_bytes() == b"zfs";
 +        let needs_io_source = refresh_kind.io_usage() && self.io_source.is_none() && !is_zfs;
 +        let needs_kind = refresh_kind.kind() && self.type_ == DiskKind::Unknown(-1) && !is_zfs;
@@ -853,13 +864,38 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +        let Some(source) = self.io_source.as_ref() else {
 +            return;
 +        };
-+        let Some(io) = KstatReader::new().and_then(|kstat| {
-+            kstat.read_io(Some(&source.module), source.instance, Some(&source.name))
-+        }) else {
++        let Some(kstat) = KstatReader::new() else {
 +            return;
 +        };
-+        self.read_bytes = io.nread;
-+        self.written_bytes = io.nwritten;
++        // A kstat that is gone (the file system was unmounted, the device detached) leaves the
++        // totals where they were, so the disk reads as idle until the next list refresh drops it.
++        let counters = match source {
++            IoSource::Device {
++                module,
++                instance,
++                name,
++            } => kstat
++                .read_io(Some(module), *instance, Some(name))
++                .map(|io| (io.nread, io.nwritten)),
++            IoSource::FileSystem { fsid, name } => {
++                // Unmounted since the last list refresh: its fsid may already name another mount.
++                if mounted_fsid(&self.c_mount_point) != Some(*fsid) {
++                    return;
++                }
++                kstat
++                    .lookup(Some(c"unix"), 0, Some(name))
++                    .and_then(|record| {
++                        Some((
++                            record.integer("read_bytes")?,
++                            record.integer("write_bytes")?,
++                        ))
++                    })
++            }
++        };
++        if let Some((read, written)) = counters {
++            self.read_bytes = read;
++            self.written_bytes = written;
++        }
 +    }
 +}
 +
@@ -912,6 +948,9 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +                    disk.inner.is_removable = false;
 +                }
 +                disk.inner.is_read_only = options.split(',').any(|option| option == "ro");
++                if disk.inner.file_system.as_bytes() == b"zfs" {
++                    disk.inner.io_source = vopstats_source(options);
++                }
 +                disk.inner.refresh_specifics(refresh_kind);
 +                continue;
 +            }
@@ -921,6 +960,11 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +                continue;
 +            }
 +            c_mount_point.push(0);
++            let io_source = if file_system.as_bytes() == b"zfs" {
++                vopstats_source(options)
++            } else {
++                None
++            };
 +            let mut inner = DiskInner {
 +                type_: DiskKind::Unknown(-1),
 +                name: OsString::from_vec(name),
@@ -935,7 +979,7 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +                file_system,
 +                is_removable: false,
 +                is_read_only: options.split(',').any(|option| option == "ro"),
-+                io_source: None,
++                io_source,
 +                read_bytes: 0,
 +                old_read_bytes: 0,
 +                written_bytes: 0,
@@ -982,7 +1026,7 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +    };
 +
 +    Some(DeviceInfo {
-+        io_source: IoSource {
++        io_source: IoSource::Device {
 +            module: driver.to_owned(),
 +            instance,
 +            name: CString::new(kstat_name).ok()?,
@@ -990,6 +1034,30 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +        kind,
 +        is_removable: node.has_property(REMOVABLE_PROPERTY),
 +    })
++}
++
++/// Returns the vopstats kstat of a mounted file system, from its mnttab options. The `dev=`
++/// option is the file system's 32-bit device number, which is also its `statvfs` `f_fsid` and
++/// so the hexadecimal suffix of its `unix:0:vopstats_<fsid>` kstat.
++fn vopstats_source(options: &str) -> Option<IoSource> {
++    let dev = options
++        .split(',')
++        .find_map(|option| option.strip_prefix("dev="))?;
++    let fsid = u32::from_str_radix(dev, 16).ok()?;
++    let name = CString::new(format!("vopstats_{fsid:x}")).ok()?;
++    Some(IoSource::FileSystem { fsid, name })
++}
++
++/// Returns the fsid of the file system mounted at `mount_point`, a NUL-terminated path.
++fn mounted_fsid(mount_point: &[libc::c_char]) -> Option<u32> {
++    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
++    // SAFETY: `mount_point` is NUL-terminated (the mnttab scan builds it so), and `stat` is
++    // writable storage for one `statvfs`.
++    if unsafe { libc::statvfs(mount_point.as_ptr(), stat.as_mut_ptr()) } != 0 {
++        return None;
++    }
++    // SAFETY: `statvfs` returned 0, so it filled `stat`.
++    u32::try_from(unsafe { stat.assume_init() }.f_fsid).ok()
 +}
 +
 +fn devfs_path(path: &[u8]) -> Option<CString> {
@@ -1022,7 +1090,9 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +
 +#[cfg(test)]
 +mod tests {
-+    use super::{DiskInner, PSEUDO_FILE_SYSTEMS, devfs_path};
++    use super::{
++        DiskInner, IoSource, PSEUDO_FILE_SYSTEMS, devfs_path, mounted_fsid, vopstats_source,
++    };
 +    use crate::{DiskRefreshKind, DiskUsage};
 +
 +    #[test]
@@ -1042,6 +1112,52 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 +
 +        assert!(disk.io_source.is_none());
 +        assert_eq!(disk.usage(), DiskUsage::default());
++    }
++
++    #[test]
++    fn zfs_dataset_reports_its_own_vopstats() {
++        let options = "rw,devices,setuid,nonbmand,exec,xattr,noatime,dev=3810003";
++        match vopstats_source(options) {
++            Some(IoSource::FileSystem { fsid, name }) => {
++                assert_eq!(fsid, 0x381_0003);
++                assert_eq!(name.to_bytes(), b"vopstats_3810003");
++            }
++            other => panic!("expected a vopstats source, got {other:?}"),
++        }
++        assert!(vopstats_source("rw,noatime").is_none());
++        assert!(vopstats_source("dev=zz").is_none());
++    }
++
++    #[test]
++    fn unmounted_dataset_keeps_its_totals() {
++        // A dataset whose fsid now names another mounted file system (the root's, whose vopstats
++        // kstat exists) while its mount point belongs to a third one (/proc): the read is skipped,
++        // so the totals stay and the rate is zero.
++        let c_path = |path: &[u8]| -> Vec<libc::c_char> {
++            path.iter().map(|byte| *byte as libc::c_char).collect()
++        };
++        let root_fsid = mounted_fsid(&c_path(b"/\0")).expect("statvfs /");
++        let mut disk = DiskInner {
++            name: "rpool/gone".into(),
++            file_system: "zfs".into(),
++            c_mount_point: c_path(b"/proc\0"),
++            io_source: vopstats_source(&format!("dev={root_fsid:x}")),
++            read_bytes: 4096,
++            written_bytes: 8192,
++            ..DiskInner::default()
++        };
++
++        disk.refresh_specifics(DiskRefreshKind::nothing().with_io_usage());
++
++        assert_eq!(
++            disk.usage(),
++            DiskUsage {
++                read_bytes: 0,
++                total_read_bytes: 4096,
++                written_bytes: 0,
++                total_written_bytes: 8192,
++            }
++        );
 +    }
 +
 +    #[test]
@@ -1124,7 +1240,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[repr(C)]
 +#[derive(Copy, Clone)]
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) struct KstatString {
 +    pub(crate) ptr: *const c_char,
 +    pub(crate) len: u32,
@@ -1133,7 +1249,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[repr(C)]
 +#[derive(Copy, Clone)]
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) union KstatValue {
 +    pub(crate) chars: [c_char; 16],
 +    pub(crate) i32_: i32,
@@ -1144,7 +1260,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +}
 +
 +#[repr(C)]
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) struct KstatNamed {
 +    pub(crate) name: [c_char; 31],
 +    pub(crate) data_type: u8,
@@ -1153,13 +1269,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[cfg(feature = "system")]
 +pub(crate) const KSTAT_DATA_CHAR: u8 = 0;
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) const KSTAT_DATA_INT32: u8 = 1;
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) const KSTAT_DATA_UINT32: u8 = 2;
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) const KSTAT_DATA_INT64: u8 = 3;
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) const KSTAT_DATA_UINT64: u8 = 4;
 +#[cfg(feature = "system")]
 +pub(crate) const KSTAT_DATA_STRING: u8 = 9;
@@ -1196,7 +1312,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +        name: *const c_char,
 +    ) -> *mut Kstat;
 +    pub(crate) fn kstat_read(ctl: *mut KstatCtl, stat: *mut Kstat, data: *mut c_void) -> c_int;
-+    #[cfg(any(feature = "component", feature = "network", feature = "system"))]
++    #[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +    pub(crate) fn kstat_data_lookup(stat: *mut Kstat, name: *const c_char) -> *mut c_void;
 +}
 +
@@ -1584,7 +1700,7 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::CStr;
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +use std::ffi::CString;
 +use std::ptr;
 +
@@ -1611,7 +1727,7 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 +        }
 +    }
 +
-+    #[cfg(any(feature = "component", feature = "network", feature = "system"))]
++    #[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +    pub(crate) fn lookup(
 +        &self,
 +        module: Option<&CStr>,
@@ -1657,13 +1773,13 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 +    }
 +}
 +
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +pub(crate) struct KstatRecord<'a> {
 +    _reader: &'a KstatReader,
 +    stat: *mut ffi::Kstat,
 +}
 +
-+#[cfg(any(feature = "component", feature = "network", feature = "system"))]
++#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
 +impl KstatRecord<'_> {
 +    fn named(&self, name: &str) -> Option<&ffi::KstatNamed> {
 +        let name = CString::new(name).ok()?;

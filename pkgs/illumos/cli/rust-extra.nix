@@ -72,6 +72,12 @@ p, arm = sys.argv[1], open(sys.argv[2]).read(); s = open(p).read(); a = '    not
 if s.count(a) != 1: sys.exit("FATAL: bottom io-usage cfg anchor")
 open(p, "w").write(s.replace(a, arm + a))   # cfg_select takes the first arm that matches: illumos before not(freebsd)
 PY
+    # the disk table looks a row's I/O up by the last component of its name, so lixi's rpool/var/log and rpool/var/svc/log
+    # both read "log": key a ZFS dataset (a name not starting with '/') by its whole name, as bottom's "zfs" feature does
+    f=src/app/data/store.rs; a='any(feature = "zfs", target_os = "freebsd")'
+    [ "$(grep -cF "$a" $f)" = 2 ] || { echo "FATAL: bottom io-key cfg anchor" >&2; exit 1; }
+    sed -i 's/any(feature = "zfs", target_os = "freebsd")/any(feature = "zfs", target_os = "freebsd", target_os = "illumos")/' $f
+    [ "$(grep -cF 'any(feature = "zfs", target_os = "freebsd", target_os = "illumos")' $f)" = 2 ] || { echo "FATAL: bottom io-key cfg" >&2; exit 1; }
     # the vendored crate's checksums: the patched files are this build's own, so cargo checks none of them
     printf '{"files":{},"package":"%s"}' "$(sed -n 's/.*"package":"\([0-9a-f]*\)".*/\1/p' $d/.cargo-checksum.json)" > $d/.cargo-checksum.json
   ''; };
