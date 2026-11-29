@@ -143,9 +143,12 @@ in
     };
 
     # NixOS writes /root/.nix-channels with a tmpfiles `f` rule (create if
-    # absent, never overwrite). install-be does the same from this file.
+    # absent, never overwrite). install-be does the same from this file. Both
+    # names channelTree installs are subscribed: nix-channel --update replaces
+    # the whole channels profile with the subscribed channels, so a name left
+    # out here (the NixOS manual's `nixos`) vanishes at the first update.
     environment.generatedEtc."solnix/root-nix-channels" =
-      mkIf cfg.channel.enable "${config.system.defaultChannel} solnix\n";
+      mkIf cfg.channel.enable "${config.system.defaultChannel} nixos\n${config.system.defaultChannel} solnix\n";
 
     # nix-env -iA reads ~/.nix-defexpr, not NIX_PATH: its top-level attributes are
     # the channels in root's channels profile (~/.nix-defexpr/channels_root, which
