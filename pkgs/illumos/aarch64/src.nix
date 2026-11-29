@@ -52,9 +52,9 @@ rec {
   # git: nix 2.24 runs the git CLI for git+https flake inputs (the registry). As ../base-src.nix's
   # git, but SHELL_PATH /bin/sh (no store bash on aarch64 yet; illumos sh is ksh93, POSIX).
   git = mkSrcPkg {
-    pname = "git"; version = "2.54.0";
-    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz";
-            sha256 = "f689162364c10de79ef89aa8dbf48731eb057e34edbbd20aca510ce0154681a3"; };
+    pname = "git"; version = "2.54.1";
+    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz";
+            sha256 = "ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c"; };
     deps = [ zlib openssl nixChain.curl ];
     build = ''
       cat > config.mak <<EOF
@@ -80,7 +80,7 @@ rec {
       EOF
       gmake -j24 all
       gmake install
-      "$out/bin/git" --version | grep -q '^git version 2.54.0' || { echo "FATAL: git --version" >&2; exit 1; }
+      "$out/bin/git" --version | grep -q '^git version 2.54.1' || { echo "FATAL: git --version" >&2; exit 1; }
     '';
   };
 
