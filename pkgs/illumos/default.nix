@@ -882,6 +882,19 @@ let
     };
   };
 
+  # bluetooth-driver: misc/netbt (NetBSD's HCI core), socketmod/sockbt and drv/ubt, the kernel half of
+  # Bluetooth phase 1 (./bluetooth-driver.nix, src/ports/bluetooth/kmod); hardware.bluetoothUbt lays them.
+  bluetooth-driver = import ./bluetooth-driver.nix {
+    inherit kmodPath libc; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd ld;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # tphkey: ThinkPad HKEY hotkeys (mic-mute, brightness, display, airplane, F9-F12, Fn+PrtSc) as an
   # evdev keyboard (src/ports/tphkey, hardware.thinkpad.hotkeys).
   tphkey-driver = import ./tphkey-driver.nix {
@@ -1702,6 +1715,52 @@ let
     '' ];
   };
 
+  # The Bluetooth HCI interface hardware.bluetoothUbt.attachAtBoot binds ubt to: interface 0 of the
+  # X1E Gen 5's AX211 (8087:0033) only, so usb_mid keeps the device and ugen stays for the firmware
+  # loader (docs/bluetooth-phase1-plan.md 3: a class alias would bind interface 1 too).
+  bluetoothAliases = [ "usbif8087,33.config1.0" ];
+
+  # mkBluetoothDriversDb base bound -- `base` with ubt, bound to bluetoothAliases when `bound`;
+  # else no alias, so modload and a run-time update_drv work and nothing attaches at boot. No
+  # minor_perm: ubt makes no minor node (btconfig talks to it through the PF_BLUETOOTH socket,
+  # whose sock2path line hardware.bluetoothUbt puts in /etc).
+  mkBluetoothDriversDb = base: bound:
+    mkDriversDbWith base [ { name = "ubt"; perm = null; aliases = if bound then bluetoothAliases else [ ]; } ];
+
+  # mkBluetoothKernel base -- `base` (a kernel slice) with misc/netbt, socketmod/sockbt and
+  # drv/ubt laid in, the mkTouchpadKernel way. No ubt.conf: the DB alias is what binds it.
+  mkBluetoothKernel = base: derivation {
+    name = "illumos-kernel-bluetooth";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base;
+    module = bluetooth-driver;
+    strip = [ base slices.kernel ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel bluetooth-driver stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      ${stripSliceRefs}
+      for d in misc socketmod drv; do
+        for p in "$out" "$out/kernel" "$out/kernel/$d" "$out/kernel/$d/amd64"; do
+          [ -d "$p" ] && [ ! -h "$p" ] && chmod u+w "$p" 2>/dev/null || true
+        done
+        mkdir -p "$out/kernel/$d/amd64"
+      done
+      for m in misc/netbt socketmod/sockbt drv/ubt; do
+        d=''${m%/*}; n=''${m#*/}
+        [ ! -e "$out/kernel/$d/amd64/$n" ] || { echo "FATAL: $m already in the base kernel" >&2; exit 1; }
+        cp "$module/kernel/$d/amd64/$n" "$out/kernel/$d/amd64/$n"; chmod 0555 "$out/kernel/$d/amd64/$n"
+      done
+      [ ! -e "$out/kernel/drv/ubt.conf" ] || { echo "FATAL: ubt.conf in the tree" >&2; exit 1; }
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
   # mkSofKernel base -- `base` with audiohd's DSP microphone path switched on
   # (hardware.audio.sofDmic): kernel/drv/amd64/audiohd replaced by kernelNdSof's
   # (the same kernel plus scripts/patches/0018), the DSP firmware and topology
@@ -1889,6 +1948,8 @@ in
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
   inherit ibtFirmware sof-firmware;
   inherit (bluetooth) btintelfw hcitest;
+  # and the kernel half (netbt, sockbt, ubt) with its driver-DB/kernel helpers (modules/config/bluetooth-ubt.nix).
+  inherit bluetooth-driver bluetoothAliases mkBluetoothDriversDb mkBluetoothKernel;
   # iwx wifi (AX2xx): module only; mkIwxDriversDb/mkIwxKernel below.
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
   inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;

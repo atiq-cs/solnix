@@ -27,7 +27,8 @@ let
     filter = path: type:
       let b = baseNameOf path;
       in !(type == "regular" && (b == "btintelfw" || b == "hcitest" || builtins.match ".*\\.o" b != null))
-         && builtins.match "\\.unison.*" b == null;   # the dev box's sync debris
+         && builtins.match "\\.unison.*" b == null   # the dev box's sync debris
+         && !(type == "directory" && b == "kmod");    # the kernel modules: ../bluetooth-driver.nix
   };
   tool = { name, dir, bin, extra ? "" }: derivation {
     inherit name system src gate solnixDev; pname = name;

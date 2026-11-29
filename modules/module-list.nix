@@ -31,6 +31,7 @@
   ./config/touchpad-i2c-hid.nix
   ./config/thinkpad-hotkeys.nix
   ./config/touchscreen-usb-digitizer.nix
+  ./config/bluetooth-ubt.nix
   ./config/audio-hda.nix
   ./config/networking.nix
   ./config/crossbow.nix
