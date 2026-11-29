@@ -1,0 +1,16 @@
+Subject: illumos: resolve getSelfExe() via /proc/self/path/a.out
+
+The non-Linux fallback returned nullopt, so nix could not find itself
+("not an absolute path: 'nix'"). Forward port of solnix 224/0005.
+--- a/src/libutil/current-process.cc
++++ b/src/libutil/current-process.cc
+@@ -155,6 +155,9 @@
+         path.pop_back();
+ 
+         return std::string(path.begin(), path.end());
++#elif defined(__sun)
++        // illumos exposes the running executable via this procfs symlink.
++        return readLink(std::filesystem::path{"/proc/self/path/a.out"});
+ #else
+         return std::nullopt;
+ #endif

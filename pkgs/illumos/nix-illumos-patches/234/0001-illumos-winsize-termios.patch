@@ -1,0 +1,18 @@
+Subject: illumos: include <sys/termios.h> for struct winsize / TIOCGWINSZ
+
+illumos keeps struct winsize and TIOCGWINSZ in <sys/termios.h>; <sys/ioctl.h>
+does not pull them in as it does on Linux. Forward port of solnix 224/0001.
+--- a/src/libutil/terminal.cc
++++ b/src/libutil/terminal.cc
+@@ -10,6 +10,11 @@
+ #  define isatty _isatty
+ #else
+ #  include <sys/ioctl.h>
++#  ifdef __sun
++// illumos keeps struct winsize / TIOCGWINSZ in <sys/termios.h>; unlike Linux
++// it is not pulled in transitively via <sys/ioctl.h>.
++#    include <sys/termios.h>
++#  endif
+ #endif
+ #include <unistd.h>
+ #include <widechar_width.h>

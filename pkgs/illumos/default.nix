@@ -526,6 +526,8 @@ let
     gtkMeson = { inherit (gtk) nasm freetype fontconfig gtkTools harfbuzz fribidi glib pcre2 gperf libpng libjpeg-turbo; ftPriv = [ srcPkgs.zlib gtk.libpng srcPkgs.nixChain.brotli srcPkgs.nixChain.bzip2 ]; meson = gtk.meson_1_10; samurai = graphics.samurai; inherit (cosmicData) noto-sans; }; };
   nix234Deps = import ./nix234-deps.nix { inherit (srcPkgs) mkSrcPkg zlib openssl hostTools; inherit (cli) cmake;
     bzip2Bin = cli.bzip2-bin; };
+  nix234 = import ./nix234.nix { inherit (srcPkgs) mkSrcPkg nixChain zlib openssl pkgconf hostTools; deps234 = nix234Deps; inherit (cli) cmake gnupatch
+    bison flex gtest; meson = gtk.meson_1_10; inherit (graphics) samurai; inherit (gtk) gtkTools; };
   # libtorrent-rasterbar + solnix-torrent, the community seeder's BitTorrent client (./solnix-torrent.nix).
   torrent = import ./solnix-torrent.nix {
     inherit (srcPkgs) mkSrcPkg openssl pkgconf gccWrapper binutils hostTools; inherit (srcPkgs.nixChain) boost; inherit (cli) cmake;
@@ -2018,6 +2020,7 @@ in
   # The newer libraries Nix 2.34 needs (./nix234-deps.nix), beside the old ones; Nix 2.34.9 itself (./nix234.nix) beside 2.24.15:
   # nix.package stays nixSrc.
   inherit (nix234Deps) boost189 libblake3 libgit2_19 toml11_4 rapidcheck;
+  nix_2_34 = nix234;
   gate = gate';
   inherit (toolchains) gcc14 clang;   # gdb: from source, cli/c-dev.nix (reaches here through // cli)
   # the CORE-OS slices, each with a computed DT_NEEDED closure (./slices.nix).

@@ -1,0 +1,19 @@
+Subject: illumos: drop LOCK_NB when releasing a flock lock
+
+illumos rejects flock(fd, LOCK_UN | LOCK_NB) with EINVAL. ~FdLock unlocks with
+wait=false, so the destructor threw during unwinding and terminated every
+build. Unchanged from solnix 224/0004.
+--- a/src/libstore/unix/pathlocks.cc
++++ b/src/libstore/unix/pathlocks.cc
+@@ -58,7 +58,10 @@
+                 return false;
+         }
+     } else {
+-        while (flock(desc, type | LOCK_NB) != 0) {
++        // illumos rejects flock(fd, LOCK_UN | LOCK_NB) with EINVAL (Linux ignores
++        // LOCK_NB on an unlock); ~FdLock unlocks with wait=false, so keep LOCK_NB
++        // off the unlock path or the destructor throws during unwinding.
++        while (flock(desc, type == LOCK_UN ? type : (type | LOCK_NB)) != 0) {
+             checkInterrupt();
+             if (errno == EWOULDBLOCK)
+                 return false;

@@ -1,0 +1,47 @@
+Subject: Build users on illumos
+
+useBuildUsers() is true only on Linux, macOS and FreeBSD, so the daemon ran
+every build as root on illumos. Enable it under __sun as on macOS/FreeBSD.
+killUser()'s kill(-1) also signals the caller on illumos, so the child died of
+its own SIGKILL and every build failed: __sun uses sigsendset(POP_DIFF, P_UID
+uid, P_PID self). Forward port of solnix 224/0009.
+--- a/src/libstore/unix/user-lock.cc
++++ b/src/libstore/unix/user-lock.cc
+@@ -233,7 +233,7 @@
+ #ifdef __linux__
+     static bool b = (localSettings.buildUsersGroup != "" || localSettings.autoAllocateUids) && isRootUser();
+     return b;
+-#elif defined(__APPLE__) || defined(__FreeBSD__)
++#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__sun)
+     static bool b = localSettings.buildUsersGroup != "" && isRootUser();
+     return b;
+ #else
+--- a/src/libutil/unix/processes.cc
++++ b/src/libutil/unix/processes.cc
+@@ -20,6 +20,10 @@
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
++#ifdef __sun
++#  include <signal.h>
++#  include <sys/procset.h>
++#endif
+ 
+ #ifdef __APPLE__
+ #  include <sys/syscall.h>
+@@ -157,6 +161,15 @@
+                  */
+             if (syscall(SYS_kill, -1, SIGKILL, false) == 0)
+                 break;
++#elif defined(__sun)
++            /* illumos kill(-1) signals the caller too (sigqkill: P_ALL
++               minus system processes and init only), so this child died
++               of its own SIGKILL and wait() reported failure. Send to
++               every process of uid except ourselves. */
++            procset_t set;
++            setprocset(&set, POP_DIFF, P_UID, uid, P_PID, getpid());
++            if (sigsendset(&set, SIGKILL) == 0)
++                break;
+ #else
+             if (kill(-1, SIGKILL) == 0)
+                 break;

@@ -1,0 +1,24 @@
+Subject: libstore: end the recursive-nix daemon thread when stopDaemon() closes its socket
+
+stopDaemon() shuts the builder's daemon socket down, and when shutdown()
+fails with ENOTCONN (illumos does, for a listening socket, as the BSDs and
+macOS do) it closes the socket instead. The daemon thread's accept() loop
+then got ENOTCONN (blocked in accept at the close) or EBADF (back in the
+loop after a connection), neither of which ended the loop: it threw
+"accepting connection: Bad file number" in the thread, and std::terminate
+aborted nix at the end of every recursive-nix build (functional tests
+recursive, ca/recursive, dyn-drv/dep-built-drv-2). Treat both as the stop.
+--- a/src/libstore/unix/build/derivation-builder.cc
++++ b/src/libstore/unix/build/derivation-builder.cc
+@@ -1217,6 +1217,11 @@
+                     continue;
+                 if (errno == EINVAL || errno == ECONNABORTED)
+                     break;
++                /* stopDaemon() closes the socket when shutdown() fails with
++                   ENOTCONN, as it does on illumos for a listening socket: a
++                   blocked accept() then returns ENOTCONN, a later one EBADF. */
++                if (errno == ENOTCONN || errno == EBADF)
++                    break;
+                 throw SysError("accepting connection");
+             }
+ 

@@ -1,0 +1,21 @@
+Subject: illumos: grantpt() the build pty when there is no build user
+
+Without build users (single-user nix, or the unit tests as an unprivileged
+user), nix skips the chown of the pty slave and called grantpt() only on
+macOS. illumos, like macOS, then refuses the slave to a non-root caller:
+"opening pseudoterminal slave: Permission denied" for every build, and the
+unit tests that build (nix_api_store_test_base, nix_api_expr_test) hung.
+2.24 has the same code: root daemons never hit it, so solnix did not see it.
+--- a/src/libstore/unix/build/derivation-builder.cc
++++ b/src/libstore/unix/build/derivation-builder.cc
+@@ -878,7 +878,9 @@
+         if (chown(slaveName.c_str(), buildUser->getUID(), 0))
+             throw SysError("changing owner of pseudoterminal slave");
+     }
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__sun)
++    /* illumos, like macOS, gives a non-root caller no access to the slave
++       until grantpt(). */
+     else {
+         if (grantpt(builderOut.get()))
+             throw SysError("granting access to pseudoterminal slave");
