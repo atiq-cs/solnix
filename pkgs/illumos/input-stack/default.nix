@@ -32,7 +32,8 @@ let
   '';
 in
 rec {
-  # solnix's libudev: /dev/input/event* + the driver's udev-properties devinfo prop (no udevd, sysfs, netlink).
+  # solnix's libudev: /dev/input/event* + the driver's udev-properties devinfo prop, and /dev/video<N> (usbvc) for
+  # PipeWire's spa-v4l2 (no udevd, sysfs, netlink).
   libudev-solnix = derivation {
     name = "libudev-solnix-1.0"; pname = "libudev-solnix"; version = "1.0"; inherit system gate solnixDev libc world;
     src = builtins.path { path = ../../../src/ports/libudev-solnix; name = "libudev-solnix-src"; };
@@ -44,7 +45,7 @@ rec {
       # libdevinfo is the world's (lib/amd64), as libpciaccess links it: its RUNPATH names the world, never /lib
       gmake -f Makefile.illumos LIBC="$libc" WORLD="$world" CC="gcc -I$gate/usr/include -L$gate/usr/lib/amd64" check > check.log 2>&1 \
         || { cat check.log >&2; echo "FATAL: libudev-solnix check" >&2; exit 1; }
-      grep -q '^negative controls: 1/1' check.log || { cat check.log >&2; exit 1; }
+      grep -q '^negative controls: 2/2' check.log || { cat check.log >&2; exit 1; }
       mkdir -p "$out/lib/amd64/pkgconfig" "$out/include" "$out/share/libudev-solnix" "$out/bin"
       cp libudev.so.1 "$out/lib/amd64/"; ln -s libudev.so.1 "$out/lib/amd64/libudev.so"; cp libudev.h "$out/include/"
       # udevtest: the touchpad question Settings asks (cosmic-itest t0 touchpad-udev), linked to the installed library
