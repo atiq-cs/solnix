@@ -690,6 +690,13 @@ sub("third_party/crashpad/crashpad/minidump/minidump_misc_info_writer.cc",
     "#elif defined(OS_FREEBSD)\n  static constexpr char kOS[] = \"freebsd\";\n#else\n",
     "#elif defined(OS_FREEBSD)\n  static constexpr char kOS[] = \"freebsd\";\n#elif defined(OS_SOLARIS)\n"
     "  static constexpr char kOS[] = \"solaris\";\n#else\n")
+# chrome.runtime.getPlatformInfo() maps that name onto runtime.json's PlatformOs enum, and NOTREACHED()s on a name it
+# doesn't know, which aborted the browser as soon as an extension's service worker asked.  FreeBSD's port reports
+# both BSDs as linux, the value extension code already handles; illumos does the same.
+sub("chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc",
+    "  } else if (os == \"freebsd\") {\n    info->os = extensions::api::runtime::PlatformOs::kLinux;\n",
+    "  } else if (os == \"freebsd\") {\n    info->os = extensions::api::runtime::PlatformOs::kLinux;\n"
+    "  } else if (os == \"solaris\") {\n    info->os = extensions::api::runtime::PlatformOs::kLinux;\n")
 
 # LiteRT: with int8_t = char (illumos), absl::StrCat rejects numeric_limits<char>; unary + promotes to int.
 sub("third_party/litert/src/litert/cc/litert_any.h",

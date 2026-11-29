@@ -244,6 +244,17 @@ Measured on the package's chrome (2026-11-25): without `net_access` the network 
 `file_write` pages load but the cache and the profile's network state can't be written.  The GPU process's
 `file_read` can't be judged on the EC2 host, where that process exits at init; it needs a real GPU.
 
+`desktop-gate/extensions.sh <chrome> <fonts dir> [<crx>...]` runs extensions, which the page checks never do.  It
+loads a probe extension whose service worker calls `chrome.runtime.getPlatformInfo()` and logs the answer, and
+installs each CRX given as an External Extension, as home-manager does.  It passes when the browser is still up
+after 60 s with no FATAL line, the probe reported an OS, and every CRX's service worker is running.
+Chromium stops an idle extension worker after 30 s, so the gate polls DevTools' target list every 5 s and counts a
+worker that ran at any point.  `getPlatformInfo()` reports `linux` on illumos, as FreeBSD's port does for both
+BSDs: extensions know only runtime.json's published values.  Before that (ungoogled-chromium 2fqg4350) the call
+reached NOTREACHED() and aborted the browser: the probe alone did it, and so did Tampermonkey's service worker
+alone at startup.  Measured 2026-11-29 with the user's 13 pinned CRXs plus the probe, sandbox on: both browsers
+stay up, the probe reads `os=linux arch=x86-64`, and all 11 service workers run; 2fqg4350 aborts with the same set.
+
 ### The Nix package
 
 `package.nix` builds both `.#packages.x86_64-solaris.chromium` and `.#packages.x86_64-solaris.ungoogled-chromium`, as
