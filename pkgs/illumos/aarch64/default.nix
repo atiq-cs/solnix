@@ -126,14 +126,15 @@ let
   };
 
   # sys — the kernel. armv8 platform unix + aarch64 genunix + the aarch64 kernel
-  # module tree. Kernel objects are NOT userland ELF (no SONAME/NEEDED/RUNPATH),
-  # so the relocation loop skips them and CTF survives cp -a verbatim.
+  # module tree. Kernel modules carry NEEDED (their depends_on list) but must get
+  # no RUNPATH: kernelObjects skips them in the relocation loop and checks the
+  # result, and CTF survives cp -a verbatim.
   # unix IS at platform/armv8/kernel/aarch64/unix (confirmed in the restored
   # proto); genunix at kernel/aarch64/genunix.
   sys = mkIllumosComponent {
     name = "sys";
-    originParts = [ "$ORIGIN" ]; # cosmetic: kernel ELF has no RUNPATH so the
-                                 # relocation loop skips every object anyway.
+    originParts = [ "$ORIGIN" ]; # cosmetic: kernelObjects skips every object.
+    kernelObjects = true;
     files = [
       "platform/armv8/kernel"   # unix + platform kernel modules
       "kernel"                  # genunix + shared kernel module tree

@@ -234,8 +234,9 @@ let
   ld = ldGate;
 
   # sys — the kernel. i86pc platform unix + amd64 genunix + the amd64 kernel
-  # module tree. Kernel objects are NOT userland ELF (no SONAME/NEEDED/RUNPATH),
-  # so the relocation loop skips them and CTF (.SUNW_ctf) survives cp -a verbatim.
+  # module tree. Kernel modules carry NEEDED (their depends_on list) but must get
+  # no RUNPATH: kernelObjects skips them in the relocation loop and checks the
+  # result, and CTF (.SUNW_ctf) survives cp -a verbatim.
   # PREMISE CORRECTION: `unix` IS in this proto, at platform/i86pc/kernel/amd64/
   # unix (the platform-specific location; it is NOT under kernel/). The task said
   # unix was missing — that was wrong for this proto. Sliced here.
@@ -245,6 +246,7 @@ let
       "platform/i86pc/kernel"     # unix + platform kernel modules (mach, drv, ...)
       "kernel"                    # genunix + shared kernel module tree
     ];
+    kernelObjects = true;
     # deps=[] : the kernel does not link userland libc. Nothing to relocate.
   };
 
