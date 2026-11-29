@@ -12,9 +12,8 @@
 #   its bootstrap is in no cache, so `nix-shell -p htop` against it can never work.
 #   The packages that DO build here are pkgs.solnix.*, so <nixpkgs> and <solnix>
 #   both resolve to the expression that returns them, and `nix-shell -p htop`
-#   finds solnix's htop. (nix-shell -p also needs pkgs.mkShell/runCommandCC from
-#   nixpkgs' stdenv; the expression does not have them, so -p is NOT expected to
-#   work yet -- measured, see docs/nixos-parity-audit.md.)
+#   finds solnix's htop. nix-shell -p also needs pkgs.runCommand and
+#   bashInteractive; default.nix gives it minimal ones (no compiler, no phases).
 # - The channel expression is IN the system closure (a store path, as NixOS's
 #   flake-built systems pin nixpkgs.flake.source), not a downloaded tarball, so
 #   NIX_PATH works with no network and matches the running generation. A root
