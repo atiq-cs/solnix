@@ -130,9 +130,9 @@ let
   };
 
   openssl = mkSrcPkg {
-    pname = "openssl"; version = "3.5.9";   # 3.5 LTS (3.4 went EOL 2026-10-22); OI 2026.10 ships 3.5.9 too
-    src = { url = "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz";   # .asc: OpenSSL B146647E...2D40
-            sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"; };
+    pname = "openssl"; version = "3.5.10";   # 3.5 LTS (3.4 went EOL 2026-10-22)
+    src = { url = "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz";   # .asc: OpenSSL B146647E...2D40
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000"; };
     # libc only (runtimeLibDirs): no world dep, so nix's closure does not pull
     # the whole userland in through libcrypto.
     # Configure is perl (OI had /usr/bin/perl). The store perl depends on openssl's dependents' world, so openssl takes the
