@@ -391,7 +391,7 @@ let
   # every image failure this campaign.
   # The NON-DEBUG kernel, built from illumos-gate source (./kernel-nd.nix). The
   # gate proto's own kernel is DEBUG (nightly -F) and panics in DEBUG-only checks.
-  kernelNd = import ./kernel-nd.nix { gate = gate'; };
+  kernelNd = import ./kernel-nd.nix { gate = gate'; tools = kmodPath; };
   # kernelNd's source with kernelNd's patches applied (./kernel-src-patched.nix): the headers every out-of-tree
   # module compiles against.  kernelNd.src alone is the bare tarball, whose structs (vnode_t, proc_t, ...) are not
   # the running kernel's.
@@ -401,7 +401,7 @@ let
   # microphone path, off unless audiohd.conf sets sof-enable=1). Opt-in until it has
   # recorded on the test laptop, so kernelNd's drv, and every BE, stays as it is.
   kernelNdSof = import ./kernel-nd.nix {
-    gate = gate';
+    gate = gate'; tools = kmodPath;
     extraPatches = [ ../../scripts/patches/0018-audiohd-sof-dmic.patch ];
   };
 
@@ -1068,17 +1068,15 @@ let
   # nvprobe.c): /dev/nvidiactl version + card list, the first /dev/nvidia0 open
   # (RmInitAdapter, GSP boot), root client/device/subdevice, GPU name and
   # temperature. Only the MIT ABI headers of the pinned RM tree (rmSrc).
-  nvidia-probe = derivation {
+  # store tools only, as solnix-cputemp (gate A1); the seed instance (buildTools = [ ]) keeps /usr/bin.
+  nvidia-probe = let tp = if buildTools == [ ] then "/usr/bin"
+    else builtins.concatStringsSep ":" (map (t: "${t}/bin") [ srcPkgs.coreutils srcPkgs.findutils world ]); in derivation {
     name = "nvidia-probe-615.71.09"; pname = "nvidia-probe"; version = "615.71.09";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
-    PATH = "/usr/bin";
+    PATH = tp;
     src = ../../src/drm-port/nvidia-oss-tools/nvprobe.c;
-    rm = import ./fetch-tarball.nix {
-      url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/822ece714e0a118e1861bdbdacae81dcbeac4f2a.tar.gz";
-      sha256 = "a8106727a6eb774771000f10d318a077ad5ded93848a0edef93452536c05d92b";
-      narHash = "1864xfpgnz55sqvzaxsblarznv8q2ffznchib58hii8s8d0q2wcn";
-    };
+    rm = nvidia-oss-modules.rmSrc;
     solnixDev = buildEnv {
       name = "solnix-dev";
       paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
@@ -1086,7 +1084,8 @@ let
     };
     args = [ "-c" ''
       set -eu
-      export PATH="$solnixDev/bin:/usr/bin"
+      export PATH="$solnixDev/bin:${tp}"
+      ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}"}
       mkdir -p "$out/bin"
       I="-I$rm/kernel-open/common/inc -I$rm/src/common/sdk/nvidia/inc -I$rm/src/nvidia/arch/nvalloc/unix/include -I$rm/src/common/inc"
       cp "$src" nvprobe.c; gcc -O2 -Wall -Werror $I -Wl,-R,${libc}/lib/amd64 -o "$out/bin/nvidia-probe" nvprobe.c
