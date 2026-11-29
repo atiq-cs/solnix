@@ -208,6 +208,20 @@ claims() { grep -c '/claim ' "$W/fk/log" 2>/dev/null; }
 rm -f "$W/bearer"; : > "$W/fk/log"; out=$(tk BUILDER_STATE=$W/st0); print -r -- "$out" | sed 's/^/   0 /'
 has 'dry run: would fetch .*qb-good-1 and rebuild' && ! has 'rebuilt |claimed |claim [a-z]+ ->' && [[ $(claims) == 0 && ! -d $W/st0/tried ]] &&
   ok "NEG no bearer: gate runs, would rebuild good, no rebuild, no claim" || no "no-bearer tick"
+# no credential under SMF (B10): one WARN, the instance marked degraded (svcs -xv then names it); when the bearer appears,
+# the mark is cleared (a restart) and that tick stops; an operator's own mark is left alone. svcs and svcadm are fakes.
+mkdir -p "$W/smf"; print -r -- 'echo "$*" >> "$SMFLOG"; exit 0' > "$W/smf/svcadm"; print -r -- 'cat "$SMFST"' > "$W/smf/svcs"
+chmod +x "$W/smf/svcadm" "$W/smf/svcs"
+sm() { : > "$W/smf/log"; print "$1" > "$W/smf/st"; : > "$W/fk/log"; out=$(tk SMFLOG=$W/smf/log SMFST=$W/smf/st SMF_FMRI=svc:/site/qb:default \
+  BUILDER_STATE=$W/stc BUILDER_PATH="$W/smf:$W/fk:$PATH"); sl=$(<"$W/smf/log"); }
+sm online; print -r -- "$out" | grep -i 'credential' | sed 's/^/   c /'
+has 'WARN: no queue credential' && has 'dry run: would fetch .*qb-good-1' && [[ $sl == 'mark degraded svc:/site/qb:default' && $(claims) == 0 ]] &&
+  ok "no credential under SMF: one WARN, marked degraded, a dry run" || no "no-credential SMF mark: $sl"
+print x > "$W/bearer"; sm degraded
+[[ $sl == 'clear svc:/site/qb:default' && $(claims) == 0 ]] && ! has 'plan:' && ok "the credential appears: our mark cleared, that tick stops" ||
+  no "credential back: $sl, $(claims) claims"
+sm degraded; [[ -z $sl ]] && has 'plan:' && ok "NEG a degraded mark the builder did not set: left alone, the tick runs" || no "operator mark: $sl"
+rm -f "$W/bearer"
 print x > "$W/bearer"; : > "$W/fk/log"; out=$(tk); print -r -- "$out" | sed 's/^/   1 /'; c=$(<"$W/fk/log"); print -r -- "$c" | sed 's/^/   q /'
 nc() { print -r -- "$c" | grep '/claim ' | grep -c "\"pnames\":\[\"$1\"\]"; }
 [[ $(claims) -ge 1 && $(print -r -- "$c" | grep '/claim ' | grep -vc '"pnames":\["') == 0 ]] && ok "every claim carries pnames ($(claims) claims)" || no "a claim without pnames"

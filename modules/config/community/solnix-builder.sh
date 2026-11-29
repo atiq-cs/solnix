@@ -107,6 +107,29 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 J=$BUILDER_STATE C=0 flake=$BUILDER_FLAKE	# a job's state dir, its cores, the flake (locked once per tick)
 EA= EB= EC= EN= cx=	# an eval job's attr, branch, commit, flake narHash (set only in its own job); extra completion fields
 log() { print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) builder: $*"; }	# UTC: ksh93's %()T is local time, whatever the Z says
+CRED=	# "missing" once this process has logged that the queue credential is missing (credmark)
+credmark() {	# credmark, at the start of each tick: without the queue credential (the bearer, or sshsig's readable key) the
+	# host only plans, and claims and rebuilds nothing. Say so once, at WARN, and under SMF keep the instance degraded,
+	# so `svcs -xv` shows it and points at this log. svcadm marks only an online instance, and the first tick can come
+	# before svc.startd has seen the start method exit, so every tick looks. Once the credential is there, clear the
+	# mark, but only one this builder set (an operator's own mark stays). rc 1: the tick must stop, as `svcadm clear` of
+	# a degraded instance restarts it (svc.startd handles ADMIN_RESTORE as ADMIN_RESTART).
+	typeset m=$BUILDER_STATE/no-credential st=
+	[[ -n ${SMF_FMRI:-} ]] && st=$(svcs -H -o state "$SMF_FMRI" 2> /dev/null)
+	if [[ ! -s $BUILDER_BEARER_FILE ]]; then
+		[[ -n $CRED ]] || log "WARN: no queue credential ($BUILDER_BEARER_FILE is missing or empty): this host only plans" \
+		    "and claims and rebuilds nothing"
+		CRED=missing
+		[[ $st == online ]] || return 0
+		: > "$m"; svcadm mark degraded "$SMF_FMRI" || log "svcadm mark degraded $SMF_FMRI failed"
+		return 0
+	fi
+	[[ -n $CRED ]] && { CRED=; log "queue credential $BUILDER_BEARER_FILE found: claiming from now on"; }
+	[[ -e $m ]] || return 0
+	rm -f "$m"; [[ $st == degraded ]] || return 0
+	svcadm clear "$SMF_FMRI" && return 1
+	log "svcadm clear $SMF_FMRI failed"
+}
 bounded() {	# bounded [-f] <secs> <cmd...>: run it, TERM it after <secs> (illumos has no timeout(1)). A `nix store ls` against
 	# cache.solnix.io hung > 8 min on a solnix build host (2026-10-29, past stalled-download-timeout), which would wedge the loop for good.
 	# -f (a build): fwatch() runs beside it, and when it killed a hung download under the command, the command runs once more
@@ -964,6 +987,7 @@ job() {	# job <pname> <outs> <version> <commit|->: one BUILD row, start to finis
 }
 tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-ticks soon
 	typeset rows=$BUILDER_STATE/rows.json rec=$BUILDER_STATE/recipes.tsv z k c b p
+	credmark || return 1
 	# a killed build leaves its fixed W (/var/tmp/<kind>-<buildKey>, the same path on every host) owned by its nixbld uid, and the next build
 	# of that drv, as another uid, cannot replace it. Older than the longest build and no process of its owner in it: remove (wave4, uv on the OI build host).
 	[[ -n ${BUILDER_WSWEEP:-} && $(/usr/bin/id -u) == 0 ]] && /usr/bin/ksh93 "$BUILDER_WSWEEP" $(( BUILDER_BUILD_SECS + 3600 )) | while read -r l; do log "$l"; done
