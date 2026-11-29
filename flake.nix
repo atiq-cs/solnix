@@ -202,6 +202,13 @@
           modules = [ ./configurations/lx-apps-test.nix ];
         };
 
+        # fprintd test system (cloud-ec2 + services.fprintd and greetd's fprintAuth). Test-only: no image builds it.
+        fprintd-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/fprintd-test.nix ];
+        };
+
         # The PostgreSQL build-farm animal + dev host role (base + pgfarm).
         # This is what an installer selects for that machine.
         pgfarm = solnixSystem {
