@@ -11,7 +11,7 @@
 # The unit tests run in the build (nixpkgs runs them as checks of each component), as the build user, so unprivileged:
 # that is how 0014 and 0015 were found. Two are skipped, for test-side reasons:
 #   ReadLine.TreatsEioAsEof: it expects a pty master read to fail with EIO once the slave closes. An illumos (STREAMS) pty
-#     master returns 0 once and then blocks (measured on dixi-x2), so the test hangs. nix's own pty reader is not affected:
+#     master returns 0 once and then blocks (measured on a solnix build host), so the test hangs. nix's own pty reader is not affected:
 #     every build reads its log through it.
 #   HttpsBinaryCacheStore*Test: network tests, which upstream enables only with Linux user namespaces; on other systems
 #     the fixture's SetUp runs on past its skip, and its TearDown then aborts on a server it never started.
