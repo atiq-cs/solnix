@@ -1966,6 +1966,8 @@ in
   # dd1: Node.js tools from their published npm bundles on the store node (./cli/node-dd1.nix, a new file)
   inherit (import ./cli/node-dd1.nix { tools = hostfixTools; inherit world; inherit (gtk) nodejs; }) pyright prettier typescript-language-server
     bash-language-server yaml-language-server markdownlint-cli;
+  # fp1: the fingerprint stack, services.fprintd's packages (./fprint, a new dir: no served drv moves)
+  inherit (import ./fprint { base = srcPkgs; inherit world graphics cli gtk media; }) libusb1 basu libgusb libfprint fprintd;
   # lsp2: the Lua language server (./cli/lua-language-server.nix, a new file)
   inherit (import ./cli/lua-language-server.nix { inherit (srcPkgs) mkSrcPkg hostTools; inherit world; inherit (cli) fmt;
     inherit (gtk) ninja; }) lua-language-server;
