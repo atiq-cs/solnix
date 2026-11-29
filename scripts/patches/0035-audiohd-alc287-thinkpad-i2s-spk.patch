@@ -1,0 +1,366 @@
+solnix: audiohd: Realtek ALC287 support, and the ThinkPad I2S speaker pin quirk.
+
+PROBLEM: audiohd has no ALC287 row, so lixi (ThinkPad X1 Extreme Gen 5, codec 10ec0287, subsystem 17aa:22f9) shows
+"Unknown HD codec: 0x10ec0287", gets the generic laptop GPIO writes, and none of the init Linux gives this codec.
+
+WHAT LINUX DOES (sound/hda/codecs/realtek/alc269.c, realtek.c, torvalds master): the pin quirk table matches this
+board to ALC287_FIXUP_THINKPAD_I2S_SPK (speaker pin 0x17 0x90170110, mic 0x19 0x03a11030, headphone 0x21
+0x03211020, every other pin unconnected; X1 Extreme Gen 5 and P1 Gen 5 boot logs show "picked fixup (pin match)").
+That fixup, alc287_fixup_bind_dacs(), binds 0x17 to DAC 0x02 and 0x21 to DAC 0x03, mutes the speaker for the
+headphone at its amp (auto_mute_via_amp), and turns pin 0x14 off.  Init for 0x10ec0287: alc_fill_eapd_coef() clears
+coef 0x10 bit 9 and writes coef 0x08 = 0x4ab7 (8822702f6e4c: Windows leaves these changed across a warm boot and the
+speaker crackles), alc_auto_setup_eapd() turns EAPD on for pins 0x0f, 0x10, 0x14, 0x15 and 0x17 when capable, and
+the codec's GPIOs are left alone.
+
+WHAT AUDIOHD ALREADY DOES on lixi (read from lixi's own audiohd state in a crash dump): its path search gives 0x17
+DAC 0x02 and 0x21 DAC 0x03, the pairs bind_dacs forces on Linux, so the routing needs no change.  Linux needs
+bind_dacs only because its generic parser would put the speaker on 0x03 and the headphone on 0x02 (e43252db7e20).
+
+FIX: an ALC287 row with NO_GPIO; a pin quirk table matched as Linux's snd_hda_pick_pin_fixup() does with
+match_all_pins, holding that one row; audiohd_codec_init() with the coef and EAPD init and, for the quirk, pin 0x14
+off, run at attach and again after a controller reset; and, for the quirk, headphone auto-mute through the speaker
+path's mute amp (pin 0x17's) instead of its pin control, so the pin stays enabled, as Linux keeps it.  A speaker
+volume change while the headphone has it muted updates the control only; unplugging applies it.  Linux's other
+links in the chain are left out: the headset button (NID 0x55) and the thinkpad_acpi mute LEDs have no audiohd
+counterpart.
+
+Kernel only (audiohd.h is driver-private).  Applies after the kernel-nd patches with patch -p1 --fuzz=0, and 0018
+applies on top of it.  Not upstream.  Unit test: a userland harness that runs this audiohd.c against an emulated
+CORB/RIRB and lixi's ALC287 widget graph (kept outside the tree with the lane's evidence).
+
+diff --git a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c
+index b569adb446..a4a7523080 100644
+--- a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c
++++ b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c
+@@ -133,6 +133,7 @@ static audiohd_codec_info_t audiohd_codecs[] = {
+ 	{0x10ec0262, "Realtek ALC262", (NO_GPIO | EN_PIN_BEEP)},
+ 	{0x10ec0268, "Realtek ALC268", 0x0},
+ 	{0x10ec0272, "Realtek ALC272", 0x0},
++	{0x10ec0287, "Realtek ALC287", (NO_GPIO)},
+ 	{0x10ec0662, "Realtek ALC662", 0x0},
+ 	{0x10ec0663, "Realtek ALC663", 0x0},
+ 	{0x10ec0861, "Realtek ALC861", 0x0},
+@@ -1015,6 +1016,20 @@ audiohd_get_control(void *arg, uint64_t *val)
+ 	return (0);
+ }
+ 
++/*
++ * True when the headphone jack has muted this speaker path at its amplifier
++ * (audiohd_automute_by_amp()).  A volume change then only updates the
++ * control's value, which the unmute applies.
++ */
++static boolean_t
++audiohd_spk_automuted(audiohd_path_t *path)
++{
++	audiohd_widget_t	*widget = path->codec->widget[path->pin_wid[0]];
++	audiohd_pin_t		*pin = (audiohd_pin_t *)widget->priv;
++
++	return (path->codec->spk_automuted && pin->device == DTYPE_SPEAKER);
++}
++
+ static void
+ audiohd_do_set_pin_volume(audiohd_state_t *statep, audiohd_path_t *path,
+     uint64_t val)
+@@ -1023,6 +1038,9 @@ audiohd_do_set_pin_volume(audiohd_state_t *statep, audiohd_path_t *path,
+ 	uint_t				tmp;
+ 	int				gain;
+ 
++	if (audiohd_spk_automuted(path))
++		return;
++
+ 	if (path->mute_wid && val == 0) {
+ 		(void) audioha_codec_4bit_verb_get(
+ 		    statep,
+@@ -2918,6 +2936,182 @@ audiohd_destroy_widgets(hda_codec_t *codec)
+ 
+ }	/* audiohd_destroy_widgets() */
+ 
++/*
++ * Pin quirks: boards whose codec needs more than the generic setup, picked
++ * the way Linux's snd_hda_pick_pin_fixup() picks them (match_all_pins): the
++ * codec id and the subsystem vendor match, every pin the row lists has the
++ * row's default configuration outside the association and sequence fields,
++ * and every pin the row does not list is unconnected (0x4xxxxxxx).
++ */
++#define	AUDIOHD_PIN_UNCONNECTED(cfg)	(((cfg) & 0xf0000000) == 0x40000000)
++#define	AUDIOHD_PIN_ASOSEQ_MASK		0x000000ff
++
++typedef struct audiohd_pincfg {
++	wid_t		pc_wid;
++	uint32_t	pc_config;
++} audiohd_pincfg_t;
++
++typedef struct audiohd_pin_quirk {
++	uint32_t		pq_vid;		/* codec vendor/device id */
++	uint16_t		pq_subvendor;	/* codec subsystem vendor */
++	uint32_t		pq_quirks;	/* AUDIOHD_QUIRK_* */
++	const char		*pq_name;
++	audiohd_pincfg_t	pq_pins[4];	/* ends with a zero wid */
++} audiohd_pin_quirk_t;
++
++static const audiohd_pin_quirk_t audiohd_pin_quirk_tbl[] = {
++	/*
++	 * Linux alc269.c ALC287_FIXUP_THINKPAD_I2S_SPK: ThinkPads whose only
++	 * speaker pin is 0x17 (X1 Extreme Gen 5, P1 Gen 5).
++	 */
++	{ 0x10ec0287, 0x17aa, AUDIOHD_QUIRK_I2S_SPK, "ThinkPad I2S speaker",
++	    { { 0x17, 0x90170110 }, { 0x19, 0x03a11030 },
++	    { 0x21, 0x03211020 }, { 0, 0 } } },
++};
++
++static boolean_t
++audiohd_pin_quirk_match(hda_codec_t *codec, const audiohd_pin_quirk_t *pq)
++{
++	const audiohd_pincfg_t	*pc;
++	audiohd_pin_t		*pin;
++
++	for (pin = codec->first_pin; pin != NULL; pin = pin->next) {
++		for (pc = pq->pq_pins; pc->pc_wid != 0; pc++) {
++			if (pc->pc_wid == pin->wid)
++				break;
++		}
++		if (pc->pc_wid == 0) {
++			if (!AUDIOHD_PIN_UNCONNECTED(pin->config))
++				return (B_FALSE);
++			continue;
++		}
++		if (((pc->pc_config ^ pin->config) &
++		    ~AUDIOHD_PIN_ASOSEQ_MASK) == 0)
++			continue;
++		if (AUDIOHD_PIN_UNCONNECTED(pc->pc_config) &&
++		    AUDIOHD_PIN_UNCONNECTED(pin->config))
++			continue;
++		return (B_FALSE);
++	}
++	return (B_TRUE);
++}
++
++/*
++ * audiohd_pin_quirks()
++ *
++ * Description:
++ *	Set codec->quirks from the first row of audiohd_pin_quirk_tbl[] that
++ *	matches.  Call after audiohd_create_widgets(), which reads the pins.
++ */
++static void
++audiohd_pin_quirks(hda_codec_t *codec)
++{
++	audiohd_state_t			*statep = codec->statep;
++	const audiohd_pin_quirk_t	*pq;
++	uint32_t			ssid;
++	char				buf[64];
++	uint_t				i;
++
++	ssid = audioha_codec_verb_get(statep, codec->index, codec->wid_afg,
++	    AUDIOHDC_VERB_GET_SUBSYS_ID, 0);
++	if (ssid == AUDIOHD_CODEC_FAILURE)
++		return;
++	for (i = 0; i < sizeof (audiohd_pin_quirk_tbl) /
++	    sizeof (audiohd_pin_quirk_tbl[0]); i++) {
++		pq = &audiohd_pin_quirk_tbl[i];
++		if (pq->pq_vid != codec->vid ||
++		    pq->pq_subvendor != (ssid >> 16) ||
++		    !audiohd_pin_quirk_match(codec, pq))
++			continue;
++		codec->quirks = pq->pq_quirks;
++		(void) snprintf(buf, sizeof (buf), "HD codec quirk: %s",
++		    pq->pq_name);
++		audio_dev_add_info(statep->adev, buf);
++		return;
++	}
++}
++
++/*
++ * Realtek vendor coefficients live behind widget 0x20: select one with
++ * SET_COEF_INDEX, then read or write it.
++ */
++#define	AUDIOHD_ALC_COEF_WID	0x20
++#define	AUDIOHD_VID_ALC287	0x10ec0287
++
++static void
++audiohd_alc_coef_write(audiohd_state_t *statep, uint8_t caddr,
++    uint16_t idx, uint16_t val)
++{
++	(void) audioha_codec_4bit_verb_get(statep, caddr, AUDIOHD_ALC_COEF_WID,
++	    AUDIOHDC_VERB_SET_COEF_INDEX, idx);
++	(void) audioha_codec_4bit_verb_get(statep, caddr, AUDIOHD_ALC_COEF_WID,
++	    AUDIOHDC_VERB_SET_PROC_COEF, val);
++}
++
++static void
++audiohd_alc_coef_update(audiohd_state_t *statep, uint8_t caddr,
++    uint16_t idx, uint16_t mask, uint16_t bits)
++{
++	uint32_t	val;
++
++	(void) audioha_codec_4bit_verb_get(statep, caddr, AUDIOHD_ALC_COEF_WID,
++	    AUDIOHDC_VERB_SET_COEF_INDEX, idx);
++	val = audioha_codec_4bit_verb_get(statep, caddr, AUDIOHD_ALC_COEF_WID,
++	    AUDIOHDC_VERB_GET_PROC_COEF, 0);
++	if (val == AUDIOHD_CODEC_FAILURE)
++		return;
++	audiohd_alc_coef_write(statep, caddr, idx, (val & ~mask) | bits);
++}
++
++/*
++ * audiohd_codec_init()
++ *
++ * Description:
++ *	Vendor setup a codec needs before its paths are enabled, at attach and
++ *	again after a controller reset.  For the ALC287 it is Linux's: the
++ *	EAPD coefficients (alc_fill_eapd_coef(); Windows can leave them
++ *	changed across a warm boot, which crackles), EAPD on for the pins
++ *	alc_auto_setup_eapd() covers, and for the I2S speaker quirk the
++ *	unused speaker pin 0x14 turned off (alc287_fixup_bind_dacs()).
++ */
++static void
++audiohd_codec_init(hda_codec_t *codec)
++{
++	static const wid_t	eapd_pins[] = { 0x0f, 0x10, 0x14, 0x15, 0x17 };
++	audiohd_state_t		*statep = codec->statep;
++	uint8_t			caddr = codec->index;
++	audiohd_widget_t	*widget;
++	audiohd_pin_t		*pin;
++	uint_t			i;
++
++	if (codec->vid != AUDIOHD_VID_ALC287)
++		return;
++
++	audiohd_alc_coef_update(statep, caddr, 0x10, 1 << 9, 0);
++	audiohd_alc_coef_write(statep, caddr, 0x08, 0x4ab7);
++
++	for (i = 0; i < sizeof (eapd_pins) / sizeof (eapd_pins[0]); i++) {
++		widget = codec->widget[eapd_pins[i]];
++		if (widget == NULL || widget->type != WTYPE_PIN)
++			continue;
++		pin = (audiohd_pin_t *)widget->priv;
++		if (pin->cap & AUDIOHD_EXT_AMP_MASK)
++			(void) audioha_codec_verb_get(statep, caddr,
++			    pin->wid, AUDIOHDC_VERB_SET_EAPD,
++			    AUDIOHD_EXT_AMP_ENABLE);
++	}
++
++	/*
++	 * The output paths are enabled after this, which unmutes the speaker
++	 * amp, so a headphone auto-mute in force before a reset is gone.
++	 */
++	if (codec->quirks & AUDIOHD_QUIRK_I2S_SPK) {
++		codec->spk_automuted = B_FALSE;
++		(void) audioha_codec_verb_get(statep, caddr, 0x14,
++		    AUDIOHDC_VERB_SET_PIN_CTRL, 0);
++	}
++}
++
+ /*
+  * audiohd_create_codec()
+  *
+@@ -3083,6 +3277,8 @@ audiohd_create_codec(audiohd_state_t *statep)
+ 		statep->codec[i] = codec;
+ 		codec->statep = statep;
+ 		(void) audiohd_create_widgets(codec);
++		audiohd_pin_quirks(codec);
++		audiohd_codec_init(codec);
+ 	}
+ 
+ 	return (DDI_SUCCESS);
+@@ -5252,6 +5448,7 @@ audiohd_restore_path(audiohd_state_t *statep)
+ 		codec = statep->codec[i];
+ 		if (codec == NULL)
+ 			continue;
++		audiohd_codec_init(codec);
+ 		audiohd_finish_output_path(statep->codec[i]);
+ 		audiohd_finish_input_path(statep->codec[i]);
+ 		audiohd_finish_monitor_path(statep->codec[i]);
+@@ -5428,6 +5625,35 @@ audiohd_enable_pin(audiohd_state_t *statep, int caddr, wid_t wid)
+ 	    AUDIOHDC_PIN_CONTROL_HP_ENABLE);
+ }
+ 
++/*
++ * audiohd_automute_by_amp()
++ *
++ * Description:
++ *	Mute or unmute a speaker path at its mute amplifier instead of its pin
++ *	control, as Linux's auto_mute_via_amp does for the I2S speaker quirk:
++ *	the pin, and the I2S clock an amplifier behind it takes from the codec,
++ *	keep running.  Unmuting restores the speaker control's level.
++ */
++static void
++audiohd_automute_by_amp(audiohd_state_t *statep, audiohd_path_t *path,
++    boolean_t mute)
++{
++	hda_codec_t	*codec = path->codec;
++	audiohd_pin_t	*pin = codec->widget[path->pin_wid[0]]->priv;
++
++	if (pin->device != DTYPE_SPEAKER || path->mute_wid == 0)
++		return;
++	codec->spk_automuted = mute;
++	if (mute) {
++		(void) audioha_codec_4bit_verb_get(statep, codec->index,
++		    path->mute_wid, AUDIOHDC_VERB_SET_AMP_MUTE,
++		    path->mute_dir | AUDIOHDC_AMP_SET_LNR |
++		    AUDIOHDC_AMP_SET_MUTE);
++	} else {
++		audiohd_set_pin_volume(statep, DTYPE_SPEAKER);
++	}
++}
++
+ /*
+  * audiohd_change_speaker_state()
+  */
+@@ -5444,6 +5670,10 @@ audiohd_change_speaker_state(audiohd_state_t *statep, int on)
+ 		path = statep->path[i];
+ 		if (!path || path->path_type != PLAY)
+ 			continue;
++		if (path->codec->quirks & AUDIOHD_QUIRK_I2S_SPK) {
++			audiohd_automute_by_amp(statep, path, !on);
++			continue;
++		}
+ 		if (on) {
+ 			for (j = 0; j < path->pin_nums; j++) {
+ 				wid = path->pin_wid[j];
+diff --git a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h
+index 8aac036386..d76d01eb75 100644
+--- a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h
++++ b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h
+@@ -55,6 +55,11 @@ extern "C" {
+ #define	NO_SPDIF	0x00000004
+ #define	EN_PIN_BEEP	0x00000008
+ 
++/*
++ * codec quirks picked by pin configuration (audiohd_pin_quirks[])
++ */
++#define	AUDIOHD_QUIRK_I2S_SPK	0x00000001	/* speaker auto-mute by amp */
++
+ #define	AUDIOHD_DEV_CONFIG	"onboard1"
+ #define	AUDIOHD_DEV_VERSION	"a"
+ 
+@@ -352,6 +357,7 @@ extern "C" {
+ #define	AUDIOHDC_VERB_SET_EAPD			0x70c
+ 
+ #define	AUDIOHDC_VERB_GET_DEFAULT_CONF		0xf1c
++#define	AUDIOHDC_VERB_GET_SUBSYS_ID		0xf20
+ #define	AUDIOHDC_VERB_GET_SPDIF_CTL		0xf0d
+ #define	AUDIOHDC_VERB_SET_SPDIF_LCL		0x70d
+ 
+@@ -383,6 +389,11 @@ extern "C" {
+ 
+ #define	AUDIOHDC_VERB_GET_AMP_MUTE		0xb
+ #define	AUDIOHDC_VERB_SET_AMP_MUTE		0x3
++
++/* Realtek vendor coefficients (4-bit verbs) */
++#define	AUDIOHDC_VERB_SET_COEF_INDEX		0x5
++#define	AUDIOHDC_VERB_SET_PROC_COEF		0x4
++#define	AUDIOHDC_VERB_GET_PROC_COEF		0xc
+ #define	AUDIOHDC_VERB_SET_BEEP_VOL		0x3A0
+ 
+ /*
+@@ -794,6 +805,9 @@ struct hda_codec {
+ 	audiohd_port_t		*port[AUDIOHD_PORT_MAX];
+ 	uint8_t			portnum;
+ 	audiohd_pin_t		*first_pin;
++
++	uint32_t		quirks;		/* AUDIOHD_QUIRK_* */
++	boolean_t		spk_automuted;	/* speakers muted for HP */
+ };
+ 
+ #define	AUDIOHD_MAX_ASSOC	15
