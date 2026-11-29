@@ -1,0 +1,165 @@
+solnix: usbvc: implement chpoll, so poll(2) and event ports see frames.
+
+PROBLEM: usbvc's cb_ops poll entry is nochpoll, so poll(2), /dev/poll and
+port_associate(3C) on /dev/videoN fail with ENXIO.  Every V4L2 consumer waits
+for frames that way: PipeWire's spa-v4l2 adds the device fd to its data loop
+and reads a frame when it turns readable (v4l2-utils.c spa_v4l2_stream_on),
+GStreamer's v4l2src polls before VIDIOC_DQBUF, and so does Chromium's V4L2
+capture.  None of them ever gets a frame from usbvc.  Stock illumos-gate has
+the same nochpoll today.
+
+FIX: usbvc_chpoll() reports POLLIN | POLLRDNORM while a filled buffer waits
+on a done list (the mmap list VIDIOC_DQBUF takes from, or the read(2) list):
+exactly when a non-blocking VIDIOC_DQBUF or read(2) stops returning EAGAIN.
+A disconnected device reports POLLHUP | POLLERR.  usbvc_isoc_cb() calls
+pollwakeup() when it moves a finished frame to a done list, and the
+disconnect callback wakes pollers with POLLHUP.  Both call pollwakeup() with
+usbvc_mutex dropped, because usbvc_chpoll() takes that mutex with the poll
+cache locked (the deadlock poll.c's "Deadlock avoidance" comment describes).
+close() cleans the pollhead (pollhead_clean), also outside the mutex.  The
+pollhead lives in the soft state, as usbvc's device is exclusive-open.
+
+Test: werk /scratch/solnix-fanout1/cam1/tools/harness.sh, which compiles the
+tree's own usbvc_chpoll() against userland mocks: 9/9 on this patch; on a
+stock tree the poll entry is nochpoll and 8 of the 9 checks fail.
+
+diff -ruN a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
+--- a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
++++ b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc.c
+@@ -182,6 +182,7 @@
+ static int	usbvc_ioctl(dev_t, int, intptr_t, int, cred_t *, int *);
+ static int	usbvc_devmap(dev_t, devmap_cookie_t, offset_t,
+ 		    size_t, size_t *, uint_t);
++static int	usbvc_chpoll(dev_t, short, int, short *, struct pollhead **);
+ 
+ /* pm and cpr */
+ static int	usbvc_power(dev_info_t *, int, int);
+@@ -262,7 +263,7 @@
+ 	usbvc_devmap,		/* devmap */
+ 	nodev,			/* mmap */
+ 	ddi_devmap_segmap,	/* segmap */
+-	nochpoll,		/* poll */
++	usbvc_chpoll,		/* poll */
+ 	ddi_prop_op,		/* cb_prop_op */
+ 	NULL,			/* streamtab  */
+ 	D_MP | D_DEVMAP
+@@ -731,6 +732,7 @@
+ 	usbvc_release_access(usbvcp);
+ 	usbvc_pm_idle_component(usbvcp);
+ 	mutex_exit(&usbvcp->usbvc_mutex);
++	pollhead_clean(&usbvcp->usbvc_pollhead);
+ 
+ 	return (0);
+ }
+@@ -1088,6 +1090,55 @@
+ 	return (error);
+ }
+ 
++
++/*
++ * usbvc_chpoll:
++ *	poll(2), /dev/poll and event ports.  The device is readable
++ *	(POLLIN | POLLRDNORM) while a filled buffer waits on a done list:
++ *	the mmap list that VIDIOC_DQBUF takes from, or the read(2) list.
++ *	That is exactly when a non-blocking VIDIOC_DQBUF or read(2) does
++ *	not fail with EAGAIN.  A disconnected device reports POLLHUP and
++ *	POLLERR.  usbvc_isoc_cb() wakes pollers when it finishes a frame.
++ *
++ *	NB: read(2) starts the stream, so a read(2) user must read once
++ *	before it polls; mmap users start it with VIDIOC_STREAMON.
++ */
++static int
++usbvc_chpoll(dev_t dev, short events, int anyyet, short *reventsp,
++    struct pollhead **phpp)
++{
++	usbvc_state_t		*usbvcp =
++	    ddi_get_soft_state(usbvc_statep, getminor(dev));
++	usbvc_stream_if_t	*strm_if;
++	short			ready = 0;
++
++	if (usbvcp == NULL)
++		return (ENXIO);
++
++	/*
++	 * usbvc_isoc_cb() and the disconnect callback call pollwakeup()
++	 * with usbvc_mutex dropped, so taking it here, with the poll locks
++	 * held, cannot deadlock against them.
++	 */
++	mutex_enter(&usbvcp->usbvc_mutex);
++	strm_if = usbvcp->usbvc_curr_strm;
++	if (usbvcp->usbvc_dev_state != USB_DEV_ONLINE) {
++		ready = POLLHUP | POLLERR;
++	} else if (strm_if != NULL &&
++	    (!list_is_empty(&strm_if->buf_map.uv_buf_done) ||
++	    !list_is_empty(&strm_if->buf_read.uv_buf_done))) {
++		ready = POLLIN | POLLRDNORM;
++	}
++
++	/* POLLHUP and POLLERR are reported whether or not they were asked */
++	*reventsp = ready & (events | POLLHUP | POLLERR);
++	if ((*reventsp == 0 && !anyyet) || (events & POLLET))
++		*phpp = &usbvcp->usbvc_pollhead;
++	mutex_exit(&usbvcp->usbvc_mutex);
++
++	return (0);
++}
++
+ /*
+  * pm and cpr
+  */
+@@ -1703,6 +1754,7 @@
+ 	(void) usbvc_serialize_access(usbvcp, USBVC_SER_SIG);
+ 	usbvc_release_access(usbvcp);
+ 	mutex_exit(&usbvcp->usbvc_mutex);
++	pollwakeup(&usbvcp->usbvc_pollhead, POLLHUP | POLLERR);
+ 
+ 	return (USB_SUCCESS);
+ }
+@@ -3169,6 +3221,7 @@
+ 	int		i;
+ 	mblk_t		*data = isoc_req->isoc_data;
+ 	usbvc_buf_grp_t	*bufgrp;
++	boolean_t	frame_done = B_FALSE;
+ 
+ 	mutex_enter(&usbvcp->usbvc_mutex);
+ 
+@@ -3220,6 +3273,7 @@
+ 				    bufgrp->buf_filling);
+ 
+ 				bufgrp->buf_filling = NULL;
++				frame_done = B_TRUE;
+ 
+ 				if (usbvcp->usbvc_io_type == V4L2_MEMORY_MMAP) {
+ 					cv_broadcast(&usbvcp->usbvc_mapio_cv);
+@@ -3232,6 +3286,12 @@
+ 		data->b_rptr += isoc_req->isoc_pkt_descr[i].isoc_pkt_length;
+ 	}
+ 	mutex_exit(&usbvcp->usbvc_mutex);
++	/*
++	 * Not under usbvc_mutex: usbvc_chpoll() takes it with the poll cache
++	 * locked, and pollwakeup() may wait for that cache lock.
++	 */
++	if (frame_done)
++		pollwakeup(&usbvcp->usbvc_pollhead, POLLIN | POLLRDNORM);
+ 	usb_free_isoc_req(isoc_req);
+ }
+ 
+diff -ruN a/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h b/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
+--- a/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
++++ b/usr/src/uts/common/sys/usb/clients/video/usbvc/usbvc_var.h
+@@ -32,6 +32,7 @@
+ #endif
+ 
+ #include <sys/list.h>
++#include <sys/poll.h>
+ #include <sys/sysmacros.h>
+ #include <sys/usb/usba/usbai_private.h>
+ #include <sys/videodev2.h>
+@@ -255,6 +256,7 @@
+ 
+ 	/* current I/O type: read or mmap. */
+ 	uchar_t			usbvc_io_type;
++	struct pollhead		usbvc_pollhead;	/* poll(2), event ports */
+ };
+ 
+ 
