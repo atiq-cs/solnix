@@ -64,6 +64,8 @@
 # 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
 # forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
 # scripts/test-forbidnullmap-pie.sh.
+# 0026-vmem-create-shift-uts.patch is the kernel half of the libumem series' 0026 (gate.nix takes the whole file):
+# vmem_create_common() no longer shifts 1UL by 64 bits.  No behaviour change; every arena's freelist heads are the same.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -92,7 +94,8 @@
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
-              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
+              ../../scripts/patches/0026-vmem-create-shift-uts.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -200,6 +203,8 @@ derivation {
       || { echo "FATAL: xhci re-address-after-port-reset patch not applied" >&2; exit 1; }
     grep -q "solnix: flush any mmap()'d data first" usr/src/uts/common/fs/zfs/zfs_vnops.c \
       || { echo "FATAL: zfs SEEK_HOLE mmap-flush patch not applied" >&2; exit 1; }
+    grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
+      || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
       || { echo "FATAL: tl low-water POLLOUT patch (0022) not applied" >&2; exit 1; }
     # segvn peeks at an anon slot before entering it in its four page walks (0028), and splits a large segment for a

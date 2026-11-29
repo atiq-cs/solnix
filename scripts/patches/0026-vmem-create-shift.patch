@@ -1,0 +1,69 @@
+solnix: vmem_create() shifts 1UL by 64 bits (libumem and the kernel).
+
+PROBLEM: vmem_create() fills the VMEM_FREELISTS + 1 freelist heads with `vs_end = 1UL << i` for i up to
+VMEM_FREELISTS (64 on LP64), then overwrites the last one with 0.  A shift by the type's width is undefined behaviour;
+x86 masks the count, so today's code works, but a UBSan build of libumem traps in umem_init().
+
+FIX: compute the last head's vs_end (0) inside the loop and drop the separate store.  Every arena's freelist heads
+hold the same values as before.  The gate proto takes both halves; kernel-nd.nix takes only the uts half, as
+0026-vmem-create-shift-uts.patch.
+
+SOURCE: the maintainer's illumos libumem series (wip/alloc4-r2, patch 3 of 4, e5b39a324c), for upstream; the illumos
+issue is not filed yet.  Drop at the pin bump that integrates it.
+
+diff --git a/usr/src/lib/libumem/common/vmem.c b/usr/src/lib/libumem/common/vmem.c
+index a04a538e69..e2d2fb2e1e 100644
+--- a/usr/src/lib/libumem/common/vmem.c
++++ b/usr/src/lib/libumem/common/vmem.c
+@@ -24,6 +24,7 @@
+  * Use is subject to license terms.
+  * Copyright 2019, Joyent, Inc.
+  * Copyright (c) 2017 by Delphix. All rights reserved.
++ * Copyright 2026 Greg Burd
+  */
+ 
+ /*
+@@ -1467,14 +1468,13 @@ vmem_create(const char *name, void *base, size_t size, size_t quantum,
+ 
+ 	for (i = 0; i <= VMEM_FREELISTS; i++) {
+ 		vfp = &vmp->vm_freelist[i];
+-		vfp->vs_end = 1UL << i;
++		vfp->vs_end = (i < VMEM_FREELISTS) ? 1UL << i : 0;
+ 		vfp->vs_knext = (vmem_seg_t *)(vfp + 1);
+ 		vfp->vs_kprev = (vmem_seg_t *)(vfp - 1);
+ 	}
+ 
+ 	vmp->vm_freelist[0].vs_kprev = NULL;
+ 	vmp->vm_freelist[VMEM_FREELISTS].vs_knext = NULL;
+-	vmp->vm_freelist[VMEM_FREELISTS].vs_end = 0;
+ 	vmp->vm_hash_table = vmp->vm_hash0;
+ 	vmp->vm_hash_mask = VMEM_HASH_INITIAL - 1;
+ 	vmp->vm_hash_shift = highbit(vmp->vm_hash_mask);
+diff --git a/usr/src/uts/common/os/vmem.c b/usr/src/uts/common/os/vmem.c
+index 7d2b89408a..d2cd90407f 100644
+--- a/usr/src/uts/common/os/vmem.c
++++ b/usr/src/uts/common/os/vmem.c
+@@ -26,6 +26,7 @@
+ /*
+  * Copyright (c) 2012, 2015 by Delphix. All rights reserved.
+  * Copyright (c) 2018, Joyent, Inc.
++ * Copyright 2026 Greg Burd
+  */
+ 
+ /*
+@@ -1491,14 +1492,13 @@ vmem_create_common(const char *name, void *base, size_t size, size_t quantum,
+ 
+ 	for (i = 0; i <= VMEM_FREELISTS; i++) {
+ 		vfp = &vmp->vm_freelist[i];
+-		vfp->vs_end = 1UL << i;
++		vfp->vs_end = (i < VMEM_FREELISTS) ? 1UL << i : 0;
+ 		vfp->vs_knext = (vmem_seg_t *)(vfp + 1);
+ 		vfp->vs_kprev = (vmem_seg_t *)(vfp - 1);
+ 	}
+ 
+ 	vmp->vm_freelist[0].vs_kprev = NULL;
+ 	vmp->vm_freelist[VMEM_FREELISTS].vs_knext = NULL;
+-	vmp->vm_freelist[VMEM_FREELISTS].vs_end = 0;
+ 	vmp->vm_hash_table = vmp->vm_hash0;
+ 	vmp->vm_hash_mask = VMEM_HASH_INITIAL - 1;
+ 	vmp->vm_hash_shift = highbit(vmp->vm_hash_mask);
