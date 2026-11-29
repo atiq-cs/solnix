@@ -6,7 +6,8 @@ each finished frame into a wl_shm buffer.  COSMIC shows that buffer like any sha
 from nouveau to i915, so it needs no change to cosmic-comp, i915 or the drm core.  The price is a copy of every frame
 through system memory.
 
-Measured on an A10G (g5.xlarge, nouveau 83e9c2e9 = main's nouveau-driver, mesa-nvk 26.3.1 lfp9n1wb), 2026-11-28.
+Measured on an A10G (g5.xlarge, nouveau 83e9c2e9 = main's nouveau-driver, mesa-nvk 26.3.1 lfp9n1wb, which is now
+part of pkgs.solnix.mesa), 2026-11-28.
 Evidence: werk /home/gburd/solnix-bank-nvx1 (= floki /scratch/solnix-bank/nvx1-20261128).
 
 ## How to run an app with it
@@ -62,7 +63,7 @@ upload of an 8 MB buffer, and tops out near 200 fps.  That covers tools, viewers
 doesn't cover 4K: 52 fps uncapped at 2.1 ms of app CPU per frame, and 1.7 GB/s of readback.  That needs G3's PRIME.
 Not measured: the i915 side on lixi (cosmic-comp's shm upload on iris) and the copy over the laptop's own PCIe link.
 
-## OpenGL apps (Zink): not through nvrun yet
+## OpenGL apps (Zink)
 
 gpu1's PLAN guessed that Zink's GL windows take the same path through kopper.  They can, but no setting of
 environment variables alone gets there on a compositor without linux-dmabuf.  Measured with a small GLES2 EGL Wayland
@@ -76,14 +77,28 @@ client on weston-pixman and on the nested COSMIC:
 
 With a test shim that hides LIBGL_ALWAYS_SOFTWARE from libgallium alone, the third row works: correct pixels in COSMIC,
 1080p MAILBOX 192 fps, FIFO 60 fps, 0.6-0.9 ms of app CPU per frame.  So kopper over the WSI's wl_shm path is G2 for GL
-as well; what is missing is a supported way to select it.  The next step is a mesa-nvk patch to EGL's
-fallback (src/egl/main/eglapi.c:707): when MESA_LOADER_DRIVER_OVERRIDE=zink asked for Zink and the drm path fails, keep
-Zink while falling back to the wl_shm platform, where it clears it today.  That gives the state the shim measured, with
-LIBGL_ALWAYS_SOFTWARE unset, so Zink picks NVK, the only device VK_DRIVER_FILES offers.  Not built or tested.  nvrun can set MESA_LOADER_DRIVER_OVERRIDE=zink once that patch is in.
+as well.
+
+mesa now selects it without the shim: pkgs/illumos/mesa/mesa-26.3.1-egl-zink-swrast.patch changes EGL's fallback
+(src/egl/main/eglapi.c:702) so that when MESA_LOADER_DRIVER_OVERRIDE=zink asked for Zink and the drm path fails, EGL
+keeps Zink on the wl_shm platform instead of clearing it.  LIBGL_ALWAYS_SOFTWARE stays unset, so Zink picks the device
+VK_DRIVER_FILES offers, and nvrun sets MESA_LOADER_DRIVER_OVERRIDE=zink.  Measured without a GPU (c7i.16xlarge, mesa
+iqr6gn05, 2026-11-29): the same GLES2 client on weston-pixman headless (wl_shm only), Zink on lavapipe
+(D3D_ALWAYS_SOFTWARE=1, which lets Zink take a CPU Vulkan device; NVK needs no such setting), and a pixel census of
+weston's output:
+
+| mesa, environment | GL_RENDERER | client pixels on screen |
+|---|---|---|
+| patched, none (control) | llvmpipe | 231939 |
+| patched, MESA_LOADER_DRIVER_OVERRIDE=zink MESA_VK_WSI_DEBUG=sw | zink Vulkan 1.4 (llvmpipe) | 231939 |
+| unpatched, the same | llvmpipe (EGL dropped Zink) | 231939 |
+| patched, GALLIUM_DRIVER=zink MESA_VK_WSI_DEBUG=sw | zink Vulkan 1.4 (llvmpipe) | 0 (the black window above) |
+
+Zink on NVK through nvrun has not run on an A10G yet.
 
 On lixi the session composites on iris and may advertise linux-dmabuf, and then EGL takes its drm path with Zink and
 might try to hand NVK buffers to i915.  nouveau exports no dma-buf today, and i915's import of a foreign one is the
 `notyet` panic path (docs/x1-gpu-runtime-audit.md).  So don't run Zink GL apps on lixi until a g5 run with a
 dma-buf-capable compositor shows which path they take.  nvrun's Vulkan path is safe there: MESA_VK_WSI_DEBUG=sw never
 offers the compositor a dma-buf.  Note that GALLIUM_DRIVER=zink gives black windows; don't use it.
-Xwayland's glxgears path does not exist: mesa-nvk and Xwayland are built without GLX.
+Xwayland's glxgears path does not exist: mesa and Xwayland are built without GLX.
