@@ -18,14 +18,13 @@ x86_64-solaris`, `sandbox = false`). They map 1:1 onto the fork's
 |---|---|---|
 | `gate.nix` | GATE A: ingest `/code/illumos-gate/proto/root_i386` into the store via `builtins.path` | §1 (ingest variant; full build-FOD is a TODO) |
 | `mk-illumos-component.nix` | slice N proto files into `$out`, relocate DT_RUNPATH+DT_RPATH with host `elfedit` ($ORIGIN + `selfLibDirs` `$out`-absolute + `depRunpaths` cross-component) | §2.3 |
-| `default.nix` | wires `gate` + `libc` + `rtld` + `ld` + `sys` + `base-tools` + `externalLibs` + `systemPath` + `gcc14`/`clang`/`gdb` toolchains | §2.4 / §2.5 / §4.2 + design-toolchains.md |
+| `default.nix` | wires `gate` + `libc` + `rtld` + `ld` + `sys` + `base-tools` + `externalLibs` + `systemPath` | §2.4 / §2.5 / §4.2 + design-toolchains.md |
 | `mk-illumos-component.nix` | slice N proto files into `$out`, relocate DT_RUNPATH+DT_RPATH with host `elfedit` ($ORIGIN + `selfLibDirs`/`flattenLibsInto` `$out`-absolute + `depRunpaths` cross-component); `srcRoot`/`extraFiles` slice non-proto host libs | §2.3 |
 | `../../scripts/gate-c-hello.sh` | GATE C: compile+link+run hello vs the sliced libc; LD_DEBUG proof | §5 Step D |
 | `../../scripts/oi-gate-slices.sh` | host driver for GATES A/B/C (gate + libc + hello) | §5 |
 | `../../scripts/oi-world-slices.sh` | host driver for the core world slices (rtld, ld, sys, base-tools, systemPath) | §5 C–G |
 | `../../scripts/oi-closure.sh` | ABI-aware transitive NEEDED-closure computer for `base-tools`' `baseToolLibs` | §2.4 / risk #5 |
 | `../../scripts/oi-smf-gates.sh` | P1.5 host driver: build `externalLibs`, prove the SMF stack is ldd-clean (GATE 1), generate + DTD-validate SMF manifests (GATE 2) | design-smf-init.md §2 |
-| `toolchains.nix` | `gcc14`/`clang`/`gdb` slices from the OI IPS install (RUNPATH-relocated store toolchains) | design-toolchains.md |
 | `../../scripts/oi-cc-wrapper.sh` | emit `solnix-{gcc,g++,clang,clang++}` cc-wrappers (sliced-libc flags + RUNPATH scrub) | design-toolchains.md |
 | `../../scripts/gate-{gcc14,clang,dual}.sh` | GATE GCC / GATE CLANG / dual-compile bonus drivers | design-toolchains.md |
 
@@ -359,6 +358,10 @@ ROOT_AUTHKEY=/root/.ssh/authorized_keys DISK=c1t1d0 <makeBeScript>
   `<ami>` also booted 5/5 (before the sshd→marker config tweak).
 
 ## Modern compiler toolchains — GCC-14 + Clang-21 + GDB (host, gate ac45d71fc2)
+
+Retired: the slices copied `/usr/gcc/14` and `/usr/clang/21` from the build host, which a solnix host
+does not have.  `gcc14`, `clang` and `gdb` are now the from-source builds (`gcc-src.nix`, `llvm/`,
+`cli/c-dev.nix`).  What follows records the original slices.
 
 `pkgs.illumos.{gcc14,clang,gdb}` package the latest illumos GCC **and**
 Clang/LLVM as relocatable store toolchains so the package registry can be built

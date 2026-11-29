@@ -2,7 +2,7 @@
 # compiler used strictly as a BUILD tool.
 #
 # Why this exists next to mk-userland-pkg.nix: that builder drives the gcc14/
-# clang/libc/ld SLICES (pkgs/illumos/toolchains.nix), and gcc14 is itself a copy
+# clang/libc/ld SLICES (the retired toolchains.nix), and gcc14 is itself a copy
 # of the host's IPS /usr/gcc/14 with a rewritten RUNPATH, so its runtime libs
 # (libstdc++/libgcc_s) are re-labelled host binaries. This builder ships nothing
 # from the compiler:

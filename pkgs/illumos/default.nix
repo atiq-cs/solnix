@@ -415,12 +415,6 @@ let
     rtldSlice = rtld;
   };
 
-  # Modern compiler toolchains (backlog PS-1 clang / PS-4 latest-GCC/GDB, pulled
-  # forward): gcc14 + clang sliced from the OI host IPS install and RUNPATH-
-  # relocated into the store, the foundation the package-batch work builds on.
-  # See ./toolchains.nix + docs/design-toolchains.md.
-  toolchains = import ./toolchains.nix { inherit mkIllumosComponent libc; };
-
   # gcc built FROM SOURCE (./gcc-src.nix): the NixOS bootstrap step. The host's
   # IPS gcc-14 is only the stage0 seed that compiles it; gcc.lib (libstdc++,
   # libgcc_s) is the C++/unwind runtime every shipped C++ binary links.
@@ -1860,7 +1854,7 @@ in
   wget = srcPkgs.wgetWith cli.perl;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
   inherit libdrm-tests;
   inherit (graphics) meson samurai expat libffi wayland wayland-protocols libdrm mesa
-    pixman xkeyboard-config libxkbcommon libdisplay-info seatd dbus;
+    pixman xkeyboard-config libxkbcommon libdisplay-info seatd dbus hwdata;
   # cosmic-term with its desktop entry, metainfo and hicolor icons, so it is in the launcher. The desktop entry is build.rs's
   # translated target/xdgen one. The metainfo is the res/ template, as cosmic-settings and cosmic-edit ship theirs: xdgen
   # writes its metainfo through xmltree's HashMap attributes, so the attribute order changed between builds (--check, measured).
@@ -1934,11 +1928,15 @@ in
   # there is no lldb 21 (the illumos port is 23-only). llvmPackages (COSMIC's libclang) stays 23.
   inherit (llvmPackages_21) llvm lld;
   inherit (llvmPackages) lldb;
-  clang-unwrapped = llvmPackages.clang;   # nixpkgs' names: clang is the wrapped compiler
+  clang = llvmPackages.clang-wrapper;   # nixpkgs' clang = llvmPackages.clang, the wrapped compiler of the default set
+  clang-unwrapped = llvmPackages.clang;
   inherit (llvmPackages) clang-tools;   # clangd, clang-tidy (nixpkgs' clang-tools = llvmPackages.clang-tools)
   clang_23 = llvmPackages.clang-wrapper;
   # nixpkgs' versioned top-level names for 21.1.8 (llvm_21 = llvmPackages_21.llvm, clang_21 = its wrapped clang); no lldb_21
   llvm_21 = llvmPackages_21.llvm; lld_21 = llvmPackages_21.lld; clang_21 = llvmPackages_21.clang-wrapper;
+  # 23.1.4 by nixpkgs' versioned names, and the unwrapped clang 21 (nixpkgs' gradle_8-unwrapped shape): served rows name
+  # these drvs, and the builder finds a row's drv only as a packages.<system> key with the row's pname and version.
+  llvm_23 = llvmPackages_23.llvm; lld_23 = llvmPackages_23.lld; clang_21-unwrapped = llvmPackages_21.clang;
   inherit (gtk) pcre2 glib libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy
     at-spi2-core gtk3 grim gperf nasm ninja meson_1_10 nodejs cbindgen llvm-clang gobject-introspection;
   # nixpkgs' firefox-unwrapped / firefox = wrapFirefox firefox-unwrapped: the built browsers keep their drvs, and the attrs
@@ -2027,7 +2025,8 @@ in
   inherit (llvmSets) llvmSupportRtti_21;
   inherit (nixd234) nixf nixt nixd;
   gate = gate';
-  inherit (toolchains) gcc14 clang;   # gdb: from source, cli/c-dev.nix (reaches here through // cli)
+  # nixpkgs' gcc14 (wrapCC gcc 14): the from-source gcc 14 wrapper that builds gcc15 (the seed instance's gccWrapper).
+  gcc14 = gcc15.stage0;
   # the CORE-OS slices, each with a computed DT_NEEDED closure (./slices.nix).
   inherit slices;
   inherit (slices) core-utils oamuser halt smf zfs kernel;
