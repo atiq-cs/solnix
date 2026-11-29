@@ -1,0 +1,53 @@
+Subject: libstore/daemon: refuse repair from untrusted clients in the add ops
+
+Backport of upstream 4d01f74afb6e806d67aa9eb618d6ce998cdb5a9d (2.34.9; also
+98dfc4f in 2.28.8; master 314a507f069f510762af66e613e057e50482e44d) to
+2.24.15. Fixes GHSA-jwvx-xq5j-gc56 (CVE-2026-110450).
+
+AddToStore, AddMultipleToStore and AddToStoreNar passed the client's repair
+flag to the store with no trust check. LocalStore::addToStore repairs a path
+by deleting it and unpacking the client's NAR at the real path, and checks
+narHash/narSize only after that, so an untrusted client could change the
+contents of any valid store path. VerifyStore already refused repair from
+untrusted clients; the three add ops now refuse it the same way, right after
+reading the flag and before any work starts.
+
+The other entry points that reach addToStore (the pre-25 AddToStore,
+AddTextToStore, ImportPaths) pass NoRepair. Only the hunk offsets differ
+from upstream.
+
+--- a/src/libstore/daemon.cc
++++ b/src/libstore/daemon.cc
+@@ -398,6 +398,10 @@
+             bool repairBool;
+             conn.from >> repairBool;
+             auto repair = RepairFlag{repairBool};
++            /* Repairing is not atomic, so disallowed for "untrusted"
++               clients. */
++            if (repair && !trusted)
++                throw Error("you are not privileged to repair paths");
+ 
+             logger->startWork();
+             auto pathInfo = [&]() {
+@@ -478,6 +482,10 @@
+     case WorkerProto::Op::AddMultipleToStore: {
+         bool repair, dontCheckSigs;
+         conn.from >> repair >> dontCheckSigs;
++        /* Repairing is not atomic, so disallowed for "untrusted"
++           clients. */
++        if (repair && !trusted)
++            throw Error("you are not privileged to repair store paths");
+         if (!trusted && dontCheckSigs)
+             dontCheckSigs = false;
+ 
+@@ -905,6 +913,10 @@
+         info.sigs = readStrings<StringSet>(conn.from);
+         info.ca = ContentAddress::parseOpt(readString(conn.from));
+         conn.from >> repair >> dontCheckSigs;
++        /* Repairing is not atomic, so disallowed for "untrusted"
++           clients. */
++        if (repair && !trusted)
++            throw Error("you are not privileged to repair store paths");
+         if (!trusted && dontCheckSigs)
+             dontCheckSigs = false;
+         if (!trusted)
