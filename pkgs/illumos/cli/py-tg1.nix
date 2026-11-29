@@ -6,7 +6,7 @@
 # here from 615.71.09, the RM solnix builds (../patches/tinygrad-nv615-615.71.09.patch).  The commit is master, since no
 # release has nv_615 yet (v0.14.0 is from 2026-08-24).  No runtime dependency (pyproject.toml: dependencies = []).
 #
-# The NV backend's shader compiler is Mesa's NAK through tinymesa (../mesa-nvk, built on mesa-nvk's own Mesa 26.3.1), so
+# The NV backend's shader compiler is Mesa's NAK through tinymesa (../mesa, built on mesa's own Mesa 26.3.1 tree), so
 # DEV=NV:NAK needs no NVIDIA userspace.  tinygrad binds tinymesa through autogen/mesa.py, generated for 25.2.7; for 26.3.1
 # this package carries that file regenerated (tinygrad-mesa-26.3.1.py: REGEN=1 against mesa-26.3.1 with libclang 20, as
 # upstream generates it; a regen in the build, on the store libclang 23, drops struct fields NAK needs, measured) with its

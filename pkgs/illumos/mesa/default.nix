@@ -1,28 +1,38 @@
-# mesa-nvk/default.nix -- pkgs.solnix.mesa-nvk: Mesa 26.3.1 with NVK (nouveau Vulkan) and the zink gallium driver,
-# for NVIDIA GPUs under the nouveau kernel driver (src/drm-port/nouveau, N3).  A separate derivation, so the shipped Mesa
-# 24.0.9 (iris + anv, graphics/mesa.nix) does not move.  NixOS enables NVK the same way: "nouveau" in mesa's
-# vulkanDrivers and "zink" in galliumDrivers (nixpkgs pkgs/development/libraries/mesa/default.nix).
+# mesa/default.nix -- pkgs.solnix.mesa: Mesa 26.3.1 for x86_64-illumos, one derivation with every driver an illumos x86
+# host can use, as nixpkgs builds one mesa (pkgs/development/libraries/mesa/default.nix):
+#   - gallium iris (Intel Gen8+: the X1's Iris Xe and UHD 630), llvmpipe and softpipe (CPU GL), zink (GL over Vulkan);
+#   - vulkan intel (anv), nouveau (NVK, for NVIDIA under the nouveau kernel driver, src/drm-port/nouveau) and swrast
+#     (lavapipe, a CPU Vulkan device);
+#   - EGL + GBM on the wayland platform, and every video codec (nixpkgs' video-codecs=all), so anv carries Vulkan Video
+#     decode.  anv still only offers it with ANV_DEBUG=video-decode in 26.3.1.
+# Not built: crocus and hasvk (Intel Gen7 and older), gallium nouveau (NVIDIA GL goes through zink on NVK), radeonsi
+# and RADV (no amdgpu port), and gallium-va: Mesa's VA-API frontend needs radeonsi, r600, nouveau, virgl or d3d12, so no
+# VA driver exists for iris.  Intel's VA-API driver is intel-media-driver, outside Mesa.
 #
-# What NVK on 26.x needs, as nixpkgs' mesa takes it:
+# What 26.x needs, as nixpkgs' mesa takes it:
 #   - Rust (NAK, NVK's shader compiler, and nil): rust199, bindgen-cli >= 0.71.1 (0.72.1 here), cbindgen;
-#   - mesa-clc, the OpenCL C compiler NVK's internal kernels are built with (meson.build with_driver_using_cl):
-#     LLVM + clang 23.1.4 (llvmPackages_23, served) and SPIRV-LLVM-Translator.  libclc is NOT needed: only rusticl and
-#     microsoft-clc read it (meson.build dep_clc);
+#   - mesa-clc, the OpenCL C compiler that builds the internal kernels of anv, iris and NVK (meson.build
+#     with_driver_using_cl): LLVM + clang 23.1.4 (llvmPackages_23, served) and SPIRV-LLVM-Translator.  libclc is NOT
+#     needed: only rusticl and microsoft-clc read it (meson.build dep_clc);
+#   - glslang, for anv's GLSL shaders (BVH and float64);
 #   - the crates.io sources of mesa's Rust subprojects, given to meson as a package cache (MESON_PACKAGE_CACHE_DIR), as
 #     nixpkgs' mesa-rust-package-cache does; each one's sha256 is the one in its subprojects/*-rs.wrap;
 #   - python mako, packaging and PyYAML (u_format_parse.py).
-# libdrm stays the core-only graphics/libs.nix one: NVK and the winsys use only core libdrm (drmSyncobj*, drmGetDevices2,
-# drmCommand*), so no libdrm_nouveau and no libdrm move.
+# llvmpipe and lavapipe JIT with LLVM, so libgallium and libvulkan_lvp need libLLVM at run time, as nixpkgs' mesa does
+# (its libllvm output); mesa-clc and clang stay build-time only (checked below).
+# libdrm stays the core-only graphics/libs.nix one: iris, anv, NVK and the winsys use only core libdrm (drmSyncobj*,
+# drmGetDevices2, drmCommand*), so no libdrm_intel or libdrm_nouveau and no libdrm move.
 #
-# The illumos edits are one patch (mesa-26.3.1-illumos.patch, generated from the 24.0.9 set re-anchored on 26.3.1
-# plus what 26.x and NVK/zink add; each hunk says why).  Two build settings differ from nixpkgs because our LLVM does: the
-# store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives in its own store path (llvmPackages split), so mesa-clc is
-# pointed at clang's lib/ and bundles the OpenCL C headers.
+# The illumos edits are mesa-26.3.1-illumos.patch (the 24.0.9 set re-anchored on 26.3.1 plus what 26.x and NVK/zink add;
+# each hunk says why) and mesa-26.3.1-egl-zink-swrast.patch (EGL keeps zink when it falls back to the software
+# platform, the wl_shm path docs/gpu-offload-g2.md needs for GL).  Two build settings differ from nixpkgs because our LLVM
+# does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives in its own store path (llvmPackages split), so
+# mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
 # Its own directory, not graphics/: COSMIC's recipes take graphics/ whole as a source path (fixups), so a new file there
 # would rebuild every COSMIC package (measured with lane-push-check).
 { mkSrcPkg, tools, pkgconf, zlib, expat, libffi, wayland, wayland-protocols, libdrm, hostTools, gnupatch, python3,
   bison, flex, gnum4, cmake, ninja, llvmPackages, rust, cargoPkg, cbindgen, spirv-tools, spirv-headers, vulkan-headers,
-  vulkan-loader, gate, meson, world }:
+  vulkan-loader, glslang, gate, meson, world }:
 let
   inherit (llvmPackages) llvm clang;
   fetch = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
@@ -128,7 +138,7 @@ let
     [ "zerocopy-derive-0.8.13.tar.gz" "https://static.crates.io/crates/zerocopy-derive/0.8.13/download" "7988d73a4303ca289df03316bc490e934accf371af6bc745393cf3c2c5c4f25d" ]
   ];
   crateLinks = builtins.concatStringsSep "\n" (map (c: "ln -s ${fetch (builtins.elemAt c 1) (builtins.elemAt c 2)} \"$TMPDIR/pkgcache/${builtins.elemAt c 0}\"") crates);
-  # mesa-nvk and tinymesa build one tree: the same source, inputs and meson configuration.
+  # mesa and tinymesa build one tree: the same source and inputs (mesa adds glslang) and the same configure step.
   mesaArgs = {
     src = { url = "https://archive.mesa3d.org/mesa-26.3.1.tar.xz";
             sha256 = "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"; };
@@ -137,7 +147,8 @@ let
     linkDeps = [ wayland-protocols libffi spirv-tools spirv-headers vulkan-headers llvm clang spirv-llvm-translator ];
     nativeTools = [ pkgconf python3 bison flex gnum4 gnupatch cmake ninja rust bindgen-cli cbindgen llvm wayland ] ++ hostTools;
   };
-  mesaConfigure = ''
+  # The configure step, given the meson flags that differ: tinymesa keeps the NVK-only set it was built with.
+  mesaConfigure = flags: ''
       patch -p1 < ${./mesa-26.3.1-illumos.patch}
       mkdir "$TMPDIR/pkgcache"
       ${crateLinks}
@@ -153,49 +164,76 @@ let
       # depfiles rustc writes for meson's Rust targets ("bad depfile: multiple outputs", measured)
       export PATH="${meson}/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
       meson setup _b --prefix="$out" --libdir=lib/amd64 --buildtype=release --wrap-mode=nodownload -Db_ndebug=true \
-        ${builtins.concatStringsSep " " [
+        ${builtins.concatStringsSep " " flags}
+  '';
+  cArgs = "'-Dc_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__ -Wno-error=incompatible-pointer-types -Wno-error=pointer-sign'";
+  cppArgs = "'-Dcpp_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__'";
+  tinymesaFlags = [
         "-Dvulkan-drivers=nouveau -Dgallium-drivers=zink -Dplatforms=wayland -Degl=enabled -Dgbm=enabled"
         "-Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dglx=disabled -Dglvnd=disabled"
         "-Dllvm=enabled -Dshared-llvm=enabled -Ddraw-use-llvm=false -Dcpp_rtti=false"
         "-Dmesa-clc=enabled -Dmesa-clc-bundle-headers=enabled -Dintel-rt=disabled"
         "-Dvideo-codecs= -Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled"
-        "'-Dc_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__ -Wno-error=incompatible-pointer-types -Wno-error=pointer-sign'"
-        "'-Dcpp_args=-D_POSIX_PTHREAD_SEMANTICS -D__EXTENSIONS__'"
+        cArgs cppArgs
         "'-Dc_link_args=-lsocket -lnsl' '-Dcpp_link_args=-lsocket -lnsl' -Drust_args=-Clink-arg=-lsocket"
-      ]}
-  '';
+  ];
+  # libLLVM is in llvm's lib/, which mk-src-pkg's RUNPATH (each dep's lib/amd64) does not cover.
+  llvmRpath = "-Wl,-R,${llvm}/lib";
+  mesaFlags = [
+        "-Dvulkan-drivers=intel,nouveau,swrast -Dgallium-drivers=iris,llvmpipe,softpipe,zink"
+        "-Dplatforms=wayland -Degl=enabled -Dgbm=enabled"
+        "-Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dglx=disabled -Dglvnd=disabled"
+        "-Dllvm=enabled -Dshared-llvm=enabled -Dcpp_rtti=false"
+        "-Dmesa-clc=enabled -Dmesa-clc-bundle-headers=enabled -Dintel-rt=disabled"
+        "-Dvideo-codecs=all -Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled"
+        cArgs cppArgs
+        "'-Dc_link_args=-lsocket -lnsl ${llvmRpath}' '-Dcpp_link_args=-lsocket -lnsl ${llvmRpath}' -Drust_args=-Clink-arg=-lsocket"
+  ];
 in
 {
   inherit spirv-llvm-translator bindgen-cli;
-  mesa-nvk = mkSrcPkg ({
-    pname = "mesa-nvk"; version = "26.3.1";
+  mesa = mkSrcPkg ({
+    pname = "mesa"; version = "26.3.1";
   } // mesaArgs // {
-    build = mesaConfigure + ''
+    nativeTools = mesaArgs.nativeTools ++ [ glslang ];
+    build = ''
+      patch -p1 < ${./mesa-26.3.1-egl-zink-swrast.patch}
+    '' + mesaConfigure mesaFlags + ''
       ninja -C _b -j''${NIX_BUILD_CORES:-16}
       ninja -C _b install
-      # The products N3 needs, checked so a build without them fails.
-      for f in lib/amd64/libvulkan_nouveau.so lib/amd64/libgallium-26.3.1.so lib/amd64/libEGL.so.1 lib/amd64/libGLESv2.so.2 \
-               lib/amd64/libgbm.so.1 share/vulkan/icd.d/nouveau_icd.x86_64.json; do
-        [ -e "$out/$f" ] || { echo "FATAL: mesa-nvk did not install $f" >&2; exit 1; }
+      # Every driver this recipe promises, checked so a build without one fails.
+      L=$out/lib/amd64
+      for f in lib/amd64/libgallium-26.3.1.so lib/amd64/libEGL.so.1 lib/amd64/libGLESv2.so.2 lib/amd64/libgbm.so.1 \
+               lib/amd64/libvulkan_intel.so lib/amd64/libvulkan_nouveau.so lib/amd64/libvulkan_lvp.so; do
+        [ -e "$out/$f" ] || { echo "FATAL: mesa did not install $f" >&2; exit 1; }
       done
-      grep -q "\"library_path\": \"$out/lib/amd64/libvulkan_nouveau.so\"" "$out/share/vulkan/icd.d/nouveau_icd.x86_64.json" \
-        || { echo "FATAL: nouveau ICD json path" >&2; exit 1; }
-      # NAK is in the driver (its Rust symbols), and zink is in the gallium megadriver
-      nm -p "$out/lib/amd64/libvulkan_nouveau.so" | grep -c nak_compile_shader | grep -qv '^0$' || { echo "FATAL: no NAK in NVK" >&2; exit 1; }
-      nm -p "$out/lib/amd64/libgallium-26.3.1.so" | grep -c zink_create_screen | grep -qv '^0$' || { echo "FATAL: no zink" >&2; exit 1; }
-      # mesa-clc is build-only: NVK must not need LLVM or clang at run time
-      for l in "$out"/lib/amd64/*.so*; do
+      for icd in intel:libvulkan_intel nouveau:libvulkan_nouveau lvp:libvulkan_lvp; do
+        j="$out/share/vulkan/icd.d/''${icd%%:*}_icd.x86_64.json"
+        grep -q "\"library_path\": \"$L/''${icd#*:}.so\"" "$j" || { echo "FATAL: ICD json path in $j" >&2; exit 1; }
+      done
+      for s in iris_screen_create zink_create_screen llvmpipe_create_screen softpipe_create_screen; do
+        nm -p "$L/libgallium-26.3.1.so" | grep -c "$s" | grep -qv '^0$' || { echo "FATAL: no $s in libgallium" >&2; exit 1; }
+      done
+      # NAK is in NVK (its Rust symbols)
+      nm -p "$L/libvulkan_nouveau.so" | grep -c nak_compile_shader | grep -qv '^0$' || { echo "FATAL: no NAK in NVK" >&2; exit 1; }
+      # mesa-clc is build-only: no library may need clang or the translator at run time.  llvmpipe and lavapipe JIT
+      # with libLLVM, so libgallium and lvp need it, found through their RUNPATH (llvm's lib/, not lib/amd64).
+      for l in "$L"/*.so*; do
         [ -h "$l" ] && continue
-        ! elfdump -d "$l" | grep NEEDED | grep -q -E 'libLLVM|libclang|LLVMSPIRV' || { echo "FATAL: $l needs LLVM at run time" >&2; exit 1; }
+        ! elfdump -d "$l" | grep NEEDED | grep -q -E 'libclang|LLVMSPIRV' || { echo "FATAL: $l needs clang at run time" >&2; exit 1; }
+        if elfdump -d "$l" | grep NEEDED | grep -q libLLVM; then
+          elfdump -d "$l" | grep RUNPATH | grep -q "${llvm}/lib" || { echo "FATAL: $l needs libLLVM, RUNPATH lacks it" >&2; exit 1; }
+        fi
       done
+      elfdump -d "$L/libgallium-26.3.1.so" | grep NEEDED | grep -q libLLVM || { echo "FATAL: llvmpipe without libLLVM" >&2; exit 1; }
     '';
   });
 
   # tinymesa (tinygrad/tinymesa, MIT): NIR + NAK as one shared library, the shader compiler tinygrad's NV backend loads
-  # (DEV=NV:NAK).  It is tinymesa's NAK half on mesa-nvk's own tree and configuration: tinymesa's NAK const-offsets
+  # (DEV=NV:NAK).  It is tinymesa's NAK half on mesa's own tree, with the NVK-only configuration it was first built with: tinymesa's NAK const-offsets
   # patch (tinymesa-nak-const-offsets.patch, its patches/0002 at tinymesa d39ea6f), the gnu_symbol_visibility drop its
   # apply_patches.py makes, and a src/tinymesa/meson.build with only the NAK library (no freedreno ir3, no llvmpipe:
-  # tinygrad binds those for other devices, which mesa-nvk does not build).  Only that one target is built.
+  # tinygrad binds those for other devices).  Only that one target is built.
   tinymesa = mkSrcPkg ({
     pname = "tinymesa"; version = "26.3.1";
   } // mesaArgs // {
@@ -219,7 +257,7 @@ in
         install : true, install_tag : 'tinymesa')
       EOF
       echo "subdir('tinymesa')" >> src/meson.build
-    '' + mesaConfigure + ''
+    '' + mesaConfigure tinymesaFlags + ''
       ninja -C _b -j''${NIX_BUILD_CORES:-16} src/tinymesa/libtinymesa.so
       # meson's install drops the build-tree RUNPATH entries; the tag installs this one library only
       meson install -C _b --no-rebuild --tags tinymesa
