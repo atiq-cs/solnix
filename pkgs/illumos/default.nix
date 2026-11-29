@@ -482,7 +482,8 @@ let
     bison = if buildTools == [ ] then null else cliBase.bison;   # libxkbcommon's meson YACC (store bison on a solnix host; /usr/bin/bison on the OI bhost)
     flex = if buildTools == [ ] then null else cliBase.flex;   # mesa's meson needs flex (lexer, meson.build:1955); store flex on a solnix host, /usr/bin/flex on the OI bhost
     gnum4 = if buildTools == [ ] then null else cliBase.gnum4;   # flex invokes m4 -P (GNU); the world's illumos m4 rejects -P. store gnum4 on a solnix host
-    bash = if buildTools == [ ] then null else srcPkgs.bash; cmake = if buildTools == [ ] then null else cliBase.cmake; };   # meson's #!, glslang
+    bash = if buildTools == [ ] then null else srcPkgs.bash; cmake = if buildTools == [ ] then null else cliBase.cmake; }
+    // { inherit (mesaSet) mesa; };   # mesa is ./mesa's (26.3.1); every recipe takes it as graphics.mesa
   # libdrm's modetest (./libdrm-tests.nix), outside ./graphics so COSMIC's builds keep their source.
   libdrm-tests = import ./libdrm-tests.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai;
     gnupatch = if buildTools == [ ] then null else cliBase.gnupatch; };
@@ -522,7 +523,7 @@ let
     tools = hostfixTools; inherit (cliBase) python3; };
   # gtkMeson: desktop/gtk's store meson/samurai/nasm (+ freetype, noto-sans) for cli/c-recipes4.nix's meson recipes (gtk takes cli's
   # python3/cmake/gnupatch, which are outside c-recipes4, so there is no cycle)
-  cli = import ./cli { base = srcPkgs; inherit world graphics goChain; inherit (cargo) cargoPkg; inherit (mesaNvk) tinymesa;
+  cli = import ./cli { base = srcPkgs; inherit world graphics goChain; inherit (cargo) cargoPkg; inherit (mesaSet) tinymesa;
     gtkMeson = { inherit (gtk) nasm freetype fontconfig gtkTools harfbuzz fribidi glib pcre2 gperf libpng libjpeg-turbo; ftPriv = [ srcPkgs.zlib gtk.libpng srcPkgs.nixChain.brotli srcPkgs.nixChain.bzip2 ]; meson = gtk.meson_1_10; samurai = graphics.samurai; inherit (cosmicData) noto-sans; }; };
   nix234Deps = import ./nix234-deps.nix { inherit (srcPkgs) mkSrcPkg zlib openssl hostTools; inherit (cli) cmake;
     bzip2Bin = cli.bzip2-bin; };
@@ -553,7 +554,7 @@ let
     mkSrcPkg = a: srcPkgs.mkSrcPkg (a // { nativeTools = a.nativeTools ++ [ gtk.gtkTools ] ++ srcPkgs.hostTools; });
     browserInputs = let g = graphics; in rec {
       inherit (goChain) goPkg; go = goChain.go_1_26; inherit (cargo) vendorOf;
-      inherit (gtk) nodejs gperf nasm; rust = rust199; inherit (mesaNvk) bindgen-cli;
+      inherit (gtk) nodejs gperf nasm; rust = rust199; inherit (mesaSet) bindgen-cli;
       inherit (llvmPackages_23) clang llvm;
       inherit (srcPkgs) coreutils nss gnutar gzip pkgconf; inherit (srcPkgs.nixChain) xz;
       # What chrome links (elfdump NEEDED, measured on the host build) plus gtk3, which ui/gtk loads; pkg-config reads the
@@ -577,14 +578,15 @@ let
   llvmSets = import ./llvm { inherit (srcPkgs) mkSrcPkg hostTools; inherit (cli) cmake python3 gnupatch; inherit (gtk) ninja;
     inherit world gcc ld libc; gate = gate'; };
   inherit (llvmSets) llvmPackages_23 llvmPackages_21;
-  mesaNvk = import ./mesa-nvk {
+  # Mesa 26.3.1 (./mesa): one derivation for every x86 driver, as nixpkgs' mesa, plus tinymesa from its tree.
+  mesaSet = import ./mesa {
     inherit (srcPkgs) mkSrcPkg pkgconf zlib hostTools; inherit (graphics) expat libffi wayland libdrm;
     tools = import ./graphics/tools.nix { inherit (srcPkgs) mkSrcPkg bash; inherit (cli) python3 gnupatch; };
     wayland-protocols = graphics.wayland-protocols; inherit (cli) python3 gnupatch bison flex gnum4 cmake spirv-tools
-    spirv-headers vulkan-headers vulkan-loader; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
+    spirv-headers vulkan-headers vulkan-loader glslang; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
     rust = rust199; inherit (cargo) cargoPkg; gate = gate'; meson = gtk.meson_1_10; inherit world; };
   llvmPackages = llvmPackages_23;
-  nvrun = import ./mesa-nvk/nvrun.nix { inherit (mesaNvk) mesa-nvk; };
+  nvrun = import ./mesa/nvrun.nix { inherit (graphics) mesa; inherit (srcPkgs) bash coreutils gnused; };
   # COSMIC's fonts and icon themes on store tools only (./desktop/cosmic-data.nix). The host-PATH graphics/cosmic-data.nix is
   # deleted (wave6 rebuilds COSMIC: its fixups = ./. input moves anyway); gtk took its noto-sans 5d35mbxi from there.
   cosmicData = import ./desktop/cosmic-data.nix { fetchurl = import <nix/fetchurl.nix>; tools = hostfixTools; inherit world;
@@ -1843,8 +1845,8 @@ in
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
   inherit nouveau-driver nouveauFirmware;
-  # NVK + zink for nouveau (./mesa-nvk, N3): its own Mesa 26.3.1, so the shipped mesa 24.0.9 does not move.
-  inherit (mesaNvk) mesa-nvk tinymesa spirv-llvm-translator bindgen-cli;
+  # tinymesa: NAK from mesa's 26.3.1 tree (./mesa), for tinygrad's NV backend.
+  inherit (mesaSet) tinymesa spirv-llvm-translator bindgen-cli;
   # nvrun: a Vulkan app on NVK, its frames shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
   inherit nvrun;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
