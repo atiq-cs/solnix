@@ -1,0 +1,101 @@
+Subject: libstore: unpack to a temporary location in LocalStore::addToStore
+
+Backport of upstream b97f0b8617cad45b383fcd4ad47b587ffa325805 (2.34.9; also
+b9b5015 in 2.28.8; master a2f331c868adc6cb8ea51e6003058e3b676c81b6) to
+2.24.15, plus the one-line upstream a3215e7 / 0e3412a93f43 ("Make temporary
+in-store directory not world-readable", in 2.28.7 and 2.34.5) that it relies
+on. Hardening for GHSA-jwvx-xq5j-gc56 (CVE-2026-110450).
+
+addToStore unpacked the NAR at the path's real location and checked
+narHash, narSize and the content address afterwards, so a failed check
+left unverified bytes there. It now restores into createTempDirInStore()'s
+directory, runs the same checks against that copy, and only then deletes
+the real path and moves the copy into place. A repair still deletes the
+old contents first (no atomic exchange), but only after the new contents
+check out. The staging directory is created 0700 so nobody else can look
+into it, as upstream does since a3215e7.
+
+Adapted to 2.24.15's API: restorePath() takes no fsync argument,
+moveFile() takes Path strings, and createTempDir() takes the mode as its
+fifth argument (after includePid and useGlobalCounter, both true, which are
+the defaults).
+
+--- a/src/libstore/local-store.cc
++++ b/src/libstore/local-store.cc
+@@ -1133,7 +1133,12 @@
+ 
+         if (repair || !isValidPath(info.path)) {
+ 
+-            deletePath(realPath);
++            /* We'll restore to a temporary location accessible only to us first, confirm that
++               the narHash/narSize/ca match after restoration and only then move the path into
++               the expected location. */
++            auto [tempDir, tempDirFd] = createTempDirInStore();
++            std::optional<AutoDelete> delTempDir(tempDir);
++            std::filesystem::path tempPath = tempDir / "x";
+ 
+             /* While restoring the path from the NAR, compute the hash
+                of the NAR. */
+@@ -1142,7 +1147,7 @@
+             TeeSource wrapperSource { source, hashSink };
+ 
+             narRead = true;
+-            restorePath(realPath, wrapperSource);
++            restorePath(tempPath, wrapperSource);
+ 
+             auto hashResult = hashSink.finish();
+ 
+@@ -1157,8 +1162,7 @@
+             if (info.ca) {
+                 auto & specified = *info.ca;
+                 auto actualHash = ({
+-                    auto accessor = getFSAccessor(false);
+-                    CanonPath path { printStorePath(info.path) };
++                    SourcePath sourcePath = {makeFSSourceAccessor(tempPath)};
+                     Hash h { HashAlgorithm::SHA256 }; // throwaway def to appease C++
+                     auto fim = specified.method.getFileIngestionMethod();
+                     switch (fim) {
+@@ -1169,12 +1173,12 @@
+                             specified.hash.algo,
+                             std::string { info.path.hashPart() },
+                         };
+-                        dumpPath({accessor, path}, caSink, (FileSerialisationMethod) fim);
++                        dumpPath(sourcePath, caSink, (FileSerialisationMethod) fim);
+                         h = caSink.finish().first;
+                         break;
+                     }
+                     case FileIngestionMethod::Git:
+-                        h = git::dumpHash(specified.hash.algo, {accessor, path}).hash;
++                        h = git::dumpHash(specified.hash.algo, sourcePath).hash;
+                         break;
+                     }
+                     ContentAddress {
+@@ -1190,6 +1194,19 @@
+                 }
+             }
+ 
++            /* Now that the content address / signed NAR contents is checked, we can move the path into place.
++               TODO: We should use atomic exchange (RENAME_EXCHANGE and renamex_np with RENAME_SWAP) if possible. */
++
++            /* Delete the path for good measure even if not repairing. */
++            deletePath(realPath);
++
++            /* Move the temporary path we restored above. */
++            moveFile(tempPath.string(), realPath);
++
++            /* Clean up the staging directory. */
++            delTempDir.reset();
++            tempDirFd.close();
++
+             autoGC();
+ 
+             canonicalisePathMetaData(realPath);
+@@ -1376,7 +1393,7 @@
+         /* There is a slight possibility that `tmpDir' gets deleted by
+            the GC between createTempDir() and when we acquire a lock on it.
+            We'll repeat until 'tmpDir' exists and we've locked it. */
+-        tmpDirFn = createTempDir(realStoreDir, "tmp");
++        tmpDirFn = createTempDir(realStoreDir, "tmp", true, true, 0700);
+         tmpDirFd = openDirectory(tmpDirFn);
+         if (!tmpDirFd) {
+             continue;
