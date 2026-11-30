@@ -539,8 +539,12 @@ let
       [ -e "$out/kernel/aarch64/genunix" ]                 || { echo "FATAL: no genunix in systemPath" >&2; exit 1; }
     '' ];
   };
+  # The system slices a module-system toplevel needs (./system-slices.nix): world, early, stock, worldMan, drivers, kernel.
+  # They read the finished set (its zlib, libxml2, nspr, nss), so they are added to it last.  Not in the seed stage.
+  withSlices = self: if stage == "seed" then self else self // import ./system-slices.nix {
+    pkgs = self; gate = gate'; inherit libc rtld gcc system; libcExtra = nssLibcExtra; };
 in
-homePkgs // (if stage == "seed" then { } else final // {
+withSlices (homePkgs // (if stage == "seed" then { } else final // {
   # the build-only tools under their pnames (solnix-builder.sh drv_for finds an attr by pname, _ or camelCase)
   illumos-build-tools = a64.illumosTools; cc-store-names = a64.ccNames; sh-store = a64.shAlias; solnix-a64-build-tools = a64.buildToolsFarm;
   illumos-libc-extra = nssLibcExtra;   # nss's -lthread -lkstat -lposix4 (a64s b4), its own row
@@ -560,4 +564,4 @@ homePkgs // (if stage == "seed" then { } else final // {
   # minimal /run/current-system for the aarch64 image (./system.nix; not the module toplevel).
   systemToplevel = import ./system.nix { pkgs = { inherit (srcPkgs) nixChain; nix = srcPkgs.nixChain.nix; };
                                          extraPaths = [ srcPkgs.nixChain.curl srcPkgs.git srcPkgs.tree srcPkgs.less srcPkgs.nano srcPkgs.nvi srcPkgs.htop srcPkgs.top srcPkgs.wget srcPkgs.bsdfetch srcPkgs.bash ]; inherit system; };
-}
+})
