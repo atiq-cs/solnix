@@ -155,12 +155,12 @@ expect 1 'REJECT age-id.txt: (age secret|sops/age)' "age identity (prefix + 58-c
 expect 1 'REJECT age-id.tar!tar:/root/key.txt: sops/age' "age identity in a tar" age-id.tar
 expect 1 'REJECT age-id-bootarchive.tar!tar:/platform/i86pc/amd64/boot_archive!gz!tar:/etc/x.txt: sops/age' \
          "age identity in a gzipped boot_archive" age-id-bootarchive.tar
-EXP_ENV=GATE_NO_ZDB=1
+EXP_ENV='GATE_NO_ZDB=1 GATE_NO_POOLTREE=1'
 expect 1 "REJECT zlabel-lixi.img: pool 0 vdev label L0: hostname 'lixi'" "vdev label names the build host (GPT disk)" zlabel-lixi.img
 expect 1 "REJECT zlabel-bare.img: pool 0 vdev label L3: hostname 'lixi'" "vdev label names the build host (bare vdev)" zlabel-bare.img
 expect 1 'REJECT zlabel-hostid.img: pool 0 vdev label L0: hostid 9060114' "vdev label carries a hostid" zlabel-hostid.img
 expect 0 '^CLEAN zlabel-solnix.img$' "vdev labels hostname solnix, no hostid: CLEAN" zlabel-solnix.img
-EXP_ENV=GATE_NO_ZDB=
+EXP_ENV='GATE_NO_ZDB= GATE_NO_POOLTREE=1'
 expect 2 '^ERROR zlabel-solnix.img' "a pool whose history zdb cannot read (synthetic labels) is not CLEAN" zlabel-solnix.img
 EXP_ENV=
 expect 1 "REJECT s4-raw.img: host name 'lixi'" "S4 host name in a raw image (byte mode)" s4-raw.img
@@ -191,6 +191,21 @@ if [ -n "${POOLDIR:-}" ]; then
   expect 1 "REJECT lixihist.raw: pool 0 [(][^)]*[)] history: a record made on host 'lixi'" \
          "real pool made on lixi, exported on solnix (labels clean): history" "$POOLDIR/lixihist.raw"
   expect 0 '^CLEAN solnix.raw$' "real pool made and exported on host solnix: CLEAN" "$POOLDIR/solnix.raw"
+fi
+# the pool tree half, on REAL compressed pools (scripts/mk-pooltree-fixture.sh makes them on an illumos build
+# host, as root; the gate imports them read-only, so this runs there too):
+#   POOLTREE/pooltree-host.raw   a machine name in a gzip-compressed dataset (deflate's Huffman codes leave no
+#                                plain text): REJECT through the dataset, and byte mode alone (GATE_NO_POOLTREE) does not
+#                                see it: the blind spot this closes.  (lz4, the images' compression=on, keeps the first
+#                                copy of a text as a literal and back-references the rest, so it hides names by chance.)
+#   POOLTREE/pooltree-clean.raw  the same layout, clean -> CLEAN
+if [ -n "${POOLTREE:-}" ]; then
+  expect 1 "REJECT pooltree-host.raw!zfs:[^ ]*/var/log:/notes.txt: host name 'lixi'" \
+         "NEG a machine name in a compressed dataset REJECTs" "$POOLTREE/pooltree-host.raw"
+  EXP_ENV='GATE_NO_POOLTREE=1'
+  expect 0 '^CLEAN pooltree-host.raw$' "the same image in byte mode only: CLEAN (the blind spot)" "$POOLTREE/pooltree-host.raw"
+  EXP_ENV=
+  expect 0 '^CLEAN pooltree-clean.raw$' "a clean compressed pool read through its datasets: CLEAN" "$POOLTREE/pooltree-clean.raw"
 fi
 
 echo "test-image-identity-gate: $pass pass, $fail fail, $skip skip ($G)"

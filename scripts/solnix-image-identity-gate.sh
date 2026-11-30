@@ -20,10 +20,11 @@
 # not its name (the live media's boot_archive is a gzipped UFS image, solnix-store.iso an ISO of NARs) -- is opened and
 # scanned the same way, down to GATE_MAXDEPTH (4) levels. An ISO is also byte-scanned whole, which covers its system area and
 # the appended GPT partitions (ESP, scratch) that extraction does not see. A directory argument (an image root mounted
-# read-only, or the ramdisk root before it is unmounted) gets the exact tree scan. A raw disk image is byte-scanned: we
-# deliberately do not import a zpool or mount a UFS image here (never zpool import over ssh).
-# shortcut: byte mode cannot see inside a compressed ZFS block or a .gz file inside a UFS/ZFS image, nor tell a credential
-#   FILE by its name; gate the mounted root as a directory for that (the image builders have it mounted).
+# read-only, or the ramdisk root before it is unmounted) gets the exact tree scan. A raw disk image is byte-scanned, and
+# each ZFS pool in it is read through its datasets too (the pool tree scan, below): byte mode cannot see inside a
+# compressed ZFS block (an image pool has compression=on; the 600aa649 EC2 image passed byte mode with the same three
+# machine names its installer media, gated as trees, was rejected for), nor tell a credential FILE by its name.
+# shortcut: byte mode cannot see a .gz file inside a UFS image either; gate the mounted root as a directory for that.
 #
 # Build-host identity (infra 2026-11-15: the 11-10 cloud images' pool said `hostname = <a LAN host>` in every vdev label and
 # `uts <that host> ...` in its zpool history; neither is a file, so the rules above never saw them). Two more checks:
@@ -39,6 +40,16 @@
 #     Without zdb (a Linux helper) the history is not read: that is an ERROR (exit 2), never CLEAN; GATE_NO_ZDB=1 skips it
 #     with a WARN, for the Linux banking helper whose image was already history-checked where it was built.
 #   So an image's pool is made on a builder whose nodename is solnix and hostid 0 (zpool history cannot be scrubbed later).
+#   - the pool tree scan (illumos, as root): the image is attached as a READ-ONLY labeled lofi (lofiadm -r -l -a) and its
+#     pool imported read-only under a temporary name, with an altroot and no mounts, from a directory holding only that
+#     lofi's nodes (zpool import -d <dir> -o readonly=on -R <tmp> -N -t <guid> <name>): the import scans none of the
+#     host's disks and writes nothing to the image (no label rewrite, no history record; a read-only pool does not
+#     autoexpand, so syseventd's lofi suspend cannot happen). Each filesystem is then mounted by itself (zfs mount -O, or
+#     mount -F zfs for a legacy one) and gated as a tree; a canmount=off filesystem, which the image never mounts, must
+#     hold no file (zdb -e on the exported pool), and a volume is byte-scanned through its block device. A snapshot is not read,
+#     so one is an ERROR. Without lofiadm, zpool, zfs and zdb, or not as root, the contents are not read: an ERROR (exit 2),
+#     never CLEAN; GATE_NO_POOLTREE=1 skips it with a WARN, for the Linux banking helper (the image was gated where it
+#     was built). Run it on the image's own build host, never a shared one: an import that hangs holds the host.
 #
 # Needs GNU grep (-a, -r, -Z), gzip, tr, od, dd (no strings(1)), plus xz/zstd/bzip2/cpio/xorriso (or bsdtar)/nix-store when such a container
 # is met; a missing one is exit 2. Temp space: $TMPDIR, as large as the biggest container unpacked. Tested by
@@ -268,7 +279,7 @@ pool_scan() { # pool_scan <file> <label>
         [ "$c" = BAD ] && { fatal "$lbl: pool $a vdev label $b does not decode (not CLEAN on bytes not read)"; continue; }
         [ "$c" = - ] || [ "$c" = "$NEUTRAL_HOST" ] || finding "$lbl" "pool $a vdev label $b: hostname '$c' (want $NEUTRAL_HOST)"
         [ "$d" = - ] || [ "$d" = 0 ] || finding "$lbl" "pool $a vdev label $b: hostid $d (want none/0)" ;;
-      POOL) pool_history "$img" "$lbl" "$a" "$b" "$c" "$d" "$e" ;;
+      POOL) pool_history "$img" "$lbl" "$a" "$b" "$c" "$d" "$e"; pool_tree "$img" "$lbl" "$a" "$b" "$d" "$e" ;;
       ERR) fatal "$lbl: $a $b $c $d $e" ;;
     esac
   done < "$out"
@@ -291,6 +302,54 @@ pool_history() { # pool_history <img> <label> <idx> <offset> <length> <guid> <na
   while read -r n; do finding "$lbl" "pool $i ($7) history: create record uts nodename '$n' (want $NEUTRAL_HOST)"; done \
     < <($GREP -oE "uts [^ ']+ " "$h" | awk '{print $2}' | sort -u | $GREP -vxF "$NEUTRAL_HOST")
   $GREP -qE "uts [^ ']+ " "$h" || fatal "$lbl: pool $i ($7): no create record (uts) in the history: not CLEAN on what was not read"
+}
+
+# the pool tree scan (see the header): every dataset of the pool <guid> in a raw image, through a read-only import.
+pool_tree() { # pool_tree <img> <label> <idx> <offset> <guid> <name>
+  local img=$1 lbl=$2 i=$3 off=$4 guid=$5 name=$6 n t d tp k=0 ds ty cm mp m offs="" z
+  if [ -n "${GATE_NO_POOLTREE:-}" ]; then echo "WARN $lbl: pool $i ($name) datasets NOT read (GATE_NO_POOLTREE set)"; return; fi
+  have lofiadm && have zpool && have zfs && have zdb && [ "$(id -u)" = 0 ] \
+    || { fatal "$lbl: pool $i ($name): reading its datasets needs root with lofiadm, zpool, zfs and zdb (GATE_NO_POOLTREE=1 to skip with a WARN)"; return; }
+  n=$(lofiadm -r -l -a "$(cd "$(dirname "$img")" && pwd)/${img##*/}" 2>&1) || { fatal "$lbl: pool $i: lofiadm -r -l -a: $n"; return; }
+  # A GPT image's pool is in a slice (s1); a bare vdev is the whole device (p0). Link only those nodes.
+  t=${n##*/}; t=${t%p0}; d=$TMPD/pdev$i; tp=solnixgate$$p$i; mkdir -p "$d" "$TMPD/palt$i"
+  if [ "$off" = 0 ]; then ln -s "/dev/dsk/${t}p0" "$d/"; else for m in /dev/dsk/"$t"s*; do ln -s "$m" "$d/"; done; fi
+  if ! timeout 120 zpool import -d "$d" -o readonly=on -R "$TMPD/palt$i" -N -t "$guid" "$tp" > "$TMPD/pimp$i" 2>&1; then
+    fatal "$lbl: pool $i ($name): read-only import failed: $(head -c 200 "$TMPD/pimp$i")"; lofiadm -d "$n"; return
+  fi
+  [ -z "$(zfs list -H -o name -t snapshot -r "$tp" 2>/dev/null)" ] || fatal "$lbl: pool $i ($name): it has snapshots, which are not read"
+  while read -r ds ty cm mp; do
+    k=$((k + 1)); m=$TMPD/pfs$i.$k; ds=${ds#"$tp"}; ds=$name$ds
+    if [ "$ty" = volume ]; then scan_bytes "/dev/zvol/dsk/$tp${ds#"$name"}" "$lbl!zfs:$ds"; continue; fi
+    if [ "$mp" = legacy ]; then
+      mkdir -p "$m" && mount -F zfs -o ro "$tp${ds#"$name"}" "$m" 2>"$m.err" \
+        || { fatal "$lbl: pool $i: cannot mount $ds: $(head -c 200 "$m.err")"; continue; }
+    elif [ "$cm" = off ] || [ "$mp" = none ]; then
+      offs="$offs $ds"; continue   # never mounted by the image: checked for files after the export (zdb -e)
+    else
+      zfs mount -O "$tp${ds#"$name"}" 2>"$m.err" || { fatal "$lbl: pool $i: cannot mount $ds: $(head -c 200 "$m.err")"; continue; }
+      m=$mp
+    fi
+    scan_tree "$m" "$lbl!zfs:$ds:" 1
+    if [ "$mp" = legacy ]; then umount "$m"; else zfs unmount "$tp${ds#"$name"}"; fi \
+      || fatal "$lbl: pool $i: cannot unmount $ds (pool $tp stays imported)"
+  done < <(zfs list -H -o name,type,canmount,mountpoint -t filesystem,volume -r "$tp" 2>/dev/null)
+  [ $k -gt 0 ] || fatal "$lbl: pool $i ($name): no dataset listed: not CLEAN on what was not read"
+  zpool export "$tp" 2>"$TMPD/pex$i" || fatal "$lbl: pool $i: zpool export $tp: $(head -c 200 "$TMPD/pex$i")"
+  # A dataset the image never mounts must hold nothing: no ZFS plain file object (a file, symlink or device node) and
+  # every ZFS directory object (its root, and the shares directory every ZPL dataset has) with 0 entries. zdb opens the
+  # exported pool from the same nodes, read-only, and prints object types and counts, never names or data.
+  for ds in $offs; do
+    # zdb names a pool's root dataset "<pool>/": "<pool>" alone would dump the pool's metaslabs, not the dataset
+    case "$ds" in */*) z=$ds ;; *) z=$ds/ ;; esac
+    zdb -e -p "$d" -dddd "$z" > "$TMPD/pz$i" 2>&1 || { fatal "$lbl: pool $i: zdb -e -dddd $ds failed: $(head -c 200 "$TMPD/pz$i")"; continue; }
+    z=$(awk '/^ +Object +lvl/ { dir = 0; getline; dir = / ZFS directory$/; dirs += dir; if (/ ZFS plain file$/) bad++; next }
+             dir && /microzap: .* entries$/ { if ($(NF - 1) + 0 != 0) bad++ }
+             dir && /Fat ZAP/ { bad++ }
+             END { print (dirs > 0 && bad == 0) ? "empty" : "not" }' "$TMPD/pz$i")
+    [ "$z" = empty ] || fatal "$lbl: pool $i: $ds (canmount=off or no mountpoint) holds files the image never mounts: not read"
+  done
+  lofiadm -d "$n" || fatal "$lbl: pool $i: lofiadm -d $n failed"
 }
 
 process() { # process <file|dir>
