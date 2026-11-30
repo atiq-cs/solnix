@@ -96,11 +96,14 @@ in {
     env = { libclang = if libclang == null then "/usr/clang/21" else libclang; };   # libspa-sys/pipewire-sys bindgen
     # The volume, brightness, input-source and screen-reader keys run `busctl --user call <dest> <path> <iface>
     # <method>`: busctl is systemd's, and illumos has none, so those keys did nothing. dbus-send makes the same
-    # session-bus call. Mute and MuteMic run wpctl, which exists.
+    # session-bus call. Mute and MuteMic run wpctl, which exists. Suspend (the key, and cosmic-idle's idle suspend) runs
+    # `systemctl suspend`, also systemd's: it becomes the login1 Suspend call systemctl makes (services.logind).
     install = ''
-      sed -E 's#busctl --user call ([^ ]+) ([^ ]+) ([^ ]+) ([^ "]+)#${graphics.dbus}/bin/dbus-send --session --type=method_call --dest=\1 \2 \3.\4#' \
+      sed -E -e 's#busctl --user call ([^ ]+) ([^ ]+) ([^ ]+) ([^ "]+)#${graphics.dbus}/bin/dbus-send --session --type=method_call --dest=\1 \2 \3.\4#' \
+        -e 's#"systemctl suspend"#"${graphics.dbus}/bin/dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager.Suspend boolean:true"#' \
         data/system_actions.ron > system_actions.ron
       if grep busctl system_actions.ron; then echo "system_actions: busctl left" >&2; exit 1; fi
+      if grep systemctl system_actions.ron; then echo "system_actions: systemctl left" >&2; exit 1; fi
       install -Dm0644 system_actions.ron "$out/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions"
     '';
     check = "runok cosmic-settings-daemon";   # no session bus here: it must start and exit non-signalled
