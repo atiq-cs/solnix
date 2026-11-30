@@ -158,9 +158,9 @@ echo "roundtrip_sha256=$(cat /root/roundtrip.sha256)"
 # inline sops, a maintainer identity string, or a non-root password hash. Scans the RAW device bytes. A released
 # raw once carried a maintainer private key; this makes that un-publishable by construction.
 [ -x /root/solnix-image-identity-gate.sh ] || { echo BANK_FAILED_NO_GATE; exit 1; }
-# AL2023 has python3 but no zdb: the pool history is read where the image was built (its builder's gate run); here the
-# vdev labels and S4 are checked and the history skip is a WARN in gate.log.
-if ! GATE_NO_ZDB=1 /root/solnix-image-identity-gate.sh "$SRC" >/root/gate.log 2>&1; then
+# AL2023 has python3 but no zdb or lofi: the pool history and datasets are read where the image was built (by the
+# gate run on its build host); here the vdev labels and S4 are checked, and both skips are a WARN in gate.log.
+if ! GATE_NO_ZDB=1 GATE_NO_POOLTREE=1 /root/solnix-image-identity-gate.sh "$SRC" >/root/gate.log 2>&1; then
   echo BANK_FAILED_IDENTITY_GATE; sed "s/^/gate: /" /root/gate.log; exit 1
 fi
 echo "identity-gate: $(grep -E "^(CLEAN|REJECT)" /root/gate.log | tail -1)"
