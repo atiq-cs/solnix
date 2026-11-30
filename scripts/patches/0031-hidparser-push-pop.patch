@@ -2,7 +2,7 @@ solnix: hidparser: accept Push and Pop before a main item; fail a Pop with nothi
 
 PROBLEM: hid(4D) refuses every HID report descriptor that has a Push or Pop item just before a Main item, so the
 device gets no driver.  Wacom's pen descriptors push the globals before the Stylus collection and pop them after
-it, so lixi's "Pen and multitouch sensor" (056a:52a3, the X1 Extreme Gen 5 touchscreen and pen) stays unattached:
+it, so the X1's "Pen and multitouch sensor" (056a:52a3, the X1 Extreme Gen 5 touchscreen and pen) stays unattached:
 cfgadm shows "connected unconfigured" and hid logs "Invalid Report Descriptor" ten times (L1, hidden by
 hid_errlevel=0).  Of 110 Lenovo Wacom descriptors captured by linuxwacom/wacom-hid-descriptors (39 distinct), the
 gate parser rejects 35 (12 distinct), every one with "Invalid MAIN item 0xa4".
