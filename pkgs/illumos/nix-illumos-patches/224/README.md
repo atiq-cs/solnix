@@ -11,7 +11,8 @@ Modern Nix already partitions its Linux-only code (`platform.mk` sets
 `HOST_SOLARIS`/`HOST_UNIX`, so seccomp/namespaces/personality never compile) and
 feature-detects statvfs/pipe2/xattr, so the 2.3.16 hazard list collapses to
 these seven; 0008 adds the solnix: scheme, 0009 build users, 0010-0011 upstream's
-fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56).
+fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56), and 0012 the
+builtin:fetchurl hang after fork.
 
 | # | file | what / why |
 |---|------|------------|
@@ -26,6 +27,7 @@ fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56).
 | 0009 | `src/libstore/unix/user-lock.cc`, `src/libutil/unix/processes.cc` | build users: `useBuildUsers()` was Linux/macOS-only, so the daemon ran every build as root; enable it under `__sun`. `killUser()`'s `kill(-1)` also kills the caller on illumos (the child died of its own SIGKILL and every build failed), so `__sun` uses `sigsendset(POP_DIFF, P_UID uid, P_PID self)` |
 | 0010 | `src/libstore/daemon.cc` | NOT an illumos fix: backport of upstream 4d01f74a (2.34.9 / 2.28.8). AddToStore, AddMultipleToStore and AddToStoreNar refuse the repair flag from untrusted clients, as VerifyStore already did |
 | 0011 | `src/libstore/local-store.cc` | NOT an illumos fix: backport of upstream b97f0b86. addToStore unpacks a repair to a temporary path and moves it into place only after the hash check |
+| 0012 | `src/libstore/globals.cc`, `src/libstore/filetransfer.cc` | backport of 234/0010 plus upstream 8105307f (2.25.0): `initLibStore()` calls `curl_global_init()` once, before any thread or fork, and the curlFileTransfer constructor no longer runs it under `std::call_once`. A forked builtin:fetchurl child inherited that once lock held by a parent substitution thread and parked forever in pthread_once (a fresh host: 2 of its first 3 unserved fetchurl builds) |
 
 Patch 0003 is the re-forward-port of the 2.3.16 patch-0002 (the pty code moved
 from `build.cc` to `local-derivation-goal.cc`). Patch 0004 is new to the modern

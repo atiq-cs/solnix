@@ -1,0 +1,70 @@
+Subject: libstore: no curl_global_init call_once after fork (builtin:fetchurl hang)
+
+Backport to 2.24.15 of our 234/0010 (libstore-no-curl-call-once-after-fork)
+together with the upstream commit it relies on, 8105307f0f3caeae1c1d0bca51bee3a417e4304a
+("Always initialize curl in parent process on darwin", first in 2.25.0),
+which made initLibStore() call curl_global_init(). 2.24.15 predates it, so
+here both halves are needed.
+
+builtin:fetchurl runs in the builder child, which is forked (no exec) from
+the multithreaded nix process, and calls makeFileTransfer() there. In
+2.24.15 the curlFileTransfer constructor was curl's only initialisation:
+std::call_once(globalInit, curl_global_init). illumos pthread_once holds a
+mutex in the once object while the first call runs. When a substitution
+thread of the parent was the first curl user and inside that call at
+fork(), the child inherited the mutex held and parked forever: lwp_park <-
+mutex_lock <- pthread_once <- call_once <- curlFileTransfer() <-
+builtinFetchurl <- runChild. No timeout covers it. A fresh host hits it on
+the first unserved package whose source is a builtin:fetchurl beside a
+substituted input (b1ns, 2026-11-30: libusb1 and yq, in 2 of 3 such builds);
+x1 saw 2 in 124 (w12c).
+
+Now initLibStore() calls curl_global_init() once, before any thread or
+fork (every program must call it: assertLibStoreInitialized), and the
+constructor's call_once is gone, so no once lock exists at fork.
+Remaining risk, as in 234/0010: other locks a parent thread may hold at
+fork (OpenSSL's, during a TLS handshake) are untouched; running builtins
+through exec would close that class.
+--- a/src/libstore/filetransfer.cc
++++ b/src/libstore/filetransfer.cc
+@@ -548,8 +548,11 @@
+     curlFileTransfer()
+         : mt19937(rd())
+     {
+-        static std::once_flag globalInit;
+-        std::call_once(globalInit, curl_global_init, CURL_GLOBAL_ALL);
++        /* No curl_global_init here: initLibStore() calls it once, before
++           any thread or fork. builtin:fetchurl constructs this in a
++           builder child forked from a multithreaded process, and a
++           call_once another thread was inside at fork() leaves the
++           child parked forever in pthread_once. */
+ 
+         curlm = curl_multi_init();
+ 
+--- a/src/libstore/globals.cc
++++ b/src/libstore/globals.cc
+@@ -12,6 +12,7 @@
+ #include <mutex>
+ #include <thread>
+ 
++#include <curl/curl.h>
+ #include <nlohmann/json.hpp>
+ 
+ #ifndef _WIN32
+@@ -392,10 +393,15 @@
+ 
+     preloadNSS();
+ 
++    /* Initialise curl here, once, before any thread or fork: a forked
++       builtin:fetchurl child must not run curl_global_init itself (see
++       curlFileTransfer()). */
++    curl_global_init(CURL_GLOBAL_ALL);
++
++#if __APPLE__
+     /* On macOS, don't use the per-session TMPDIR (as set e.g. by
+        sshd). This breaks build users because they don't have access
+        to the TMPDIR, in particular in ‘nix-store --serve’. */
+-#if __APPLE__
+     if (hasPrefix(defaultTempDir(), "/var/folders/"))
+         unsetenv("TMPDIR");
+ #endif
