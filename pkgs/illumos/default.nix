@@ -1976,7 +1976,7 @@ in
   inherit (import ./fprint { base = srcPkgs; inherit world graphics cli gtk media; }) libusb1 basu libgusb libfprint fprintd;
   # lsp2: the Lua language server (./cli/lua-language-server.nix, a new file)
   inherit (import ./cli/lua-language-server.nix { inherit (srcPkgs) mkSrcPkg hostTools; inherit world; inherit (cli) fmt;
-    inherit (gtk) ninja; }) lua-language-server;
+    inherit (gtk) ninja; inherit (cli) gnupatch; }) lua-language-server;
   # lsp1: sql-language-server from its npm lockfile tree on the store node (./cli/node-lsp1.nix, a new file)
   inherit (import ./cli/node-lsp1.nix { tools = hostfixTools; inherit world; inherit (gtk) nodejs; }) sql-language-server;
   # dd1: ShellCheck and its Hackage closure (./haskell/hs-dd1.nix, a new file)

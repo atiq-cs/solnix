@@ -12,16 +12,22 @@
 #    /proc/self/path/<fd> (illumos procfs).  illumos has no O_PATH, so open_link opens O_RDONLY, as bee's own BSD arm does.
 #  - simplethread_posix.cpp casts pthread_t (an unsigned int on illumos, a pointer-sized handle in bee) through uintptr_t.
 #  - no -Wl,-E: illumos ld rejects it (measured).  The server's own link keeps gcc's -rdynamic, which links.
-# File watching degrades.  inotify_init1 needs /dev/inotify, which a solnix host has only with the lx brand's drivers
-# (solnix.lxDrivers), so elsewhere the watch is a no-op: the server sees a file changed outside the editor (a git checkout, a
-# .luarc.json edit) only when the editor reports it, or at restart.  An event-port backend in bee.lua would fix that.
-# As nixpkgs: solnix's fmt in place of bee's two vendored copies, filewatch's and load-relative-library's tests dropped, the same
-# install layout and wrapper (log and meta under the XDG cache).  Departures: libstdc++ links dynamically from gcc.lib, as every C++
-# package here does (upstream links it statically on Linux), and no -s, so mk-src-pkg splits the DWARF into $debug.
+# File watching: the server's bee.lua gets an event-port backend, ./c-fixups/bee-filewatch-eventports.patch (lane small3): a
+# PORT_SOURCE_FILE association per watched file and directory, re-associated after each event, with each directory's entries
+# diffed to name what was created, deleted or renamed, as inotify reports it.  The inotify arm would build here too, but
+# inotify_init1 needs /dev/inotify, which a solnix host has only with the lx brand's drivers (solnix.lxDrivers), so without it the
+# server missed every change made outside the editor (a git checkout, a .luarc.json edit).  luamake's bee.lua keeps the inotify
+# arm: luamake watches nothing.  bee's filewatch.test_2 is skipped: it creates, renames and deletes a file before it reads one
+# event, which only a backend with an event journal can report (inotify does; event ports report what is there when read).
+# As nixpkgs: solnix's fmt in place of bee's two vendored copies, luamake's filewatch test and the server's load-relative-library
+# test dropped, the same install layout and wrapper (log and meta under the XDG cache).  Departures: libstdc++ links dynamically
+# from gcc.lib, as every C++ package here does (upstream links it statically on Linux), and no -s, so mk-src-pkg splits the DWARF
+# into $debug.
 # Source: the tag tarball, plus each submodule at the commit the tag records (nixpkgs' fetchSubmodules tree, without json.lua,
 # love-api and lovr-api, which only upstream's maintainer scripts in tools/ read).
-# Check: luamake's and bee.lua's test suites, the server's own unit tests, --version, and an LSP initialize over stdin.
-{ mkSrcPkg, hostTools, world, fmt, ninja }:
+# Check: luamake's and bee.lua's test suites (the server's keeps bee's filewatch tests, plus the patch's step-by-step one), the
+# server's own unit tests, --version, and an LSP initialize over stdin.
+{ mkSrcPkg, hostTools, world, fmt, ninja, gnupatch }:
 let
   fetch = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
   # path in the tree, GitHub repo, commit (3.18.2's gitlinks), sha256 of codeload's tarball of that commit
@@ -64,7 +70,7 @@ in {
     pname = "lua-language-server"; version = "3.18.2";
     src = { url = "https://codeload.github.com/LuaLS/lua-language-server/tar.gz/refs/tags/3.18.2";
             sha256 = "fa561fad84fe44f6e0fda2eabef6b133464a324a67a57a7d5a9a89dcb7722519"; };
-    deps = [ world fmt ]; nativeTools = [ ninja ] ++ hostTools;
+    deps = [ world fmt ]; nativeTools = [ ninja gnupatch ] ++ hostTools;
     build = ''
       ${unpackSubs}
       # rep <file> <count> <old> <new>: replace a fixed string, which must sit on exactly <count> lines
@@ -73,9 +79,8 @@ in {
         d=$'\001'; o=$(printf '%s' "$3" | sed 's/[][\.*^$]/\\&/g'); n=$(printf '%s' "$4" | sed 's/[\&]/\\&/g')
         sed -i "s$d$o$d$n''${d}g" "$1"
       }
+      patch -d 3rd/bee.lua -p1 < ${./c-fixups/bee-filewatch-eventports.patch} >&2
       for b in 3rd/bee.lua 3rd/luamake/bee.lua; do
-        L='defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)'
-        rep $b/bee/filewatch/filewatch.h 3 "$L" "$L || defined(__sun)"
         rep $b/bee/net/bpoll.h 2 '#if defined(__linux__)' '#if defined(__linux__) || defined(__sun)'
         rep $b/bee/net/socket.cpp 1 '#    elif defined(__FreeBSD__) || defined(__OpenBSD__)' '#    elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__sun)'
         rep $b/bee/net/endpoint.cpp 1 '#    if defined(__FreeBSD__) || defined(__OpenBSD__)' '#    if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__sun)'
@@ -91,8 +96,13 @@ in {
         # nixpkgs: the system fmt, not the vendored one
         rm -r $b/3rd/fmt/*; touch $b/3rd/fmt/format.cc
         for f in format.h print.h; do rep $b/bee/nonstd/$f 2 'include <3rd/fmt/fmt' 'include <fmt'; done
-        rep $b/test/test.lua 1 'require "test_filewatch"' ""
       done
+      # the server builds as -os linux: the event-port backend in place of inotify's
+      rep 3rd/bee.lua/compile/common.lua 1 '            "!bee/crash/linux/**/",' '            "!bee/crash/linux/**/", "!bee/filewatch/filewatch_linux.cpp",'
+      printf 'SKIP "filewatch.test_2"\n' >> 3rd/bee.lua/test/test_skip.lua
+      L='defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)'
+      rep 3rd/luamake/bee.lua/bee/filewatch/filewatch.h 3 "$L" "$L || defined(__sun)"
+      rep 3rd/luamake/bee.lua/test/test.lua 1 'require "test_filewatch"' ""
       rep make.lua 1 '        crt = "static",' '        crt = "dynamic",'
       rep 3rd/luamake/scripts/compiler/gcc.lua 1 '        ldflags[#ldflags+1] = "-s"' ""
       rep test/tclient/init.lua 1 "require 'tclient.tests.load-relative-library'" ""
