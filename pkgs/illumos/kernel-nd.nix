@@ -80,6 +80,9 @@
 # 0035-audiohd-alc287-thinkpad-i2s-spk.patch gives audiohd the Realtek ALC287 (lixi's codec) Linux's init for it:
 # no GPIO writes, the EAPD coefficients and EAPD pins, and for ThinkPads whose only speaker pin is 0x17 (Linux's
 # ALC287_FIXUP_THINKPAD_I2S_SPK pin quirk) pin 0x14 off and headphone auto-mute through the speaker amp.
+# 0036-cpr-s3-resume-x86.patch makes suspend to RAM resume: the wake code calls through the function pointers instead
+# of their addresses, masks CR4.PCIDE out of the pre-long-mode CR4, the boot CPU restores XCR0 and PAT, and a failed
+# suspend returns its error (each seen in a QEMU S3 guest; the patch header has the evidence).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -114,7 +117,8 @@
               ../../scripts/patches/0031-hidparser-push-pop.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
               ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
-              ../../scripts/patches/0035-audiohd-alc287-thinkpad-i2s-spk.patch ]
+              ../../scripts/patches/0035-audiohd-alc287-thinkpad-i2s-spk.patch
+              ../../scripts/patches/0036-cpr-s3-resume-x86.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
