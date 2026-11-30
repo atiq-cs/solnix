@@ -73,7 +73,7 @@ N80_SRC	= $(notdir $(wildcard $(N)/orig/*.c))
 N80_OBJ	= $(addprefix $(O)/n80/,$(N80_SRC:.c=.o))
 
 OBJS	= $(O)/if_iwx.o $(O)/iwx_glue.o $(O)/iwx_bus.o $(O)/iwx_gld.o \
-	  $(O)/n80211_giant.o $(O)/n80211_layout.o $(O)/iwx_mbuf.o \
+	  $(O)/n80211_giant.o $(O)/n80211_layout.o $(O)/iwx_mbuf.o $(O)/iwx_rate.o \
 	  $(O)/n80211_crypto.o $(O)/n80211_rbtree.o $(O)/n80211_mbuf.o \
 	  $(O)/n80211_kcompat.o $(O)/n80211_stack.o $(N80_OBJ)
 
@@ -96,7 +96,7 @@ $(O)/inc/.stamp: $(M)/compat/machine/bus.h $(M)/compat/dev/pci/pcivar.h | $(O)
 
 $(O)/if_iwx.o: build/if_iwx_illumos.c $(O)/inc/.stamp | $(O)
 	$(CC) $(KFLAGS) $(KDEFS) $(INC_IWX) -c -o $@ $<
-$(O)/iwx_glue.o: iwx_glue.c $(O)/inc/.stamp | $(O)
+$(O)/iwx_glue.o: iwx_glue.c iwx_rate.h $(O)/inc/.stamp | $(O)
 	$(CC) $(KFLAGS) $(KDEFS) $(INC_IWX) -c -o $@ $<
 $(O)/iwx_bus.o: $(M)/iwm_bus.c $(O)/inc/.stamp | $(O)
 	$(CC) $(KFLAGS) $(KDEFS) $(INC_IWX) -c -o $@ $<
@@ -113,6 +113,8 @@ $(O)/n80211_mbuf.o $(O)/n80211_kcompat.o $(O)/n80211_stack.o: \
 	$(CC) $(KFLAGS) $(KDEFS) $(INC_N80) -c -o $@ $<
 
 $(O)/iwx_mbuf.o: iwx_mbuf.c | $(O)
+	$(CC) $(KFLAGS) $(KDEFS) -I. $(SYSINC) -c -o $@ $<
+$(O)/iwx_rate.o: iwx_rate.c iwx_rate.h | $(O)
 	$(CC) $(KFLAGS) $(KDEFS) -I. $(SYSINC) -c -o $@ $<
 
 $(O)/n80/%.o: $(N)/orig/%.c $(O)/inc/.stamp | $(O)/n80
