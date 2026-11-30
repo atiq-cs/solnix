@@ -21,7 +21,7 @@
  
  #define IWX_CFG_ANY (~0)
  
-@@ -759,6 +766,22 @@
+@@ -759,6 +766,30 @@
  
  	struct rwlock ioctl_rwl;
  
@@ -40,6 +40,14 @@
 +	 */
 +	kmutex_t		sc_lock;
 +	kcondvar_t		sc_cmd_cv;
++
++	/*
++	 * ILLUMOS: the firmware's last TX rate (the TLC update notification's
++	 * rate_n_flags) and its layout (1 or 2; 0 = none since association),
++	 * for dladm: OpenBSD keeps only ifmedia's view of it (iwx_rate.h).
++	 */
++	uint32_t		sc_txrate_n_flags;
++	int			sc_txrate_ver;
 +
  	int sc_cap_off; /* PCIe caps */
  

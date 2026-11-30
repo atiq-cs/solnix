@@ -338,7 +338,9 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 		bcopy(ni->ni_essid, s->s_essid, s->s_esslen);
 		IEEE80211_ADDR_COPY(s->s_bssid, ni->ni_bssid);
 		s->s_rssi = iwm_il_rssi(ic, ni);
-		if (ni->ni_txrate >= 0 && ni->ni_txrate < ni->ni_rates.rs_nrates)
+		/* ni_txrate is a legacy index; an HT node's rate is ni_txmcs */
+		if (!(ni->ni_flags & IEEE80211_NODE_HT) && ni->ni_txrate >= 0 &&
+		    ni->ni_txrate < ni->ni_rates.rs_nrates)
 			s->s_rate = ni->ni_rates.rs_rates[ni->ni_txrate] &
 			    IEEE80211_RATE_VAL;
 		if (ni->ni_chan != NULL && ni->ni_chan != IEEE80211_CHAN_ANYC) {

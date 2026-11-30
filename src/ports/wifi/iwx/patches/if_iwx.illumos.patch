@@ -163,7 +163,24 @@
  		err = bus_dmamap_load_mbuf(sc->sc_dmat, data->map, m,
  		    BUS_DMA_NOWAIT | BUS_DMA_WRITE);
  		if (err) {
-@@ -10291,7 +10326,14 @@
+@@ -8806,6 +8841,8 @@
+ 	    IWX_TLC_MNG_UPDATE_NOTIF);
+ 	if (cmd_ver != IWX_FW_CMD_VER_UNKNOWN && cmd_ver >= 3)
+ 		rate_n_flags_ver2 = 1;
++	sc->sc_txrate_n_flags = rate_n_flags;	/* ILLUMOS: for iwx_rate.c */
++	sc->sc_txrate_ver = rate_n_flags_ver2 ? 2 : 1;
+ 	if (rate_n_flags_ver2) {
+ 		uint32_t mod_type = (rate_n_flags & IWX_RATE_MCS_MOD_TYPE_MSK);
+ 		if (mod_type == IWX_RATE_MCS_VHT_MSK) {
+@@ -9226,6 +9263,7 @@
+ 	/* Start at lowest available bit-rate. Firmware will raise. */
+ 	in->in_ni.ni_txrate = 0;
+ 	in->in_ni.ni_txmcs = 0;
++	sc->sc_txrate_ver = 0;	/* ILLUMOS: no TLC rate for this BSS yet */
+ 
+ 	err = iwx_rs_init(sc, in);
+ 	if (err) {
+@@ -10291,7 +10329,14 @@
  		/* need to send management frames even if we're not RUNning */
  		m = mq_dequeue(&ic->ic_mgtq);
  		if (m) {
@@ -179,7 +196,7 @@
  			goto sendit;
  		}
  
-@@ -10302,7 +10344,7 @@
+@@ -10302,7 +10347,7 @@
  		m = ifq_dequeue(&ifp->if_snd);
  		if (!m)
  			break;
@@ -188,7 +205,7 @@
  		    (m = m_pullup(m, sizeof (*eh))) == NULL) {
  			ifp->if_oerrors++;
  			continue;
-@@ -10879,7 +10921,15 @@
+@@ -10879,7 +10924,15 @@
  
  	m0 = data->m;
  	while (m0 && offset + minsz < IWX_RBUF_SIZE) {
@@ -205,7 +222,7 @@
  		qid = pkt->hdr.qid;
  		idx = pkt->hdr.idx;
  
-@@ -10923,11 +10973,11 @@
+@@ -10923,11 +10976,11 @@
  			size_t maxlen = IWX_RBUF_SIZE - offset - minsz;
  			nextoff = offset +
  			    roundup(len, IWX_FH_RSCSR_FRAME_ALIGN);
@@ -219,7 +236,7 @@
  			    !iwx_rx_pkt_valid(nextpkt)) {
  				/* No need to copy last frame in buffer. */
  				if (offset > 0)
-@@ -10940,7 +10990,7 @@
+@@ -10940,7 +10993,7 @@
  				 * packet. Always copy from offset zero to
  				 * preserve m_pkthdr.
  				 */
@@ -228,7 +245,7 @@
  				if (m == NULL) {
  					ifp->if_ierrors++;
  					m_freem(m0);
-@@ -12128,13 +12178,13 @@
+@@ -12128,13 +12181,13 @@
  	/* Print version info and MAC address on first successful fw load. */
  	sc->attached = 1;
  	if (sc->sc_pnvm_ver) {
@@ -244,7 +261,7 @@
  		    DEVNAME(sc), sc->sc_hw_rev & IWX_CSR_HW_REV_TYPE_MSK,
  		    sc->sc_fwver, ether_sprintf(sc->sc_nvm.hw_addr));
  	}
-@@ -12363,7 +12413,9 @@
+@@ -12363,7 +12416,9 @@
  		printf("\n");
  		return;
  	}
@@ -255,7 +272,7 @@
  
  	/* Clear pending interrupts. */
  	IWX_WRITE(sc, IWX_CSR_INT_MASK, 0);
-@@ -12760,14 +12812,28 @@
+@@ -12760,14 +12815,28 @@
  {
  	struct iwx_softc *sc = arg1;
  	struct ifnet *ifp = &sc->sc_ic.ic_if;
@@ -288,7 +305,7 @@
  		return;
  	}
  
-@@ -12779,8 +12845,8 @@
+@@ -12779,8 +12848,8 @@
  	if (!fatal && (ifp->if_flags & (IFF_UP | IFF_RUNNING)) == IFF_UP)
  		iwx_init(ifp);
  
