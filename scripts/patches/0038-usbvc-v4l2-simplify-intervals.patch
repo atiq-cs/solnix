@@ -1,0 +1,131 @@
+solnix: usbvc: report frame intervals as reduced fractions.
+
+PROBLEM: UVC frame intervals are in 100 ns units, and 0033's
+VIDIOC_ENUM_FRAMEINTERVALS, like VIDIOC_G_PARM and VIDIOC_S_PARM before it,
+reports them raw: a 30 fps camera's 333333 becomes 333333/10000000 s, which
+is 30.00003 fps.  Applications compare rates with nominal ones.  GNOME
+Snapshot keeps only cameras whose caps intersect framerate [0/1, 30/1]
+(aperture's SUPPORTED_CAPS), so with usbvc it finds no camera at all and
+shows "No Camera Found".  Linux's uvcvideo reduces every interval it reports
+(v4l2_simplify_fraction(..., 8, 333)), so the same camera reads 1/30 there.
+
+FIX: usbvc_simplify_fraction() replaces an interval with the last convergent
+of its continued fraction, at most 8 terms, stopping before a term of 333 or
+more after the first two (what is left is the rounding of the rate to
+100 ns): 333333 -> 1/30, 666666 -> 1/15, 400000 -> 1/25, 166666 -> 1/60.  A
+fraction with nothing simpler near it is unchanged.  VIDIOC_ENUM_FRAMEINTERVALS
+(discrete and stepwise), VIDIOC_G_PARM and the interval VIDIOC_S_PARM returns
+use it.  The device still gets its own exact interval: S_PARM converts the
+application's fraction to 100 ns units and picks the nearest interval the
+frame descriptor lists, as before, so 1/30 commits 333333.
+
+TEST: scripts/test-usbvc-v4l2.sh runs the tree's own usbvc_simplify_fraction(),
+ENUM_FRAMEINTERVALS, S_PARM and G_PARM against userland mocks.  A tree with
+0033 and without this patch fails the interval and parm checks.
+
+diff -ruN a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
+--- a/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
++++ b/usr/src/uts/common/io/usb/clients/video/usbvc/usbvc_v4l2.c
+@@ -57,6 +57,7 @@
+ static int usbvc_v4l2_enum_frameintervals(usbvc_state_t *,
+     struct v4l2_frmivalenum *);
+ static int usbvc_v4l2_try_format(usbvc_state_t *, struct v4l2_format *);
++static void usbvc_simplify_fraction(uint32_t *, uint32_t *);
+ /* Video controls that supported by usbvc driver */
+ static usbvc_v4l2_ctrl_map_t usbvc_v4l2_ctrls[] = {
+ 	{
+@@ -1562,6 +1563,56 @@
+ 	return (USB_SUCCESS);
+ }
+ 
++/*
++ * usbvc_simplify_fraction:
++ *	Replace *num / *den with the simplest fraction close to it, so that a
++ *	UVC frame interval in 100 ns units reads as the rate the device means:
++ *	333333/10000000 (30.00003 fps) becomes 1/30.  Applications compare the
++ *	rate with nominal ones (GNOME Snapshot drops a camera whose rates all
++ *	exceed 30/1), and Linux's uvcvideo reports intervals the same way.
++ *
++ *	The fraction is expanded as a continued fraction of at most
++ *	USBVC_FRAC_TERMS terms, and *num / *den becomes its last convergent.
++ *	A term of USBVC_FRAC_THRESHOLD or more ends the expansion before that
++ *	term, since what is left is the rounding of a rate to 100 ns; the
++ *	first two terms are always kept, so a short interval (1/1000) is not
++ *	reduced to zero.  Every convergent's terms are at most the original
++ *	ones, so nothing overflows.  A zero denominator is left alone.
++ */
++#define	USBVC_FRAC_TERMS	8
++#define	USBVC_FRAC_THRESHOLD	333
++
++static void
++usbvc_simplify_fraction(uint32_t *num, uint32_t *den)
++{
++	uint32_t	x = *num, y = *den, a, r, t;
++	uint32_t	p = 1, q = 0;	/* the latest convergent p/q */
++	uint32_t	pp = 0, qq = 1;	/* the one before it */
++	uint_t		n;
++
++	for (n = 0; n < USBVC_FRAC_TERMS && y != 0; n++) {
++		a = x / y;
++		if (a >= USBVC_FRAC_THRESHOLD && n >= 2)
++			break;
++		t = a * p + pp;
++		pp = p;
++		p = t;
++		t = a * q + qq;
++		qq = q;
++		q = t;
++		if (a >= USBVC_FRAC_THRESHOLD)
++			break;
++		r = x - a * y;
++		x = y;
++		y = r;
++	}
++	if (q != 0) {
++		*num = p;
++		*den = q;
++	}
++}
++
++
+ /* For the given interval, find the closest frame interval to it. */
+ static uint32_t
+ usbvc_find_interval(usbvc_frames_t *frame, uint32_t interval)
+@@ -1755,6 +1806,7 @@
+ 	bcopy(&ctrl, &strm_if->ctrl_pc, sizeof (usbvc_vs_probe_commit_t));
+ 
+ 	LE_TO_UINT32(ctrl.dwFrameInterval, 0, i);
++	usbvc_simplify_fraction(&i, &c);
+ 	parm->parm.capture.timeperframe.numerator = i;
+ 	parm->parm.capture.timeperframe.denominator = c;
+ 
+@@ -1797,6 +1849,7 @@
+ 	 * descriptors is in 100ns unit.
+ 	 */
+ 	d = USBVC_FRAME_INTERVAL_DENOMINATOR;
++	usbvc_simplify_fraction(&n, &d);
+ 	parm->parm.capture.timeperframe.numerator = n;
+ 	parm->parm.capture.timeperframe.denominator = d;
+ 
+@@ -1931,6 +1984,8 @@
+ 		fi->type = V4L2_FRMIVAL_TYPE_DISCRETE;
+ 		fi->discrete.numerator = ival;
+ 		fi->discrete.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++		usbvc_simplify_fraction(&fi->discrete.numerator,
++		    &fi->discrete.denominator);
+ 	} else if (nival == 0 && fi->index == 0) {
+ 		min = frame->dwMinFrameInterval;
+ 		max = frame->dwMaxFrameInterval;
+@@ -1943,6 +1998,12 @@
+ 		fi->stepwise.min.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
+ 		fi->stepwise.max.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
+ 		fi->stepwise.step.denominator = USBVC_FRAME_INTERVAL_DENOMINATOR;
++		usbvc_simplify_fraction(&fi->stepwise.min.numerator,
++		    &fi->stepwise.min.denominator);
++		usbvc_simplify_fraction(&fi->stepwise.max.numerator,
++		    &fi->stepwise.max.denominator);
++		usbvc_simplify_fraction(&fi->stepwise.step.numerator,
++		    &fi->stepwise.step.denominator);
+ 	} else {
+ 		mutex_exit(&usbvcp->usbvc_mutex);
+ 

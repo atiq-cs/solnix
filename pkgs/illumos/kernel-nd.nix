@@ -75,6 +75,9 @@
 # consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
 # device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
 # (PipeWire's spa-v4l2 skips a format whose sizes it cannot enumerate).  scripts/test-usbvc-v4l2.sh.
+# 0038-usbvc-v4l2-simplify-intervals.patch reports usbvc's 100 ns frame intervals as reduced fractions (333333/10000000
+# becomes 1/30, as Linux's uvcvideo reports it) in ENUM_FRAMEINTERVALS, G_PARM and S_PARM: GNOME Snapshot drops a camera
+# whose rates all exceed 30/1, and 30.00003 does.  It touches no header, so gate.nix (the proto) does not take it.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -107,7 +110,8 @@
               ../../scripts/patches/0026-vmem-create-shift-uts.patch
               ../../scripts/patches/0031-hidparser-push-pop.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
-              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch ]
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
+              ../../scripts/patches/0038-usbvc-v4l2-simplify-intervals.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -241,6 +245,8 @@ derivation {
       || { echo "FATAL: usbvc chpoll patch (0032) not applied" >&2; exit 1; }
     grep -q '^usbvc_v4l2_enum_framesizes(' $V/usbvc_v4l2.c && grep -q 'VIDIOC_ENUM_FRAMESIZES' usr/src/uts/common/sys/videodev2.h \
       || { echo "FATAL: usbvc V4L2 frame enumeration patch (0033) not applied" >&2; exit 1; }
+    grep -q '^usbvc_simplify_fraction(' $V/usbvc_v4l2.c \
+      || { echo "FATAL: usbvc reduced frame interval patch (0038) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
