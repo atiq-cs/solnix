@@ -306,5 +306,6 @@ ufm:ufm 0666 root sys
 vnic:* 0666 root sys
 clone:vnic 0666 root sys
 wc:* 0600 root sys
+ksensor:* 0444 root sys
 daplt:* 0644 root sys
 rsm:* 0666 root sys
