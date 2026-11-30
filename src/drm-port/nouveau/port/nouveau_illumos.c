@@ -7,8 +7,10 @@
  *   _init/_fini/_info: modlinkage for the "nouveau" driver; _init brings up
  *     the OpenBSD compat layer (obsd_compat_init).
  *   attach (DDI): pci_config_setup, check the node is an NVIDIA display
- *     controller, create the card<N> and renderD<128+N> minors.  Nothing
- *     touches the GPU yet: no BAR is mapped and no firmware is read.
+ *     controller, create the card<N> and renderD<128+N> minors.  No BAR is
+ *     mapped and no firmware is read.  With runpm (the default) the GPU is
+ *     parked in PCI D3hot until the first open, and nouveau.conf's
+ *     ddi-forceattach brings this attach to early boot.
  *   first open of card0 or renderD128: the nouveau attach
  *     (nouveau_obsd_attach in the port patch of nouveau_drm.c: drm_attach_pci,
  *     then nvkm_device_pci_new and nouveau_drm_device_init, which boots
@@ -411,9 +413,29 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    1) != 0)
 		il->il_pmtq = ddi_taskq_create(dip, "nouveau_pm", 1,
 		    TASKQ_DEFAULTPRI, 0);
+	/*
+	 * Until the first open nothing manages the GPU (GSP-RM is not up), and
+	 * a powered GPU nothing manages heats: the X1 Extreme Gen 5's went 53
+	 * to 94 C in ten minutes (scripts/patches/0005).  So with runtime
+	 * power-off on, put it where N5 leaves it after a detach, D3hot; the
+	 * first open brings it back to D0 through the same BAR check
+	 * (nouveau_il_drm_attach).
+	 * shortcut: no check for a boot framebuffer inside this GPU's BARs (a
+	 * BIOS discrete-only graphics mode), so set runpm=0 there; lixi runs
+	 * hybrid with its console on i915, and a g5 has no framebuffer.
+	 */
+	if (il->il_pmtq != NULL) {
+		mutex_enter(&il->il_lock);
+		nouveau_il_pci_power(il, 1);
+		if (il->il_d3)
+			il->il_offs++;
+		mutex_exit(&il->il_lock);
+	}
 	nouveau_il_dips[inst] = dip;
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
-	    "open\n", inst, ven, pci_config_get16(il->il_cfg, PCI_ID_REG + 2));
+	    "open, %s until then\n", inst, ven,
+	    pci_config_get16(il->il_cfg, PCI_ID_REG + 2),
+	    il->il_d3 ? "D3hot" : "D0");
 	ddi_report_dev(dip);
 	return (DDI_SUCCESS);
 
