@@ -41,6 +41,15 @@ let
   ded = cfg.profile == "dedicated";
   opp = cfg.profile == "opportunistic";
   str = v: if v == null then "auto" else toString v;
+  # The kernel batch: the illumos kernel, and the modules built against its patched source tree or with solnix-kmod-dev. Their
+  # rows come only from the orchestrator's kernel batch on the OI build host. illumos-kernel-nd runs onbld's bldenv and dmake
+  # from /opt/onbld with a host PATH (kernel-nd.nix), so drv-gate --closure FAILs A1-path on it and on every module whose
+  # closure holds it. A served row does not help either: the drivers' build inputs illumos-src-patched and solnix-kmod-dev
+  # are build-only and never rowed, so no builder can ever substitute them. A builder that plans these jobs declines all of
+  # them on every tick (lxb1, 2026-11-30: nvidia-oss-modules, nvidia-oss-cuda-modules and nvidia-drm-driver, on lixi, x1
+  # and x2). i915, nouveau and iwx need only kernel-nd, so a builder can vote on them once kernel-nd is served: not here.
+  kernelBatch = [ "illumos-kernel" "illumos-kernel-nd" "illumos-src-patched" "nvidia-oss-modules" "nvidia-oss-cuda-modules"
+    "nvidia-drm-driver" "dgputemp" "touchpad-driver" "tphkey-driver" ];
   # the script's settings (builder-zone.nix exports the same)
   env = {
     BUILDER_AGENT = cfg.agentId;
@@ -98,10 +107,11 @@ in
       description = "Start no job while this many CPUs are busy with other work (null: whenever a job's cores are idle)."; };
     nice = lib.mkOption { type = lib.types.ints.between 0 19; default = 19; description = "nice value of every build."; };
     skipPnames = lib.mkOption { type = lib.types.listOf (lib.types.strMatching "[][A-Za-z0-9._+*?-]+");
-      default = [ "*-seed" "illumos-early" "illumos-userland" ];
+      default = [ "*-seed" "illumos-early" "illumos-userland" ] ++ kernelBatch;
       description = ''
         Queue pnames the builder never plans (ksh93 patterns: *-seed). Default: the seed rows, illumos-early and illumos-userland,
-        which no solnix host builds (the seed builder publishes them); each tick spent its whole plan on 17 of them.
+        which no solnix host builds (the seed builder publishes them); each tick spent its whole plan on 17 of them. Then the
+        kernel batch (kernelBatch, in this file's let), which only the OI build host builds. A host that sets its own list adds these itself.
       ''; };
     memoryHeavy = lib.mkOption { type = lib.types.attrsOf lib.types.ints.positive; default = { "nodejs-24" = 100; };
       example = { "nodejs-24" = 100; "llvm-*" = 48; };
