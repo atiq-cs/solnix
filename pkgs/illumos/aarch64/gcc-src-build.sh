@@ -63,11 +63,21 @@ done
 # the drivers (bin/gcc, cpp, ...) NEED libkstat.so.1, which the libc slice lacks: a copy in $out/lib, already first on their RUNPATH
 # (x86 uses libc-extra for this; without it ldd took the host /lib/libkstat, publish gate dixa4 2026-10-31). It NEEDs libc only.
 cp "$gate/lib/libkstat.so.1" "$out/lib/"; chmod u+w "$out/lib/libkstat.so.1"
-# every other ELF in $out: a store RUNPATH, never the stage0 compiler's /opt/gcc-14.
+# every other ELF in $out: a store RUNPATH, never stage0's (the seed gcc wrapper's -R to the seed gcc.lib).
 find "$out" -type f | while read -r f; do
   [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ] || continue
   /usr/bin/elfdump -d "$f" 2>/dev/null | grep -q NEEDED || continue
   chmod u+w "$f"; /usr/bin/elfedit -e "dyn:runpath $out/lib:$libcDir" "$f"
+done
+# stage0's store paths are dead text in the out: the old RUNPATH strings elfedit leaves in .dynstr, and the DWARF of the
+# compiler binaries (stage0's C++ headers, its static libstdc++). Nix's scan would make the seed gcc and its lib a runtime
+# reference. Overwrite the hashes in place, same length (nixpkgs' remove-references-to; ../gcc15-src.nix does the same).
+s0gcc=$(sed -n 's|^exec \([^ ]*\)/bin/gcc .*|\1|p' "$stage0/bin/gcc")
+s0lib=$(sed -n 's|.*-Wl,-R,\([^ ]*\)/lib .*|\1|p' "$stage0/bin/gcc")
+[ -n "$s0gcc" ] && [ -n "$s0lib" ] || { echo "FATAL: no gcc or gcc.lib in $stage0/bin/gcc" >&2; exit 1; }
+for h in "$(basename "$s0gcc" | cut -c1-32)" "$(basename "$s0lib" | cut -c1-32)"; do
+  grep -rlaF "$h" "$out" "$lib" | while read -r f; do chmod u+w "$f"; LC_ALL=C sed -i "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" "$f"; done
+  ! grep -rlaF "$h" "$out" "$lib" >/dev/null || { echo "FATAL: $out/$lib still names stage0 ($h)" >&2; exit 1; }
 done
 # every shipped archive's armap without a date; cc1/cc1plus executable_checksum = md5(name-buildKey) (../gcc-src.nix says why)
 find "$out" "$lib" -name '*.a' -type f | while read -r f; do chmod u+w "$f"; /usr/gnu/bin/ranlib -D "$f"; done
