@@ -81,6 +81,9 @@
 #    BLD3_BUILDER=<origin/main's solnix-builder.sh, before bld3>: it fails each of these (else SKIPped, not passed).
 #    fwatch's process walk ends in a non-global zone (zsched is its own parent). ZS_BUILDER=<origin/main's solnix-builder.sh, before
 #    zw1>: its walk spins (else SKIPped, not passed).
+# 20. guard1: a first publish whose drv has an input that fails nix-store --verify-path (root wrote into it, as the 11-29 __pycache__
+#    did) is declined before the stage, never submitted, never memo'd; once the input verifies, the next tick publishes it.
+#    G1_BUILDER=<origin/main's solnix-builder.sh, before guard1>: it submits it (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
 bad=0; ok() { print "ok: $1"; }; no() { print "FAIL: $1"; bad=1; }
@@ -1873,6 +1876,28 @@ if neg19 "probe-blind"; then S0=$S S=$BLD3_BUILDER; tk19 a0 BUILDER_STATE=$W/st1
 tk19 a0 BUILDER_STATE=$W/st19f BUILDER_GATES=$W/gates19; print -r -- "$out" | grep ' a0b' | sed 's/^/   19f /'
 [[ $(ls "$W/st19f/tried/" 2> /dev/null | grep -c 'qb-a0b-.*\.pub$') == 0 && $(begun a0b) == 0 ]] && has "decline a0b: the host, not the out, failed pre-submit-check.sh --leaf" &&
   ok "the drv gate's served-state probe blind (leaf mode cannot judge): the host's failure, not memo'd, a later tick retries" || no "19f a0b: $(print -r -- "$out" | grep ' a0b')"
+# 20. A modified input (a root process wrote into it) makes the drv's build not the drv's. vin reads vdep at build time; a nix-store
+# wrapper fails --verify-path for vdep while VPBAD names it, since damaging a real store path would need root and edit the store.
+mk19 vin "vin = mk \"qb-vin-${W##*/}\" \"read x < \${dep}; echo \$x-in > \$out\" { }; vdep = dep;" "dep = mk \"qb-vdep-${W##*/}\" \"echo vdep-${W##*/} > \$out\" { };"
+VI20=$(e19 vin vin) VD20=$(e19 vin vdep); pub19 "vin@$VI20"; [[ -n $VI20 && -n $VD20 ]] || no "fixture 20: $VI20 $VD20"
+nix build --no-link "git+file://$W/r19vin?ref=main#packages.x86_64-solaris.vdep" >> "$W/fixture.log" 2>&1 || no "fixture 20: vdep does not build"
+mkdir -p "$W/vp20"; { print '#!/bin/sh'; print '[ "$1" = --verify-path ] && [ -n "$VPBAD" ] && for p; do case $p in *"$VPBAD"*)'
+  print '  echo "error: path '"'"'$p'"'"' was modified! expected hash '"'"'sha256:0'"'"', got '"'"'sha256:1'"'"'" >&2; exit 1;; esac; done'
+  print "exec $W/vp/nix-store \"\$@\""; } > "$W/vp20/nix-store"; chmod +x "$W/vp20/nix-store"
+tk20() { tk19 vin BUILDER_PATH="$W/vp20:$W/vp:$W/fk:$PATH" "$@"; }
+r19 vin > "$W/p19.json"
+if [[ -n ${G1_BUILDER:-} ]]; then S0=$S S=$G1_BUILDER; tk20 BUILDER_STATE=$W/st20o VPBAD=${VD20#/nix/store/}; S=$S0
+  [[ $(begun vin) == 1 ]] && ok "NEG origin/main's builder ($G1_BUILDER): a drv whose input fails --verify-path is submitted" ||
+    no "G1 vin: $(print -r -- "$out" | grep ' vin')"
+  find "$W/hc" -name "$(print -r -- "${VI20#/nix/store/}" | cut -c1-32).narinfo" -exec rm -f {} +	# unserved again
+else print "SKIP origin/main modified-input negative control: G1_BUILDER unset (not counted as a pass)"; fi
+tk20 BUILDER_STATE=$W/st20 VPBAD=${VD20#/nix/store/}; print -r -- "$out" | grep ' vin' | sed 's/^/   20 /'
+[[ $(begun vin) == 0 && $(cl19 "$VI20") == 0 && $(ls "$W/st20/tried/" 2> /dev/null | grep -c 'qb-vin-.*\.pub$') == 0 ]] &&
+  has "decline vin: an input of .*qb-vin-.* fails nix-store --verify-path, so its build is not this drv's \(.*qb-vdep-.* was modified" &&
+  ok "NEG an input fails --verify-path: declined before the stage, never submitted, not memo'd" || no "20 vin: $(print -r -- "$out" | grep ' vin')"
+tk20 BUILDER_STATE=$W/st20; print -r -- "$out" | grep ' vin' | sed 's/^/   20b /'
+[[ $(begun vin) == 1 && $(cl19 "$VI20") == 1 ]] && has "vin: published $VI20 " &&
+  ok "the same drv once its inputs verify: the next tick publishes it (the input check passes intact inputs)" || no "20b vin: $(print -r -- "$out" | grep ' vin')"
 rm -f "$W/bearer"
 (( bad )) && print "RESULT: FAIL" || print "RESULT: PASS"
 exit $bad
