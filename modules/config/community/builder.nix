@@ -61,6 +61,9 @@ let
     BUILDER_QUEUE_AUTH = cfg.queueAuth; BUILDER_SSH_KEYGEN = "${s.openssh}/bin/ssh-keygen";
     BUILDER_EGRESS = if idk then "1" else "0";   # register the egress address (identified builders only)
     BUILDER_PUBLISH_KEY = config.solnix.builder.identityKeyFile; BUILDER_PUBLISH_ID = cfg.agentId;   # publish, sshsig, egress
+    # The builder runs python as root (gate-checks.py, cache-submit.py), and the store is root-writable on illumos, so a missing
+    # or stale .pyc became a __pycache__ written into the interpreter's store path (an aarch64 builder's gate python, 2026-11-22).
+    PYTHONDONTWRITEBYTECODE = "1";
   } // lib.optionalAttrs (cfg.flake != null) {
     BUILDER_FLAKE = cfg.flake;   # null: the script's default (git.solnix.io main), so no host's env moves unless it sets this
   } // lib.optionalAttrs pub {
