@@ -85,8 +85,18 @@ struct iwm_gld {
 #define	IWM_PRIV_WPA_PSK	"_wpa_psk"
 #define	IWM_PMK_LEN		32
 
+/*
+ * _txrate (read-only): the TX rate the firmware last reported, in full, e.g.,
+ * "866.7 vht mcs9 nss2 80MHz gi0.4". dladm's own fields can't carry it:
+ * show-wifi's SPEED comes from wl_rates_t, one signed char of 500 kb/s
+ * units (63.5 Mb/s at most), and its MODE is a/b/g/n only. Empty when the
+ * driver has no rate (not associated, or iwm, which doesn't report one).
+ */
+#define	IWM_PRIV_TXRATE		"_txrate"
+
 static char *iwm_priv_props[] = {
 	IWM_PRIV_WPA_PSK,
+	IWM_PRIV_TXRATE,
 	NULL
 };
 
@@ -337,7 +347,9 @@ iwm_m_unicst(void *arg, const uint8_t *macaddr)
  * mc_getstat: the generic MAC counters from the OpenBSD ifnet (iwm_il_stats),
  * so link:0:<link> rbytes64/ipackets64/... and `dladm show-link -s` move. The
  * byte counts are of the Ethernet frames on the OpenBSD side of the wifi
- * plugin translation. Raw giant, as iwm_gld_link_hook: n80211_giant_exit
+ * plugin translation. IFSPEED is the current TX PHY rate, as the illumos wifi
+ * drivers report it (iwn_m_stat, arn_m_stat), so `dladm show-phys` SPEED and
+ * kstat ifspeed show it. Raw giant, as iwm_gld_link_hook: n80211_giant_exit
  * would hand queued RX to mac_rx from inside a stat read.
  */
 static int
@@ -345,11 +357,21 @@ iwm_m_stat(void *arg, uint_t stat, uint64_t *val)
 {
 	struct iwm_gld *g = arg;
 	struct iwm_il_stats st;
+	struct iwm_il_state ls;
 
 	mutex_enter(&n80211_giant);
 	iwm_il_stats(g->g_sc, &st);
+	if (stat == MAC_STAT_IFSPEED)
+		iwm_il_getstate(g->g_sc, &ls);
 	mutex_exit(&n80211_giant);
 	switch (stat) {
+	case MAC_STAT_IFSPEED:
+		/* s_rate is a legacy rate; on an HT node it isn't the TX rate */
+		if (ls.s_kbps != 0)
+			*val = (uint64_t)ls.s_kbps * 1000;
+		else
+			*val = ls.s_ht ? 0 : (uint64_t)ls.s_rate * 500000;
+		break;
 	case MAC_STAT_IPACKETS:
 		*val = st.st_ipackets;
 		break;
@@ -573,10 +595,33 @@ iwm_m_getprop(void *arg, const char *name, mac_prop_id_t id, uint_t sz,
 			err = EINVAL;
 			break;
 		}
-		r->wl_rates_num = 1;
-		r->wl_rates_rates[0] = (char)st.s_rate;
+		/*
+		 * wl_get_desrates's one rate, in 500 kb/s units. The field is
+		 * a char (wifi_ioctl.h wl_rates_t), so a rate above 63.5 Mb/s
+		 * has no truthful value: report none (show-wifi prints "--")
+		 * rather than a wrapped or clamped number. _txrate has it.
+		 */
+		bzero(r, sizeof (*r));
+		if (st.s_kbps != 0 && st.s_kbps <= 63500) {
+			r->wl_rates_num = 1;
+			r->wl_rates_rates[0] = (char)(st.s_kbps / 500);
+		} else if (st.s_kbps == 0 && st.s_rate != 0) {
+			r->wl_rates_num = 1;
+			r->wl_rates_rates[0] = (char)st.s_rate;
+		}
 		break;
 	}
+	case MAC_PROP_PRIVATE:
+		if (name == NULL || strcmp(name, IWM_PRIV_TXRATE) != 0) {
+			err = ENOTSUP;
+			break;
+		}
+		if (sz < sizeof (st.s_txrate)) {
+			err = EINVAL;
+			break;
+		}
+		(void) strlcpy(val, st.s_txrate, sz);
+		break;
 	case MAC_PROP_WL_ENCRYPTION:
 		if (sz < sizeof (wl_encryption_t)) {
 			err = EINVAL;
@@ -780,6 +825,8 @@ iwm_m_propinfo(void *arg, const char *name, mac_prop_id_t id,
 	case MAC_PROP_PRIVATE:
 		if (name != NULL && strcmp(name, IWM_PRIV_WPA_PSK) == 0)
 			mac_prop_info_set_perm(ph, MAC_PROP_PERM_WRITE);
+		else if (name != NULL && strcmp(name, IWM_PRIV_TXRATE) == 0)
+			mac_prop_info_set_perm(ph, MAC_PROP_PERM_READ);
 		break;
 	default:
 		break;

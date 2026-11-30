@@ -131,6 +131,7 @@ if_setlladdr(struct ifnet *ifp, const uint8_t *lladdr)
 /* --------------------------------------------- GLDv3 callbacks (via gld) --- */
 
 #include "../iwm/iwm_il.h"
+#include "iwx_rate.h"
 
 int
 iwm_il_start(void *arg)
@@ -269,7 +270,13 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 		bcopy(ni->ni_essid, s->s_essid, s->s_esslen);
 		IEEE80211_ADDR_COPY(s->s_bssid, ni->ni_bssid);
 		s->s_rssi = iwx_il_rssi(ic, ni);
-		if (ni->ni_txrate >= 0 && ni->ni_txrate < ni->ni_rates.rs_nrates)
+		/*
+		 * ni_txrate indexes the legacy rate set and stays 0 on an HT
+		 * or VHT node (iwx_rs_update sets only ni_txmcs), which used
+		 * to read as 6 Mb/s for every 11n/11ac link.
+		 */
+		if (!(ni->ni_flags & IEEE80211_NODE_HT) && ni->ni_txrate >= 0 &&
+		    ni->ni_txrate < ni->ni_rates.rs_nrates)
 			s->s_rate = ni->ni_rates.rs_rates[ni->ni_txrate] &
 			    IEEE80211_RATE_VAL;
 		if (ni->ni_chan != NULL && ni->ni_chan != IEEE80211_CHAN_ANYC) {
@@ -278,6 +285,17 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 			s->s_5ghz = IEEE80211_IS_CHAN_5GHZ(ni->ni_chan) ? 1 : 0;
 		}
 		s->s_ht = (ni->ni_flags & IEEE80211_NODE_HT) ? 1 : 0;
+	}
+	/* The firmware's own TX rate, once it has reported one for this BSS. */
+	if (s->s_connected && sc->sc_txrate_ver != 0) {
+		struct iwx_txrate tr;
+
+		if (iwx_txrate_decode(sc->sc_txrate_n_flags, sc->sc_txrate_ver,
+		    &tr) == 0) {
+			s->s_kbps = tr.tr_kbps;
+			iwx_txrate_format(&tr, s->s_txrate,
+			    sizeof (s->s_txrate));
+		}
 	}
 }
 
