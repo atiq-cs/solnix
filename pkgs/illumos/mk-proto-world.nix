@@ -91,8 +91,32 @@
   # iconvKeep: the usr/lib/iconv entries that stay in out (a list file, one path per line relative to usr/lib/iconv). Every other
   # usr/lib/iconv entry moves to the `iconv` output (solnix.i18n.iconv.extra puts it back on a system). null: all stay in out.
 , iconvKeep ? null
+  # aarch64: the world for the aarch64 gate proto (LP64 only: lib/64 and usr/lib/64 are links to ., no 32-bit libraries, no
+  # lx brand). The builder is the x86 text with the rewrites below (aarch64Text), so every x86 drv stays byte-identical, and
+  # a rewrite whose x86 text is gone fails the eval instead of silently doing nothing. An aarch64 caller passes its own
+  # dropUnloadable, measured on its proto.
+, aarch64 ? false
 }:
 
+let
+  # aarch64Text: [ x86 text, aarch64 text ] pairs applied to the builder, one per x86-only step:
+  #   the iconv check: one ABI, so one module directory and no usr/lib/iconv/amd64;
+  #   the lx brand: the aarch64 kernel has none, so there is no lx_brand.so.1 to move or re-interpret (lx stays empty).
+  # The lib/amd64 loops need no rewrite: they find nothing in an LP64-only proto.
+  aarch64Text = [
+    [ "for m in usr/lib/iconv/UTF-8%UTF-16.so usr/lib/iconv/amd64/UTF-8%UTF-16.so usr/lib/iconv/UTF-16%UTF-8.so usr/lib/iconv/amd64/UTF-16%UTF-8.so; do"
+      "for m in usr/lib/iconv/UTF-8%UTF-16.so usr/lib/iconv/UTF-16%UTF-8.so; do" ]
+    [ "n64=$(ls usr/lib/iconv/amd64 | grep -c '\\.so$')"
+      "n64=$n32" ]
+    [ "mkdir -p \"$lx/usr/lib/amd64\"" "mkdir -p \"$lx\"" ]
+    [ "for f in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do" "for f in; do" ]
+    [ "lxinterp usr/lib/lx_brand.so.1 lib/ld.so.1" ": no lx brand on aarch64" ]
+    [ "lxinterp usr/lib/amd64/lx_brand.so.1 lib/64/ld.so.1" ":" ]
+  ];
+  rewrite = acc: r: let new = builtins.replaceStrings [ (builtins.elemAt r 0) ] [ (builtins.elemAt r 1) ] acc; in
+    if new == acc then throw "mk-proto-world: an aarch64 rewrite found no x86 text: ${builtins.elemAt r 0}" else new;
+  forArch = t: if aarch64 then builtins.foldl' rewrite t aarch64Text else t;
+in
 derivation {
   inherit name system gate; pname = name;
   # NixOS convention: headers + link-time files in `dev`, out of the runtime closure.
@@ -108,7 +132,7 @@ derivation {
   dropArg = builtins.concatStringsSep " " dropUnloadable;
   depsArg = builtins.concatStringsSep " " deps;
   iconvKeepList = if iconvKeep == null then "" else iconvKeep;
-  args = [ "-c" (''
+  args = [ "-c" (forArch ''
     set -eu
     export PATH=/usr/bin:/usr/sbin
     mkdir -p "$out/.world"
