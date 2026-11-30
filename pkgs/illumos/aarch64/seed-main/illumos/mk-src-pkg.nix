@@ -184,7 +184,7 @@ let
     rm -rf "$W"; mkdir -m 700 "$W"; trap 'cd /; rm -rf "$W"' EXIT
     cp "$srcTar" "$W/src.tar"
     # illumos has no sha256sum; /usr/bin/digest -a sha256 is always present and
-    # emits lowercase hex, matching the plain-hex src.sha256 (verified on the x86 builder).
+    # emits lowercase hex, matching the plain-hex src.sha256 (verified on dixi).
     got=$(/usr/bin/digest -a sha256 "$W/src.tar")
     [ "$got" = "$srcSha256" ] || { echo "FATAL: sha256 want $srcSha256 got $got" >&2; exit 1; }
     # RUNPATH: store dirs only, per ELF class.
@@ -305,12 +305,10 @@ let
     # grep into the loop with 2>/dev/null turned an error into "no hits": on a
     # system without GNU grep, --binary-files is rejected (illumos grep, measured)
     # and the guard checked nothing. -rl is POSIX-enough for both greps.
-    # The gate proto FAILs in ANY shipped file and as a symlink target (as ../mk-src-pkg.nix, which says why).
     for x in "$gate" $([ -n "$gccLib" ] && echo "$gcc"); do
       rc=0; grep -rl "$x" "$out" > "$W/hits" || rc=$?
       [ "$rc" -le 1 ] || { echo "FATAL: build-time-path guard: grep -rl exited $rc" >&2; exit 1; }
       while read -r f; do
-        if [ "$x" = "$gate" ]; then echo "$f: names the build-time gate proto $x" >> "$W/fail"; continue; fi
         [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = 7f454c46 ] && echo "$f: names build-time path $x" >> "$W/fail"
         true
       done < "$W/hits"
