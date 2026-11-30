@@ -1,6 +1,7 @@
-solnix: make suspend to RAM (S3) resume on current illumos x86.  Four bugs in cpr's x86 wake path, each confirmed
-in a QEMU/KVM guest of the July solnix image (q35, ICH9-LPC.disable_s3=0, -cpu host, 4 vCPUs, SeaBIOS and OVMF),
-and each fixed below.  Lane susp1, 2026-11-30; evidence in werk /scratch/solnix-fanout1/susp1/ (DONE.md).
+solnix: make suspend to RAM (S3) work on current illumos x86.  Six bugs in cpr's x86 suspend and wake
+paths, each confirmed in a QEMU/KVM guest of the solnix image (q35, ICH9-LPC.disable_s3=0, -cpu host, 4 vCPUs,
+SeaBIOS and OVMF), and each fixed below.  Lanes susp1 and susp4, 2026-11-30; evidence in werk
+/scratch/solnix-fanout1/susp1/ and susp4/ (DONE.md).
 
 1. cpr_wakecode.S calls through the wrong pointer.  The retpoline change (illumos 11787, 65f20420) turned
    `call *ap_mlsetup` and `call *cpr_start_cpu_func` into `leaq sym, %rax` + INDIRECT_CALL_REG(rax).  leaq loads
@@ -19,11 +20,24 @@ and each fixed below.  Lane susp1, 2026-11-30; evidence in werk /scratch/solnix-
    suspend, a login1 Suspend) believes the system slept.  Seen: uadmin 3 22/23 exit 0 after "Unable to suspend
    device".  Fix: keep cpr_suspend()'s error.
 
-Not fixed here (see DONE.md): a second S3 cycle in one boot hangs in cpr_suspend's user-thread stop, and
-e1000g stops receiving after resume.
+5. A suspend that returns without sleeping leaves the other CPUs with their interrupts off.  Each paused CPU
+   gives up its interrupts in i_cpr_save_context() (apix disables every vector bound to it and marks it
+   APIC_CPU_SUSPEND), and only the real wake path gives them back.  cpr_unpause_cpus(), the path for the
+   loopback and force test points and for an AcpiEnterSleepState() that returns at once, never did, so every
+   device interrupt bound to a CPU other than the boot CPU stayed masked.  Seen: uadmin 3 24, and the second
+   suspend of a boot, hung with every vCPU in HLT and the IOAPIC pins aimed at CPUs 1 to 3 masked.  Fix:
+   i_cpr_unpause_intr() frees each CPU's saved APIC state and enables its interrupts, as the wake path does,
+   less the APIC restore (nothing reset the APICs).
+6. A sleep step that fails returns success.  ppm reports acpi_enter_sleepstate()'s failure only in
+   pm_ctlops()'s return value, which i_cpr_power_down() discarded, so uadmin returned 0 although the system
+   never slept.  Fix: return EIO.
 
-APPLIES: at 4a5822399e with patch -p1 --fuzz=0.  Upstream: none of the four has an illumos issue yet (searched
-Redmine 2026-11-30); drafts in werk /scratch/solnix-fanout1/susp1/upstream-cpr.md.
+Not fixed here: the guest's second suspend didn't sleep because SeaBIOS 1.16.3 doesn't restore the q35 LPC's
+PMBASE after QEMU's wake reset (a firmware bug, werk /scratch/solnix-fanout1/susp4/DONE.md), and e1000g
+stops receiving after resume.
+
+APPLIES: at 4a5822399e with patch -p1 --fuzz=0.  Upstream: none of these has an illumos issue yet (searched
+Redmine 2026-11-30); drafts in werk /scratch/solnix-fanout1/susp1/upstream-cpr.md and susp4/upstream-cpr5.md.
 
 diff --git a/usr/src/uts/common/cpr/cpr_main.c b/usr/src/uts/common/cpr/cpr_main.c
 --- a/usr/src/uts/common/cpr/cpr_main.c
@@ -42,6 +56,21 @@ diff --git a/usr/src/uts/common/cpr/cpr_main.c b/usr/src/uts/common/cpr/cpr_main
  		}
  		return (rc);
  	}
+@@ -821,6 +826,14 @@
+ 	 */
+ 	start_cpus();
+ 
++#if defined(__x86)
++	/*
++	 * We did not sleep, so the wake path that gives the CPUs back their
++	 * interrupts never ran.
++	 */
++	i_cpr_unpause_intr();
++#endif
++
+ 	/*
+ 	 * clear the affinity set in cpr_suspend_cpus()
+ 	 */
 diff --git a/usr/src/uts/i86pc/ml/cpr_wakecode.S b/usr/src/uts/i86pc/ml/cpr_wakecode.S
 --- a/usr/src/uts/i86pc/ml/cpr_wakecode.S
 +++ b/usr/src/uts/i86pc/ml/cpr_wakecode.S
@@ -70,7 +99,81 @@ diff --git a/usr/src/uts/i86pc/os/cpr_impl.c b/usr/src/uts/i86pc/os/cpr_impl.c
  #include <sys/reboot.h>
  #include <sys/acpi/acpi.h>
  #include <sys/acpica.h>
-@@ -681,6 +682,16 @@
+@@ -256,6 +257,51 @@
+ 	return (NULL);
+ }
+ 
++/*
++ * Give the CPUs back their interrupts after a suspend to RAM that returned
++ * without sleeping: a loopback or force test point, an AcpiEnterSleepState()
++ * that came back at once, or an error in i_cpr_power_down().  Called from
++ * cpr_unpause_cpus() with cpu_lock held, once the other CPUs run again.
++ *
++ * Before it paused, each other CPU saved its APIC state and gave up its
++ * interrupts in i_cpr_save_context() (apix disables every vector bound to
++ * it), and the boot CPU saved its APIC state in i_cpr_power_down(), which
++ * also marks it APIC_CPU_SUSPEND.  Only a real wake undoes that, in the
++ * resuming branches of those two functions; without this, every interrupt
++ * bound to another CPU stays disabled and the system hangs as soon as it
++ * waits on one of those devices.  So do what the wake path does for each
++ * CPU, less the APIC restore (the APICs kept their state): free the saved
++ * state and enable the CPU's interrupts, which also clears the PSM's
++ * APIC_CPU_SUSPEND.  A saved stack marks the other CPUs that ran
++ * i_cpr_save_context(); the boot CPU kept its interrupts and needs this
++ * only if it saved its APIC state.
++ */
++void
++i_cpr_unpause_intr(void)
++{
++	cpu_t		*cp = cpu_list;
++	wc_cpu_t	*wc_cpu;
++	boolean_t	saved;
++
++	ASSERT(MUTEX_HELD(&cpu_lock));
++	ASSERT(wc_other_cpus != NULL);
++
++	do {
++		wc_cpu = wc_other_cpus + cp->cpu_id;
++		saved = (wc_cpu->wc_apic_state.req.psm_state_req.psr_state !=
++		    NULL);
++		if (saved)
++			i_cpr_platform_free(&wc_cpu->wc_apic_state);
++
++		if (cp->cpu_id == i_cpr_bootcpuid()) {
++			if (saved)
++				cpu_enable_intr(cp);
++		} else if (wc_cpu->wc_saved_stack != NULL) {
++			cpu_enable_intr(cp);
++		}
++	} while ((cp = cp->cpu_next) != cpu_list);
++}
++
+ static ushort_t *warm_reset_vector = NULL;
+ 
+ static ushort_t *
+@@ -655,14 +701,16 @@
+ 
+ 		PMD(PMD_SX, ("%s: pm_ctlops PMR_PPM_ENTER_SX\n", str))
+ 		PT(PT_PPMCTLOP);
+-		(void) pm_ctlops(ppm, ddi_root_node(), DDI_CTLOPS_POWER,
+-		    &power_req, &ret);
++		if (pm_ctlops(ppm, ddi_root_node(), DDI_CTLOPS_POWER,
++		    &power_req, &ret) != DDI_SUCCESS && ret == 0)
++			ret = EIO;
+ 		PMD(PMD_SX, ("%s: returns %d\n", str, ret))
+ 
+ 		/*
+-		 * If it works, we get control back to the else branch below
+-		 * If we get control back here, it didn't work.
+-		 * XXX return EINVAL here?
++		 * If it works, we get control back to the else branch below.
++		 * If we get control back here, we did not sleep: a test point
++		 * returns success, and anything else is a failure the caller
++		 * must see (ppm reports it only in pm_ctlops()'s return).
+ 		 */
+ 
+ 		unmap_wakeaddr_1to1(wakephys);
+@@ -681,6 +729,16 @@
  		    &power_req, &ret);
  		PMD(PMD_SX, ("%s: returns %d\n", str, ret))
  
@@ -87,7 +190,7 @@ diff --git a/usr/src/uts/i86pc/os/cpr_impl.c b/usr/src/uts/i86pc/os/cpr_impl.c
  		ret = i_cpr_restore_apic(&(wc_other_cpus->wc_apic_state));
  		/*
  		 * the restore should never fail, if the saved suceeded
-@@ -852,7 +863,12 @@
+@@ -852,7 +910,12 @@
  
  	real_mode_platter->rm_pdbr = getcr3();
  	real_mode_platter->rm_cpu = cpun;
@@ -101,3 +204,14 @@ diff --git a/usr/src/uts/i86pc/os/cpr_impl.c b/usr/src/uts/i86pc/os/cpr_impl.c
  
  	real_mode_platter->rm_gdt_base = gdt.base;
  	real_mode_platter->rm_gdt_lim = gdt.limit;
+diff --git a/usr/src/uts/i86pc/sys/cpr_impl.h b/usr/src/uts/i86pc/sys/cpr_impl.h
+--- a/usr/src/uts/i86pc/sys/cpr_impl.h
++++ b/usr/src/uts/i86pc/sys/cpr_impl.h
+@@ -58,6 +58,7 @@
+ extern void i_cpr_enable_intr(void);
+ extern void i_cpr_stop_intr(void);
+ extern void i_cpr_handle_xc(int);
++extern void i_cpr_unpause_intr(void);
+ extern int i_cpr_check_cprinfo(void);
+ extern int i_cpr_reusable_supported(void);
+ 
