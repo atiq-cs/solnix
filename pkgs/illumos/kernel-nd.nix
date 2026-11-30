@@ -64,6 +64,9 @@
 # 0030-elfexec-pie-brk-above-forbidnullmap.patch starts a PIE's brk heap above the 64 KB security-flags
 # forbidnullmap refuses, so a PIE's malloc works under that flag (it got ENOMEM from brk at PAGESIZE);
 # scripts/test-forbidnullmap-pie.sh.
+# 0036-cpr-s3-resume-x86.patch makes suspend to RAM resume: the wake code calls through the function pointers instead
+# of their addresses, masks CR4.PCIDE out of the pre-long-mode CR4, the boot CPU restores XCR0 and PAT, and a failed
+# suspend returns its error (each seen in a QEMU S3 guest; the patch header has the evidence).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -92,7 +95,8 @@
               ../../scripts/patches/0022-tl-lowat-equals-hiwat-pollout.patch
               ../../scripts/patches/0028-segvn-peek-anon-slots.patch
               ../../scripts/patches/0029-segvn-setprot-split-large-segment.patch
-              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch ]
+              ../../scripts/patches/0030-elfexec-pie-brk-above-forbidnullmap.patch
+              ../../scripts/patches/0036-cpr-s3-resume-x86.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
