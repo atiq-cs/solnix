@@ -96,14 +96,18 @@ in
     (with pkgs.solnix; [
       openssh bash nvi less htop top
       nixChain.curl wget bsdfetch tree nano git
-      # NixOS puts xz on every system (requiredPackages) and perl in its defaultPackages; the world has neither.
-      # Both are already in every system's closure (nix links liblzma, coreutils needs perl), so this adds no bytes.
-      xz perl
+      # NixOS puts xz on every system (requiredPackages); the world has none.  nix links liblzma, so this adds no
+      # bytes.  perl, NixOS's default package, is environment.defaultPackages below.
+      xz
     ] ++ [ gnuOnly ])
     # Last, so its gunzip, zcat and zcat.1 win over every other package's: the installer's live.gzip (GNU's own
     # scripts, which run gzip from PATH) and the world's zcat page (illumos's LZW zcat).
     (lib.mkAfter [ gzipUsrBin ])
   ];
+
+  # perl on every system's PATH, as in NixOS's environment.defaultPackages.  An installed system with info pages
+  # already carries it (texinfo needs perl); the live installer ramdisk has neither, and empties this list.
+  environment.defaultPackages = lib.mkDefault [ pkgs.solnix.perl ];
 
   # /etc/system is generated, NixOS-style: this is its only source, so each
   # tunable is set exactly once. The emulated i8254 PIT is unreliable under some
