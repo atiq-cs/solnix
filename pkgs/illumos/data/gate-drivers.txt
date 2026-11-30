@@ -352,7 +352,7 @@ driver name=ufm perms="ufm 0666 root sys"
 driver name=vgatext alias=pciclass,000100 alias=pciclass,030000 alias=pciclass,030001
 driver name=vnic perms="* 0666 root sys" clone_perms="vnic 0666 root sys"
 driver name=wc perms="* 0600 root sys"
-driver name=ksensor
+driver name=ksensor perms="* 0444 root sys"
 driver name=overlay
 driver name=sppp
 driver name=sppptun
