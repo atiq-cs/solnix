@@ -2,7 +2,9 @@ sysinfo 0.40.3: the illumos backend of sysinfo PR #1741 (https://github.com/Guil
 notpeter/sysinfo dfcd8a2c, MIT; its src/ hunks less one doc comment), ported to the 0.40.3 API: the Network link speed
 (the link kstat's ifspeed), read_sockaddr without sa_len, no md_doc/is_supported.md. Applied by
 pkgs/illumos/cli/rust-extra.nix (bottom). Drop it when a sysinfo release has an illumos backend. solnix addition: Components also
-lists the temperatures drivers publish as kstats (dgputemp's EC sensors), since the ksensor nodes are root-only. solnix
+lists the temperatures drivers publish as kstats (dgputemp's EC sensors), since the ksensor nodes are root-only on
+a kernel without scripts/patches/0039. solnix addition: coretemp's ksensor nodes (cpu/chipN, cpu/chipN.coreM) take the
+labels Linux's coretemp hwmon gives them ("coretemp Package id N", "coretemp Core M"). solnix
 addition: a ZFS Disk's I/O is its own dataset's logical bytes, from its file system's unix:0:vopstats_<fsid> kstat
 (read_bytes/write_bytes; fsid = the mnttab dev= option), as OpenZFS's per-dataset objset kstats count on Linux.
 
@@ -121,7 +123,7 @@ diff -ruN a/src/lib.rs b/src/lib.rs
 diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 --- a/src/unix/illumos/component.rs
 +++ b/src/unix/illumos/component.rs
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,347 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::CStr;
@@ -310,20 +312,37 @@ diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 +    }
 +}
 +
++// The id and label of a ksensor node, from its path below SENSOR_ROOT.  coretemp names its nodes cpu/chipN (the
++// package) and cpu/chipN.coreM; those get the labels Linux's coretemp hwmon gives them ("coretemp Package id N",
++// "coretemp Core M"), which bottom's filters and cosmic-monitor's CPU temperature (a label starting with "coretemp")
++// look for.  Any other node (another driver, or a name coretemp does not make) keeps its path as the label.
 +fn component_names(path: &Path, root: &Path) -> (String, String) {
 +    let id = path
 +        .strip_prefix(root)
 +        .unwrap_or(path)
 +        .to_string_lossy()
 +        .into_owned();
-+    if let Some(core_name) = id.strip_prefix("cpu/core.")
-+        && let Ok(core) = core_name.parse::<usize>()
-+        && core_name == core.to_string()
-+        && let Some(number) = core.checked_add(1)
-+    {
-+        return (format!("cpu_{number}"), format!("CPU {number}"));
++    let label = coretemp_label(&id).unwrap_or_else(|| id.clone());
++    (id, label)
++}
++
++fn coretemp_label(id: &str) -> Option<String> {
++    let chip = id.strip_prefix("cpu/chip")?;
++    let (chip, core) = match chip.split_once(".core") {
++        Some((chip, core)) => (chip, Some(core)),
++        None => (chip, None),
++    };
++    let chip = decimal(chip)?;
++    match core {
++        None => Some(format!("coretemp Package id {chip}")),
++        Some(core) => Some(format!("coretemp Core {}", decimal(core)?)),
 +    }
-+    (id.clone(), id)
++}
++
++// A number as coretemp prints it (%u): decimal digits with no sign and no leading zero.
++fn decimal(text: &str) -> Option<u32> {
++    let value = text.parse::<u32>().ok()?;
++    (value.to_string() == text).then_some(value)
 +}
 +
 +fn sensor_paths(directory: &Path, paths: &mut Vec<PathBuf>) {
@@ -418,6 +437,20 @@ diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 +            Some(0.0)
 +        );
 +        assert_eq!(temperature_from_scalar(&scalar(0, 1, 42)), None);
++    }
++
++    #[test]
++    fn names_coretemp_sensors_as_linux_does() {
++        let root = Path::new(SENSOR_ROOT);
++        let names = |node: &str| component_names(&root.join(node), root);
++        let owned = |id: &str, label: &str| (id.to_owned(), label.to_owned());
++        assert_eq!(names("cpu/chip0"), owned("cpu/chip0", "coretemp Package id 0"));
++        assert_eq!(names("cpu/chip0.core0"), owned("cpu/chip0.core0", "coretemp Core 0"));
++        assert_eq!(names("cpu/chip1.core31"), owned("cpu/chip1.core31", "coretemp Core 31"));
++        // Not coretemp's: the label stays the path.
++        for node in ["cpu/procnode.0", "cpu/chip", "cpu/chip0.core", "cpu/chip01", "cpu/chip0.core+1", "pch/ts.0"] {
++            assert_eq!(names(node), owned(node, node));
++        }
 +    }
 +
 +    #[test]
