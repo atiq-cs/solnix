@@ -43,6 +43,9 @@ export LD_LIBRARY_PATH="$W/b/gcc" LD_LIBRARY_PATH_64="$W/b/gcc"
 gmake -j"$(psrinfo | wc -l)" >&2
 gmake install >&2
 unset LD_LIBRARY_PATH LD_LIBRARY_PATH_64
+# install-tools (fixincl + mkheaders) bakes configure's sed, the host /usr/gnu/bin/sed: a host path in the out
+# (infra B13).  nixpkgs deletes install-tools (gcc/common/builder.nix), as ../gcc-src.nix does.
+for d in "$out"/libexec/gcc/*/*/install-tools "$out"/lib/gcc/*/*/install-tools; do [ ! -e "$d" ] || find "$d" -depth -delete; done
 # lib output: the runtime libraries only, RUNPATH = itself + store libc, debug stripped
 # (DWARF names the sysroot = the whole gate proto, as measured on x86).
 mkdir -p "$lib/lib"

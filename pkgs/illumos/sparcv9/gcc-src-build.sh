@@ -63,6 +63,9 @@ gmake -j2 >&2
 ts install
 gmake install >&2
 unset LD_LIBRARY_PATH_64
+# install-tools (fixincl + mkheaders) bakes configure's sed, the host /usr/gnu/bin/sed: a host path in the out
+# (infra B13).  nixpkgs deletes install-tools (gcc/common/builder.nix), as ../gcc-src.nix does.
+for d in "$out"/libexec/gcc/*/*/install-tools "$out"/lib/gcc/*/*/install-tools; do [ ! -e "$d" ] || find "$d" -depth -delete; done
 ts post
 # the runtime's dir as the new driver names it (lib/sparcv9 expected: t-sol2 MULTILIB_OSDIRNAMES . sparcv9, default -m64)
 L=lib/$("$out/bin/gcc" -print-multi-os-directory); L=${L%/.}; echo "=== runtime dir $L ===" >&2
