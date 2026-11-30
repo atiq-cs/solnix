@@ -75,6 +75,9 @@
 # consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
 # device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
 # (PipeWire's spa-v4l2 skips a format whose sizes it cannot enumerate).  scripts/test-usbvc-v4l2.sh.
+# 0036-cpr-s3-resume-x86.patch makes suspend to RAM resume: the wake code calls through the function pointers instead
+# of their addresses, masks CR4.PCIDE out of the pre-long-mode CR4, the boot CPU restores XCR0 and PAT, and a failed
+# suspend returns its error (each seen in a QEMU S3 guest; the patch header has the evidence).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -107,7 +110,8 @@
               ../../scripts/patches/0026-vmem-create-shift-uts.patch
               ../../scripts/patches/0031-hidparser-push-pop.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
-              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch ]
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
+              ../../scripts/patches/0036-cpr-s3-resume-x86.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
