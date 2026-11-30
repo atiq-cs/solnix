@@ -33,3 +33,7 @@ Local additions to gate-drivers.txt (not in the gate manifests; regenerate with
       so without the alias the node logs "bad spec (zfdnex)" at boot and lx
       zones get no zfd devices. scripts/test-pseudo-nexus-aliases.sh checks
       every nexus a patch adds.
+  ksensor perms="* 0444 root sys"  the sensor nodes, read-only for every user
+      (the gate's system-ksensor.p5m gives none, so add_drv's 0600).  It pairs
+      with scripts/patches/0039, which drops ksensor_open()'s PRIV_SYS_DEVICES
+      check: either one alone still refuses a user who is not root.
