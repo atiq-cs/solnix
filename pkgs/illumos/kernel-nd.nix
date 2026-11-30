@@ -82,8 +82,8 @@
 # ALC287_FIXUP_THINKPAD_I2S_SPK pin quirk) pin 0x14 off and headphone auto-mute through the speaker amp.
 # 0036-cpr-s3-resume-x86.patch makes suspend to RAM resume: the wake code calls through the function pointers instead
 # of their addresses, masks CR4.PCIDE out of the pre-long-mode CR4, the boot CPU restores XCR0 and PAT, a suspend that
-# returns without sleeping gives the other CPUs back their interrupts, and a failed suspend or sleep step returns its
-# error (each seen in a QEMU S3 guest; the patch header has the evidence).
+# returns without sleeping gives the other CPUs back their interrupts, a failed suspend or sleep step returns its
+# error, and the wake turns ACPI mode (SCI_EN) back on (each seen in a QEMU S3 guest; the patch header has the evidence).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
