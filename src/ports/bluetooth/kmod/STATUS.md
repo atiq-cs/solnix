@@ -5,7 +5,7 @@ Three modules from the same NetBSD netbt sources hcitest runs in userland (../ne
 | module | what | state |
 |---|---|---|
 | misc/netbt | hci_unit/event/misc/link/ioctl + hci_socket (vendored, unmodified) over kshim_k/sock_k, the BSD mbufs | REAL; loads/unloads on EC2 |
-| socketmod/sockbt | PF_BLUETOOTH (33) SOCK_RAW BTPROTO_HCI: socket, bind, connect, send, recv, get/setsockopt, the SIOC?BT* ioctls | REAL; T3 on EC2 (no unit) |
+| socketmod/sockbt | PF_BLUETOOTH (33) SOCK_RAW BTPROTO_HCI: socket, bind, connect, send, recv, poll, get/setsockopt, the SIOC?BT* ioctls | REAL; T3 on EC2; receive and poll tested against btfx units (../btconfig) |
 | drv/ubt | USBA transport: interface 0, pipes only while up, Intel 0xfc05 gate, CLEAR_FEATURE(HALT) before every 0x81 open, ACL bulk in/out | REAL code, never attached: no Bluetooth on EC2. First attach is T4 on lixi |
 
 | piece | state | notes |
@@ -39,6 +39,4 @@ Three modules from the same NetBSD netbt sources hcitest runs in userland (../ne
 
 ## Known gaps
 
-* No btconfig yet (P8). `sockbt_test -U/-D/-I ubt0` makes btconfig's up/down/inquiry
-  socket calls until it is ported.
 * One unit at a time is what the tests cover; two ubt instances share bt_lock and the taskq.
