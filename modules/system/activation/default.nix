@@ -15,7 +15,7 @@
 # the proto (make-be lays the proto as root). solnix's toplevel adds systemPath
 # (the composed slices) + its own manifests + the activate script.
 
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, solnixSystem ? "x86_64-solaris", ... }:
 
 let
   inherit (lib) mkOption types concatStringsSep mapAttrsToList filterAttrs optionalString;
@@ -720,6 +720,16 @@ let
   driversDb = config.system.build.driversDb;
   kernelTree = config.system.build.kernelTree;
 
+  # forArch: the toplevel builder for aarch64 (LP64 only: armv8/aarch64 kernel paths, the 64-bit libc in lib/). A rewrite
+  # of the x86 text, so every x86 toplevel stays byte-identical; a rewrite that finds no x86 text fails the eval.
+  forArch = t: if solnixSystem != "aarch64-solaris" then t else builtins.foldl' (acc: r:
+    let new = builtins.replaceStrings [ (builtins.elemAt r 0) ] [ (builtins.elemAt r 1) ] acc; in
+    if new == acc then throw "activation: an aarch64 rewrite found no x86 text: ${builtins.elemAt r 0}" else new) t [
+      [ "$out/platform/i86pc/kernel/amd64/unix ]          " "$out/platform/armv8/kernel/aarch64/unix ]        " ]
+      [ "$out/kernel/amd64/genunix ]  " "$out/kernel/aarch64/genunix ]" ]
+      [ "$out/world/lib/amd64/libc.so.1 ]" "$out/world/lib/libc.so.1 ]      " ]
+    ];
+
   toplevel = assert config.system.assertionsChecked;
     pkgs.runCommand "solnix-system-${config.networking.hostName}" ({
       # closure of the boot-time set: what install-be copies as real files into
@@ -739,7 +749,7 @@ let
                    else builtins.unsafeDiscardStringContext "${pkgs.solnix.gate} ${pkgs.solnix.gcc}";
     } // lib.optionalAttrs (config.system.extraDependencies != [ ]) {
       inherit (config.system) extraDependencies;
-    }) ''
+    }) (forArch ''
     mkdir -p $out
     ${lib.optionalString (config.system.extraDependencies != [ ]) ''printf '%s\n' $extraDependencies > $out/extra-dependencies''}
     grep -h '^/nix/store/' early-graph | grep -v '\.drv$' | sort -u > $out/early-paths
@@ -800,7 +810,7 @@ let
     [ -e $out/bin/switch-to-configuration ]                 || { echo "FATAL: no switch-to-configuration" >&2; exit 1; }
     [ -e $out/bin/solnix-rebuild ]                          || { echo "FATAL: no solnix-rebuild" >&2; exit 1; }
     [ -e $out/bin/solnix-install ]                          || { echo "FATAL: no solnix-install" >&2; exit 1; }
-  '';
+  '');
 in
 {
   # svc:/system/power: pmconfig applies /etc/power.conf (cpupm, autoS3, autopm)

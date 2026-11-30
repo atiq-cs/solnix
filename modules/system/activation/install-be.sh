@@ -39,6 +39,9 @@ attr() { t=$(rl "$R$TOP/$1"); [ -n "$t" ] || die "toplevel has no $1"; echo "$t"
 [ -e "$R$TOP/early-paths" ] || die "$TOP has no early-paths (not an install-be toplevel)"
 WORLD=$(attr world); KERNEL=$(attr kernel-slice); EARLY=$(attr early)
 DRV=$(attr drivers); ETC=$(attr etc); STOCK=$(attr stock)
+# The platform and kernel ISA dirs, from the kernel slice: i86pc/amd64 on x86, armv8/aarch64 on aarch64 (LP64 only, where
+# lib/64 is a link to . and there is no 32-bit /lib/amd64 split).
+if [ -d "$R$KERNEL/platform/armv8" ]; then PLAT=armv8; ISA=aarch64; else PLAT=i86pc; ISA=amd64; fi
 
 # 1. early set + kernel as real files at their store paths inside the BE.
 mkdir -p "$ROOT/nix/store"
@@ -52,7 +55,7 @@ say "early set: $(wc -l < "$R$TOP/early-paths" | tr -d ' ') store paths copied i
 # 2. root skeleton (state dirs are real; system code is linked).
 cd "$ROOT" || die "cd $ROOT"
 for d in dev devices proc system/contract system/object system/boot system/volatile tmp \
-         var etc export/home root mnt run boot platform/i86pc usr var/empty; do mkdir -p "$d"; done
+         var etc export/home root mnt run boot platform/$PLAT usr var/empty; do mkdir -p "$d"; done
 # the BE's own /nix is only the mountpoint + the early set; the shared dataset covers it at boot.
 mkdir -p nix/var
 chmod 1777 tmp
@@ -243,7 +246,8 @@ done < "$R$WORLD/.world/rootlinks"
 # the early tools are real files in the BE; the rest of /sbin resolves after the mount.
 for b in init sh zfs mount autopush; do relink "$EARLY/sbin/$b" "sbin/$b"; done
 RT=$(grep -- '-rtld$' "$R$TOP/early-paths")
-for l in lib/ld.so.1 usr/lib/ld.so.1 lib/amd64/ld.so.1 usr/lib/amd64/ld.so.1; do
+_ldl="lib/ld.so.1 usr/lib/ld.so.1"; [ $ISA = amd64 ] && _ldl="$_ldl lib/amd64/ld.so.1 usr/lib/amd64/ld.so.1"
+for l in $_ldl; do
   case $l in *amd64*) relink "$RT/lib/amd64/ld.so.1" $l;; *) relink "$RT/lib/ld.so.1" $l;; esac
 done
 # kernel trees as REAL files (bootadm builds the boot_archive by walking the
@@ -268,13 +272,16 @@ _ktree() {   # $1 = tree relative to the kernel slice
   fi
 }
 if [ "$(cat .solnix-kernel 2>/dev/null)" != "$KERNEL" ]; then
-  for t in kernel usr/kernel platform/i86pc/kernel platform/i86pc/amd64; do
+  _kt="kernel usr/kernel platform/i86pc/kernel platform/i86pc/amd64"
+  # aarch64: every platform dir the kernel slice has (armv8 and the QEMU/RPi4 ones bootadm's filelist names).
+  [ $PLAT = armv8 ] && _kt="kernel usr/kernel $(cd "$R$KERNEL" && ls -d platform/* | tr '\n' ' ')"
+  for t in $_kt; do
     [ -e "$t" ] && find "$t" -depth -delete
     [ -e "$R$KERNEL/$t" ] && { mkdir -p "$(dirname "$t")"; _ktree "$t"; }
   done
   echo "$KERNEL" > .solnix-kernel
 fi
-[ -e platform/i86pc/kernel/amd64/unix ] || die "no unix after kernel copy"
+[ -e platform/$PLAT/kernel/$ISA/unix ] || die "no unix after kernel copy"
 # /boot: real files (loader64.efi, pmbr, gptzfsboot, forth, fonts, loader.rc) from the kernel slice;
 # machine inputs the installer already wrote (loader.conf, bootenv.rc) are preserved.
 # /boot from the kernel slice, merging over what is already there (machine inputs).
@@ -312,7 +319,7 @@ lay_brand
 # platform/i86pc/amd64 holds bootadm's boot_archive: writable on a real BE. On a live
 # root its files are hard links into the store, so a chmod would make the STORE
 # writable; the live root builds no boot_archive there (step 8), so leave it.
-[ -n "${SOLNIX_LIVE:-}" ] || find platform/i86pc/amd64 ! -type l -exec chmod u+w {} + 2>/dev/null
+[ -n "${SOLNIX_LIVE:-}" ] || find platform/$PLAT/$ISA ! -type l -exec chmod u+w {} + 2>/dev/null
 [ -d boot/fonts ] || die "/boot/fonts missing after copy"
 
 # 3. /etc from the toplevel over the stock tree, as NixOS's setup-etc.pl lays it:
@@ -788,6 +795,6 @@ fi
 # medium on output" filled the 654 MB ramdisk) and is deleted right after anyway.
 if [ -z "${SOLNIX_LIVE:-}" ]; then
   bootadm update-archive -f -R "$ROOT" >&2 || die "bootadm update-archive failed"
-  [ -s platform/i86pc/amd64/boot_archive ] || die "no boot_archive"
+  [ -s platform/$PLAT/$ISA/boot_archive ] || die "no boot_archive"
 fi
 say "BE $POOL/ROOT/$BE populated from $TOP"

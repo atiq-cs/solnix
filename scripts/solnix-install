@@ -176,6 +176,9 @@ if [ -n "${SOLNIX_CLOUD_IMAGE:-}" ]; then
 else
   TARGET_CONSOLE="${SOLNIX_TARGET_CONSOLE:-text}"
 fi
+# The machine's kernel layout: i86pc/amd64 (x86: UEFI + BIOS boot) or armv8/aarch64 (UEFI only, EFI/BOOT/bootaa64.efi).
+if [ "$(uname -p)" = aarch64 ]; then PLAT=armv8; ISA=aarch64; EFIBOOT=bootaa64.efi
+else PLAT=i86pc; ISA=amd64; EFIBOOT=bootx64.efi; fi
 
 # _upload_logs -- on failure, bundle the install + build logs + key diagnostics and
 # OFFER to upload them to a paste service so they can be debugged off-host. No creds
@@ -1761,7 +1764,7 @@ realise_toplevel() {
   # The toplevel's own layout (modules/system/activation/default.nix): the kernel
   # slice the loader reads, the install-be step, and the early-boot set.
   for _need in activate bin/switch-to-configuration bin/install-be early-paths \
-               kernel-slice/platform/i86pc/kernel/amd64/unix kernel-slice/kernel/amd64/genunix; do
+               kernel-slice/platform/$PLAT/kernel/$ISA/unix kernel-slice/kernel/$ISA/genunix; do
     [ -e "$_tl/$_need" ] || die "toplevel $TOPLEVEL has no $_need -- it is not a bootable solnix system"
   done
   # The BE is populated by the toplevel's OWN code (the same step make-be and
@@ -2076,7 +2079,14 @@ step "creating pool $POOL + ESP + datasets"
 # NOTE: pcfs `b=<file>` installs a boot file, NOT a volume label — `b=ESP` was
 # misread as boot-file `/boot/ESP` -> `/boot/pmbr: No such file`. Drop it; the ESP
 # just needs a FAT32 filesystem (the loader.efi is copied in later at mount time).
-mkfs_esp() { yes | run_to 60 mkfs -F pcfs -o fat=32 "/dev/rdsk/${TARGET}s0" 2>&1; }
+mkfs_esp() { yes | run_to 60 mkfs -F pcfs -o fat=32${ESP_BOOTBLK:+,B=$ESP_BOOTBLK} "/dev/rdsk/${TARGET}s0" 2>&1; }
+# aarch64 has no /boot/pmbr, and mkfs pcfs reads one by default (only its jump opcode and 0x55AA signature: mkfs_main.c
+# verify_bootblkfile). Hand it a sector with exactly those, as the aarch64 image builds did (rb-img.sh).
+ESP_BOOTBLK=""
+if [ $ISA = aarch64 ] && [ ! -e /boot/pmbr ]; then
+  ESP_BOOTBLK=/tmp/solnix-esp-bootblk.$$
+  { printf '\353\074\220'; dd if=/dev/zero bs=1 count=507 2>/dev/null; printf '\125\252'; } > "$ESP_BOOTBLK"
+fi
 log "creating whole-disk boot pool $POOL on ${TARGET} (-B: s0 ESP, s1 pool) + BE dataset $BEDS"
 # CRITICAL for bootability: create the ROOT pool with -d (disable ALL feature
 # flags) so the illumos boot loader (loader64.efi / gptzfsboot) can READ the
@@ -2589,10 +2599,10 @@ os_console="$TARGET_CONSOLE"
 loader_logo="illumos"
 loader_menu_title="Welcome to solnix"
 autoboot_delay="3"
-kernel="/platform/i86pc/kernel/amd64/unix"
-bootfile="/platform/i86pc/kernel/amd64/unix"
+kernel="/platform/$PLAT/kernel/$ISA/unix"
+bootfile="/platform/$PLAT/kernel/$ISA/unix"
 boot_archive_load="YES"
-boot_archive_name="/platform/i86pc/amd64/boot_archive"
+boot_archive_name="/platform/$PLAT/$ISA/boot_archive"
 boot_archive.hash_load="NO"
 EOF
 # ⚠️ loader.conf must contain NO '#': support.4th treats it as a comment and a
@@ -2689,9 +2699,10 @@ _in_be() {
   return 1
 }
 _bad=""
-for _need in platform/i86pc/kernel/amd64/unix kernel/amd64/genunix platform/i86pc/amd64/boot_archive \
+_bios=""; [ $ISA = amd64 ] && _bios="boot/pmbr boot/gptzfsboot"
+for _need in platform/$PLAT/kernel/$ISA/unix kernel/$ISA/genunix platform/$PLAT/$ISA/boot_archive \
              sbin/init etc/inittab lib/svc/bin/svc.startd etc/svc/repository.db \
-             boot/loader64.efi boot/pmbr boot/gptzfsboot boot/loader.rc boot/defaults/loader.conf \
+             boot/loader64.efi $_bios boot/loader.rc boot/defaults/loader.conf \
              boot/forth/loader.4th; do
   _in_be "$_need" >/dev/null || _bad="$_bad $_need"
 done
@@ -2705,7 +2716,7 @@ grep -q "^vr::sysinit:.* $POOL/var " "$ALTROOT/etc/inittab" 2>/dev/null \
 [ "$(grep -E '^[^#:]*:[^:]*:sysinit:' "$ALTROOT/etc/inittab" 2>/dev/null | head -1 | cut -d: -f1)" = ap ] \
   || die "BE inittab's first sysinit line is not ap (autopush): the installed console would staircase"
 # the early set must be REAL files: the loader and init run before $POOL/nix mounts.
-for _e in sbin/init sbin/sh sbin/autopush platform/i86pc/kernel/amd64/unix platform/i86pc/amd64/boot_archive; do
+for _e in sbin/init sbin/sh sbin/autopush platform/$PLAT/kernel/$ISA/unix platform/$PLAT/$ISA/boot_archive; do
   _r=$(_in_be "$_e") || die "$_e resolves outside the BE or dangles -- it runs before $POOL/nix is mounted, so it must be a real file in the BE"
   case "$_r" in "$ALTROOT"/nix/store/*|"$ALTROOT"/sbin/*|"$ALTROOT"/platform/*|"$ALTROOT"/usr/*|"$ALTROOT"/lib/*) : ;;
     *) die "$_e resolves outside the BE ($_r)" ;; esac
@@ -2749,7 +2760,7 @@ fi
 for _la in etc/solnix-live-shell usr/sbin/solnix-motd root/run-install.sh; do
   [ -e "$ALTROOT/$_la" ] && die "BE contains the live-media file /$_la -- something copied the running root"
 done
-_BA=$(_in_be platform/i86pc/amd64/boot_archive)
+_BA=$(_in_be platform/$PLAT/$ISA/boot_archive)
 case "$(od -An -N2 -tx1 "$_BA" 2>/dev/null | tr -d ' ')" in
   1f8b) gzip -t "$_BA" 2>/dev/null || die "boot_archive is a truncated gzip stream" ;;
 esac
@@ -2846,8 +2857,10 @@ for TARGET in $BOOT_DISKS; do   # a mirror: both disks boot on their own (UEFI a
 log "installing UEFI loader on the ESP of $TARGET"
 mount -F pcfs "/dev/dsk/${TARGET}s0" "$ALTROOT/esp" || die "ESP mount failed (fstyp=$(fstyp "/dev/rdsk/${TARGET}s0" 2>&1))"
 mkdir -p "$ALTROOT/esp/EFI/Boot"
-cp "$ALTROOT/boot/loader64.efi" "$ALTROOT/esp/EFI/Boot/bootx64.efi" || die "loader copy failed"
+cp "$ALTROOT/boot/loader64.efi" "$ALTROOT/esp/EFI/Boot/$EFIBOOT" || die "loader copy failed"
 umount "$ALTROOT/esp"
+# aarch64 is UEFI only (Graviton VMs and metal alike): no BIOS stage.
+[ $ISA = aarch64 ] && continue
 log "installing BIOS/CSM stage1+stage2 (pmbr + gptzfsboot) on the ZFS pool slice ${TARGET}s1"
 installboot -fm "$ALTROOT/boot/pmbr" "$ALTROOT/boot/gptzfsboot" "/dev/rdsk/${TARGET}s1" 2>&1 || \
   die "installboot (BIOS stage1/stage2) failed on ${TARGET}s1"
