@@ -57,3 +57,5 @@ s/\<kfree(buffer\.pointer);/ACPI_FREE(buffer.pointer);/
 # offset in the page.  Every nouveau use is Linux's (VM_BIND's alignment checks, nvkm's vmm, devinit fbmem),
 # so they take nouveau_prelude.h's LINUX_PAGE_MASK.
 s/\<PAGE_MASK\>/LINUX_PAGE_MASK/g
+# Linux 7.0's ttm_device_init() takes allocation flags, OpenBSD's drm core two booleans (nouveau_prelude.h).
+s/\<ttm_device_init(/nouveau_ttm_device_init(/g
