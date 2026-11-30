@@ -62,6 +62,7 @@ in
   solnix-nm = solnix // { description = "The org.freedesktop.NetworkManager D-Bus subset COSMIC calls, over illumos dladm and ipadm"; };
   solnix-power = solnix // { description = "org.freedesktop.UPower and PowerProfiles for COSMIC, over illumos acpi_drv kstats"; };
   solnix-timedate = solnix // { description = "org.freedesktop.timedate1 for COSMIC over the illumos zone files"; };
+  solnix-login1 = solnix // { description = "The org.freedesktop.login1 subset COSMIC calls (suspend, power off, inhibitor locks, the lid), over illumos uadmin and acpi_drv"; };
   solnix-dockerd = solnix // { description = "A Docker Engine API subset over illumos zones"; };
   solnix-sandbox = solnix // {
     description = "Run a helper with a reduced privilege set: solnix's stand-in for bubblewrap";

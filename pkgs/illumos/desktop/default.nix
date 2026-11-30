@@ -55,6 +55,18 @@ in (import ./data.nix { tools = hostfixTools; inherit world python3; }) // (impo
       [ $rc -eq 1 ] && echo "$o" | grep -q /nonexistent || { echo "FATAL: solnix-timedate rc $rc: $o" >&2; exit 1; }
       grep -q 'own="org.freedesktop.timedate1"' "$out/share/dbus-1/system.d/org.freedesktop.timedate1.conf"'';
   };
+  # the org.freedesktop.login1 subset COSMIC calls: Suspend, PowerOff, Reboot, inhibitor locks, PrepareForSleep, the lid,
+  # over uadmin and acpi_drv (src/solnix-login1, services.logind). NixOS: systemd-logind. Its D-Bus tests need a session
+  # bus, so they run beside the build.
+  solnix-login1 = cargoPkg {
+    pname = "solnix-login1"; version = "0.1.0"; src.dir = ../../../src/solnix-login1;
+    vendorHash = "sha256-9DmiK3XZI+YS/MgxsuUfirFpG9nvVN8nF9yiUfhcOVY=";
+    bins = "solnix-login1";
+    man = ''install -D -m0444 dbus/org.freedesktop.login1.conf "$out/share/dbus-1/system.d/org.freedesktop.login1.conf"'';
+    check = ''rc=0; o=$(env -i DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$out/bin/solnix-login1" 2>&1) || rc=$?
+      [ $rc -eq 1 ] && echo "$o" | grep -q /nonexistent || { echo "FATAL: solnix-login1 rc $rc: $o" >&2; exit 1; }
+      grep -q 'own="org.freedesktop.login1"' "$out/share/dbus-1/system.d/org.freedesktop.login1.conf"'';
+  };
 } // rec {
   # pop-launcher (pop-os/launcher epoch-1.5.0 = NixOS's 1.2.7 + the discrete-GPU menu fix): the search service
   # cosmic-launcher runs from PATH, with its plugins (desktop entries, files, find, calc, scripts, ...).
