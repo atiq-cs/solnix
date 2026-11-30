@@ -25,9 +25,11 @@
 #
 # The illumos edits are mesa-26.3.1-illumos.patch (the 24.0.9 set re-anchored on 26.3.1 plus what 26.x and NVK/zink add;
 # each hunk says why) and mesa-26.3.1-egl-zink-swrast.patch (EGL keeps zink when it falls back to the software
-# platform, the wl_shm path docs/gpu-offload-g2.md needs for GL).  Two build settings differ from nixpkgs because our LLVM
-# does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives in its own store path (llvmPackages split), so
-# mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
+# platform, the wl_shm path docs/gpu-offload-g2.md needs for GL), and mesa-26.3.1-nvk-vram-only.patch (NVK_VRAM_ONLY=1
+# places big device-local buffers in VRAM only, 2 MiB aligned, so nouveau >= 1.4.1 maps them with 2 MiB pages; off by
+# default: nouveau can still evict them to GART, where their VM_BIND ranges are unmapped, not remapped).  Two build
+# settings differ from nixpkgs because our LLVM does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives
+# in its own store path (llvmPackages split), so mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
 # Its own directory, not graphics/: COSMIC's recipes take graphics/ whole as a source path (fixups), so a new file there
 # would rebuild every COSMIC package (measured with lane-push-check).
 { mkSrcPkg, tools, pkgconf, zlib, expat, libffi, wayland, wayland-protocols, libdrm, hostTools, gnupatch, python3,
@@ -198,6 +200,7 @@ in
     nativeTools = mesaArgs.nativeTools ++ [ glslang ];
     build = ''
       patch -p1 < ${./mesa-26.3.1-egl-zink-swrast.patch}
+      patch -p1 < ${./mesa-26.3.1-nvk-vram-only.patch}
     '' + mesaConfigure mesaFlags + ''
       ninja -C _b -j''${NIX_BUILD_CORES:-16}
       ninja -C _b install
