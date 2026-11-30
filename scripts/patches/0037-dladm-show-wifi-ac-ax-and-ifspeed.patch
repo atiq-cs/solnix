@@ -1,0 +1,727 @@
+solnix: dladm show-wifi: report 802.11ac and 802.11ax, and link speeds above 63.5 Mb/s.
+
+PROBLEM: `dladm show-wifi` can't describe a modern WiFi link.  MODE comes from MAC_PROP_WL_PHY_CONFIG, whose
+wl_ofdm_t/wl_erp_t carry one "HT enabled" flag (added for 802.11n in 2009, e2cf88ac9d), so libdlwlan's
+do_convert_mode() can only say a, b, g, or n, and an 802.11ac or 802.11ax link reads as "n".  SPEED comes from
+MAC_PROP_WL_DESIRED_RATES, a wl_rates_t whose rates are a char of 500 kb/s units: nothing above 63.5 Mb/s fits, so
+drivers for 802.11n and later report no rate there and SPEED prints "--" (or a wrapped value).  The illumos-gate,
+illumos-omnios and illumos-joyent masters of 2026-11-28..30 have the same code; there is no illumos issue for it.
+
+FIX, ABI-compatible both ways (no wifi_ioctl.h structure changes, no new mac_prop_id_t):
+- MAC_PROP_MEDIA (illumos 15442, documented in mac(9E) as class-specific "based on m_type_ident") gets a WiFi
+  enumeration, mac_wifi_media_t in <sys/mac_wifi.h> (outside _KERNEL; now installed, listed private in
+  exception_lists/packaging like the net80211 headers): a, b, g, n at 2.4/5 GHz, ac, ax at 2.4/5/6 GHz.
+- libdlwlan's dladm_wlan_get_linkattr() reads MAC_PROP_MEDIA after PHY_CONFIG; when the driver reports one, it sets
+  the new DLADM_WLAN_MODE_80211AC/AX (appended to the enum) or the matching older mode.  A driver without it returns
+  ENOTSUP and the old a/b/g/n answer stands.  connect-wifi -m refuses "ac"/"ax" (a scan result can't carry them).
+- When DESIRED_RATES gives no rate, SPEED is the link's ifspeed kstat (MAC_STAT_IFSPEED), which every in-gate WiFi
+  driver sets to the current TX rate; dladm_wlan_speed_t is already a uint32_t of 500 kb/s units, so 866.7 Mb/s
+  prints as 866.5Mb.  A driver that reports a rate in DESIRED_RATES is unchanged.
+- The "media" link property gains the WiFi names (802.11ac, ...) for a physical WiFi link.
+- simnet: a WiFi simnet answers MAC_PROP_WL_BSSTYPE (without it, show-wifi of a connected simnet link failed
+  "operation not supported", with or without this patch), and two private properties for tests, _wl_media and
+  _wl_speed (kb/s), set what it reports as MAC_PROP_MEDIA and ifspeed.
+- dladm(8), mac(9E), and a util-test, tests/dladm/show-wifi.
+
+TEST: util-tests dladm/show-wifi (POS 5/5 with this libdladm + simnet; NEG 5/5 fail with the stock libdladm), and
+scripts/test-libdlwlan-convert.sh (the conversions, with 8 sabotages caught).  Moves the gate proto (libdladm).
+
+diff --git a/exception_lists/packaging b/exception_lists/packaging
+index 72cec28a7b..86ed03d2b4 100644
+--- a/exception_lists/packaging
++++ b/exception_lists/packaging
+@@ -273,6 +273,7 @@ usr/include/sys/net80211_crypto.h
+ usr/include/sys/net80211_ht.h
+ usr/include/sys/net80211_proto.h
+ usr/include/sys/net80211.h
++usr/include/sys/mac_wifi.h
+ #
+ usr/include/net/wpa.h
+ #
+diff --git a/usr/src/lib/libdladm/common/libdlwlan.c b/usr/src/lib/libdladm/common/libdlwlan.c
+index 20fb8148d3..73bb33fe0c 100644
+--- a/usr/src/lib/libdladm/common/libdlwlan.c
++++ b/usr/src/lib/libdladm/common/libdlwlan.c
+@@ -22,8 +22,12 @@
+  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+  * Use is subject to license terms.
+  */
++/*
++ * Copyright 2026 Gregory Burd <greg@burd.me>
++ */
+ 
+ #include <libintl.h>
++#include <errno.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+@@ -37,11 +41,14 @@
+ #include <net/if_types.h>
+ #include <libdlpi.h>
+ #include <libdllink.h>
++#include <libdlstat.h>
++#include <kstat.h>
+ #include <libscf.h>
+ #include <libdlwlan.h>
+ #include <libdladm_impl.h>
+ #include <libdlwlan_impl.h>
+ #include <net/wpa.h>
++#include <sys/mac_wifi.h>
+ 
+ static dladm_status_t	wpa_instance_create(dladm_handle_t, datalink_id_t,
+ 			    void *);
+@@ -65,6 +72,10 @@ static dladm_status_t	do_get_esslist(dladm_handle_t, datalink_id_t, void  *,
+ 			    int);
+ static dladm_status_t	do_get_rate(dladm_handle_t, datalink_id_t, void *, int);
+ static dladm_status_t	do_get_mode(dladm_handle_t, datalink_id_t, void *, int);
++static dladm_status_t	do_get_media(dladm_handle_t, datalink_id_t, void *,
++			    int);
++static dladm_status_t	do_get_ifspeed(dladm_handle_t, datalink_id_t,
++			    dladm_wlan_speed_t *);
+ static dladm_status_t	do_get_capability(dladm_handle_t, datalink_id_t, void *,
+ 			    int);
+ static dladm_status_t	do_get_wpamode(dladm_handle_t, datalink_id_t, void *,
+@@ -123,7 +134,9 @@ static val_desc_t	mode_vals[] = {
+ 	{ "b",		DLADM_WLAN_MODE_80211B		},
+ 	{ "g",		DLADM_WLAN_MODE_80211G		},
+ 	{ "n",		DLADM_WLAN_MODE_80211GN		},
+-	{ "n",		DLADM_WLAN_MODE_80211AN		}
++	{ "n",		DLADM_WLAN_MODE_80211AN		},
++	{ "ac",		DLADM_WLAN_MODE_80211AC		},
++	{ "ax",		DLADM_WLAN_MODE_80211AX		}
+ };
+ 
+ static val_desc_t	auth_vals[] = {
+@@ -183,6 +196,53 @@ do_convert_mode(wl_phy_conf_t *phyp)
+ 	return (DLADM_WLAN_MODE_NONE);
+ }
+ 
++/*
++ * Map a MAC_PROP_MEDIA value of a WiFi link (mac_wifi_media_t) to the mode
++ * that dladm reports.  WIFI_MEDIA_UNKNOWN, WIFI_MEDIA_NONE, and values this
++ * library does not know return DLADM_WLAN_MODE_NONE, so the caller keeps the
++ * mode it derived from MAC_PROP_WL_PHY_CONFIG.
++ */
++static dladm_wlan_mode_t
++do_convert_media(uint32_t media)
++{
++	switch (media) {
++	case WIFI_MEDIA_80211A:
++		return (DLADM_WLAN_MODE_80211A);
++	case WIFI_MEDIA_80211B:
++		return (DLADM_WLAN_MODE_80211B);
++	case WIFI_MEDIA_80211G:
++		return (DLADM_WLAN_MODE_80211G);
++	case WIFI_MEDIA_80211N_2GHZ:
++		return (DLADM_WLAN_MODE_80211GN);
++	case WIFI_MEDIA_80211N_5GHZ:
++		return (DLADM_WLAN_MODE_80211AN);
++	case WIFI_MEDIA_80211AC:
++		return (DLADM_WLAN_MODE_80211AC);
++	case WIFI_MEDIA_80211AX_2GHZ:
++	case WIFI_MEDIA_80211AX_5GHZ:
++	case WIFI_MEDIA_80211AX_6GHZ:
++		return (DLADM_WLAN_MODE_80211AX);
++	default:
++		break;
++	}
++
++	return (DLADM_WLAN_MODE_NONE);
++}
++
++/*
++ * Convert a link speed in bits per second (MAC_STAT_IFSPEED) to
++ * dladm_wlan_speed_t's 500 kb/s units, rounded to the nearest unit (so
++ * 866.7 Mb/s reads as 866.5).  Returns 0 for a speed that is unknown (0) or
++ * that the type cannot hold.
++ */
++static dladm_wlan_speed_t
++do_convert_ifspeed(uint64_t ifspeed)
++{
++	if (ifspeed == 0 || ifspeed / 500000 >= UINT32_MAX)
++		return (0);
++	return ((dladm_wlan_speed_t)((ifspeed + 250000) / 500000));
++}
++
+ boolean_t
+ i_dladm_wlan_convert_chan(wl_phy_conf_t *phyp, uint32_t *channelp)
+ {
+@@ -707,6 +767,8 @@ dladm_wlan_get_linkattr(dladm_handle_t handle, datalink_id_t linkid,
+ 	wl_essid_t		wls;
+ 	wl_phy_conf_t		wl_phy_conf;
+ 	wl_linkstatus_t		wl_status;
++	uint32_t		media;
++	dladm_wlan_mode_t	mode;
+ 
+ 	if (attrp == NULL)
+ 		return (DLADM_STATUS_BADARG);
+@@ -800,6 +862,23 @@ dladm_wlan_get_linkattr(dladm_handle_t handle, datalink_id_t linkid,
+ 		wl_attrp->wa_valid |= DLADM_WLAN_ATTR_SPEED;
+ 	}
+ 
++	/*
++	 * MAC_PROP_WL_DESIRED_RATES holds rates in 500 kb/s units in a char,
++	 * so no rate above 63.5 Mb/s fits, and drivers for 802.11n and later
++	 * report no rate there.  The link's speed kstat (MAC_STAT_IFSPEED),
++	 * which WiFi drivers set to the current transmit rate, has no such
++	 * limit; use it when the driver gave no rate.
++	 */
++	if (wl_attrp->wa_speed == 0) {
++		dladm_wlan_speed_t	speed = 0;
++
++		if (do_get_ifspeed(handle, linkid, &speed) ==
++		    DLADM_STATUS_OK && speed != 0) {
++			wl_attrp->wa_speed = speed;
++			wl_attrp->wa_valid |= DLADM_WLAN_ATTR_SPEED;
++		}
++	}
++
+ 	if ((status = do_get_authmode(handle, linkid, &authmode,
+ 	    sizeof (authmode))) != DLADM_STATUS_OK)
+ 		goto done;
+@@ -844,6 +923,17 @@ dladm_wlan_get_linkattr(dladm_handle_t handle, datalink_id_t linkid,
+ 		goto done;
+ 
+ 	wl_attrp->wa_mode = do_convert_mode(&wl_phy_conf);
++
++	/*
++	 * MAC_PROP_WL_PHY_CONFIG can only say a, b, g, or n.  A driver that
++	 * knows the PHY it negotiated reports it in MAC_PROP_MEDIA, which
++	 * also covers 802.11ac and 802.11ax.  Drivers without it return an
++	 * error, and the mode above stands.
++	 */
++	if (do_get_media(handle, linkid, &media, sizeof (media)) ==
++	    DLADM_STATUS_OK && (mode = do_convert_media(media)) !=
++	    DLADM_WLAN_MODE_NONE)
++		wl_attrp->wa_mode = mode;
+ 	wl_attrp->wa_valid |= DLADM_WLAN_ATTR_MODE;
+ 	if (wl_attrp->wa_mode != DLADM_WLAN_MODE_NONE)
+ 		wl_attrp->wa_valid |= DLADM_WLAN_ATTR_MODE;
+@@ -1040,6 +1130,14 @@ dladm_wlan_str2mode(const char *str, dladm_wlan_mode_t *mode)
+ 	if (!find_val_by_name(str, mode_vals, VALCNT(mode_vals), &val))
+ 		return (DLADM_STATUS_BADARG);
+ 
++	/*
++	 * A mode given by name filters scan results, and a scan result
++	 * (wl_ess_conf_t) only carries the PHY configuration, which cannot
++	 * say ac or ax: no network would ever match.
++	 */
++	if (val == DLADM_WLAN_MODE_80211AC || val == DLADM_WLAN_MODE_80211AX)
++		return (DLADM_STATUS_BADARG);
++
+ 	*mode = (dladm_wlan_mode_t)val;
+ 	return (DLADM_STATUS_OK);
+ }
+@@ -1259,6 +1357,45 @@ do_get_mode(dladm_handle_t handle, datalink_id_t linkid, void *buf, int buflen)
+ 	    buflen, B_FALSE));
+ }
+ 
++static dladm_status_t
++do_get_media(dladm_handle_t handle, datalink_id_t linkid, void *buf, int buflen)
++{
++	return (i_dladm_wlan_param(handle, linkid, buf, MAC_PROP_MEDIA,
++	    buflen, B_FALSE));
++}
++
++/*
++ * Read the link's current speed from its "ifspeed" kstat (link:0:<link>) in
++ * dladm_wlan_speed_t units.  The kstat chain is updated first, since a link
++ * may have appeared after the handle opened it.
++ */
++static dladm_status_t
++do_get_ifspeed(dladm_handle_t handle, datalink_id_t linkid,
++    dladm_wlan_speed_t *speedp)
++{
++	char		link[MAXLINKNAMELEN];
++	kstat_ctl_t	*kcp;
++	kstat_t		*ksp;
++	uint64_t	ifspeed;
++	dladm_status_t	status;
++
++	if ((status = dladm_datalink_id2info(handle, linkid, NULL, NULL, NULL,
++	    link, sizeof (link))) != DLADM_STATUS_OK)
++		return (status);
++
++	if ((kcp = dladm_dld_kcp(handle)) == NULL)
++		return (dladm_errno2status(errno));
++	(void) kstat_chain_update(kcp);
++
++	if ((ksp = dladm_kstat_lookup(kcp, "link", 0, link, NULL)) == NULL ||
++	    kstat_read(kcp, ksp, NULL) == -1 ||
++	    dladm_kstat_value(ksp, "ifspeed", KSTAT_DATA_UINT64, &ifspeed) < 0)
++		return (DLADM_STATUS_NOTFOUND);
++
++	*speedp = do_convert_ifspeed(ifspeed);
++	return (DLADM_STATUS_OK);
++}
++
+ static dladm_status_t
+ do_set_bsstype(dladm_handle_t handle, datalink_id_t linkid,
+     dladm_wlan_bsstype_t *bsstype)
+diff --git a/usr/src/lib/libdladm/common/libdlwlan.h b/usr/src/lib/libdladm/common/libdlwlan.h
+index 2176910d35..a4985b12a9 100644
+--- a/usr/src/lib/libdladm/common/libdlwlan.h
++++ b/usr/src/lib/libdladm/common/libdlwlan.h
+@@ -112,7 +112,9 @@ typedef enum {
+ 	DLADM_WLAN_MODE_80211B,
+ 	DLADM_WLAN_MODE_80211G,
+ 	DLADM_WLAN_MODE_80211GN,
+-	DLADM_WLAN_MODE_80211AN
++	DLADM_WLAN_MODE_80211AN,
++	DLADM_WLAN_MODE_80211AC,
++	DLADM_WLAN_MODE_80211AX
+ } dladm_wlan_mode_t;
+ 
+ typedef enum {
+diff --git a/usr/src/lib/libdladm/common/linkprop.c b/usr/src/lib/libdladm/common/linkprop.c
+index 870289302d..2c9cb952ca 100644
+--- a/usr/src/lib/libdladm/common/linkprop.c
++++ b/usr/src/lib/libdladm/common/linkprop.c
+@@ -72,6 +72,7 @@
+ #include <pool.h>
+ #include <libdlaggr.h>
+ #include <sys/mac_ether.h>
++#include <sys/mac_wifi.h>
+ 
+ /*
+  * The linkprop get() callback.
+@@ -500,6 +501,20 @@ static  val_desc_t	dladm_part_linkmode_vals[] = {
+ 	{ "ud",		DLADM_PART_UD_MODE	},
+ };
+ 
++static	val_desc_t	dladm_wifi_media_vals[] = {
++	{ "unknown",		WIFI_MEDIA_UNKNOWN },
++	{ "none",		WIFI_MEDIA_NONE },
++	{ "802.11a",		WIFI_MEDIA_80211A },
++	{ "802.11b",		WIFI_MEDIA_80211B },
++	{ "802.11g",		WIFI_MEDIA_80211G },
++	{ "802.11n-2.4GHz",	WIFI_MEDIA_80211N_2GHZ },
++	{ "802.11n-5GHz",	WIFI_MEDIA_80211N_5GHZ },
++	{ "802.11ac",		WIFI_MEDIA_80211AC },
++	{ "802.11ax-2.4GHz",	WIFI_MEDIA_80211AX_2GHZ },
++	{ "802.11ax-5GHz",	WIFI_MEDIA_80211AX_5GHZ },
++	{ "802.11ax-6GHz",	WIFI_MEDIA_80211AX_6GHZ }
++};
++
+ static	val_desc_t	dladm_ether_media_vals[] = {
+ 	{ "unknown",		ETHER_MEDIA_UNKNOWN },
+ 	{ "none",		ETHER_MEDIA_NONE },
+@@ -5162,6 +5177,10 @@ get_media(dladm_handle_t handle, prop_desc_t *pdp,
+ 		descs = dladm_ether_media_vals;
+ 		desc_count = VALCNT(dladm_ether_media_vals);
+ 		break;
++	case DL_WIFI:
++		descs = dladm_wifi_media_vals;
++		desc_count = VALCNT(dladm_wifi_media_vals);
++		break;
+ 	default:
+ 		descs = NULL;
+ 		desc_count = 0;
+diff --git a/usr/src/man/man8/dladm.8 b/usr/src/man/man8/dladm.8
+index 68aabc0e8e..089def5319 100644
+--- a/usr/src/man/man8/dladm.8
++++ b/usr/src/man/man8/dladm.8
+@@ -48,7 +48,7 @@
+ .\" Copyright 2026 H. William Welliver <william@welliver.org>
+ .\" Copyright 2026 Hans Rosenfeld
+ .\"
+-.Dd May 26, 2026
++.Dd November 30, 2026
+ .Dt DLADM 8
+ .Os
+ .Sh NAME
+@@ -2235,11 +2235,20 @@ for a WiFi network that requires WEP, or
+ .Sq wpa
+ for a WiFi network that requires WPA.
+ .It Sy MODE
+-The supported connection modes: one or more of
++The 802.11 standard of the connection: one of
+ .Sq a ,
+ .Sq b ,
++.Sq g ,
++.Sq n ,
++.Sq ac ,
+ or
+-.Sq g .
++.Sq ax .
++A driver that does not report the
++.Sy media
++of the link
++.Pq see Xr mac 9E
++shows at most
++.Sq n .
+ .It Sy STRENGTH
+ The connection strength: one of
+ .Sq excellent ,
+@@ -2250,6 +2259,10 @@ or
+ .Sq very weak .
+ .It Sy SPEED
+ The connection speed, in megabits per second.
++When the driver does not report a transmit rate, which drivers for
++802.11n and later do not for rates above 63.5 Mb/s, this is the speed of
++the link
++.Pq the Sy ifspeed No statistic .
+ .It Sy AUTH
+ Either
+ .Sq open
+@@ -4185,6 +4198,8 @@ The default value is
+ The current type of media that the Ethernet link is using, if known.
+ For example, this would be something like 1000BASE-T, 25GBASE-CR, 100GBASE-KR4,
+ etc.
++On a WiFi link it is the 802.11 PHY of the current association, for example
++802.11n-5GHz, 802.11ac, or 802.11ax-6GHz.
+ .El
+ .Ss "IP Tunnel Link Properties"
+ The following IP tunnel link properties are supported.
+diff --git a/usr/src/man/man9e/mac.9e b/usr/src/man/man9e/mac.9e
+index ffa7bb14a1..54823c7938 100644
+--- a/usr/src/man/man9e/mac.9e
++++ b/usr/src/man/man9e/mac.9e
+@@ -16,7 +16,7 @@
+ .\" Copyright 2023 Peter Tribble
+ .\" Copyright 2026 Chelsio Communications
+ .\"
+-.Dd Oct 19, 2026
++.Dd November 30, 2026
+ .Dt MAC 9E
+ .Os
+ .Sh NAME
+@@ -1093,7 +1093,7 @@ When connecting to a PHY these shouldn't generally be used as the user
+ is concerned with what is actually on the link they plug in, not the
+ internals of the device.
+ .Pp
+-Currently media values are defined for Ethernet-based devices and use
++Media values are defined for Ethernet-based devices and use
+ the enumeration
+ .Vt mac_ether_media_t .
+ These are defined in
+@@ -1101,6 +1101,19 @@ These are defined in
+ and generally follow the IEEE standardized physical medium dependent
+ .Pq PMD
+ layer in 802.3.
++WiFi devices
++.Pq Dv MAC_PLUGIN_IDENT_WIFI
++use the enumeration
++.Vt mac_wifi_media_t ,
++defined in
++.In sys/mac_wifi.h ,
++to report the 802.11 PHY that the current association uses, such as
++.Dv WIFI_MEDIA_80211AC
++for VHT.
++This is the PHY negotiated with the access point, not the best one the
++device supports, and
++.Dv WIFI_MEDIA_NONE
++when the device is not associated.
+ .Bl -tag -width Ds
+ .It Dv ETHER_MEDIA_UNKNOWN
+ This indicates that the type of the link media is unknown to the driver.
+diff --git a/usr/src/pkg/manifests/system-test-utiltest.p5m b/usr/src/pkg/manifests/system-test-utiltest.p5m
+index 37f93b31cd..058b9b0672 100644
+--- a/usr/src/pkg/manifests/system-test-utiltest.p5m
++++ b/usr/src/pkg/manifests/system-test-utiltest.p5m
+@@ -1388,6 +1388,7 @@ file path=opt/util-tests/tests/dladm/create-vnic mode=0555
+ file path=opt/util-tests/tests/dladm/set-linkprop mode=0555
+ file path=opt/util-tests/tests/dladm/show-class-confusion mode=0555
+ file path=opt/util-tests/tests/dladm/show-overlay-exit mode=0555
++file path=opt/util-tests/tests/dladm/show-wifi mode=0555
+ dir  path=opt/util-tests/tests/du
+ file path=opt/util-tests/tests/du/du.kshlib mode=0555
+ file path=opt/util-tests/tests/du/dutest mode=0555
+diff --git a/usr/src/test/util-tests/runfiles/default.run b/usr/src/test/util-tests/runfiles/default.run
+index 5f0eec770a..5f048c1851 100644
+--- a/usr/src/test/util-tests/runfiles/default.run
++++ b/usr/src/test/util-tests/runfiles/default.run
+@@ -47,6 +47,9 @@ user = root
+ [/opt/util-tests/tests/dladm/show-overlay-exit]
+ user = root
+ 
++[/opt/util-tests/tests/dladm/show-wifi]
++user = root
++
+ [/opt/util-tests/tests/libsff/libsff]
+ [/opt/util-tests/tests/libjedec_vendors.32]
+ [/opt/util-tests/tests/libjedec_temp.32]
+diff --git a/usr/src/test/util-tests/tests/dladm/Makefile b/usr/src/test/util-tests/tests/dladm/Makefile
+index 7861c66c53..5962706260 100644
+--- a/usr/src/test/util-tests/tests/dladm/Makefile
++++ b/usr/src/test/util-tests/tests/dladm/Makefile
+@@ -23,7 +23,8 @@ PROG =	allowed-ips \
+ 	create-vnic \
+ 	set-linkprop \
+ 	show-class-confusion \
+-	show-overlay-exit
++	show-overlay-exit \
++	show-wifi
+ 
+ ROOTPROG = $(PROG:%=$(ROOTOPTPKG)/%)
+ 
+diff --git a/usr/src/test/util-tests/tests/dladm/show-wifi.ksh b/usr/src/test/util-tests/tests/dladm/show-wifi.ksh
+new file mode 100644
+index 0000000000..57447793df
+--- /dev/null
++++ b/usr/src/test/util-tests/tests/dladm/show-wifi.ksh
+@@ -0,0 +1,98 @@
++#!/usr/bin/ksh
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# http://www.illumos.org/license/CDDL.
++#
++
++#
++# Copyright 2026 Gregory Burd <greg@burd.me>
++#
++
++#
++# Check what `dladm show-wifi` reports for the MODE and SPEED of a connected
++# WiFi link.  A WiFi simnet stands in for the driver: its _wl_media and
++# _wl_speed private properties set what it reports as MAC_PROP_MEDIA and as
++# MAC_STAT_IFSPEED, and it reports no MAC_PROP_WL_DESIRED_RATES, as drivers
++# for 802.11n and later do for rates that do not fit in it.
++#
++
++unalias -a
++set -o pipefail
++
++sw_arg0="$(basename $0)"
++sw_link="sw_wifi$$"
++sw_exit=0
++
++fatal()
++{
++	typeset msg="$*"
++	[[ -z "$msg" ]] && msg="failed"
++	echo "TEST_FAIL: $sw_arg0: $msg" >&2
++	dladm delete-simnet -t $sw_link 2>/dev/null
++	exit 1
++}
++
++#
++# Create a connected WiFi simnet that reports the given media (a
++# mac_wifi_media_t, or "-" for none) and speed in kb/s (or "-" for simnet's
++# default of 100 Mb/s).
++#
++make_link()
++{
++	typeset media=$1 speed=$2
++
++	dladm create-simnet -t -m wifi $sw_link || fatal "create-simnet"
++	dladm set-linkprop -t -p _wl_esslist=swtest,10 $sw_link || \
++	    fatal "set _wl_esslist"
++	if [[ $media != "-" ]]; then
++		dladm set-linkprop -t -p _wl_media=$media $sw_link || \
++		    fatal "set _wl_media=$media"
++	fi
++	if [[ $speed != "-" ]]; then
++		dladm set-linkprop -t -p _wl_speed=$speed $sw_link || \
++		    fatal "set _wl_speed=$speed"
++	fi
++	dladm connect-wifi -e swtest $sw_link || fatal "connect-wifi"
++}
++
++check()
++{
++	typeset desc=$1 media=$2 speed=$3 expect=$4
++	typeset out
++
++	make_link $media $speed
++	out=$(dladm show-wifi -p -o mode,speed $sw_link) || \
++	    fatal "show-wifi failed for $desc"
++	dladm delete-simnet -t $sw_link || fatal "delete-simnet"
++	if [[ $out != $expect ]]; then
++		echo "TEST_FAIL: $desc: expected '$expect', found '$out'" >&2
++		sw_exit=1
++	else
++		echo "TEST_PASS: $desc: $out"
++	fi
++}
++
++#
++# The mac_wifi_media_t values, from <sys/mac_wifi.h>.
++#
++WIFI_MEDIA_80211G=4
++WIFI_MEDIA_80211N_5GHZ=6
++WIFI_MEDIA_80211AC=7
++WIFI_MEDIA_80211AX_6GHZ=10
++
++check "802.11ac, VHT80 2x2 MCS 9" $WIFI_MEDIA_80211AC 866667 "ac:866.5Mb"
++check "802.11ax, HE80 2x2 MCS 11" $WIFI_MEDIA_80211AX_6GHZ 1201000 "ax:1201Mb"
++check "802.11n at 5 GHz" $WIFI_MEDIA_80211N_5GHZ 300000 "n:300Mb"
++check "802.11g, a legacy rate" $WIFI_MEDIA_80211G 54000 "g:54Mb"
++check "no media reported" - - ":100Mb"
++
++if (( sw_exit == 0 )); then
++	echo "All tests passed"
++fi
++exit $sw_exit
+diff --git a/usr/src/uts/common/io/simnet/simnet.c b/usr/src/uts/common/io/simnet/simnet.c
+index 3fcd821be0..4f77908029 100644
+--- a/usr/src/uts/common/io/simnet/simnet.c
++++ b/usr/src/uts/common/io/simnet/simnet.c
+@@ -23,6 +23,7 @@
+  * Use is subject to license terms.
+  *
+  * Copyright 2019 Joyent, Inc.
++ * Copyright 2026 Gregory Burd <greg@burd.me>
+  */
+ 
+ /*
+@@ -977,7 +978,11 @@ simnet_m_stat(void *arg, uint_t stat, uint64_t *val)
+ 
+ 	switch (stat) {
+ 	case MAC_STAT_IFSPEED:
+-		*val = 100 * 1000000ull; /* 100 Mbps */
++		if (sdev->sd_wifidev != NULL &&
++		    sdev->sd_wifidev->swd_speed != 0)
++			*val = sdev->sd_wifidev->swd_speed * 1000;
++		else
++			*val = 100 * 1000000ull; /* 100 Mbps */
+ 		break;
+ 	case MAC_STAT_LINK_STATE:
+ 		*val = LINK_DUPLEX_FULL;
+@@ -1248,6 +1253,22 @@ simnet_set_priv_prop_wifi(simnet_dev_t *sdev, const char *name,
+ 		wdev->swd_linkstatus = ((result == 1) ?
+ 		    WL_CONNECTED:WL_NOTCONNECTED);
+ 		return (0);
++	} else if (strcmp(name, "_wl_media") == 0) {
++		/* the mac_wifi_media_t that MAC_PROP_MEDIA reports */
++		if (val == NULL ||
++		    ddi_strtol(val, (char **)NULL, 0, &result) != 0 ||
++		    result < 0 || result > UINT32_MAX)
++			return (EINVAL);
++		wdev->swd_media = (uint32_t)result;
++		return (0);
++	} else if (strcmp(name, "_wl_speed") == 0) {
++		/* the link speed in kb/s that MAC_STAT_IFSPEED reports */
++		if (val == NULL ||
++		    ddi_strtol(val, (char **)NULL, 0, &result) != 0 ||
++		    result < 0 || result > 100000000)
++			return (EINVAL);
++		wdev->swd_speed = (uint64_t)result;
++		return (0);
+ 	}
+ 
+ 	return (EINVAL);
+@@ -1457,6 +1478,10 @@ simnet_get_priv_prop_wifi(const simnet_dev_t *sdev, const char *name,
+ 		value = wdev->swd_esslist_num;
+ 	} else if (strcmp(name, "_wl_connected") == 0) {
+ 		value = ((wdev->swd_linkstatus == WL_CONNECTED) ? 1:0);
++	} else if (strcmp(name, "_wl_media") == 0) {
++		value = (int)wdev->swd_media;
++	} else if (strcmp(name, "_wl_speed") == 0) {
++		value = (int)wdev->swd_speed;
+ 	} else {
+ 		return (ENOTSUP);
+ 	}
+@@ -1558,6 +1583,17 @@ simnet_getprop_wifi(const simnet_dev_t *sdev, const char *name,
+ 	case MAC_PROP_WL_RSSI:
+ 		*(wl_rssi_t *)val = wdev->swd_rssi;
+ 		break;
++	case MAC_PROP_WL_BSSTYPE:
++		*(wl_bss_type_t *)val = WL_BSS_BSS;
++		break;
++	case MAC_PROP_MEDIA:
++		/* Unset, MAC_PROP_MEDIA is unsupported, as in older drivers */
++		if (wdev->swd_media == WIFI_MEDIA_UNKNOWN) {
++			err = ENOTSUP;
++			break;
++		}
++		*(uint32_t *)val = wdev->swd_media;
++		break;
+ 	case MAC_PROP_WL_RADIO:
+ 		*(wl_radio_t *)val = B_TRUE;
+ 		break;
+@@ -1623,7 +1659,9 @@ simnet_priv_propinfo_wifi(const char *name, mac_prop_info_handle_t prh)
+ 
+ 	bzero(valstr, sizeof (valstr));
+ 
+-	if (strcmp(name, "_wl_esslist") == 0) {
++	if (strcmp(name, "_wl_esslist") == 0 ||
++	    strcmp(name, "_wl_media") == 0 ||
++	    strcmp(name, "_wl_speed") == 0) {
+ 		(void) snprintf(valstr, sizeof (valstr), "%d", 0);
+ 	}
+ 
+diff --git a/usr/src/uts/common/io/simnet/simnet_impl.h b/usr/src/uts/common/io/simnet/simnet_impl.h
+index 8836f55dbe..ba61da8f29 100644
+--- a/usr/src/uts/common/io/simnet/simnet_impl.h
++++ b/usr/src/uts/common/io/simnet/simnet_impl.h
+@@ -22,6 +22,7 @@
+  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+  * Use is subject to license terms.
+  * Copyright 2019 Joyent, Inc.
++ * Copyright 2026 Gregory Burd <greg@burd.me>
+  */
+ 
+ #ifndef	_SYS_SIMNET_IMPL_H
+@@ -52,6 +53,8 @@ typedef struct simnet_wifidev {
+ 	wl_bssid_t		swd_bssid;
+ 	wl_rssi_t		swd_rssi; /* signal strength */
+ 	wl_linkstatus_t		swd_linkstatus;
++	uint32_t		swd_media; /* _wl_media: mac_wifi_media_t */
++	uint64_t		swd_speed; /* _wl_speed: kb/s, 0 is unset */
+ 	int			swd_esslist_num;
+ 	wl_ess_conf_t		*swd_esslist[MAX_SIMNET_ESSCONF];
+ } simnet_wifidev_t;
+diff --git a/usr/src/uts/common/sys/Makefile b/usr/src/uts/common/sys/Makefile
+index 909961c33d..881bd22002 100644
+--- a/usr/src/uts/common/sys/Makefile
++++ b/usr/src/uts/common/sys/Makefile
+@@ -384,6 +384,7 @@ CHKHDRS=			\
+ 	mac_flow_impl.h		\
+ 	mac_impl.h		\
+ 	mac_provider.h		\
++	mac_wifi.h		\
+ 	mac_soft_ring.h		\
+ 	mac_stat.h		\
+ 	machelf.h		\
+diff --git a/usr/src/uts/common/sys/mac_wifi.h b/usr/src/uts/common/sys/mac_wifi.h
+index 425c1a6613..15d30e75d0 100644
+--- a/usr/src/uts/common/sys/mac_wifi.h
++++ b/usr/src/uts/common/sys/mac_wifi.h
+@@ -22,6 +22,9 @@
+  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+  * Use is subject to license terms.
+  */
++/*
++ * Copyright 2026 Gregory Burd <greg@burd.me>
++ */
+ 
+ #ifndef	_SYS_MAC_WIFI_H
+ #define	_SYS_MAC_WIFI_H
+@@ -37,6 +40,30 @@ extern "C" {
+ #include <sys/types.h>
+ #include <sys/net80211_proto.h>
+ 
++/*
++ * WiFi-specific media types for use with MAC_PROP_MEDIA: the 802.11 PHY that
++ * the link is currently associated with.  A driver reports the PHY it actually
++ * negotiated with the access point, not the best one the hardware supports:
++ * an 802.11ac adapter associated with an 802.11n access point reports
++ * WIFI_MEDIA_80211N_5GHZ.  A driver that cannot tell should not implement
++ * MAC_PROP_MEDIA at all (or should report WIFI_MEDIA_UNKNOWN), and consumers
++ * then fall back to MAC_PROP_WL_PHY_CONFIG.  Append new values to the end;
++ * do not reorder.
++ */
++typedef enum {
++	WIFI_MEDIA_UNKNOWN	= 0,
++	WIFI_MEDIA_NONE,		/* not associated */
++	WIFI_MEDIA_80211A,		/* OFDM, 5 GHz (clause 17) */
++	WIFI_MEDIA_80211B,		/* DSSS/HR-DSSS, 2.4 GHz (clause 16) */
++	WIFI_MEDIA_80211G,		/* ERP, 2.4 GHz (clause 18) */
++	WIFI_MEDIA_80211N_2GHZ,		/* HT, 2.4 GHz (clause 19) */
++	WIFI_MEDIA_80211N_5GHZ,		/* HT, 5 GHz (clause 19) */
++	WIFI_MEDIA_80211AC,		/* VHT, 5 GHz (clause 21) */
++	WIFI_MEDIA_80211AX_2GHZ,	/* HE, 2.4 GHz (clause 27) */
++	WIFI_MEDIA_80211AX_5GHZ,	/* HE, 5 GHz (clause 27) */
++	WIFI_MEDIA_80211AX_6GHZ		/* HE, 6 GHz (clause 27) */
++} mac_wifi_media_t;
++
+ #ifdef	_KERNEL
+ 
+ #define	MAC_PLUGIN_IDENT_WIFI	"mac_wifi"

@@ -80,6 +80,8 @@
   # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.  0032 and 0033 (usbvc poll and V4L2
   # frame enumeration) are kernel patches that kernel-nd takes too; the proto takes them for 0033's sys/videodev2.h,
   # which userland V4L2 software (PipeWire, GStreamer) builds against.
+  # 0037 (libdladm, simnet, sys/mac_wifi.h: dladm show-wifi ac/ax and ifspeed) is listed for the BUILD variant only;
+  # the w13 proto above predates it, and the next world wave's proto build takes it (HOLD-next-wave.md, wifi2).
 , patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
               ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
               ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
@@ -103,7 +105,8 @@
               ../../scripts/patches/0027-libumem-small-magazines.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
               ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
-              ../../scripts/patches/0034-sed-inplace-s_isreg.patch ]
+              ../../scripts/patches/0034-sed-inplace-s_isreg.patch
+              ../../scripts/patches/0037-dladm-show-wifi-ac-ax-and-ifspeed.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -279,6 +282,12 @@ derivation ({
     case " $patches " in *-sed-inplace-s_isreg.patch*)
       grep -q 'if (!S_ISREG(sb.st_mode))' usr/src/cmd/sed/main.c \
         || { echo "FATAL: sed in-place S_ISREG patch (0034) not applied" >&2; exit 1; } ;;
+    esac
+    # 0037: dladm show-wifi reads MAC_PROP_MEDIA (ac, ax) and the ifspeed kstat (rates above 63.5 Mb/s).
+    case " $patches " in *-dladm-show-wifi-ac-ax-and-ifspeed.patch*)
+      grep -q 'WIFI_MEDIA_80211AC' usr/src/uts/common/sys/mac_wifi.h \
+        && grep -q '^do_get_ifspeed(' usr/src/lib/libdladm/common/libdlwlan.c \
+        || { echo "FATAL: dladm show-wifi ac/ax + ifspeed (0037) not applied" >&2; exit 1; } ;;
     esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="
