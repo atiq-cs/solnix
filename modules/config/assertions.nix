@@ -12,7 +12,7 @@
 # from ENFORCEMENT: the throw-on-failure lives in
 # nixos/modules/system/activation/top-level.nix, wrapping system.build.toplevel.
 # solnix does the same in modules/system/activation/default.nix, which reads
-# system.assertionsChecked below.
+# system.assertionsChecked below and shows `warnings` with lib.showWarnings.
 #
 # ⚠️ A DECLARATION ALONE WOULD BE WORSE THAN THE ERROR IT FIXES. Declaring the
 # option without enforcing it makes every `assertions = [{ assertion = false; }]`

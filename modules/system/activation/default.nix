@@ -720,7 +720,9 @@ let
   driversDb = config.system.build.driversDb;
   kernelTree = config.system.build.kernelTree;
 
-  toplevel = assert config.system.assertionsChecked;
+  # The `warnings` print here too, as NixOS's top-level.nix does with checkAssertWarn. lib.showWarnings
+  # returns the derivation unchanged, so a warning never moves the toplevel.
+  toplevel = assert config.system.assertionsChecked; lib.showWarnings config.warnings (
     pkgs.runCommand "solnix-system-${config.networking.hostName}" ({
       # closure of the boot-time set: what install-be copies as real files into
       # each generation's BE (the kernel goes in as real trees separately).
@@ -800,7 +802,7 @@ let
     [ -e $out/bin/switch-to-configuration ]                 || { echo "FATAL: no switch-to-configuration" >&2; exit 1; }
     [ -e $out/bin/solnix-rebuild ]                          || { echo "FATAL: no solnix-rebuild" >&2; exit 1; }
     [ -e $out/bin/solnix-install ]                          || { echo "FATAL: no solnix-install" >&2; exit 1; }
-  '';
+  '');
 in
 {
   # svc:/system/power: pmconfig applies /etc/power.conf (cpupm, autoS3, autopm)
