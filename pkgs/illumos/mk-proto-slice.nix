@@ -90,9 +90,16 @@
   # The builder's PATH.  The bootstrap slices keep the host dirs (bootstrap-exempt.tsv's pslice marker names this exact
   # value); the kernel slice passes store tools (default.nix kmodPath), as every drv outside the bootstrap set must.
 , path ? "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin"
+  # aarch64: the proto is LP64 only, with its 64-bit libraries in lib/ and usr/lib/ (lib/64 and usr/lib/64 are links to .).
+  # The builder is the x86 text with the 64-bit search dirs rewritten, so every x86 drv stays byte-identical.
+, aarch64 ? false
 }:
 
 let
+  x86Dirs64 = "lib/amd64 usr/lib/amd64 lib/fm/amd64 usr/lib/fm/amd64 lib/secure/amd64 usr/lib/secure/amd64 lib/svc/amd64 usr/lib/mps/amd64";
+  forArch = t: if !aarch64 then t else let new = builtins.replaceStrings [ x86Dirs64 ]
+      [ "lib usr/lib lib/fm usr/lib/fm lib/secure usr/lib/secure lib/svc usr/lib/mps" ] t; in
+    if new == t then throw "mk-proto-slice: the aarch64 rewrite found no x86 search dirs" else new;
   # NOTE Dep libs are reached through this slice's own per-ABI flat lib dirs
   # (symlinks), NOT by naming each dep lib dir in the RUNPATH: the .dynstr ceiling is
   # a measured HARD 511 chars and naming them blew it at 519. See the builder's
@@ -114,7 +121,7 @@ derivation {
   allowUnresolvedArg = builtins.concatStringsSep " " allowUnresolved;
   wantClosure = if closureRoots then "1" else "";
 
-  args = [ "-c" ''
+  args = [ "-c" (forArch ''
     set -eu
     G="$gate"
     mkdir -p "$out"
@@ -439,5 +446,5 @@ derivation {
       "$(wc -l < "$out/.slice/unresolved.txt" | tr -d ' ')" "$pass" > "$out/.slice/summary"
     cat "$out/.slice/summary" >&2
     echo "=== slice $name -> $out ===" >&2
-  '' ];
+  '') ];
 }
