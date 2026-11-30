@@ -2777,6 +2777,25 @@ if [ -n "$_cfgsrc" ]; then
       && log "copied the configuration $_cfgsrc to /etc/nixos on the target (solnix-rebuild switch uses it)" \
       || log "WARNING: could not copy $_cfgsrc to the target's /etc/nixos; copy it after first boot"
   fi
+elif [ -z "$FLAKE_REF" ] && [ "$STORE_MODE" = overlay ] && [ ! -e "$ALTROOT/etc/nixos" ]; then
+  # An install with no --flake gets the generated configuration, as the NixOS manual has the user run
+  # nixos-generate-config --root /mnt: the installed system's own tool, so the flake is locked to the revision
+  # the target runs, under the target's host name, and `solnix-rebuild switch` works with no arguments.  Only
+  # from the live media (overlay mode): from a build host (host mode, images) the hardware found is the build
+  # host's.  A remote --flake gets none: the remote is its source of truth, and /etc/nixos would shadow it.
+  # Run from /nix, not through STORE_PREFIX: the toplevel was built in this store in both store modes.
+  _gen="$TOPLEVEL/sw/bin/solnix-generate-config"
+  if [ -e "$_gen" ]; then
+    _genlog="$ALTROOT/var/tmp/solnix-generate-config.log"
+    if env SOLNIX_POOL="$POOL" /sbin/sh "$_gen" --root "$ALTROOT" \
+        --host "$(cat "$ALTROOT/etc/nodename" 2>/dev/null || echo solnix)" > "$_genlog" 2>&1; then
+      log "wrote /etc/nixos on the target (solnix-generate-config): solnix-rebuild switch builds it"
+    else
+      log "note: solnix-generate-config did not write /etc/nixos on the target ($(tail -1 "$_genlog")); run it after first boot"
+    fi
+  else
+    log "note: this system has no solnix-generate-config; no /etc/nixos written"
+  fi
 fi
 
 # 3e''. the answers to the time zone and Wi-Fi steps, on the BE install-be laid (after /etc/nixos, so the

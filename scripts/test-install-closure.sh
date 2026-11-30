@@ -197,6 +197,24 @@ _sh=$(run_seed host); _so=$(run_seed overlay)
 case "$_sh" in NOCOPY) echo "PASS  host mode: nothing seeded" ;; *) echo "FAIL  host mode seeded: $_sh"; FAILED=1 ;; esac
 case "$_so" in *buildhost*tttt*) echo "PASS  overlay (live media) mode still seeds the media closure + toplevel" ;; *) echo "FAIL  overlay seed: $_so"; FAILED=1 ;; esac
 
+echo "=== /etc/nixos: an install with no --flake gets solnix-generate-config's output, from the live media only ==="
+awk 'index($0, "# 3e'"'"'. /etc/nixos:") == 1, index($0, "# 3e'"''"'.") == 1' "$SCRIPT" \
+  | sed 's,/sbin/sh "\$_gen",sh "$_gen",' > "$W/etcnixos.sh"
+grep -q solnix-generate-config "$W/etcnixos.sh" && bash -n "$W/etcnixos.sh" || { echo "FAIL  /etc/nixos extract"; FAILED=1; }
+run_etcnixos() {  # <mode> <flake ref> -> the generator's arguments, or NOGEN
+  ( A="$W/en.$1${2:+.f}"; TOPLEVEL="$W/entl"; mkdir -p "$A/etc" "$A/var/tmp" "$TOPLEVEL/sw/bin"; echo t1 > "$A/etc/nodename"
+    printf '#!/bin/sh\necho "$*" > "%s/gen.args"\n' "$A" > "$TOPLEVEL/sw/bin/solnix-generate-config"
+    STORE_MODE=$1; FLAKE_REF=$2; ALTROOT=$A; POOL=rpool; log() { :; }
+    . "$W/etcnixos.sh"; cat "$A/gen.args" 2>/dev/null || echo NOGEN )
+}
+_eo=$(run_etcnixos overlay ""); _eh=$(run_etcnixos host ""); _er=$(run_etcnixos overlay 'github:me/cfg#t1')
+case "$_eo" in "--root $W/en.overlay --host t1") echo "PASS  live media, no --flake: generated for the target's host" ;;
+  *) echo "FAIL  live media, no --flake: generator args '$_eo'"; FAILED=1 ;; esac
+case "$_eh" in NOGEN) echo "PASS  host mode (images): no /etc/nixos from the build host's hardware" ;;
+  *) echo "FAIL  host mode ran the generator: $_eh"; FAILED=1 ;; esac
+case "$_er" in NOGEN) echo "PASS  remote --flake: no /etc/nixos to shadow it" ;;
+  *) echo "FAIL  remote --flake ran the generator: $_er"; FAILED=1 ;; esac
+
 echo "=== shared /var: the installer and the migration create the same datasets ==="
 _vi=$(sed -n 's/^VAR_SHARED="\(.*\)"$/\1/p' "$SCRIPT"); _vm=$(sed -n 's/^VAR_SHARED="\(.*\)"$/\1/p' "$(dirname "$SCRIPT")/solnix-migrate-var")
 if [ -n "$_vi" ] && [ "$_vi" = "$_vm" ]; then echo "PASS  VAR_SHARED matches: $_vi"
