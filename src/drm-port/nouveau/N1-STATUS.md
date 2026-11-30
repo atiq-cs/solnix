@@ -17,6 +17,11 @@
   72.8 then 73.4 t/s) and llama-server (Llama 3.1 8B) each ran across a forced power-off and reattach.
 - Each detach still logs `drm_dev_unplug: stub` (the unmap of user mappings OpenBSD leaves out); the detach
   never runs under a mapping, so nothing depends on it.
+- Before the first open (gpu7, 2026-11-30): with runpm the DDI attach parks the GPU in D3hot as well, and
+  nouveau.conf's ddi-forceattach runs that attach 2 s after the kernel banner (9 s, at devfsadm, without it) and
+  stops the auto-unload sweep (`modunload -i 0`) from detaching nouveau, which left a parked GPU in D0 with no
+  driver.  A10G: PMCSR 0x000b from boot, then the first open, N5's power-off, vulkaninfo, vkadd and the 8-cycle
+  gate as above; with runpm=0 it boots in D0 (0x0008).
 
 ## N1c, gate runs 1-3 (nvk3, 2026-11-19): links cleanly
 
