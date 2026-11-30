@@ -67,6 +67,6 @@ These are recorded here rather than silently kept.
 | login banner (helpLine analog) | `scripts/live/solnix-motd` |
 | /root/README | `scripts/live/README` |
 | Linux-named wrappers | `scripts/live/compat/{lsblk,lspci,lsusb,ip}` |
-| nixos-generate-config analog | `scripts/solnix-generate-config` |
+| nixos-generate-config analog | `scripts/solnix-generate-config` (on every system's PATH, also as `nixos-generate-config`; the lock it writes: `modules/system/activation/default.nix`) |
 | nixos-install analog | `scripts/solnix-install` |
 | image checks for all of the above | `scripts/image-acceptance-test.sh` (`install_tools_check`) |

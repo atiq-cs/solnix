@@ -1,21 +1,28 @@
 #!/sbin/sh
 # solnix-generate-config -- the nixos-generate-config analog: detect this
 # machine's hardware and write a starting configuration the operator edits and
-# then installs with `solnix-install --flake <dir>#<host>`.
+# then applies with `solnix-rebuild switch` (or, from the install media,
+# installs with `solnix-install --flake <dir>#<host>`).
 #
 #   solnix-generate-config [--dir DIR] [--root ROOT] [--host NAME] [--force]
 #                          [--show-hardware-config]
 #
 # Writes (as nixos-generate-config --flake does):
 #   DIR/hardware-configuration.nix  ALWAYS regenerated: what was detected (wired
-#                                   NICs -> networking.interfaces.<n>.dhcp, the
-#                                   Intel wifi chip -> hardware.wirelessIw[mx],
-#                                   swap devices -> swapDevices).
+#                                   NICs, the Intel wifi chip, swap devices; the
+#                                   CPU, disks, root pool and BE as comments).
 #   DIR/configuration.nix           only if absent (or --force): hostname, an admin
 #                                   user to fill in, systemPackages.
-#   DIR/flake.nix                   only if absent (or --force): solnixConfigurations.<host>.
+#   DIR/flake.nix + flake.lock      only if absent (or --force): solnixConfigurations.<host>
+#                                   on base.nix (cloud-ec2.nix on EC2), locked to the
+#                                   solnix revision in ROOT/etc/solnix-release.
 # DIR defaults to ROOT/etc/nixos, ROOT to / (nixos-generate-config's defaults;
 # use --root /a after solnix-install has mounted a target, or --dir anywhere).
+#
+# The lock pins the system the machine runs, so the first rebuild substitutes it
+# instead of following the branch head; `nix flake update --flake DIR` moves it on
+# later, as on NixOS.  A revision git.solnix.io does not have is refused before
+# anything is written.
 #
 # What NixOS puts in hardware-configuration.nix and solnix does NOT, and why:
 #   fileSystems: the solnix layout is fixed by the installer (<pool>/ROOT/<be>
@@ -27,8 +34,10 @@
 #   boot.loader: one loader (illumos loader on the ESP + BIOS stage2), set up
 #     by solnix-install; nothing to choose.
 #   networking.hostId: solnix-install writes /etc/hostid on the target.
+#   hardware.cpu.*.updateMicrocode: illumos loads CPU microcode itself (ucodeadm).
 set -u
-PATH=/usr/sbin:/usr/bin:/sbin; export PATH
+# sw/bin: git, to check the revision the lock names.
+PATH=/usr/sbin:/usr/bin:/sbin:/run/current-system/sw/bin; export PATH
 ROOT=""; DIR=""; HOST="${SOLNIX_HOSTNAME:-}"; FORCE=0; SHOW=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,7 +46,9 @@ while [ $# -gt 0 ]; do
     --host) HOST="${2:?--host needs an argument}"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --show-hardware-config) SHOW=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # nixos-generate-config's: this always writes flake.nix and never fileSystems.
+    --flake|--no-filesystems) shift ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "solnix-generate-config: unknown argument $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -45,8 +56,10 @@ done
 [ -n "$DIR" ] || DIR="$ROOT/etc/nixos"
 # absolute: a bare "dir#host" is read by nix as a flake REGISTRY name, not a path
 case "$DIR" in /*) : ;; *) DIR="$(pwd)/$DIR" ;; esac
-[ -n "$HOST" ] || HOST=$(hostname 2>/dev/null)
-case "$HOST" in ''|solnix-installer|unknown) HOST=solnix ;; esac
+if [ -z "$HOST" ]; then
+  HOST=$(hostname 2>/dev/null)
+  case "$HOST" in ''|solnix-installer|unknown) HOST=solnix ;; esac
+fi
 case "$HOST" in *[!A-Za-z0-9-]*) echo "solnix-generate-config: host name '$HOST' must be letters, digits, '-'" >&2; exit 2 ;; esac
 
 # --- detection -----------------------------------------------------------
@@ -60,6 +73,12 @@ _wlinks=$(dladm show-phys -p -o link,media 2>/dev/null | awk -F: '$2=="WiFi"{pri
 _ids=$( { /usr/lib/pci/pcieadm show-devs -p -o vid,did 2>/dev/null | tr 'A-F' 'a-f' | sed 's/:/,/'
           prtconf -pv 2>/dev/null | grep -ioE "pci(ex)?8086,[0-9a-f]{4}" | sed 's/^pci\(ex\)\{0,1\}//'; } | sort -u)
 _intelwifi=$(echo "$_ids" | grep -xE '8086,(2723|2725|02f0|06f0|34f0|3df0|43f0|a0f0|51f0|54f0|7af0|7e40|a370|9df0|31dc|08b1|08b2|095a|095b|3165|3166|24f3|24fd|2526|30dc)')
+# The root dataset (<pool>/ROOT/<be> on an installed system), the CPU, and EC2 (SMBIOS, readable without privilege).
+_rootds=$(zfs list -H -o name "${ROOT:-/}" 2>/dev/null)
+_cpu=$(psrinfo -pv 2>/dev/null | tail -1 | sed 's/^[[:space:]]*//')
+_isa=$(isainfo -n 2>/dev/null)
+_ec2=0
+smbios -t SMB_TYPE_SYSTEM 2>/dev/null | grep -q 'Manufacturer: Amazon EC2' && _ec2=1
 _disk=$(diskinfo -Hp 2>/dev/null | awk -F'\t' '{print $2" ("$3" "$4", "$1")"}' | head -4)
 # Swap: the devices in use (nixos-generate-config reads /proc/swaps). On the live media nothing is in use yet, and
 # the swap is the <pool>/swap zvol solnix-install is about to create.
@@ -73,19 +92,27 @@ _hw() {
   echo "# configuration.nix imports it (the NixOS hardware-configuration.nix shape)."
   echo "# Detected on $(hostname 2>/dev/null) $(date -u +%Y-%m-%dT%H:%MZ 2>/dev/null)."
   [ -n "$_disk" ] && echo "$_disk" | sed 's/^/#   disk: /'
+  [ -n "$_cpu" ] && echo "#   cpu: $_cpu ($_isa)"
+  case "$_rootds" in */ROOT/*) echo "#   root pool: ${_rootds%%/*}, boot environment: ${_rootds##*/}" ;; esac
+  [ "$_ec2" = 1 ] && echo "#   Amazon EC2 instance: flake.nix builds on configurations/cloud-ec2.nix"
   echo "{ lib, ... }:"
   echo "{"
-  echo "  # Wired NICs found by dladm show-phys, each brought up by DHCP; set"
-  echo "  # ipv4.addresses + networking.defaultGateway in configuration.nix for static."
-  echo "  # mkOverride 900: above base.nix's mkDefault (it enables ena0, the EC2 NIC),"
-  echo "  # below a plain setting in configuration.nix, which therefore wins."
-  echo "  networking.interfaces = {"
-  case " $(echo $_nics) " in *" ena0 "*) : ;; *) echo "    ena0.dhcp = lib.mkOverride 900 false;" ;; esac
-  for _n in $_nics; do echo "    $_n.dhcp = lib.mkOverride 900 true;"; done
-  [ -n "$_nics" ] || echo "    # no wired Ethernet datalink found (USB dongle unplugged?)"
-  echo "  };"
-  echo "  # Name servers: base.nix sets EC2's (169.254.169.253, 8.8.8.8). For your own,"
-  echo "  # in configuration.nix: networking.nameservers = lib.mkForce [ \"1.1.1.1\" ];"
+  if [ "$_ec2" = 1 ]; then
+    echo "  # Wired NICs: cloud-ec2.nix brings each one up by DHCP (networking.useDHCP);"
+    echo "  # found here: $(echo $_nics)."
+  else
+    echo "  # Wired NICs found by dladm show-phys, each brought up by DHCP; set"
+    echo "  # ipv4.addresses + networking.defaultGateway in configuration.nix for static."
+    echo "  # mkOverride 900: above base.nix's mkDefault (it enables ena0, the EC2 NIC),"
+    echo "  # below a plain setting in configuration.nix, which therefore wins."
+    echo "  networking.interfaces = {"
+    case " $(echo $_nics) " in *" ena0 "*) : ;; *) echo "    ena0.dhcp = lib.mkOverride 900 false;" ;; esac
+    for _n in $_nics; do echo "    $_n.dhcp = lib.mkOverride 900 true;"; done
+    [ -n "$_nics" ] || echo "    # no wired Ethernet datalink found (USB dongle unplugged?)"
+    echo "  };"
+  fi
+  echo "  # Name servers come from the DHCP lease. For your own, in configuration.nix:"
+  echo "  # networking.nameservers = [ \"1.1.1.1\" ];"
   if [ -n "$_intelwifi" ]; then
     echo "  # Intel wifi found by PCI id: $(echo $_intelwifi). Firmware-only options exist"
     echo "  # (modules/config/wireless-iwx.nix); no driver attaches yet, so none is enabled:"
@@ -103,17 +130,86 @@ _hw() {
 
 if [ "$SHOW" = 1 ]; then _hw; exit 0; fi
 
+# The system configuration the flake builds on: cloud-ec2.nix on EC2 (base.nix plus the EC2 settings; base.nix
+# alone turns on the MTU raise, whose reboot loops on EC2), else base.nix.
+_sysconf=base
+[ "$_ec2" = 1 ] && _sysconf=cloud-ec2
+_url="git+https://git.solnix.io/solnix.git?ref=main"
+_flake() {
+  cat <<EOF
+{
+  inputs.solnix.url = "$_url";
+
+  outputs = { solnix, ... }: {
+    solnixConfigurations.$HOST = solnix.lib.solnixSystem {
+      system = "x86_64-solaris";
+      pkgs = solnix.lib.mkPkgs { };
+      modules = [
+        "\${solnix}/configurations/$_sysconf.nix"
+        ./configuration.nix
+      ];
+    };
+  };
+}
+EOF
+}
+
+# flake.lock: solnix locked to the revision ROOT's system was built from (/etc/solnix-release), so the first
+# rebuild substitutes what that system already has instead of following the branch head.  The lock is the one
+# this script was built with (the module bakes it from the tree's own flake.lock and solnix.revision): written
+# offline, so it works on the install media without fetching the tree into the ramdisk.  The revision is checked
+# against git.solnix.io first; one the server does not have is refused, and nothing is written.
+_baked_rev="@solnixRevision@"; _baked_lock="@solnixLock@"
+_lock=""
+if [ "$FORCE" = 1 ] || [ ! -e "$DIR/flake.nix" ]; then
+  _rev=$(sed -n 's/^REVISION=//p' "$ROOT/etc/solnix-release" 2>/dev/null)
+  case "$_rev" in
+    *[!0-9a-f]*|'') _rev="" ;;
+  esac
+  [ ${#_rev} = 40 ] || _rev=""
+  if [ -z "$_rev" ]; then
+    echo "warning: $ROOT/etc/solnix-release names no git revision (a development build):" >&2
+    echo "  flake.lock is not written, and the first build locks solnix to the head of main" >&2
+  else
+    _chk=$(mktemp -d /tmp/solnix-generate-config.XXXXXX) || exit 1
+    if git init -q --bare "$_chk" 2>/dev/null && git -C "$_chk" fetch -q --depth 1 --filter=tree:0 \
+        https://git.solnix.io/solnix.git "$_rev" 2>/dev/null; then
+      :
+    elif git ls-remote https://git.solnix.io/solnix.git refs/heads/main > /dev/null 2>&1; then
+      rm -r "$_chk"
+      echo "solnix-generate-config: refused: git.solnix.io has no commit $_rev, the revision" >&2
+      echo "  $ROOT/etc/solnix-release says this system was built from, so a flake locked to it" >&2
+      echo "  cannot build.  Nothing was written." >&2
+      exit 1
+    else
+      echo "warning: could not reach git.solnix.io to check that it has $_rev; writing the lock anyway" >&2
+    fi
+    rm -r "$_chk"
+    if [ "$_rev" = "$_baked_rev" ] && [ -f "$_baked_lock" ]; then
+      _lock=$_baked_lock
+    else
+      echo "warning: this solnix-generate-config was built for ${_baked_rev:-no revision}, and" >&2
+      echo "  ${ROOT:-/} runs $_rev: flake.lock is not written.  Lock it with" >&2
+      echo "  nix flake lock --override-input solnix '$_url&rev=$_rev' '$DIR'" >&2
+    fi
+  fi
+fi
+
 mkdir -p "$DIR" || { echo "solnix-generate-config: cannot create $DIR" >&2; exit 1; }
 echo "writing $DIR/hardware-configuration.nix..." >&2
 _hw > "$DIR/hardware-configuration.nix" || exit 1
+
+_apply="solnix-rebuild switch --flake '$DIR#$HOST'"
+case "$(df -n / 2>/dev/null)" in *zfs*) : ;; *) _apply="solnix-install --flake '$DIR#$HOST'" ;; esac
+[ -n "$ROOT" ] && _apply="solnix-rebuild switch"   # written for the target, which boots ROOT
 
 _fn="$DIR/configuration.nix"
 if [ "$FORCE" = 1 ] || [ ! -e "$_fn" ]; then
   echo "writing $_fn..." >&2
   cat > "$_fn" <<EOF
 # Edit this configuration file to define what should be installed on this
-# system, then install it:
-#   solnix-install --flake '$DIR#$HOST'
+# system, then apply it:
+#   $_apply
 # Options are the solnix modules' (modules/), which follow NixOS's names.
 { config, lib, pkgs, ... }:
 {
@@ -142,24 +238,13 @@ fi
 _fn="$DIR/flake.nix"
 if [ "$FORCE" = 1 ] || [ ! -e "$_fn" ]; then
   echo "writing $_fn..." >&2
-  cat > "$_fn" <<EOF
-{
-  inputs.solnix.url = "git+https://git.solnix.io/solnix.git?ref=main";
-
-  outputs = { solnix, ... }: {
-    solnixConfigurations.$HOST = solnix.lib.solnixSystem {
-      system = "x86_64-solaris";
-      pkgs = solnix.lib.mkPkgs { };
-      modules = [
-        "\${solnix}/configurations/base.nix"
-        ./configuration.nix
-      ];
-    };
-  };
-}
-EOF
+  _flake > "$_fn" || exit 1
+  if [ -n "$_lock" ]; then
+    echo "writing $DIR/flake.lock (solnix locked to $_rev)..." >&2
+    cp "$_lock" "$DIR/flake.lock" && chmod 0644 "$DIR/flake.lock" || exit 1
+  fi
 else
   echo "warning: not overwriting existing $_fn" >&2
 fi
 echo "" >&2
-echo "Edit $DIR/configuration.nix, then:  solnix-install --flake '$DIR#$HOST'" >&2
+echo "Edit $DIR/configuration.nix, then:  $_apply" >&2

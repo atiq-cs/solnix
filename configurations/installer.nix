@@ -56,7 +56,6 @@ let
     ln -s ${diag} $out/bin/solnix-diag
     ln -s ${motd} $out/bin/solnix-motd
     ln -s ${autonet} $out/bin/solnix-autonet
-    ln -s ${generateConfig} $out/bin/solnix-generate-config
     # Linux-named wrappers over the illumos tools (docs/nixos-iso-tool-parity.md).
     ${lib.concatMapStrings (w: "ln -s ${w} $out/bin/${w.name}\n") compat}
     mkdir -p $out/share/solnix
@@ -65,7 +64,6 @@ let
     # /root/README on the media (make-installer-image.sh copies it there).
     ln -s ${readme} $out/share/solnix/README
   '';
-  generateConfig = pkgs.writeScript "solnix-generate-config" (builtins.readFile ../scripts/solnix-generate-config);
   readme = pkgs.writeText "solnix-installer-README" (builtins.readFile ../scripts/live/README);
   compat = map (n: pkgs.writeScript n (builtins.readFile (../scripts/live/compat + "/${n}")))
     [ "lsblk" "lspci" "lsusb" "ip" ];

@@ -18,7 +18,7 @@ let
   # string, it stays out of the ramdisk closure, which has no room for it.
   pkg = if cfg.fromMediaStore then builtins.unsafeDiscardStringContext "${cfg.package}" else cfg.package;
   install = "${config.system.build.solnixInstall}";
-  generateConfig = pkgs.writeScript "solnix-generate-config" (builtins.readFile ../../scripts/solnix-generate-config);
+  generateConfig = config.system.build.solnixGenerateConfig;
   profile = "solnix Installer";
   user = "cosmonaut";
   uid = 30082;

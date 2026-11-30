@@ -104,7 +104,16 @@ shows it). If ssh does not answer, `aws ec2 get-console-output --latest
 
 ## 7. Copy this flake to /etc/nixos and switch to it
 
-The image has no /etc/nixos. Check that the image's revision is the one
+On an image that has `solnix-generate-config` (`nixos-generate-config` is the
+same tool), you can skip this file: it writes /etc/nixos (flake.nix,
+configuration.nix, hardware-configuration.nix and a flake.lock pinned to the
+image's revision), and `solnix-rebuild switch` then builds it:
+
+```sh
+ssh -i <your-key.pem> root@"$IP" 'solnix-generate-config && solnix-rebuild switch'
+```
+
+Otherwise the image has no /etc/nixos. Check that the image's revision is the one
 `flake.nix` pins:
 
 ```sh

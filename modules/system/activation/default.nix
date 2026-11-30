@@ -576,6 +576,33 @@ let
   solnixInstall = pkgs.writeScript "solnix-install"
     (builtins.readFile ../../../scripts/solnix-install);
 
+  # solnix-generate-config, the nixos-generate-config analog, on every system as
+  # NixOS's installer/tools/tools.nix puts it there.  The flake.lock it writes is
+  # this tree's own flake.lock with the solnix input locked to the revision this
+  # system is built from, so a generated flake starts on the system it was
+  # generated on, and the lock needs no network (the install media's ramdisk has
+  # no room to fetch the tree).  Without a clean git revision, no lock is baked.
+  treeLock = builtins.fromJSON (builtins.readFile ../../../flake.lock);
+  revision = config.solnix.revision;
+  pinned = revision != null && builtins.match "[0-9a-f]{40}" revision != null;
+  solnixInput = { type = "git"; url = "https://git.solnix.io/solnix.git"; ref = "main"; };
+  generatedLock = pkgs.writeText "solnix-generated-flake.lock" (builtins.toJSON {
+    inherit (treeLock) version;
+    root = "root";
+    nodes = removeAttrs treeLock.nodes [ treeLock.root ] // {
+      root.inputs.solnix = "solnix";
+      solnix = {
+        inherit (treeLock.nodes.${treeLock.root}) inputs;
+        locked = solnixInput // { rev = revision; };
+        original = solnixInput;
+      };
+    };
+  });
+  solnixGenerateConfig = pkgs.writeScript "solnix-generate-config" (builtins.replaceStrings
+    [ "@solnixRevision@" "@solnixLock@" ]
+    [ (if pinned then revision else "") (if pinned then "${generatedLock}" else "") ]
+    (builtins.readFile ../../../scripts/solnix-generate-config));
+
   # /etc generation: the config-driven /etc bits, ALL derived from module options
   # (T2.9). The bulk of /etc still comes from the proto (make-be lays it down);
   # this is the solnix-owned overlay staged by make-be, which now includes the
@@ -875,10 +902,14 @@ in
       type = types.package;
       description = "The solnix-install tool (nixos-install analog; install to a blank disk).";
     };
+    solnixGenerateConfig = mkOption {
+      type = types.package;
+      description = "The solnix-generate-config tool (nixos-generate-config analog).";
+    };
   };
 
   config.system.build = {
-    inherit toplevel activate etc switchToConfiguration solnixRebuild solnixInstall;
+    inherit toplevel activate etc switchToConfiguration solnixRebuild solnixInstall solnixGenerateConfig;
     smfSiteProfile = siteProfile;
   };
 
@@ -888,6 +919,10 @@ in
     (pkgs.runCommand "solnix-rebuild-bin" { } ''
       mkdir -p $out/bin; ln -s ${solnixRebuild} $out/bin/solnix-rebuild
       ln -s ${solnixRebuild} $out/bin/nixos-rebuild
+    '')
+    (pkgs.runCommand "solnix-generate-config-bin" { } ''
+      mkdir -p $out/bin; ln -s ${solnixGenerateConfig} $out/bin/solnix-generate-config
+      ln -s ${solnixGenerateConfig} $out/bin/nixos-generate-config
     '')
   ];
 }
