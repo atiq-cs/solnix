@@ -563,9 +563,17 @@ let
   # PipeWire + the illumos OSS SPA backend (./audio): its own dir, so no graphics/ or desktop/gtk/ out moves.
   audio = import ./audio { inherit (srcPkgs) mkSrcPkg pkgconf hostTools; inherit world; inherit (graphics) dbus samurai;
     inherit (cli) python3 gnupatch lua5_4 gnum4; inherit (srcPkgs) gettext; inherit (gtk) gtkTools glib; meson = gtk.meson_1_10;
-    pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; libudev = inputStack.libudev-solnix; };
+    pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; libudev = inputStack.libudev-solnix;
+    gst = { deps = [ media.gstreamer media.gst-plugins-base gtk.glib ];
+      linkDeps = [ gtk.pcre2 graphics.libffi srcPkgs.zlib media.orc graphics.libdrm ]; }; };
   # orc, FFmpeg and GStreamer (./media): its own dir, so no graphics/, cli/, desktop/gtk/, apps/ or audio/ out moves.
   media = import ./media { base = srcPkgs; inherit world graphics cli gtk apps audio web solnix-sandbox; };
+  # Snapshot (GNOME's camera) with glycin and gtk4paintablesink (./media/camera.nix): a new file, so no served drv moves.
+  camera = import ./media/camera.nix { base = srcPkgs; inherit world graphics cli gtk apps web media audio;
+    inherit (cargo) cargoPkg vendorOf; rust = rust199; inherit (srcPkgs) mkSrcPkg;
+    mesonTools = [ gtk.meson_1_10 graphics.samurai cli.python3 srcPkgs.pkgconf gtk.gtkTools ] ++ srcPkgs.hostTools;
+    pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib gtk.libpng gtk.libjpeg-turbo srcPkgs.nixChain.bzip2 srcPkgs.nixChain.brotli
+      graphics.expat graphics.pixman graphics.libdrm ]; };
   # speech-dispatcher + Pico (./audio/speech.nix): a new file, so no audio/ out moves.
   speech = import ./audio/speech.nix { inherit (srcPkgs) mkSrcPkg pkgconf hostTools gettext; inherit world;
     inherit (cli) python3 gnupatch dotconf popt autoconf automake libtool gnum4 perl; inherit (gtk) glib;
@@ -2024,6 +2032,7 @@ in
     inherit (speech) speechd; inherit (srcPkgs) coreutils findutils gnused bash; };
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
+  inherit (camera) glycin gst-plugin-gtk4 snapshot;
   inherit (speech) picotts speechd;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
   chromium = chromium.chromium;
