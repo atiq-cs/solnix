@@ -24,7 +24,7 @@
  	}
  }
  
-@@ -4611,26 +4615,25 @@
+@@ -4628,26 +4632,25 @@
  	int err;
  	int fatal = 0;
  
@@ -62,7 +62,7 @@
  	err = bus_dmamap_load_mbuf(sc->sc_dmat, data->map, m,
  	    BUS_DMA_READ|BUS_DMA_NOWAIT);
  	if (err) {
-@@ -5232,8 +5235,18 @@
+@@ -5249,8 +5252,18 @@
  		return;
  	}
  
@@ -83,7 +83,7 @@
  
  	/* Account for padding following the frame header. */
  	if (desc->mac_flags2 & IWX_RX_MPDU_MFLG2_PAD) {
-@@ -5261,7 +5274,18 @@
+@@ -5278,7 +5291,18 @@
  			hdrlen += IEEE80211_CCMP_HDRLEN;
  		}
  
@@ -103,7 +103,7 @@
  		m_adj(m, 2);
  	}
  
-@@ -5287,12 +5311,12 @@
+@@ -5304,12 +5328,12 @@
  		if (subframe_idx > 0)
  			rxi.rxi_flags |= IEEE80211_RXI_HWDEC_SAME_PN;
  		if (ieee80211_has_qos(wh) && ieee80211_has_addr4(wh) &&
@@ -118,7 +118,7 @@
  			struct ieee80211_qosframe *qwh = mtod(m,
  			    struct ieee80211_qosframe *);
  			qwh->i_qos[0] &= htole16(~IEEE80211_QOS_AMSDU);
-@@ -5878,7 +5902,12 @@
+@@ -5895,7 +5919,12 @@
  			err = EINVAL;
  			goto out;
  		}
@@ -132,7 +132,7 @@
  		if (m == NULL) {
  			printf("%s: could not get fw cmd mbuf (%zd bytes)\n",
  			    DEVNAME(sc), totlen);
-@@ -6332,7 +6361,7 @@
+@@ -6349,7 +6378,7 @@
  	} else
  		flags |= IWX_TX_FLAGS_ENCRYPT_DIS;
  
@@ -141,7 +141,7 @@
  
  	offload_assist |= IWX_TX_CMD_OFFLD_MH_SIZE((hdrlen / 2) &
  	    IWX_TX_CMD_OFFLD_MH_MASK);
-@@ -6374,11 +6403,17 @@
+@@ -6391,11 +6420,17 @@
  		return err;
  	}
  	if (err) {
@@ -163,7 +163,7 @@
  		err = bus_dmamap_load_mbuf(sc->sc_dmat, data->map, m,
  		    BUS_DMA_NOWAIT | BUS_DMA_WRITE);
  		if (err) {
-@@ -8806,6 +8841,8 @@
+@@ -8825,6 +8860,8 @@
  	    IWX_TLC_MNG_UPDATE_NOTIF);
  	if (cmd_ver != IWX_FW_CMD_VER_UNKNOWN && cmd_ver >= 3)
  		rate_n_flags_ver2 = 1;
@@ -172,7 +172,7 @@
  	if (rate_n_flags_ver2) {
  		uint32_t mod_type = (rate_n_flags & IWX_RATE_MCS_MOD_TYPE_MSK);
  		if (mod_type == IWX_RATE_MCS_VHT_MSK) {
-@@ -9226,6 +9263,7 @@
+@@ -9245,6 +9282,7 @@
  	/* Start at lowest available bit-rate. Firmware will raise. */
  	in->in_ni.ni_txrate = 0;
  	in->in_ni.ni_txmcs = 0;
@@ -180,7 +180,7 @@
  
  	err = iwx_rs_init(sc, in);
  	if (err) {
-@@ -10291,7 +10329,14 @@
+@@ -10310,7 +10348,14 @@
  		/* need to send management frames even if we're not RUNning */
  		m = mq_dequeue(&ic->ic_mgtq);
  		if (m) {
@@ -196,7 +196,7 @@
  			goto sendit;
  		}
  
-@@ -10302,7 +10347,7 @@
+@@ -10321,7 +10366,7 @@
  		m = ifq_dequeue(&ifp->if_snd);
  		if (!m)
  			break;
@@ -205,7 +205,7 @@
  		    (m = m_pullup(m, sizeof (*eh))) == NULL) {
  			ifp->if_oerrors++;
  			continue;
-@@ -10879,7 +10924,15 @@
+@@ -10898,7 +10943,15 @@
  
  	m0 = data->m;
  	while (m0 && offset + minsz < IWX_RBUF_SIZE) {
@@ -222,7 +222,7 @@
  		qid = pkt->hdr.qid;
  		idx = pkt->hdr.idx;
  
-@@ -10923,11 +10976,11 @@
+@@ -10942,11 +10995,11 @@
  			size_t maxlen = IWX_RBUF_SIZE - offset - minsz;
  			nextoff = offset +
  			    roundup(len, IWX_FH_RSCSR_FRAME_ALIGN);
@@ -236,7 +236,7 @@
  			    !iwx_rx_pkt_valid(nextpkt)) {
  				/* No need to copy last frame in buffer. */
  				if (offset > 0)
-@@ -10940,7 +10993,7 @@
+@@ -10959,7 +11012,7 @@
  				 * packet. Always copy from offset zero to
  				 * preserve m_pkthdr.
  				 */
@@ -245,7 +245,7 @@
  				if (m == NULL) {
  					ifp->if_ierrors++;
  					m_freem(m0);
-@@ -12128,13 +12181,13 @@
+@@ -12147,13 +12200,13 @@
  	/* Print version info and MAC address on first successful fw load. */
  	sc->attached = 1;
  	if (sc->sc_pnvm_ver) {
@@ -261,7 +261,7 @@
  		    DEVNAME(sc), sc->sc_hw_rev & IWX_CSR_HW_REV_TYPE_MSK,
  		    sc->sc_fwver, ether_sprintf(sc->sc_nvm.hw_addr));
  	}
-@@ -12363,7 +12416,9 @@
+@@ -12382,7 +12435,9 @@
  		printf("\n");
  		return;
  	}
@@ -272,7 +272,7 @@
  
  	/* Clear pending interrupts. */
  	IWX_WRITE(sc, IWX_CSR_INT_MASK, 0);
-@@ -12760,14 +12815,28 @@
+@@ -12779,14 +12834,28 @@
  {
  	struct iwx_softc *sc = arg1;
  	struct ifnet *ifp = &sc->sc_ic.ic_if;
@@ -305,7 +305,7 @@
  		return;
  	}
  
-@@ -12779,8 +12848,8 @@
+@@ -12798,8 +12867,8 @@
  	if (!fatal && (ifp->if_flags & (IFF_UP | IFF_RUNNING)) == IFF_UP)
  		iwx_init(ifp);
  
