@@ -1,21 +1,39 @@
 # modules/config/community/options.nix -- the solnix.io community opt-in (infra handoff 2026-10-28 §1,
-# docs/design-telemetry-client.md §1). Private by default: with solnix.privacy.enable = true (the default)
+# docs/design-telemetry-client.md §1). Private by default: with solnix.community.enable = false (the default)
 # nothing below installs a service, sends a record or joins a swarm. Effective rule, implemented once here:
-#   active(feature) = !privacy.enable && <group>.enable && <feature>.enable
+#   active(feature) = community.enable && <group>.enable && <feature>.enable
 # The services (census.nix, cache-proxy.nix, seed.nix, builder.nix) read solnix.community.active.*.
 { config, lib, ... }:
 
 let
   inherit (lib) mkOption types;
   cfg = config.solnix;
-  on = d: mkOption { type = types.bool; default = true; description = d + " Only with solnix.privacy.enable = false."; };
+  on = d: mkOption { type = types.bool; default = true; description = d + " Only with solnix.community.enable = true."; };
+
+  # solnix.privacy.enable (default true, set false to join) was the inverted form of solnix.community.enable.
+  # mkChangedOptionModule keeps the old name working, as NixOS does for a changed option: it declares the old name
+  # hidden and defines community.enable = !privacy.enable, so a config that sets both ways fails with conflicting
+  # definitions. Its stock warning says only that the option "has a different type", so this wrapper swaps in a
+  # text that names the inversion and the line to write instead.
+  privacyRenamed = { options, ... }@args:
+    let
+      changed = lib.mkChangedOptionModule [ "solnix" "privacy" "enable" ] [ "solnix" "community" "enable" ]
+        (config: !config.solnix.privacy.enable) args;
+      warning = "solnix.privacy.enable (set in ${lib.showFiles options.solnix.privacy.enable.files}) is deprecated:"
+        + " the switch was inverted and is now solnix.community.enable, default false."
+        + " Write solnix.community.enable = true instead of solnix.privacy.enable = false,"
+        + " and drop solnix.privacy.enable = true (private is the default).";
+    in
+    changed // { config = changed.config // { warnings = map (_: warning) changed.config.warnings; }; };
 in
 {
+  imports = [ privacyRenamed ];
+
   options.solnix = {
-    privacy.enable = mkOption {
+    community.enable = mkOption {
       type = types.bool;
-      default = true;
-      description = "Fully private (the default): no census, no seeding, no queue building. Set false to join the community cache.";
+      default = false;
+      description = "Join the solnix.io community cache: the daily census, seeding, and queue building, each also behind its own switch below.";
     };
     telemetry.enable = on "Group switch for everything that reports to telemetry.solnix.io.";
     telemetry.census = {
@@ -71,13 +89,13 @@ in
     community.active = mkOption {
       readOnly = true;
       internal = true;
-      default = let p = !cfg.privacy.enable; in {
+      default = let p = cfg.community.enable; in {
         census = p && cfg.telemetry.enable && cfg.telemetry.census.enable;
         seed = p && cfg.cache.seed.enable;
         build = p && cfg.cache.build.enable;
         builder = p && cfg.builder.enable;
       };
-      description = "The effective feature switches (privacy master switch applied).";
+      description = "The effective feature switches (solnix.community.enable applied).";
     };
   };
 }

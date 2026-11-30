@@ -16,17 +16,17 @@ nothing.
 
 ---
 
-## 1. The privacy master switch (authoritative — both features gate on it)
+## 1. The community master switch (authoritative — both features gate on it)
 
 ```nix
-solnix.privacy.enable = true;   # DEFAULT true = fully private, nothing phones home / seeds
+solnix.community.enable = false;   # DEFAULT false = fully private, nothing phones home / seeds
 ```
 
-Setting it `false` opts into the community pulse; then these default **on** but
+Setting it `true` opts into the community pulse; then these default **on** but
 are individually controllable:
 
 ```nix
-solnix.privacy.enable            = false;   # opt in
+solnix.community.enable          = true;    # opt in
 solnix.telemetry.enable          = true;    # group: all telemetry
 solnix.telemetry.census.enable   = true;    #   platform/active-user census
 solnix.telemetry.packages.enable = true;    #   installed / in-use / transferred
@@ -36,10 +36,10 @@ solnix.site.p2p.enable           = true;    # (browser WebRTC site sharing — s
 
 **Effective-enable rule (implement EXACTLY):**
 ```
-active(feature) = (not solnix.privacy.enable)
+active(feature) = solnix.community.enable
                && solnix.telemetry.enable        # for telemetry features
                && solnix.telemetry.<feature>.enable
-active(seed)    = (not solnix.privacy.enable) && solnix.cache.seed.enable
+active(seed)    = solnix.community.enable && solnix.cache.seed.enable
 ```
 The master switch always wins. Also honor a global kill: if `DO_NOT_TRACK=1` in
 the environment or `/etc/solnix/telemetry-off` exists, send/seed nothing
@@ -193,7 +193,7 @@ exact integration options + open decisions.
 
 ### 3.4 Seed side (module)
 ```nix
-# active = (!solnix.privacy.enable) && solnix.cache.seed.enable
+# active = solnix.community.enable && solnix.cache.seed.enable
 solnix.cache.seed.enable = true;                              # opt-in
 # a systemd/SMF service that announces + seeds VALID, SIGNED, PUBLIC store paths
 # to tracker.solnix.io. Seeds only paths that verify against cache.solnix.io-1.
@@ -202,7 +202,7 @@ solnix.cache.seed.enable = true;                              # opt-in
 - Seed ONLY signed public store paths (never private user data).
 - **Honest tradeoff to document to users:** BitTorrent peers see each other's
   IPs (that's how a swarm works). That's precisely WHY seeding is opt-in behind
-  the privacy switch — a box that hasn't set `solnix.privacy.enable = false`
+  the community switch — a box that hasn't set `solnix.community.enable = true`
   never joins a swarm and never exposes its IP. (Telemetry never stores IPs; the
   swarm IP visibility is inherent to BitTorrent.)
 
@@ -224,7 +224,7 @@ solnix.cache.seed.enable = true;                              # opt-in
 
 ## 5. Non-negotiables (do not relax)
 1. No PII, ever. Region derived server-side, IP dropped. Client sends no location.
-2. Default private: `solnix.privacy.enable = true` (default) installs nothing,
+2. Default private: `solnix.community.enable = false` (default) installs nothing,
    sends nothing, seeds nothing.
 3. Opt-out is trivial + total (the master switch).
 4. Telemetry: best-effort, non-blocking, jittered, rate-limit-friendly, rotating

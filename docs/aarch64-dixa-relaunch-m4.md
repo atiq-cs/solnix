@@ -82,8 +82,8 @@ The scripts and their originals are in `/scratch/solnix/dixa1/`, and the change 
   does not import community.nix (only dixi.nix does). The aarch64 image has no module-system toplevel
   (pkgs/illumos/aarch64/system.nix), so `solnix-rebuild switch --flake .#dixa` cannot install them.
 - m4's only site services are aa64-ec2-key and aa64-archive-sync. So dixa sends no census, which is the private
-  default (`solnix.privacy.enable = true`). A hand-run census like dixi's first ping (community1) is possible, but it is
-  a maintainer choice, so it is not in this note.
+  default (`solnix.community.enable = false`). A hand-run census like dixi's first ping (community1) is possible, but it
+  is a maintainer choice, so it is not in this note.
 - To build queue rows on dixa, place the bearer as dixi does (`/var/lib/solnix/build-queue-bearer`, 0600 root, 64 B,
   from `secrets/build-queue-bearer.yaml`). The builder loop itself has to be run by hand until aarch64 has module support.
 

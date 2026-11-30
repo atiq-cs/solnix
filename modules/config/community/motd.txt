@@ -7,7 +7,7 @@
 
  This is OFF until you choose it. To join, set in your configuration:
 
-     solnix.privacy.enable = false;   # opt into the community cache
+     solnix.community.enable = true;   # opt into the community cache
 
  To go further and become a trusted builder that adds to the cache, see
  the handbook — it needs your host's SSH identity and (optionally) a

@@ -29,7 +29,7 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
     '{ solnix.zones.web = { address = "192.0.2.50/24"; link = "ena0"; }; }'
   want "builder zone and solnix.zones share one brand path" '^true$' \
     'c.system.zoneBrands.solnix == c.system.build.solnixZoneBrand' \
-    "{ $Z; solnix.privacy.enable = false; solnix.builder.enable = true; solnix.builder.isolation = \"zone\"; solnix.builder.shortId = \"abcd1234\"; solnix.cache.build.zone.dataset = \"spool/zones/b\"; }"
+    "{ $Z; solnix.community.enable = true; solnix.builder.enable = true; solnix.builder.isolation = \"zone\"; solnix.builder.shortId = \"abcd1234\"; solnix.cache.build.zone.dataset = \"spool/zones/b\"; }"
   want "nameservers: public ones when the host declares none (DHCP)" '^\["1.1.1.1","9.9.9.9"\]$' 'c.solnix.zones.web.nameservers' "{ $Z; }"
   want "nameservers: the host's when it declares some" '^\["10.0.0.53"\]$' 'c.solnix.zones.web.nameservers' "{ $Z; networking.nameservers = [ \"10.0.0.53\" ]; }"
   want "NEG empty nameservers" 'the zone would have no DNS' 'c.system.assertionsChecked' "{ $Z; solnix.zones.web.nameservers = [ ]; }"

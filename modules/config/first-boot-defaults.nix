@@ -76,7 +76,7 @@ in
         admin (root):        pfexec <cmd>   (or: sudo <cmd>)
         docs:                https://solnix.io
 
-    '' + lib.optionalString config.solnix.privacy.enable (builtins.readFile ./community/motd.txt + "\n");   # handoff 2026-10-28 section 1
+    '' + lib.optionalString (!config.solnix.community.enable) (builtins.readFile ./community/motd.txt + "\n");   # handoff 2026-10-28 section 1
 
     # 6. Nix GC so /nix doesn't grow unbounded (NixOS weekly-GC analog).
     # auto-optimise-store stays false, NixOS's default: with it on, identical files in the store share an inode, and a builder that

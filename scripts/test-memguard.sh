@@ -43,15 +43,15 @@ ev() { nix eval --json --impure --expr "let f = builtins.getFlake \"git+file://$
 want() { # want <name> <expect-regex> <expr> <module>
   out=$(ev "$3" "$4" | tail -1)
   if echo "$out" | grep -qE "$2"; then ok "$1"; else no "$1: got: $(echo "$out" | cut -c1-300)"; fi; }
-O='solnix.privacy.enable = false; solnix.cache.build.profile = "opportunistic";'
+O='solnix.community.enable = true; solnix.cache.build.profile = "opportunistic";'
 dep='builtins.filter (d: d.name == "solnix-memguard") c.smf.services.solnix-builder.dependencies'
 want "opportunistic builder: the guard is on" '^true$' 'c.smf.services ? solnix-memguard' "{ $O }"
 want "opportunistic builder: it requires the guard (require_all, restart_on restart)" '^\[\{"fmris":\["svc:/site/solnix-memguard:default"\],"grouping":"require_all","name":"solnix-memguard","restartOn":"restart"\}\]$' "$dep" "{ $O }"
 want "the guard's environment: 4 GiB floor and leak, 15 s, group nixbld" '^\{"FLOOR_KB":"4194304","LEAK_KB":"4194304","MG_GROUP":"nixbld","MG_INTERVAL":"15","PATH":"/usr/bin:/usr/sbin:/bin"\}$' 'c.smf.services.solnix-memguard.environment' "{ $O }"
 want "the guard runs the store script, a contract daemon stopped with :kill" '^\["/bin/sh /nix/store/[a-z0-9]{32}-solnix-memguard.sh &",":kill","contract"\]$' 'with c.smf.services.solnix-memguard; [ start.exec stop.exec model ]' "{ $O }"
 want "options: floorMiB 2048 leakMiB 8192 interval 5" '"FLOOR_KB":"2097152","LEAK_KB":"8388608",.*"MG_INTERVAL":"5"' 'c.smf.services.solnix-memguard.environment' "{ $O services.solnix-memguard = { floorMiB = 2048; leakMiB = 8192; interval = 5; }; }"
-want "dedicated builder: no guard, no dependency" '^\[false,\[\]\]$' "[ (c.smf.services ? solnix-memguard) ($dep) ]" '{ solnix.privacy.enable = false; solnix.cache.build.profile = "dedicated"; }'
-want "idle builder (default profile): no guard" '^false$' 'c.smf.services ? solnix-memguard' '{ solnix.privacy.enable = false; }'
+want "dedicated builder: no guard, no dependency" '^\[false,\[\]\]$' "[ (c.smf.services ? solnix-memguard) ($dep) ]" '{ solnix.community.enable = true; solnix.cache.build.profile = "dedicated"; }'
+want "idle builder (default profile): no guard" '^false$' 'c.smf.services ? solnix-memguard' '{ solnix.community.enable = true; }'
 want "private host: no builder, no guard" '^false$' 'c.smf.services ? solnix-memguard' '{ }'
 want "opportunistic, guard turned off: the builder does not require it" '^\[false,\[\]\]$' "[ (c.smf.services ? solnix-memguard) ($dep) ]" "{ $O services.solnix-memguard.enable = false; }"
 want "the guard alone (no builder): on, with nix's group" '"MG_GROUP":"nixbld"' 'c.smf.services.solnix-memguard.environment' '{ services.solnix-memguard.enable = true; }'

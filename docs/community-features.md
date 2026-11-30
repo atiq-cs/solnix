@@ -7,7 +7,7 @@ modules/config/community/. Tests: scripts/test-community-eval.sh (eval, floki), 
 
 | option | default | effect |
 |---|---|---|
-| `solnix.privacy.enable` | `true` | master switch. While true nothing below is installed, and the MOTD asks. |
+| `solnix.community.enable` | `false` | master switch. While false nothing below is installed, and the MOTD asks. |
 | `solnix.telemetry.enable` | `true` | group switch for reporting |
 | `solnix.telemetry.census.enable` | `true` | the daily census (svc:/site/solnix-census) |
 | `solnix.telemetry.census.endpoint` | `https://telemetry.solnix.io/api/v1/census` | `null` = never send |
@@ -19,7 +19,11 @@ modules/config/community/. Tests: scripts/test-community-eval.sh (eval, floki), 
 | `solnix.builder.enable` | `false` | identified builder (enrol/rotate with the host key); separate opt-in |
 | `solnix.builder.contactEmail` | `null` | sent only in the enrolment record |
 
-Effective = `!privacy.enable && <group> && <feature>` (`solnix.community.active.*`).
+Effective = `community.enable && <group> && <feature>` (`solnix.community.active.*`).
+
+The old name, `solnix.privacy.enable` (default `true`, set `false` to join), still works: `false` means
+`solnix.community.enable = true`, and evaluating a system that sets it prints a deprecation warning. A config that
+sets the two names in ways that disagree fails to evaluate.
 
 ## Census
 
@@ -60,7 +64,7 @@ does not mean no CVE.** Code: census.nix, solnix-census.sh, solnix-advisories.sh
 ## Turning it on for a host (nix-config nixos/solnix/<host>.nix)
 
 ```nix
-solnix.privacy.enable = false;                # census + seed + build
+solnix.community.enable = true;               # census + seed + build
 solnix.telemetry.census.hostKind = "laptop";  # lixi; dixi and dixa stay "server"
 # solnix.telemetry.census.location = { country = "US"; region = "MA"; };   # only if the maintainer wants one
 solnix.telemetry.census.advisories = true;    # CVE feed, matched locally (dixi, dixa, lixi)

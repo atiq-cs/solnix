@@ -1,7 +1,7 @@
 # modules/config/community/census.nix -- solnix-census, the anonymous daily platform ping (options.nix).
 # An SMF contract loop (SMF has no periodic model; pgfarm.nix does the same) that runs as `daemon`, not root,
 # owns /var/lib/solnix/census, and sends one record per UTC day after a random delay. Installed only when
-# active.census; with privacy on (the default) there is no service at all.
+# active.census; with solnix.community.enable = false (the default) there is no service at all.
 { config, lib, pkgs, solnixSystem, ... }:
 
 let
