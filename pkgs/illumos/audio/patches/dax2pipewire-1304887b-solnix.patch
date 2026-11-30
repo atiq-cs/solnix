@@ -1,0 +1,338 @@
+diff --git a/scripts/dax2pipewire.py b/scripts/dax2pipewire.py
+index 9754c90..87baca9 100755
+--- a/scripts/dax2pipewire.py
++++ b/scripts/dax2pipewire.py
+@@ -24,10 +24,18 @@ DAX_UNITS_PER_DB = 16
+ 
+ 
+ def load(path, endpoint, profile):
+-    root = ET.parse(path).getroot()
++    try:
++        root = ET.parse(path).getroot()
++    except (OSError, ET.ParseError) as err:
++        sys.exit(f"{path}: cannot read the tuning: {err}")
++    if root.find("constant") is None:
++        sys.exit(f"{path}: no <constant> block, so not a DAX3 playback tuning "
++                 "(a _dmic/_amic file tunes the microphones)")
+ 
+     const = {c.tag: c for c in root.find("constant")}
+-    eps = [e for e in root.findall("endpoint") if e.get("type") == endpoint]
++    # One endpoint type can appear once per operating mode; the speakers play through "normal".
++    eps = sorted((e for e in root.findall("endpoint") if e.get("type") == endpoint),
++                 key=lambda e: e.get("operating_mode", "normal") != "normal")
+     if not eps:
+         have = [e.get("type") for e in root.findall("endpoint")]
+         sys.exit(f"no endpoint {endpoint!r}; file has: {', '.join(have)}")
+@@ -52,11 +60,26 @@ def resolve(elem, const):
+     return None
+ 
+ 
++def child(elem, *tags):
++    """The first of the named children that exists.
++
++    An ElementTree element without children is falsy, so `find(a) or find(b)` would skip a present one.
++    """
++    for tag in tags:
++        found = elem.find(tag)
++        if found is not None:
++            return found
++    return None
++
++
+ def curve(root, const, profile, rate):
+-    """Return (freqs, gain_L_dB, gain_R_dB) for the speaker-correction EQ.
++    """Return (freqs, gain_L_dB, gain_R_dB): the per-band target of the 20-band EQ.
+ 
+-    This lives in tuning-vlldp/audio-optimizer-bands: the endpoint-stage
+-    correction, which is what maps cleanly onto a static EQ.
++    The target is the speaker correction in tuning-vlldp/audio-optimizer-bands (per channel, and zero
++    when audio-optimizer-enable is 0), plus the profile's IEQ voicing from tuning-cp weighted by
++    ieq-amount read as a percentage. That reading is stte/speaker-tuning-to-easyeffects' (their issue
++    #13, matched against a DAX capture). On Windows the IEQ adapts to the programme, so a fixed weight is
++    at best its steady state.
+     """
+     band = root.find("constant/band_20_freq")
+     attr = f"fs_{rate}"
+@@ -64,19 +87,79 @@ def curve(root, const, profile, rate):
+         sys.exit(f"no band frequencies for rate {rate}")
+     freqs = [float(x) for x in band.get(attr).split(",")]
+ 
+-    bands = profile.find("tuning-vlldp/audio-optimizer-bands")
++    vlldp = profile.find("tuning-vlldp")
++    bands = None if vlldp is None else vlldp.find("audio-optimizer-bands")
+     if bands is None:
+         sys.exit("profile has no tuning-vlldp/audio-optimizer-bands")
+ 
+-    left = resolve(bands.find("gain_l"), const)
+-    right = resolve(bands.find("gain_r"), const)
++    # Older files name the channels gain_l/gain_r, the full schema ch_00/ch_01.
++    left = resolve(child(bands, "gain_l", "ch_00"), const)
++    right = resolve(child(bands, "gain_r", "ch_01"), const)
+     if not left or not right:
+-        sys.exit("could not read gain_l / gain_r")
++        sys.exit("could not read the audio-optimizer channels (gain_l/gain_r or ch_00/ch_01)")
++    enable = vlldp.find("audio-optimizer-enable")
++    if enable is not None and enable.get("value") == "0":
++        left = right = [0] * len(freqs)
++
++    ieq, amount = [0] * len(freqs), 0
++    cp = profile.find("tuning-cp")
++    ieq_enable = None if cp is None else cp.find("ieq-enable")
++    if ieq_enable is not None and ieq_enable.get("value") == "1":
++        amount_elem = cp.find("ieq-amount")
++        amount = 10 if amount_elem is None else int(amount_elem.get("value"))
++        ieq = resolve(cp.find("ieq-bands-set"), const)
++        if ieq is None and "ieq_balanced" in const:
++            ieq = [int(x) for x in const["ieq_balanced"].get("target").split(",")]
++        if ieq is None:
++            sys.exit("ieq-enable is 1 but the file has no IEQ curve (ieq-bands-set or ieq_balanced)")
++
++    if not len(left) == len(right) == len(ieq) == len(freqs):
++        sys.exit(f"band arrays disagree in length with the {len(freqs)} band frequencies")
++
++    def to_db(xs):
++        return [(x + i * amount / 100) / DAX_UNITS_PER_DB for x, i in zip(xs, ieq)]
+ 
+-    to_db = lambda xs: [x / DAX_UNITS_PER_DB for x in xs]
+     return freqs, to_db(left), to_db(right)
+ 
+ 
++def peq_stages(profile, speaker):
++    """The speaker's own PEQ filters (tuning-vlldp/speaker-peq-filters) as builtin biquad stages.
++
++    Each stage is (label, freq, Q, gain dB). The type codes are stte's reading of the corpus: 1 bell,
++    3 high shelf, 4 low shelf, 6/8 low-pass, 7/9 high-pass. An order-N pass filter becomes N/2
++    Butterworth sections. Anything else is reported and skipped.
++    """
++    vlldp = profile.find("tuning-vlldp")
++    enable = vlldp.find("speaker-peq-enable")
++    if enable is not None and enable.get("value") == "0":
++        return []
++    stages = []
++    for f in vlldp.findall(".//speaker-peq-filters/filter"):
++        if f.get("enabled") == "0" or int(f.get("speaker", "0")) != speaker:
++            continue
++        kind, f0 = int(f.get("type")), float(f.get("f0"))
++        gain, q, order = float(f.get("gain", "0")), float(f.get("q", "0.707")), int(f.get("order", "2"))
++        if kind == 1:
++            stages.append(("bq_peaking", f0, q, gain))
++        elif kind in (3, 4):
++            label = "bq_lowshelf" if kind == 4 else "bq_highshelf"
++            stages.append((label, f0, shelf_q(gain, float(f.get("s", "1"))), gain))
++        elif kind in (6, 7, 8, 9) and order > 0 and order % 2 == 0:
++            label = "bq_lowpass" if kind in (6, 8) else "bq_highpass"
++            for k in range(1, order // 2 + 1):
++                stages.append((label, f0, 1 / (2 * math.cos((2 * k - 1) * math.pi / (2 * order))), 0.0))
++        else:
++            print(f"warning: skipped speaker {speaker}'s PEQ filter type {kind} order {order} at "
++                  f"{f0:.0f} Hz (no builtin equivalent)", file=sys.stderr)
++    return stages
++
++
++def shelf_q(gain_db, slope):
++    """The RBJ cookbook's shelf slope S as the Q PipeWire's bq_lowshelf/bq_highshelf take."""
++    amp = 10 ** (gain_db / 40)
++    return 1 / math.sqrt(max((amp + 1 / amp) * (1 / slope - 1) + 2, 0.01))
++
++
+ def band_qs(freqs):
+     """Q per band, derived from how far apart the neighbouring bands sit.
+ 
+@@ -93,41 +176,65 @@ def band_qs(freqs):
+     return out
+ 
+ 
+-def peaking(f0, q, gain_db, rate):
+-    """RBJ peaking EQ biquad, normalised so a0 == 1."""
+-    amp = 10 ** (gain_db / 40)
++def biquad(label, f0, q, gain_db, rate):
++    """(b, a) of one builtin stage, as PipeWire's spa/plugins/audioconvert/biquad.c computes it."""
+     w = 2 * math.pi * f0 / rate
+-    alpha = math.sin(w) / (2 * q)
+-    cos_w = math.cos(w)
+-    b = [1 + alpha * amp, -2 * cos_w, 1 - alpha * amp]
+-    a = [1 + alpha / amp, -2 * cos_w, 1 - alpha / amp]
+-    return [x / a[0] for x in b], [x / a[0] for x in a]
++    alpha, k, amp = math.sin(w) / (2 * q), math.cos(w), 10 ** (gain_db / 40)
++    k2 = 2 * math.sqrt(amp) * alpha
++    if label == "bq_peaking":
++        return [1 + alpha * amp, -2 * k, 1 - alpha * amp], [1 + alpha / amp, -2 * k, 1 - alpha / amp]
++    if label == "bq_highpass":
++        return [(1 + k) / 2, -(1 + k), (1 + k) / 2], [1 + alpha, -2 * k, 1 - alpha]
++    if label == "bq_lowpass":
++        return [(1 - k) / 2, 1 - k, (1 - k) / 2], [1 + alpha, -2 * k, 1 - alpha]
++    if label == "bq_lowshelf":
++        b = [amp * (amp + 1 - (amp - 1) * k + k2), 2 * amp * (amp - 1 - (amp + 1) * k),
++             amp * (amp + 1 - (amp - 1) * k - k2)]
++        a = [amp + 1 + (amp - 1) * k + k2, -2 * (amp - 1 + (amp + 1) * k), amp + 1 + (amp - 1) * k - k2]
++        return b, a
++    b = [amp * (amp + 1 + (amp - 1) * k + k2), -2 * amp * (amp - 1 + (amp + 1) * k),
++         amp * (amp + 1 + (amp - 1) * k - k2)]
++    a = [amp + 1 - (amp - 1) * k + k2, 2 * (amp - 1 - (amp + 1) * k), amp + 1 - (amp - 1) * k - k2]
++    return b, a
++
++
++def response_db(stages, freq, rate):
++    """The magnitude of a chain of stages at freq, in dB."""
++    z = cmath.exp(-2j * math.pi * freq / rate)
++    h = 1.0
++    for stage in stages:
++        b, a = biquad(*stage, rate)
++        h *= (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
++    return 20 * math.log10(abs(h))
++
++
++def peak_db(stages, rate, points=2000):
++    """Highest point of the chain's response from 20 Hz to 20 kHz, in dB.
++
++    This is NOT the largest single gain. Adjacent filters overlap and sum, so the real peak can sit
++    several dB above the biggest table entry. Getting this wrong means the chain clips.
++    """
++    return max(response_db(stages, 20 * 1000 ** (i / (points - 1)), rate) for i in range(points))
+ 
+ 
+-def cascade_peak_db(freqs, qs, gains, rate, points=2000):
+-    """Highest point of the combined response, in dB.
++def band_stages(freqs, qs, target, rate):
++    """The 20 bq_peaking bands whose cascade passes through target at every band centre.
+ 
+-    This is NOT the largest single band gain. Adjacent peaking filters overlap
+-    and sum, so the real peak sits several dB above the biggest table entry.
+-    Getting this wrong means the chain clips no matter what the table says.
++    Neighbouring bands overlap, so a band set to its table value adds to its neighbours and the
++    cascade overshoots the table (upstream's T14 table topped out at +8 dB and measured +11.67 dB).
++    Each pass corrects every band by its error at its own centre.
+     """
+-    biquads = [
+-        peaking(f, q, g, rate)
+-        for f, q, g in zip(freqs, qs, gains)
+-        if g != 0.0
+-    ]
+-    peak = float("-inf")
+-    for i in range(points):
+-        freq = 20 * (20000 / 20) ** (i / (points - 1))
+-        z = cmath.exp(-2j * math.pi * freq / rate)
+-        h = 1.0
+-        for b, a in biquads:
+-            h *= (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
+-        peak = max(peak, 20 * math.log10(abs(h)))
+-    return peak
+-
+-
+-def dump(path, root, profile, freqs, left, right, qs, peak):
++    gains = list(target)
++    for _ in range(200):
++        stages = [("bq_peaking", f, q, g) for f, q, g in zip(freqs, qs, gains)]
++        error = [t - response_db(stages, f, rate) for f, t in zip(freqs, target)]
++        if max(abs(e) for e in error) < 0.01:
++            return stages
++        gains = [g + e for g, e in zip(gains, error)]
++    sys.exit("the band gains did not converge on the table (adjacent bands that differ too much)")
++
++
++def dump(path, root, profile, freqs, left, right, chains, peak):
+     print(f"file            {path}")
+     for tag in ("xml_version", "dtt_version", "tuning_version", "tuning_date"):
+         node = root.find(tag)
+@@ -144,29 +251,32 @@ def dump(path, root, profile, freqs, left, right, qs, peak):
+             print(f"  {e.tag:42} {e.get('value')}")
+     print()
+ 
+-    print(f"speaker-correction EQ   (cascade peak {peak:+.2f} dB)")
+-    print(f"{'Hz':>8} {'Q':>7} {'L dB':>8} {'R dB':>8}")
+-    for f, q, l, r in zip(freqs, qs, left, right):
+-        print(f"{f:>8.0f} {q:>7.3f} {l:>+8.2f} {r:>+8.2f}")
++    print(f"20-band target and the band gains that reach it   (chain peak {peak:+.2f} dB)")
++    print(f"{'Hz':>8} {'Q':>7} {'L dB':>8} {'R dB':>8} {'L gain':>8} {'R gain':>8}")
++    for i, (f, lt, rt) in enumerate(zip(freqs, left, right)):
++        q, gl, gr = chains[0][0][i][2], chains[0][0][i][3], chains[1][0][i][3]
++        print(f"{f:>8.0f} {q:>7.3f} {lt:>+8.2f} {rt:>+8.2f} {gl:>+8.2f} {gr:>+8.2f}")
++    for ch, (_, peq) in zip("LR", chains):
++        for label, f0, q, gain in peq:
++            print(f"PEQ {ch}  {label:12} {f0:>8.0f} Hz  Q {q:.3f}  {gain:+.2f} dB")
+ 
+ 
+-def generate(freqs, left, right, qs, peak, sink, rate, description):
+-    pregain = 10 ** (-peak / 20)
++def generate(chains, peak, sink, description):
++    pregain = 10 ** (-max(peak, 0.0) / 20)
+     nodes, links, outputs = [], [], []
+ 
+-    for ch, gains in (("l", left), ("r", right)):
++    for ch, (bands, peq) in zip("lr", chains):
+         nodes.append(
+             f'          {{ type = builtin name = pre_{ch} label = linear '
+             f'control = {{ "Mult" = {pregain:.5f} }} }}'
+         )
+         prev = f"pre_{ch}"
+-        for i, (f, q, g) in enumerate(zip(freqs, qs, gains)):
+-            if g == 0.0:
+-                continue  # unity band, nothing to do
++        stages = [st for st in bands if abs(st[3]) > 1e-6] + peq  # unity bands do nothing
++        for i, (label, f, q, g) in enumerate(stages):
+             name = f"{ch}_{i:02d}"
+             nodes.append(
+-                f'          {{ type = builtin name = {name} label = bq_peaking '
+-                f'control = {{ "Freq" = {f:.0f} "Q" = {q:.3f} "Gain" = {g:.4f} }} }}'
++                f'          {{ type = builtin name = {name} label = {label} '
++                f'control = {{ "Freq" = {f:g} "Q" = {q:.4f} "Gain" = {g:.4f} }} }}'
+             )
+             links.append(f'          {{ output = "{prev}:Out" input = "{name}:In" }}')
+             prev = name
+@@ -177,7 +287,7 @@ def generate(freqs, left, right, qs, peak, sink, rate, description):
+ # Generated by dax2pipewire.py — https://github.com/Lucacux/thinkpad-dolby-pipewire
+ #
+ # Gains come from the DAX3 tuning file for this machine (1/16 dB units).
+-# Pregain is {-peak:.2f} dB: the measured peak of the biquad cascade, not the
++# Pregain is {-max(peak, 0.0):.2f} dB: the computed peak of the biquad chain, not the
+ # largest table entry. Without it the boosted bands clip.
+ context.modules = [
+   {{ name = libpipewire-module-filter-chain
+@@ -197,13 +307,16 @@ context.modules = [
+       capture.props = {{
+         node.name      = "dolby_speakers"
+         media.class    = Audio/Sink
++        # above a hardware sink's 1000 (WirePlumber's ALSA and OSS monitors): the default sink
++        # unless the user has chosen one
++        priority.session = 2000
+         audio.channels = 2
+         audio.position = [ FL FR ]
+       }}
+       playback.props = {{
+         node.name      = "dolby_speakers_out"
+         node.passive   = true
+-        node.target    = "{sink}"
++        target.object  = "{sink}"
+         audio.channels = 2
+         audio.position = [ FL FR ]
+       }}
+@@ -229,23 +342,22 @@ def main():
+     root, const, profile = load(args.xml, args.endpoint, args.profile)
+     freqs, left, right = curve(root, const, profile, args.rate)
+     qs = band_qs(freqs)
+-    peak = max(
+-        cascade_peak_db(freqs, qs, left, args.rate),
+-        cascade_peak_db(freqs, qs, right, args.rate),
+-    )
++    chains = [(band_stages(freqs, qs, target, args.rate), peq_stages(profile, speaker))
++              for speaker, target in enumerate((left, right))]
++    peak = max(peak_db(bands + peq, args.rate) for bands, peq in chains)
+ 
+     if args.dump:
+-        dump(args.xml, root, profile, freqs, left, right, qs, peak)
++        dump(args.xml, root, profile, freqs, left, right, chains, peak)
+         return
+ 
+     if not args.sink:
+         sys.exit("--sink is required when generating (or use --dump)")
+ 
+-    conf = generate(freqs, left, right, qs, peak, args.sink, args.rate, args.description)
++    conf = generate(chains, peak, args.sink, args.description)
+     if args.output:
+         with open(args.output, "w") as fh:
+             fh.write(conf)
+-        print(f"wrote {args.output}  (pregain {-peak:.2f} dB)", file=sys.stderr)
++        print(f"wrote {args.output}  (pregain {-max(peak, 0.0):.2f} dB)", file=sys.stderr)
+     else:
+         sys.stdout.write(conf)
+ 

@@ -21,6 +21,11 @@
 #     steps, about 16 dB more (the test laptop: quiet speakers). On Linux, PipeWire at 100 % drives the codec at 0 dB (the
 #     ALSA mixer follows the sink volume) with nothing in between. A boot service does the same here: the
 #     framework gain and every output control to 100, so PipeWire's volume is the only one that moves.
+#   * speakerTuning (solnix's own; NixOS has none): a laptop's Dolby DAX3 speaker tuning as a filter-chain sink. The tuning is
+#     the vendor's proprietary data, so the option takes the path of the user's own copy, never the file: at login the
+#     converter (pkgs/illumos/audio/speaker-tuning.nix) writes the chain into $XDG_RUNTIME_DIR, and a second pipewire process
+#     runs it, as upstream's filter-chain.service does (`pipewire -c filter-chain.conf`). Nothing derived from it reaches the
+#     store or /etc. docs/speaker-tuning-dax3.md is the how-to.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.pipewire;
@@ -47,6 +52,20 @@ let
   # Every audio device's framework gain and output controls to 100 (see the header). audioctl prints one device
   # per line, "<name> (<description>)" or "<name>"; a control the device lacks is skipped. A stereo control takes
   # one value for both channels.
+  # The filter chain from the user's DAX3 XML (see the header), started once the daemon's socket is up. Its sink feeds
+  # WirePlumber's OSS sink (monitors/oss.lua names it after /dev/dsp). A missing or unreadable file leaves the session as it was:
+  # the converter fails, says why, and nothing starts.
+  tuning = cfg.speakerTuning;
+  tuningDir = "$XDG_RUNTIME_DIR/solnix-speaker-tuning";
+  tuningStart = pkgs.writeScript "solnix-speaker-tuning" ''
+    #!/usr/bin/sh
+    /usr/bin/mkdir -p "${tuningDir}/filter-chain.conf.d" || exit 1
+    /usr/bin/ln -sf ${cfg.package}/share/pipewire/filter-chain.conf "${tuningDir}/filter-chain.conf" || exit 1
+    ${s.dax2pipewire}/bin/dax2pipewire ${lib.escapeShellArg tuning.dax3Xml} --profile ${lib.escapeShellArg tuning.profile} \
+      --sink oss_output._dev_dsp --description "Built-in Audio (speaker tuning)" \
+      -o "${tuningDir}/filter-chain.conf.d/60-dax3.conf" || exit 1
+    PIPEWIRE_CONFIG_DIR="${tuningDir}" exec ${cfg.package}/bin/pipewire -c filter-chain.conf
+  '';
   outputLevels = pkgs.writeScript "solnix-audio-levels" ''
     #!/usr/bin/sh
     /usr/bin/audioctl list-devices 2>/dev/null | while read -r dev rest; do
@@ -81,6 +100,25 @@ in
         description = "The WirePlumber package.";
       };
     };
+    speakerTuning = {
+      dax3Xml = mkOption {
+        type = types.nullOr (types.strMatching "/.+");
+        default = null;
+        example = "/home/alice/dolby/DEV_0287_SUBSYS_17AA22F9_PCI_SUBSYS_22F917AA.xml";
+        description = ''
+          The absolute path of a Dolby DAX3 tuning XML on this machine, read at each login. With it, the session gets a
+          "Built-in Audio (speaker tuning)" output that applies the file's speaker EQ (the 20-band correction and voicing, and
+          the speaker PEQ) with PipeWire's builtin filters, and it becomes the default output unless one was chosen. A string,
+          not a Nix path: a path would copy the vendor's file into the world-readable store. docs/speaker-tuning-dax3.md
+          says how to get the file from the vendor's driver download.
+        '';
+      };
+      profile = mkOption {
+        type = types.str;
+        default = "music";
+        description = "The DAX3 profile to use (the file's own: dynamic, movie, music, game, voice ...).";
+      };
+    };
   };
 
   config = mkIf cfg.enable {
@@ -100,6 +138,8 @@ in
       "xdg/autostart/wireplumber.desktop" = autostart "WirePlumber" (waitFor "pipewire-0" "wireplumber" "${cfg.wireplumber.package}/bin/wireplumber");
     } // lib.optionalAttrs cfg.pulse.enable {
       "xdg/autostart/pipewire-pulse.desktop" = autostart "PipeWire PulseAudio" (waitFor "pipewire-0" "pipewire-pulse" "${cfg.package}/bin/pipewire-pulse");
+    } // lib.optionalAttrs (tuning.dax3Xml != null) {
+      "xdg/autostart/solnix-speaker-tuning.desktop" = autostart "PipeWire speaker tuning" (waitFor "pipewire-0" "speaker-tuning" "${tuningStart}");
     };
   };
 }

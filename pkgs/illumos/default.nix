@@ -567,6 +567,9 @@ let
   speech = import ./audio/speech.nix { inherit (srcPkgs) mkSrcPkg pkgconf hostTools gettext; inherit world;
     inherit (cli) python3 gnupatch dotconf popt autoconf automake libtool gnum4 perl; inherit (gtk) glib;
     inherit (audio) libsndfile libpulseaudio; pcPriv = [ gtk.pcre2 graphics.libffi srcPkgs.zlib ]; };
+  # services.pipewire.speakerTuning's converter and innoextract (./audio/speaker-tuning.nix): a new file, so no audio/ out moves.
+  speakerTuning = import ./audio/speaker-tuning.nix { inherit (srcPkgs) mkSrcPkg hostTools zlib bash; inherit world;
+    inherit (cli) python3 gnupatch cmake; inherit (srcPkgs.nixChain) xz bzip2; bzip2Bin = cli.bzip2-bin; };
   # LLVM from source, split as nixpkgs' llvmPackages_NN: llvm, clang, lld, lldb, clang-wrapper (./llvm), 23.1.4 and 21.1.8.
   llvmSets = import ./llvm { inherit (srcPkgs) mkSrcPkg hostTools; inherit (cli) cmake python3 gnupatch; inherit (gtk) ninja;
     inherit world gcc ld libc; gate = gate'; };
@@ -1959,6 +1962,7 @@ in
   inherit (audio) pipewire wireplumber libsndfile libpulseaudio;
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (speech) picotts speechd;
+  inherit (speakerTuning) dax2pipewire innoextract boost188;
   inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
   chromium = chromium.chromium;
   # Proton Mail Bridge, on goPkg with cgo (./web/protonmail-bridge.nix, a new file: no served drv moves)
