@@ -72,7 +72,7 @@ p, arm = sys.argv[1], open(sys.argv[2]).read(); s = open(p).read(); a = '    not
 if s.count(a) != 1: sys.exit("FATAL: bottom io-usage cfg anchor")
 open(p, "w").write(s.replace(a, arm + a))   # cfg_select takes the first arm that matches: illumos before not(freebsd)
 PY
-    # the disk table looks a row's I/O up by the last component of its name, so lixi's rpool/var/log and rpool/var/svc/log
+    # the disk table looks a row's I/O up by the last component of its name, so a host's rpool/var/log and rpool/var/svc/log
     # both read "log": key a ZFS dataset (a name not starting with '/') by its whole name, as bottom's "zfs" feature does
     f=src/app/data/store.rs; a='any(feature = "zfs", target_os = "freebsd")'
     [ "$(grep -cF "$a" $f)" = 2 ] || { echo "FATAL: bottom io-key cfg anchor" >&2; exit 1; }
