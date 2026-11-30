@@ -64,6 +64,8 @@ src/drm-port/**/drm
 !src/drm-port/i915/openbsd-orig/include/drm
 # the vendored Linux nouveau keeps its upstream layout (src/drm-port/nouveau/PROVENANCE.md)
 !src/drm-port/nouveau/linux/drivers/gpu/drm
+# nouveau's own drm/ headers (Linux 7.0 names OpenBSD's drm core lacks)
+!src/drm-port/nouveau/port/include/drm
 !src/drm-port/nouveau/linux/include/uapi/drm
 # nouveau's nvkm/core/ and include/nvkm/core/ are source dirs; a global `core` (core dump) ignore must not drop them
 !src/drm-port/nouveau/linux/**/core/
