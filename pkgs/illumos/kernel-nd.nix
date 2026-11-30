@@ -84,6 +84,9 @@
 # of their addresses, masks CR4.PCIDE out of the pre-long-mode CR4, the boot CPU restores XCR0 and PAT, a suspend that
 # returns without sleeping gives the other CPUs back their interrupts, a failed suspend or sleep step returns its
 # error, and the wake turns ACPI mode (SCI_EN) back on (each seen in a QEMU S3 guest; the patch header has the evidence).
+# 0038-usbvc-v4l2-simplify-intervals.patch reports usbvc's 100 ns frame intervals as reduced fractions (333333/10000000
+# becomes 1/30, as Linux's uvcvideo reports it) in ENUM_FRAMEINTERVALS, G_PARM and S_PARM: GNOME Snapshot drops a camera
+# whose rates all exceed 30/1, and 30.00003 does.  It touches no header, so gate.nix (the proto) does not take it.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -119,7 +122,8 @@
               ../../scripts/patches/0032-usbvc-chpoll.patch
               ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
               ../../scripts/patches/0035-audiohd-alc287-thinkpad-i2s-spk.patch
-              ../../scripts/patches/0036-cpr-s3-resume-x86.patch ]
+              ../../scripts/patches/0036-cpr-s3-resume-x86.patch
+              ../../scripts/patches/0038-usbvc-v4l2-simplify-intervals.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -257,6 +261,8 @@ derivation {
       || { echo "FATAL: usbvc V4L2 frame enumeration patch (0033) not applied" >&2; exit 1; }
     grep -q '"Realtek ALC287", (NO_GPIO)' usr/src/uts/common/io/audio/drv/audiohd/audiohd.c \
       || { echo "FATAL: audiohd ALC287 patch (0035) not applied" >&2; exit 1; }
+    grep -q '^usbvc_simplify_fraction(' $V/usbvc_v4l2.c \
+      || { echo "FATAL: usbvc reduced frame interval patch (0038) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
