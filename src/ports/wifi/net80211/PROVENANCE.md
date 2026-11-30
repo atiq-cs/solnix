@@ -45,11 +45,11 @@ tag, not from the index, so this table is reproducible from the files themselves
 | `ieee80211_crypto_ccmp.c` | 491 | 1.22 | 2020/05/15 |
 | `ieee80211_crypto_tkip.c` | 789 | 1.34 | 2026/07/15 |
 | `ieee80211_crypto_wep.c` | 305 | 1.17 | 2018/11/09 |
-| `ieee80211_input.c` | 3,652 | 1.263 | 2026/05/28 |
+| `ieee80211_input.c` | 3,661 | 1.264 | 2026/11/19 |
 | `ieee80211_ioctl.c` | 990 | 1.84 | 2025/12/03 |
 | `ieee80211_ioctl.h` | 433 | 1.46 | 2026/05/28 |
-| `ieee80211_node.c` | 3,611 | 1.216 | 2026/05/24 |
-| `ieee80211_node.h` | 725 | 1.102 | 2026/05/28 |
+| `ieee80211_node.c` | 3,637 | 1.217 | 2026/09/19 |
+| `ieee80211_node.h` | 727 | 1.103 | 2026/09/19 |
 | `ieee80211_output.c` | 2,303 | 1.148 | 2026/05/28 |
 | `ieee80211_pae_input.c` | 1,198 | 1.39 | 2026/05/24 |
 | `ieee80211_pae_output.c` | 640 | 1.33 | 2022/01/05 |
@@ -61,7 +61,7 @@ tag, not from the index, so this table is reproducible from the files themselves
 | `ieee80211_ra_vht.c` | 758 | 1.3 | 2022/03/23 |
 | `ieee80211_ra_vht.h` | 91 | 1.1 | 2022/03/19 |
 | `ieee80211_radiotap.h` | 215 | 1.17 | 2022/03/14 |
-| `ieee80211_regdomain.c` | 184 | 1.10 | 2015/11/24 |
+| `ieee80211_regdomain.c` | 185 | 1.11 | 2026/11/05 |
 | `ieee80211_regdomain.h` | 768 | 1.9 | 2016/01/12 |
 | `ieee80211_rssadapt.c` | 273 | 1.11 | 2014/12/23 |
 | `ieee80211_rssadapt.h` | 103 | 1.5 | 2010/07/17 |
