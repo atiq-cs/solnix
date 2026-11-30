@@ -47,13 +47,16 @@ let
   gcc15From = seedPkgs.gcc15;
   # aarch64-solaris: the native aarch64 set (pkgs/illumos/aarch64, nix + gcc + the home tools), built on
   # an aarch64 illumos host with its stage0 tools (mk-src-pkg's aarch64 path). No world, so no seed farm.
-  solnix = if system == "aarch64-solaris"
+  # Package metadata (description, homepage, license, mainProgram) by pname, outside each derivation, so
+  # nix search, nix-env -qa and nix run find it and no drv moves (../pkgs/illumos/meta).
+  pkgMeta = import (solnixDir + "/meta");
+  solnix = pkgMeta.withMetaSet (if system == "aarch64-solaris"
     then import (solnixDir + "/aarch64") ({ inherit system; } // (if gateProto == null then { } else { gate = gateProto; }))
     else import solnixDir {
     gate = gateProto; inherit gateArgs gcc15From;
     buildTools = [ seedPkgs.seedBuildTools ];
     seedTools = [ seedPkgs.perl seedPkgs.coreutils seedPkgs.findutils seedPkgs.world ];   # world-free (nss): the seed instance's
-  };
+  });
 
   # writeText / writeScript: write $text to $out (executable if asked). Matches
   # nixpkgs' writeText/writeScript surface (name -> text -> store path).

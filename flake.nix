@@ -40,6 +40,9 @@
       # x86_64-unknown-solaris2.11); "illumos" is branding at the attribute layer.
       # See docs/design-nixpkgs-illumos.md §1.
       solnixSystems = [ "x86_64-solaris" ];
+      # meta (description, license, mainProgram) by pname, for the packages.* sets below: the x86 set's lifted and seed
+      # attrs and the aarch64 and sparcv9 sets do not come through lib/host-pkgs.nix, which adds it to pkgs.solnix.
+      pkgMeta = import ./pkgs/illumos/meta;
 
       # The systems a solnix image can be *built from*. Native illumos building
       # (the only place pkgs.illumos.* realise) is the host; cross-from-Linux is
@@ -331,21 +334,21 @@
             # illumos-early: the early-boot slice's served pname (attr early; drv_for MISSed its W3a row, wave6w)
             renamed = { hostname-f = p.solnix.hostname; illumos-vi = p.solnix.vi; nix = p.solnix.nixSrc; illumos-early = p.solnix.early;
                         meson = p.solnix.meson_1_10; meson_1_4 = p.solnix.meson; };
-          in lib.filterAttrs (_: v:
+          in pkgMeta.withMetaSet (lib.filterAttrs (_: v:
           let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
-          (lifted // seedRows // removeAttrs p.solnix [ "cached" "starter" "ldRelocOrder" ] // renamed);   # ldRelocOrder: the seed's row checks the one ld
+          (lifted // seedRows // removeAttrs p.solnix [ "cached" "starter" "ldRelocOrder" ] // renamed));   # ldRelocOrder: the seed's row checks the one ld
         # the native aarch64 set (pkgs/illumos/aarch64; lib/host-pkgs.nix uses the same import), for drv_for on dixa. The
         # served aarch64 rows include the nix chain and gate pieces that live only in nested sets (srcPkgs, nixChain): they
         # are lifted to the top, never over an existing name (sqlite: one 3.50.4, which nixChain links too), plus
         # the served pnames that differ from the attr (hostname-f, illumos-gate-libs(-home)). solnix-builder.sh finds an
         # attr by pname, its _ form or camelCase (gcc-wrapper -> gccWrapper).
-        aarch64-solaris = let a = import ./pkgs/illumos/aarch64 { system = "aarch64-solaris"; }; in lib.filterAttrs (_: v:
+        aarch64-solaris = let a = import ./pkgs/illumos/aarch64 { system = "aarch64-solaris"; }; in pkgMeta.withMetaSet (lib.filterAttrs (_: v:
           let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
           (removeAttrs a.srcPkgs.nixChain [ "curlForNix" ] // a.srcPkgs // removeAttrs a [ "systemToplevel" ]
-           // { hostname-f = a.hostname; illumos-gate-libs = a.gateLibs; illumos-gate-libs-home = a.world; });
+           // { hostname-f = a.hostname; illumos-gate-libs = a.gateLibs; illumos-gate-libs-home = a.world; }));
         # the native sparcv9 set (pkgs/illumos/sparcv9: lixu, sun's zone), for drv_for on lixu: the libc slice and the seed zlib so far
-        sparcv9-solaris = lib.filterAttrs (_: v: let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
-          (import ./pkgs/illumos/sparcv9 { system = "sparcv9-solaris"; });
+        sparcv9-solaris = pkgMeta.withMetaSet (lib.filterAttrs (_: v: let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
+          (import ./pkgs/illumos/sparcv9 { system = "sparcv9-solaris"; }));
       } // lib.genAttrs buildSystems (_buildSystem: {
         # the full system closure (T2.8); realise on the illumos host.
         baseToplevel = self.solnixConfigurations.base.config.system.build.toplevel;

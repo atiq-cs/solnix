@@ -1,0 +1,3012 @@
+{
+"abstyles": {
+"deprecated": false,
+"free": true,
+"fullName": "Abstyles License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "abstyles",
+"spdxId": "Abstyles",
+"url": "https://spdx.org/licenses/Abstyles.html"
+},
+"acsl14": {
+"deprecated": false,
+"free": false,
+"fullName": "Anti-Capitalist Software License v1.4",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "acsl14",
+"url": "https://anticapitalist.software/"
+},
+"activision": {
+"deprecated": false,
+"free": false,
+"fullName": "Activision EULA",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "activision",
+"url": "https://www.doomworld.com/eternity/activision_eula.txt"
+},
+"adobeDisplayPostScript": {
+"deprecated": false,
+"free": true,
+"fullName": "Adobe Display PostScript License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "adobeDisplayPostScript",
+"spdxId": "Adobe-Display-PostScript",
+"url": "https://spdx.org/licenses/Adobe-Display-PostScript.html"
+},
+"adobeUtopia": {
+"deprecated": false,
+"free": true,
+"fullName": "Adobe Utopia Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "adobeUtopia",
+"spdxId": "Adobe-Utopia",
+"url": "https://spdx.org/licenses/Adobe-Utopia.html"
+},
+"afl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Academic Free License v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "afl20",
+"spdxId": "AFL-2.0",
+"url": "https://spdx.org/licenses/AFL-2.0.html"
+},
+"afl21": {
+"deprecated": false,
+"free": true,
+"fullName": "Academic Free License v2.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "afl21",
+"spdxId": "AFL-2.1",
+"url": "https://spdx.org/licenses/AFL-2.1.html"
+},
+"afl3": {
+"deprecated": false,
+"free": true,
+"fullName": "Academic Free License v3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "afl3",
+"spdxId": "AFL-3.0",
+"url": "https://spdx.org/licenses/AFL-3.0.html"
+},
+"agpl3Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Affero General Public License v3.0 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "agpl3Only",
+"spdxId": "AGPL-3.0-only",
+"url": "https://spdx.org/licenses/AGPL-3.0-only.html"
+},
+"agpl3Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Affero General Public License v3.0 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "agpl3Plus",
+"spdxId": "AGPL-3.0-or-later",
+"url": "https://spdx.org/licenses/AGPL-3.0-or-later.html"
+},
+"aladdin": {
+"deprecated": false,
+"free": false,
+"fullName": "Aladdin Free Public License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "aladdin",
+"spdxId": "Aladdin",
+"url": "https://spdx.org/licenses/Aladdin.html"
+},
+"amazonsl": {
+"deprecated": false,
+"free": false,
+"fullName": "Amazon Software License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "amazonsl",
+"url": "https://aws.amazon.com/asl/"
+},
+"amd": {
+"deprecated": false,
+"free": false,
+"fullName": "AMD License Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "amd",
+"url": "https://developer.amd.com/amd-license-agreement/"
+},
+"aml": {
+"deprecated": false,
+"free": true,
+"fullName": "Apple MIT License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "aml",
+"spdxId": "AML",
+"url": "https://spdx.org/licenses/AML.html"
+},
+"ampas": {
+"deprecated": false,
+"free": true,
+"fullName": "Academy of Motion Picture Arts and Sciences BSD",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ampas",
+"spdxId": "AMPAS",
+"url": "https://spdx.org/licenses/AMPAS.html"
+},
+"aom": {
+"deprecated": false,
+"free": true,
+"fullName": "Alliance for Open Media Patent License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "aom",
+"url": "https://aomedia.org/license/patent-license/"
+},
+"apple-psl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Apple Public Source License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "apple-psl10",
+"spdxId": "APSL-1.0",
+"url": "https://spdx.org/licenses/APSL-1.0.html"
+},
+"apple-psl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Apple Public Source License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "apple-psl20",
+"spdxId": "APSL-2.0",
+"url": "https://spdx.org/licenses/APSL-2.0.html"
+},
+"apsl10": {
+"deprecated": true,
+"free": true,
+"fullName": "Apple Public Source License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "apsl10",
+"spdxId": "APSL-1.0",
+"url": "https://spdx.org/licenses/APSL-1.0.html"
+},
+"apsl20": {
+"deprecated": true,
+"free": true,
+"fullName": "Apple Public Source License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "apsl20",
+"spdxId": "APSL-2.0",
+"url": "https://spdx.org/licenses/APSL-2.0.html"
+},
+"arphicpl": {
+"deprecated": false,
+"free": true,
+"fullName": "Arphic Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "arphicpl",
+"spdxId": "Arphic-1999",
+"url": "https://spdx.org/licenses/Arphic-1999.html"
+},
+"artistic1": {
+"deprecated": false,
+"free": true,
+"fullName": "Artistic License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "artistic1",
+"spdxId": "Artistic-1.0",
+"url": "https://spdx.org/licenses/Artistic-1.0.html"
+},
+"artistic1-cl8": {
+"deprecated": false,
+"free": true,
+"fullName": "Artistic License 1.0 w/clause 8",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "artistic1-cl8",
+"spdxId": "Artistic-1.0-cl8",
+"url": "https://spdx.org/licenses/Artistic-1.0-cl8.html"
+},
+"artistic2": {
+"deprecated": false,
+"free": true,
+"fullName": "Artistic License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "artistic2",
+"spdxId": "Artistic-2.0",
+"url": "https://spdx.org/licenses/Artistic-2.0.html"
+},
+"asl11": {
+"deprecated": false,
+"free": true,
+"fullName": "Apache License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "asl11",
+"spdxId": "Apache-1.1",
+"url": "https://spdx.org/licenses/Apache-1.1.html"
+},
+"asl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Apache License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "asl20",
+"spdxId": "Apache-2.0",
+"url": "https://spdx.org/licenses/Apache-2.0.html"
+},
+"baekmuk": {
+"deprecated": false,
+"free": true,
+"fullName": "Baekmuk License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "baekmuk",
+"spdxId": "Baekmuk",
+"url": "https://spdx.org/licenses/Baekmuk.html"
+},
+"beerware": {
+"deprecated": false,
+"free": true,
+"fullName": "Beerware License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "beerware",
+"spdxId": "Beerware",
+"url": "https://spdx.org/licenses/Beerware.html"
+},
+"bitTorrent10": {
+"deprecated": false,
+"free": true,
+"fullName": " BitTorrent Open Source License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bitTorrent10",
+"spdxId": "BitTorrent-1.0",
+"url": "https://spdx.org/licenses/BitTorrent-1.0.html"
+},
+"bitTorrent11": {
+"deprecated": false,
+"free": true,
+"fullName": " BitTorrent Open Source License v1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bitTorrent11",
+"spdxId": "BitTorrent-1.1",
+"url": "https://spdx.org/licenses/BitTorrent-1.1.html"
+},
+"bitstreamCharter": {
+"deprecated": false,
+"free": true,
+"fullName": "Bitstream Charter Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bitstreamCharter",
+"spdxId": "Bitstream-Charter",
+"url": "https://spdx.org/licenses/Bitstream-Charter.html"
+},
+"bitstreamVera": {
+"deprecated": false,
+"free": true,
+"fullName": "Bitstream Vera Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bitstreamVera",
+"spdxId": "Bitstream-Vera",
+"url": "https://spdx.org/licenses/Bitstream-Vera.html"
+},
+"blueOak100": {
+"deprecated": false,
+"free": true,
+"fullName": "Blue Oak Model License 1.0.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "blueOak100",
+"spdxId": "BlueOak-1.0.0",
+"url": "https://spdx.org/licenses/BlueOak-1.0.0.html"
+},
+"boehmGC": {
+"deprecated": false,
+"free": true,
+"fullName": "Boehm-Demers-Weiser GC License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "boehmGC",
+"spdxId": "Boehm-GC",
+"url": "https://spdx.org/licenses/Boehm-GC.html"
+},
+"bola11": {
+"deprecated": false,
+"free": true,
+"fullName": "Buena Onda License Agreement v1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bola11",
+"spdxId": "BOLA-1.1",
+"url": "https://spdx.org/licenses/BOLA-1.1.html"
+},
+"boost": {
+"deprecated": false,
+"free": true,
+"fullName": "Boost Software License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "boost",
+"spdxId": "BSL-1.0",
+"url": "https://spdx.org/licenses/BSL-1.0.html"
+},
+"bsd0": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD Zero Clause License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd0",
+"spdxId": "0BSD",
+"url": "https://spdx.org/licenses/0BSD.html"
+},
+"bsd1": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 1-Clause License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd1",
+"spdxId": "BSD-1-Clause",
+"url": "https://spdx.org/licenses/BSD-1-Clause.html"
+},
+"bsd2": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 2-clause \"Simplified\" License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd2",
+"spdxId": "BSD-2-Clause",
+"url": "https://spdx.org/licenses/BSD-2-Clause.html"
+},
+"bsd2Patent": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD-2-Clause Plus Patent License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd2Patent",
+"spdxId": "BSD-2-Clause-Patent",
+"url": "https://spdx.org/licenses/BSD-2-Clause-Patent.html"
+},
+"bsd2WithViews": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 2-Clause with views sentence",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd2WithViews",
+"spdxId": "BSD-2-Clause-Views",
+"url": "https://spdx.org/licenses/BSD-2-Clause-Views.html"
+},
+"bsd3": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 3-clause \"New\" or \"Revised\" License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd3",
+"spdxId": "BSD-3-Clause",
+"url": "https://spdx.org/licenses/BSD-3-Clause.html"
+},
+"bsd3ClauseTso": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 3-Clause Tso variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd3ClauseTso",
+"spdxId": "BSD-3-Clause-Tso",
+"url": "https://spdx.org/licenses/BSD-3-Clause-Tso.html"
+},
+"bsd3Clear": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 3-Clause Clear License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd3Clear",
+"spdxId": "BSD-3-Clause-Clear",
+"url": "https://spdx.org/licenses/BSD-3-Clause-Clear.html"
+},
+"bsd3Lbnl": {
+"deprecated": false,
+"free": true,
+"fullName": "Lawrence Berkeley National Labs BSD variant license",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd3Lbnl",
+"spdxId": "BSD-3-Clause-LBNL",
+"url": "https://spdx.org/licenses/BSD-3-Clause-LBNL.html"
+},
+"bsd3Modification": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 3-Clause Modification",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsd3Modification",
+"spdxId": "BSD-3-Clause-Modification",
+"url": "https://spdx.org/licenses/BSD-3-Clause-Modification.html"
+},
+"bsdAxisNoDisclaimerUnmodified": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD-Axis without Warranty Disclaimer with Unmodified requirement",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdAxisNoDisclaimerUnmodified",
+"url": "https://scancode-licensedb.aboutcode.org/bsd-no-disclaimer-unmodified.html"
+},
+"bsdOriginal": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 4-clause \"Original\" or \"Old\" License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdOriginal",
+"spdxId": "BSD-4-Clause",
+"url": "https://spdx.org/licenses/BSD-4-Clause.html"
+},
+"bsdOriginalShortened": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 4 Clause Shortened",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdOriginalShortened",
+"spdxId": "BSD-4-Clause-Shortened",
+"url": "https://spdx.org/licenses/BSD-4-Clause-Shortened.html"
+},
+"bsdOriginalUC": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD 4-Clause University of California-Specific",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdOriginalUC",
+"spdxId": "BSD-4-Clause-UC",
+"url": "https://spdx.org/licenses/BSD-4-Clause-UC.html"
+},
+"bsdProtection": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD Protection License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdProtection",
+"spdxId": "BSD-Protection",
+"url": "https://spdx.org/licenses/BSD-Protection.html"
+},
+"bsdSourceCode": {
+"deprecated": false,
+"free": true,
+"fullName": "BSD Source Code Attribution",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsdSourceCode",
+"spdxId": "BSD-Source-Code",
+"url": "https://spdx.org/licenses/BSD-Source-Code.html"
+},
+"bsl11": {
+"deprecated": false,
+"free": false,
+"fullName": "Business Source License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bsl11",
+"spdxId": "BUSL-1.1",
+"url": "https://spdx.org/licenses/BUSL-1.1.html"
+},
+"buddy": {
+"deprecated": false,
+"free": true,
+"fullName": "Buddy License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "buddy",
+"spdxId": "Buddy",
+"url": "https://spdx.org/licenses/Buddy.html"
+},
+"bzip2": {
+"deprecated": false,
+"free": true,
+"fullName": "bzip2 and libbzip2 License v1.0.6",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "bzip2",
+"spdxId": "bzip2-1.0.6",
+"url": "https://spdx.org/licenses/bzip2-1.0.6.html"
+},
+"cal10": {
+"deprecated": false,
+"free": true,
+"fullName": "Cryptographic Autonomy License version 1.0 (CAL-1.0)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cal10",
+"spdxId": "CAL-1.0",
+"url": "https://spdx.org/licenses/CAL-1.0.html"
+},
+"caldera": {
+"deprecated": false,
+"free": true,
+"fullName": "Caldera License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "caldera",
+"spdxId": "Caldera",
+"url": "https://spdx.org/licenses/Caldera.html"
+},
+"capec": {
+"deprecated": false,
+"free": true,
+"fullName": "Common Attack Pattern Enumeration and Classification License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "capec",
+"spdxId": "CAPEC-tou",
+"url": "https://spdx.org/licenses/CAPEC-tou.html"
+},
+"cc-by-10": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-10",
+"spdxId": "CC-BY-1.0",
+"url": "https://spdx.org/licenses/CC-BY-1.0.html"
+},
+"cc-by-20": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-20",
+"spdxId": "CC-BY-2.0",
+"url": "https://spdx.org/licenses/CC-BY-2.0.html"
+},
+"cc-by-30": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution 3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-30",
+"spdxId": "CC-BY-3.0",
+"url": "https://spdx.org/licenses/CC-BY-3.0.html"
+},
+"cc-by-40": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution 4.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-40",
+"spdxId": "CC-BY-4.0",
+"url": "https://spdx.org/licenses/CC-BY-4.0.html"
+},
+"cc-by-nc-30": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial 3.0 Unported",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-30",
+"spdxId": "CC-BY-NC-3.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-3.0.html"
+},
+"cc-by-nc-30-igo": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial 3.0 IGO",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-30-igo"
+},
+"cc-by-nc-40": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial 4.0 International",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-40",
+"spdxId": "CC-BY-NC-4.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-4.0.html"
+},
+"cc-by-nc-nd-30": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial No Derivative Works 3.0 Unported",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-nd-30",
+"spdxId": "CC-BY-NC-ND-3.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-ND-3.0.html"
+},
+"cc-by-nc-nd-40": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-nd-40",
+"spdxId": "CC-BY-NC-ND-4.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-ND-4.0.html"
+},
+"cc-by-nc-sa-20": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial Share Alike 2.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-sa-20",
+"spdxId": "CC-BY-NC-SA-2.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-SA-2.0.html"
+},
+"cc-by-nc-sa-25": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial Share Alike 2.5",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-sa-25",
+"spdxId": "CC-BY-NC-SA-2.5",
+"url": "https://spdx.org/licenses/CC-BY-NC-SA-2.5.html"
+},
+"cc-by-nc-sa-30": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial Share Alike 3.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-sa-30",
+"spdxId": "CC-BY-NC-SA-3.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-SA-3.0.html"
+},
+"cc-by-nc-sa-40": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution Non Commercial Share Alike 4.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nc-sa-40",
+"spdxId": "CC-BY-NC-SA-4.0",
+"url": "https://spdx.org/licenses/CC-BY-NC-SA-4.0.html"
+},
+"cc-by-nd-30": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution-No Derivative Works v3.00",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nd-30",
+"spdxId": "CC-BY-ND-3.0",
+"url": "https://spdx.org/licenses/CC-BY-ND-3.0.html"
+},
+"cc-by-nd-40": {
+"deprecated": false,
+"free": false,
+"fullName": "Creative Commons Attribution-No Derivative Works v4.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cc-by-nd-40",
+"spdxId": "CC-BY-ND-4.0",
+"url": "https://spdx.org/licenses/CC-BY-ND-4.0.html"
+},
+"cc-by-sa-10": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution Share Alike 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-sa-10",
+"spdxId": "CC-BY-SA-1.0",
+"url": "https://spdx.org/licenses/CC-BY-SA-1.0.html"
+},
+"cc-by-sa-20": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution Share Alike 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-sa-20",
+"spdxId": "CC-BY-SA-2.0",
+"url": "https://spdx.org/licenses/CC-BY-SA-2.0.html"
+},
+"cc-by-sa-25": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution Share Alike 2.5",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-sa-25",
+"spdxId": "CC-BY-SA-2.5",
+"url": "https://spdx.org/licenses/CC-BY-SA-2.5.html"
+},
+"cc-by-sa-30": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution Share Alike 3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-sa-30",
+"spdxId": "CC-BY-SA-3.0",
+"url": "https://spdx.org/licenses/CC-BY-SA-3.0.html"
+},
+"cc-by-sa-40": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Attribution Share Alike 4.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-by-sa-40",
+"spdxId": "CC-BY-SA-4.0",
+"url": "https://spdx.org/licenses/CC-BY-SA-4.0.html"
+},
+"cc-sa-10": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Share Alike 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc-sa-10",
+"spdxId": "CC-SA-1.0",
+"url": "https://spdx.org/licenses/CC-SA-1.0.html"
+},
+"cc0": {
+"deprecated": false,
+"free": true,
+"fullName": "Creative Commons Zero v1.0 Universal",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cc0",
+"spdxId": "CC0-1.0",
+"url": "https://spdx.org/licenses/CC0-1.0.html"
+},
+"cddl": {
+"deprecated": false,
+"free": true,
+"fullName": "Common Development and Distribution License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cddl",
+"spdxId": "CDDL-1.0",
+"url": "https://spdx.org/licenses/CDDL-1.0.html"
+},
+"cecill-b": {
+"deprecated": false,
+"free": true,
+"fullName": "CeCILL-B Free Software License Agreement",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cecill-b",
+"spdxId": "CECILL-B",
+"url": "https://spdx.org/licenses/CECILL-B.html"
+},
+"cecill-c": {
+"deprecated": false,
+"free": true,
+"fullName": "CeCILL-C Free Software License Agreement",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cecill-c",
+"spdxId": "CECILL-C",
+"url": "https://spdx.org/licenses/CECILL-C.html"
+},
+"cecill20": {
+"deprecated": false,
+"free": true,
+"fullName": "CeCILL Free Software License Agreement v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cecill20",
+"spdxId": "CECILL-2.0",
+"url": "https://spdx.org/licenses/CECILL-2.0.html"
+},
+"cecill21": {
+"deprecated": false,
+"free": true,
+"fullName": "CeCILL Free Software License Agreement v2.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cecill21",
+"spdxId": "CECILL-2.1",
+"url": "https://spdx.org/licenses/CECILL-2.1.html"
+},
+"cfitsio": {
+"deprecated": false,
+"free": true,
+"fullName": "CFITSIO License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cfitsio",
+"spdxId": "CFITSIO",
+"url": "https://spdx.org/licenses/CFITSIO.html"
+},
+"clArtistic": {
+"deprecated": false,
+"free": true,
+"fullName": "Clarified Artistic License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "clArtistic",
+"spdxId": "ClArtistic",
+"url": "https://spdx.org/licenses/ClArtistic.html"
+},
+"classpathException20": {
+"deprecated": false,
+"free": true,
+"fullName": "Classpath exception 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "classpathException20",
+"spdxId": "Classpath-exception-2.0",
+"url": "https://spdx.org/licenses/Classpath-exception-2.0.html"
+},
+"cnri-python": {
+"deprecated": false,
+"free": true,
+"fullName": "CNRI Python License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cnri-python",
+"spdxId": "CNRI-Python",
+"url": "https://spdx.org/licenses/CNRI-Python.html"
+},
+"cockroachdb-community-license": {
+"deprecated": false,
+"free": false,
+"fullName": "CockroachDB Community License Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "cockroachdb-community-license",
+"url": "https://www.cockroachlabs.com/cockroachdb-community-license/"
+},
+"commons-clause": {
+"deprecated": false,
+"free": false,
+"fullName": "Commons Clause License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "commons-clause",
+"url": "https://commonsclause.com/"
+},
+"cpal10": {
+"deprecated": false,
+"free": true,
+"fullName": "Common Public Attribution License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cpal10",
+"spdxId": "CPAL-1.0",
+"url": "https://spdx.org/licenses/CPAL-1.0.html"
+},
+"cpl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Common Public License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cpl10",
+"spdxId": "CPL-1.0",
+"url": "https://spdx.org/licenses/CPL-1.0.html"
+},
+"cronyx": {
+"deprecated": false,
+"free": true,
+"fullName": "Cronyx License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "cronyx",
+"spdxId": "Cronyx",
+"url": "https://spdx.org/licenses/Cronyx.html"
+},
+"curl": {
+"deprecated": false,
+"free": true,
+"fullName": "curl License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "curl",
+"spdxId": "curl",
+"url": "https://spdx.org/licenses/curl.html"
+},
+"databricks": {
+"deprecated": false,
+"free": false,
+"fullName": "Databricks License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "databricks",
+"url": "https://www.databricks.com/legal/db-license"
+},
+"databricks-dbx": {
+"deprecated": false,
+"free": false,
+"fullName": "DataBricks eXtensions aka dbx License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "databricks-dbx",
+"url": "https://github.com/databrickslabs/dbx/blob/743b579a4ac44531f764c6e522dbe5a81a7dc0e4/LICENSE"
+},
+"databricks-license": {
+"deprecated": false,
+"free": false,
+"fullName": "Databricks License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "databricks-license",
+"url": "https://www.databricks.com/legal/db-license"
+},
+"dec3Clause": {
+"deprecated": false,
+"free": true,
+"fullName": "DEC 3-Clause License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "dec3Clause",
+"spdxId": "DEC-3-Clause",
+"url": "https://spdx.org/licenses/DEC-3-Clause.html"
+},
+"doc": {
+"deprecated": false,
+"free": true,
+"fullName": "DOC License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "doc",
+"spdxId": "DOC",
+"url": "https://spdx.org/licenses/DOC.html"
+},
+"docBookDtd": {
+"deprecated": false,
+"free": true,
+"fullName": "DocBook DTD License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "docBookDtd",
+"spdxId": "DocBook-DTD",
+"url": "https://spdx.org/licenses/DocBook-DTD.html"
+},
+"drl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Detection Rule License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "drl10",
+"spdxId": "DRL-1.0",
+"url": "https://spdx.org/licenses/DRL-1.0.html"
+},
+"dtoa": {
+"deprecated": false,
+"free": true,
+"fullName": "dtoa License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "dtoa",
+"spdxId": "dtoa",
+"url": "https://spdx.org/licenses/dtoa.html"
+},
+"eapl": {
+"deprecated": false,
+"free": false,
+"fullName": "EPSON AVASYS PUBLIC LICENSE",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "eapl",
+"url": "https://avasys.jp/hp/menu000000700/hpg000000603.htm"
+},
+"ecl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Educational Community License, Version 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ECL 2.0",
+"spdxId": "ECL-2.0",
+"url": "https://spdx.org/licenses/ECL-2.0.html"
+},
+"efl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Eiffel Forum License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "efl10",
+"spdxId": "EFL-1.0",
+"url": "https://spdx.org/licenses/EFL-1.0.html"
+},
+"efl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Eiffel Forum License v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "efl20",
+"spdxId": "EFL-2.0",
+"url": "https://spdx.org/licenses/EFL-2.0.html"
+},
+"elastic20": {
+"deprecated": false,
+"free": false,
+"fullName": "Elastic License 2.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "elastic20",
+"spdxId": "Elastic-2.0",
+"url": "https://spdx.org/licenses/Elastic-2.0.html"
+},
+"enpl": {
+"deprecated": false,
+"free": false,
+"fullName": "Emmi AI Non-Production License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "enpl",
+"url": "https://github.com/Emmi-AI/noether/blob/main/LICENSE.txt"
+},
+"epl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Eclipse Public License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "epl10",
+"spdxId": "EPL-1.0",
+"url": "https://spdx.org/licenses/EPL-1.0.html"
+},
+"epl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Eclipse Public License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "epl20",
+"spdxId": "EPL-2.0",
+"url": "https://spdx.org/licenses/EPL-2.0.html"
+},
+"epson": {
+"deprecated": false,
+"free": false,
+"fullName": "Seiko Epson Corporation Software License Agreement for Linux",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "epson",
+"url": "https://download.ebz.epson.net/dsc/du/02/eula/global/LINUX_EN.html"
+},
+"eupl11": {
+"deprecated": false,
+"free": true,
+"fullName": "European Union Public License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "eupl11",
+"spdxId": "EUPL-1.1",
+"url": "https://spdx.org/licenses/EUPL-1.1.html"
+},
+"eupl12": {
+"deprecated": false,
+"free": true,
+"fullName": "European Union Public License 1.2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "eupl12",
+"spdxId": "EUPL-1.2",
+"url": "https://spdx.org/licenses/EUPL-1.2.html"
+},
+"fair": {
+"deprecated": false,
+"free": true,
+"fullName": "Fair License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fair",
+"spdxId": "Fair",
+"url": "https://spdx.org/licenses/Fair.html"
+},
+"fairsource09": {
+"deprecated": false,
+"free": false,
+"fullName": "Fair Source License, version 0.9",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fairsource09",
+"url": "https://fair.io/v0.9.txt"
+},
+"fdl11Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.1 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl11Only",
+"spdxId": "GFDL-1.1-only",
+"url": "https://spdx.org/licenses/GFDL-1.1-only.html"
+},
+"fdl11Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.1 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl11Plus",
+"spdxId": "GFDL-1.1-or-later",
+"url": "https://spdx.org/licenses/GFDL-1.1-or-later.html"
+},
+"fdl12Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.2 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl12Only",
+"spdxId": "GFDL-1.2-only",
+"url": "https://spdx.org/licenses/GFDL-1.2-only.html"
+},
+"fdl12Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.2 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl12Plus",
+"spdxId": "GFDL-1.2-or-later",
+"url": "https://spdx.org/licenses/GFDL-1.2-or-later.html"
+},
+"fdl13Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.3 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl13Only",
+"spdxId": "GFDL-1.3-only",
+"url": "https://spdx.org/licenses/GFDL-1.3-only.html"
+},
+"fdl13Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Free Documentation License v1.3 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fdl13Plus",
+"spdxId": "GFDL-1.3-or-later",
+"url": "https://spdx.org/licenses/GFDL-1.3-or-later.html"
+},
+"ffsl": {
+"deprecated": false,
+"free": false,
+"fullName": "Floodgap Free Software License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "ffsl",
+"url": "https://www.floodgap.com/software/ffsl/license.html"
+},
+"fontException": {
+"deprecated": false,
+"free": true,
+"fullName": "Font exception 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fontException",
+"spdxId": "Font-exception-2.0",
+"url": "https://spdx.org/licenses/Font-exception-2.0.html"
+},
+"fraunhofer-fdk": {
+"deprecated": false,
+"free": true,
+"fullName": "Fraunhofer FDK AAC Codec Library",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fraunhofer-fdk",
+"spdxId": "FDK-AAC",
+"url": "https://spdx.org/licenses/FDK-AAC.html"
+},
+"free": {
+"deprecated": false,
+"free": true,
+"fullName": "Unspecified free software license",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "free"
+},
+"fsl11Asl20": {
+"deprecated": false,
+"free": false,
+"fullName": "Functional Source License, Version 1.1, Apache 2.0 Future License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fsl11Asl20",
+"spdxId": "FSL-1.1-ALv2",
+"url": "https://spdx.org/licenses/FSL-1.1-ALv2.html"
+},
+"fsl11Mit": {
+"deprecated": false,
+"free": false,
+"fullName": "Functional Source License, Version 1.1, MIT Future License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "fsl11Mit",
+"spdxId": "FSL-1.1-MIT",
+"url": "https://spdx.org/licenses/FSL-1.1-MIT.html"
+},
+"ftl": {
+"deprecated": false,
+"free": true,
+"fullName": "Freetype Project License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ftl",
+"spdxId": "FTL",
+"url": "https://spdx.org/licenses/FTL.html"
+},
+"g4sl": {
+"deprecated": false,
+"free": true,
+"fullName": "Geant4 Software License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "g4sl",
+"url": "https://geant4.web.cern.ch/geant4/license/LICENSE.html"
+},
+"generaluser": {
+"deprecated": false,
+"free": true,
+"fullName": "GeneralUser GS License v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "generaluser",
+"url": "https://www.schristiancollins.com/generaluser.php"
+},
+"geogebra": {
+"deprecated": false,
+"free": false,
+"fullName": "GeoGebra Non-Commercial License Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "geogebra",
+"url": "https://www.geogebra.org/license"
+},
+"gfl": {
+"deprecated": false,
+"free": true,
+"fullName": "GUST Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gfl",
+"url": "https://www.gust.org.pl/projects/e-foundry/licenses/GUST-FONT-LICENSE.txt"
+},
+"gfsl": {
+"deprecated": false,
+"free": true,
+"fullName": "GUST Font Source License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gfsl",
+"url": "https://www.gust.org.pl/projects/e-foundry/licenses/GUST-FONT-SOURCE-LICENSE.txt"
+},
+"giftware": {
+"deprecated": false,
+"free": true,
+"fullName": "Giftware License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "giftware",
+"spdxId": "Giftware",
+"url": "https://spdx.org/licenses/Giftware.html"
+},
+"gnuplot": {
+"deprecated": false,
+"free": true,
+"fullName": "gnuplot License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gnuplot",
+"spdxId": "gnuplot",
+"url": "https://spdx.org/licenses/gnuplot.html"
+},
+"gpl1Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v1.0 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl1Only",
+"spdxId": "GPL-1.0-only",
+"url": "https://spdx.org/licenses/GPL-1.0-only.html"
+},
+"gpl1Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v1.0 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl1Plus",
+"spdxId": "GPL-1.0-or-later",
+"url": "https://spdx.org/licenses/GPL-1.0-or-later.html"
+},
+"gpl2": {
+"deprecated": true,
+"free": true,
+"fullName": "GNU General Public License v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl2",
+"spdxId": "GPL-2.0",
+"url": "https://spdx.org/licenses/GPL-2.0.html"
+},
+"gpl2Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v2.0 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl2Only",
+"spdxId": "GPL-2.0-only",
+"url": "https://spdx.org/licenses/GPL-2.0-only.html"
+},
+"gpl2Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v2.0 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl2Plus",
+"spdxId": "GPL-2.0-or-later",
+"url": "https://spdx.org/licenses/GPL-2.0-or-later.html"
+},
+"gpl3": {
+"deprecated": true,
+"free": true,
+"fullName": "GNU General Public License v3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl3",
+"spdxId": "GPL-3.0",
+"url": "https://spdx.org/licenses/GPL-3.0.html"
+},
+"gpl3Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v3.0 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl3Only",
+"spdxId": "GPL-3.0-only",
+"url": "https://spdx.org/licenses/GPL-3.0-only.html"
+},
+"gpl3Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU General Public License v3.0 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "gpl3Plus",
+"spdxId": "GPL-3.0-or-later",
+"url": "https://spdx.org/licenses/GPL-3.0-or-later.html"
+},
+"hl3": {
+"deprecated": false,
+"free": false,
+"fullName": "Hippocratic License v3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hl3",
+"url": "https://firstdonoharm.dev/version/3/0/core.txt"
+},
+"hpnd": {
+"deprecated": false,
+"free": true,
+"fullName": "Historic Permission Notice and Disclaimer",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpnd",
+"spdxId": "HPND",
+"url": "https://spdx.org/licenses/HPND.html"
+},
+"hpndDec": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - DEC variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndDec",
+"spdxId": "HPND-DEC",
+"url": "https://spdx.org/licenses/HPND-DEC.html"
+},
+"hpndDifferentDisclaimer": {
+"deprecated": false,
+"free": true,
+"fullName": "HPND with different disclaimer",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndDifferentDisclaimer",
+"url": "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/1914233e662d23ffb3812b80fadd0bbd064ad91c/COPYING-x11proto#L69-88"
+},
+"hpndDoc": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - documentation variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndDoc",
+"spdxId": "HPND-doc",
+"url": "https://spdx.org/licenses/HPND-doc.html"
+},
+"hpndDocSell": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - documentation sell variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndDocSell",
+"spdxId": "HPND-doc-sell",
+"url": "https://spdx.org/licenses/HPND-doc-sell.html"
+},
+"hpndSellVariant": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - sell variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndSellVariant",
+"spdxId": "HPND-sell-variant",
+"url": "https://spdx.org/licenses/HPND-sell-variant.html"
+},
+"hpndSellVariantMitDisclaimerXserver": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - sell xserver variant with MIT disclaimer",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndSellVariantMitDisclaimerXserver",
+"spdxId": "HPND-sell-MIT-disclaimer-xserver",
+"url": "https://spdx.org/licenses/HPND-sell-MIT-disclaimer-xserver.html"
+},
+"hpndSellVariantSafetyClause": {
+"deprecated": false,
+"free": true,
+"fullName": "HPND - sell variant with safety critical systems clause",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndSellVariantSafetyClause",
+"spdxId": "HPND-sell-variant-critical-systems",
+"url": "https://spdx.org/licenses/HPND-sell-variant-critical-systems.html"
+},
+"hpndUc": {
+"deprecated": false,
+"free": true,
+"fullName": "Historical Permission Notice and Disclaimer - University of California variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hpndUc",
+"spdxId": "HPND-UC",
+"url": "https://spdx.org/licenses/HPND-UC.html"
+},
+"hyphenBulgarian": {
+"deprecated": false,
+"free": true,
+"fullName": "hyphen-bulgarian License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "hyphenBulgarian",
+"spdxId": "hyphen-bulgarian",
+"url": "https://spdx.org/licenses/hyphen-bulgarian.html"
+},
+"iasl": {
+"deprecated": false,
+"free": true,
+"fullName": "Intel ACPI Software License Agreement",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "iasl",
+"spdxId": "Intel-ACPI",
+"url": "https://spdx.org/licenses/Intel-ACPI.html"
+},
+"icu": {
+"deprecated": false,
+"free": true,
+"fullName": "ICU",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "icu",
+"spdxId": "ICU",
+"url": "https://spdx.org/licenses/ICU.html"
+},
+"ijg": {
+"deprecated": false,
+"free": true,
+"fullName": "Independent JPEG Group License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ijg",
+"spdxId": "IJG",
+"url": "https://spdx.org/licenses/IJG.html"
+},
+"imagemagick": {
+"deprecated": false,
+"free": true,
+"fullName": "ImageMagick License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "imagemagick",
+"spdxId": "ImageMagick",
+"url": "https://spdx.org/licenses/ImageMagick.html"
+},
+"imlib2": {
+"deprecated": false,
+"free": true,
+"fullName": "Imlib2 License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "imlib2",
+"spdxId": "Imlib2",
+"url": "https://spdx.org/licenses/Imlib2.html"
+},
+"info-zip": {
+"deprecated": false,
+"free": true,
+"fullName": "Info-ZIP License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "info-zip",
+"spdxId": "Info-ZIP",
+"url": "https://spdx.org/licenses/Info-ZIP.html"
+},
+"inria-compcert": {
+"deprecated": false,
+"free": false,
+"fullName": "INRIA Non-Commercial License Agreement for the CompCert verified compiler",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "inria-compcert",
+"url": "https://compcert.org/doc/LICENSE.txt"
+},
+"inria-icesl": {
+"deprecated": false,
+"free": false,
+"fullName": "End User License Agreement for IceSL Software",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "inria-icesl",
+"url": "https://icesl.loria.fr/assets/pdf/EULA_IceSL_binary.pdf"
+},
+"inria-zelus": {
+"deprecated": false,
+"free": false,
+"fullName": "INRIA Non-Commercial License Agreement for the Zélus compiler",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "inria-zelus",
+"url": "https://github.com/INRIA/zelus/raw/829f2b97cba93b0543a9ca0272269e6b8fdad356/LICENSE"
+},
+"intel-eula": {
+"deprecated": false,
+"free": false,
+"fullName": "Intel End User License Agreement for Developer Tools",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "intel-eula",
+"url": "https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/WordDocuments/intelamtsdklicense.htm"
+},
+"interbase": {
+"deprecated": false,
+"free": true,
+"fullName": "Interbase Public License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "interbase",
+"spdxId": "Interbase-1.0",
+"url": "https://spdx.org/licenses/Interbase-1.0.html"
+},
+"ipa": {
+"deprecated": false,
+"free": true,
+"fullName": "IPA Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ipa",
+"spdxId": "IPA",
+"url": "https://spdx.org/licenses/IPA.html"
+},
+"ipl10": {
+"deprecated": false,
+"free": true,
+"fullName": "IBM Public License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ipl10",
+"spdxId": "IPL-1.0",
+"url": "https://spdx.org/licenses/IPL-1.0.html"
+},
+"isc": {
+"deprecated": false,
+"free": true,
+"fullName": "ISC License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "isc",
+"spdxId": "ISC",
+"url": "https://spdx.org/licenses/ISC.html"
+},
+"issl": {
+"deprecated": false,
+"free": false,
+"fullName": "Intel Simplified Software License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "issl",
+"url": "https://software.intel.com/en-us/license/intel-simplified-software-license"
+},
+"jpl-image": {
+"deprecated": false,
+"free": true,
+"fullName": "JPL Image Use Policy",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "jpl-image",
+"spdxId": "JPL-image",
+"url": "https://spdx.org/licenses/JPL-image.html"
+},
+"json": {
+"deprecated": false,
+"free": false,
+"fullName": "JSON License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "json",
+"spdxId": "JSON",
+"url": "https://spdx.org/licenses/JSON.html"
+},
+"knuth": {
+"deprecated": false,
+"free": true,
+"fullName": "Knuth CTAN License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "knuth",
+"spdxId": "Knuth-CTAN",
+"url": "https://spdx.org/licenses/Knuth-CTAN.html"
+},
+"lal12": {
+"deprecated": false,
+"free": true,
+"fullName": "Licence Art Libre 1.2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lal12",
+"spdxId": "LAL-1.2",
+"url": "https://spdx.org/licenses/LAL-1.2.html"
+},
+"lal13": {
+"deprecated": false,
+"free": true,
+"fullName": "Licence Art Libre 1.3",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lal13",
+"spdxId": "LAL-1.3",
+"url": "https://spdx.org/licenses/LAL-1.3.html"
+},
+"lens": {
+"deprecated": false,
+"free": false,
+"fullName": "Lens Terms of Service Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "lens",
+"url": "https://k8slens.dev/legal/tos"
+},
+"lgpl2": {
+"deprecated": true,
+"free": true,
+"fullName": "GNU Library General Public License v2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl2",
+"spdxId": "LGPL-2.0",
+"url": "https://spdx.org/licenses/LGPL-2.0.html"
+},
+"lgpl21": {
+"deprecated": true,
+"free": true,
+"fullName": "GNU Lesser General Public License v2.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl21",
+"spdxId": "LGPL-2.1",
+"url": "https://spdx.org/licenses/LGPL-2.1.html"
+},
+"lgpl21Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Lesser General Public License v2.1 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl21Only",
+"spdxId": "LGPL-2.1-only",
+"url": "https://spdx.org/licenses/LGPL-2.1-only.html"
+},
+"lgpl21Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Lesser General Public License v2.1 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl21Plus",
+"spdxId": "LGPL-2.1-or-later",
+"url": "https://spdx.org/licenses/LGPL-2.1-or-later.html"
+},
+"lgpl2Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Library General Public License v2 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl2Only",
+"spdxId": "LGPL-2.0-only",
+"url": "https://spdx.org/licenses/LGPL-2.0-only.html"
+},
+"lgpl2Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Library General Public License v2 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl2Plus",
+"spdxId": "LGPL-2.0-or-later",
+"url": "https://spdx.org/licenses/LGPL-2.0-or-later.html"
+},
+"lgpl3": {
+"deprecated": true,
+"free": true,
+"fullName": "GNU Lesser General Public License v3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl3",
+"spdxId": "LGPL-3.0",
+"url": "https://spdx.org/licenses/LGPL-3.0.html"
+},
+"lgpl3Only": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Lesser General Public License v3.0 only",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl3Only",
+"spdxId": "LGPL-3.0-only",
+"url": "https://spdx.org/licenses/LGPL-3.0-only.html"
+},
+"lgpl3Plus": {
+"deprecated": false,
+"free": true,
+"fullName": "GNU Lesser General Public License v3.0 or later",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpl3Plus",
+"spdxId": "LGPL-3.0-or-later",
+"url": "https://spdx.org/licenses/LGPL-3.0-or-later.html"
+},
+"lgpllr": {
+"deprecated": false,
+"free": true,
+"fullName": "Lesser General Public License For Linguistic Resources",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lgpllr",
+"spdxId": "LGPLLR",
+"url": "https://spdx.org/licenses/LGPLLR.html"
+},
+"libpng": {
+"deprecated": false,
+"free": true,
+"fullName": "libpng License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "libpng",
+"spdxId": "Libpng",
+"url": "https://spdx.org/licenses/Libpng.html"
+},
+"libpng2": {
+"deprecated": false,
+"free": true,
+"fullName": "PNG Reference Library version 2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "libpng2",
+"spdxId": "libpng-2.0",
+"url": "https://spdx.org/licenses/libpng-2.0.html"
+},
+"libtiff": {
+"deprecated": false,
+"free": true,
+"fullName": "libtiff License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "libtiff",
+"spdxId": "libtiff",
+"url": "https://spdx.org/licenses/libtiff.html"
+},
+"liliq-p-11": {
+"deprecated": false,
+"free": true,
+"fullName": "Licence Libre du Québec – Permissive version 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "liliq-p-11",
+"spdxId": "LiLiQ-P-1.1",
+"url": "https://spdx.org/licenses/LiLiQ-P-1.1.html"
+},
+"llgpl21": {
+"deprecated": false,
+"free": true,
+"fullName": "Lisp LGPL; GNU Lesser General Public License version 2.1 with Franz Inc. preamble for clarification of LGPL terms in context of Lisp",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "llgpl21",
+"url": "https://opensource.franz.com/preamble.html"
+},
+"llvm-exception": {
+"deprecated": false,
+"free": true,
+"fullName": "LLVM Exception",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "llvm-exception",
+"spdxId": "LLVM-exception",
+"url": "https://spdx.org/licenses/LLVM-exception.html"
+},
+"lpl-102": {
+"deprecated": false,
+"free": true,
+"fullName": "Lucent Public License v1.02",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lpl-102",
+"spdxId": "LPL-1.02",
+"url": "https://spdx.org/licenses/LPL-1.02.html"
+},
+"lppl1": {
+"deprecated": false,
+"free": true,
+"fullName": "LaTeX Project Public License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lppl1",
+"spdxId": "LPPL-1.0",
+"url": "https://spdx.org/licenses/LPPL-1.0.html"
+},
+"lppl12": {
+"deprecated": false,
+"free": true,
+"fullName": "LaTeX Project Public License v1.2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lppl12",
+"spdxId": "LPPL-1.2",
+"url": "https://spdx.org/licenses/LPPL-1.2.html"
+},
+"lppl13a": {
+"deprecated": false,
+"free": true,
+"fullName": "LaTeX Project Public License v1.3a",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lppl13a",
+"spdxId": "LPPL-1.3a",
+"url": "https://spdx.org/licenses/LPPL-1.3a.html"
+},
+"lppl13c": {
+"deprecated": false,
+"free": true,
+"fullName": "LaTeX Project Public License v1.3c",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lppl13c",
+"spdxId": "LPPL-1.3c",
+"url": "https://spdx.org/licenses/LPPL-1.3c.html"
+},
+"lsof": {
+"deprecated": false,
+"free": true,
+"fullName": "lsof License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "lsof",
+"spdxId": "lsof",
+"url": "https://spdx.org/licenses/lsof.html"
+},
+"miros": {
+"deprecated": false,
+"free": true,
+"fullName": "MirOS License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "miros",
+"spdxId": "MirOS",
+"url": "https://spdx.org/licenses/MirOS.html"
+},
+"mit": {
+"deprecated": false,
+"free": true,
+"fullName": "MIT License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit",
+"spdxId": "MIT",
+"url": "https://spdx.org/licenses/MIT.html"
+},
+"mit-click": {
+"deprecated": false,
+"free": true,
+"fullName": "MIT Click License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit-click",
+"spdxId": "MIT-Click",
+"url": "https://spdx.org/licenses/MIT-Click.html"
+},
+"mit-cmu": {
+"deprecated": false,
+"free": true,
+"fullName": "CMU License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit-cmu",
+"spdxId": "MIT-CMU",
+"url": "https://spdx.org/licenses/MIT-CMU.html"
+},
+"mit-enna": {
+"deprecated": false,
+"free": true,
+"fullName": "enna License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit-enna",
+"spdxId": "MIT-enna",
+"url": "https://spdx.org/licenses/MIT-enna.html"
+},
+"mit-feh": {
+"deprecated": false,
+"free": true,
+"fullName": "feh License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit-feh",
+"spdxId": "MIT-feh",
+"url": "https://spdx.org/licenses/MIT-feh.html"
+},
+"mit-modern": {
+"deprecated": false,
+"free": true,
+"fullName": "MIT License Modern Variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit-modern",
+"spdxId": "MIT-Modern-Variant",
+"url": "https://spdx.org/licenses/MIT-Modern-Variant.html"
+},
+"mit0": {
+"deprecated": false,
+"free": true,
+"fullName": "MIT No Attribution",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mit0",
+"spdxId": "MIT-0",
+"url": "https://spdx.org/licenses/MIT-0.html"
+},
+"mitAdvertising": {
+"deprecated": false,
+"free": true,
+"fullName": "Enlightenment License (e16)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mitAdvertising",
+"spdxId": "MIT-advertising",
+"url": "https://spdx.org/licenses/MIT-advertising.html"
+},
+"mitOpenGroup": {
+"deprecated": false,
+"free": true,
+"fullName": "MIT Open Group variant",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mitOpenGroup",
+"spdxId": "MIT-open-group",
+"url": "https://spdx.org/licenses/MIT-open-group.html"
+},
+"mpich2": {
+"deprecated": false,
+"free": true,
+"fullName": "mpich2 License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mpich2",
+"spdxId": "mpich2",
+"url": "https://spdx.org/licenses/mpich2.html"
+},
+"mpl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Mozilla Public License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mpl10",
+"spdxId": "MPL-1.0",
+"url": "https://spdx.org/licenses/MPL-1.0.html"
+},
+"mpl11": {
+"deprecated": false,
+"free": true,
+"fullName": "Mozilla Public License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mpl11",
+"spdxId": "MPL-1.1",
+"url": "https://spdx.org/licenses/MPL-1.1.html"
+},
+"mpl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Mozilla Public License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mpl20",
+"spdxId": "MPL-2.0",
+"url": "https://spdx.org/licenses/MPL-2.0.html"
+},
+"mplus": {
+"deprecated": false,
+"free": true,
+"fullName": "M+ Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mplus",
+"spdxId": "mplus",
+"url": "https://spdx.org/licenses/mplus.html"
+},
+"mspl": {
+"deprecated": false,
+"free": true,
+"fullName": "Microsoft Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mspl",
+"spdxId": "MS-PL",
+"url": "https://spdx.org/licenses/MS-PL.html"
+},
+"mulan-psl2": {
+"deprecated": false,
+"free": true,
+"fullName": "Mulan Permissive Software License, Version 2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "mulan-psl2",
+"spdxId": "MulanPSL-2.0",
+"url": "https://spdx.org/licenses/MulanPSL-2.0.html"
+},
+"naist-2003": {
+"deprecated": false,
+"free": true,
+"fullName": "Nara Institute of Science and Technology License (2003)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "naist-2003",
+"spdxId": "NAIST-2003",
+"url": "https://spdx.org/licenses/NAIST-2003.html"
+},
+"nasa13": {
+"deprecated": false,
+"free": false,
+"fullName": "NASA Open Source Agreement 1.3",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "nasa13",
+"spdxId": "NASA-1.3",
+"url": "https://spdx.org/licenses/NASA-1.3.html"
+},
+"ncbiPd": {
+"deprecated": false,
+"free": false,
+"fullName": "NCBI Public Domain Notice",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "ncbiPd",
+"spdxId": "NCBI-PD",
+"url": "https://spdx.org/licenses/NCBI-PD.html"
+},
+"ncsa": {
+"deprecated": false,
+"free": true,
+"fullName": "University of Illinois/NCSA Open Source License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ncsa",
+"spdxId": "NCSA",
+"url": "https://spdx.org/licenses/NCSA.html"
+},
+"ncul1": {
+"deprecated": false,
+"free": false,
+"fullName": "Netdata Cloud UI License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ncul1",
+"spdxId": "NCUL1",
+"url": "https://spdx.org/licenses/NCUL1.html"
+},
+"netboxLimitedUse": {
+"deprecated": false,
+"free": false,
+"fullName": "NetBox Limited Use License 1.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "netboxLimitedUse",
+"url": "https://github.com/netboxlabs/netbox-branching/blob/8465b9aee69ded23930cfe1a522695bfb8955a5a/LICENSE.md"
+},
+"ngpl": {
+"deprecated": false,
+"free": true,
+"fullName": "Nethack General Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ngpl",
+"spdxId": "NGPL",
+"url": "https://spdx.org/licenses/NGPL.html"
+},
+"ngrep": {
+"deprecated": false,
+"free": true,
+"fullName": "ngrep License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ngrep",
+"spdxId": "ngrep",
+"url": "https://spdx.org/licenses/ngrep.html"
+},
+"nistSoftware": {
+"deprecated": false,
+"free": true,
+"fullName": "NIST Software License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "nistSoftware",
+"spdxId": "NIST-Software",
+"url": "https://spdx.org/licenses/NIST-Software.html"
+},
+"nlpl": {
+"deprecated": false,
+"free": true,
+"fullName": "No Limit Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "nlpl",
+"spdxId": "NLPL",
+"url": "https://spdx.org/licenses/NLPL.html"
+},
+"nposl3": {
+"deprecated": false,
+"free": true,
+"fullName": "Non-Profit Open Software License 3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "nposl3",
+"spdxId": "NPOSL-3.0",
+"url": "https://spdx.org/licenses/NPOSL-3.0.html"
+},
+"ntp": {
+"deprecated": false,
+"free": true,
+"fullName": "NTP License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ntp",
+"spdxId": "NTP",
+"url": "https://spdx.org/licenses/NTP.html"
+},
+"nvidiaCuda": {
+"deprecated": false,
+"free": false,
+"fullName": "CUDA Toolkit End User License Agreement (EULA)",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "CUDA EULA",
+"url": "https://docs.nvidia.com/cuda/eula/index.html#cuda-toolkit-supplement-license-agreement"
+},
+"nvidiaCudaRedist": {
+"deprecated": false,
+"free": false,
+"fullName": "CUDA Toolkit End User License Agreement (EULA)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "CUDA EULA",
+"url": "https://docs.nvidia.com/cuda/eula/index.html#cuda-toolkit-supplement-license-agreement"
+},
+"obsidian": {
+"deprecated": false,
+"free": false,
+"fullName": "Obsidian End User Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "obsidian",
+"url": "https://obsidian.md/eula"
+},
+"ocamlLgplLinkingException": {
+"deprecated": false,
+"free": true,
+"fullName": "OCaml LGPL Linking Exception",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ocamlLgplLinkingException",
+"spdxId": "OCaml-LGPL-linking-exception",
+"url": "https://spdx.org/licenses/OCaml-LGPL-linking-exception.html"
+},
+"ocamlpro_nc": {
+"deprecated": false,
+"free": false,
+"fullName": "OCamlPro Non Commercial license version 1",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "ocamlpro_nc",
+"url": "https://alt-ergo.ocamlpro.com/http/alt-ergo-2.2.0/OCamlPro-Non-Commercial-License.pdf"
+},
+"odbl": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Data Commons Open Database License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "odbl",
+"spdxId": "ODbL-1.0",
+"url": "https://spdx.org/licenses/ODbL-1.0.html"
+},
+"ofl": {
+"deprecated": false,
+"free": true,
+"fullName": "SIL Open Font License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ofl",
+"spdxId": "OFL-1.1",
+"url": "https://spdx.org/licenses/OFL-1.1.html"
+},
+"oml": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Market License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "oml",
+"spdxId": "OML",
+"url": "https://spdx.org/licenses/OML.html"
+},
+"openldap": {
+"deprecated": false,
+"free": true,
+"fullName": "Open LDAP Public License v2.8",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "openldap",
+"spdxId": "OLDAP-2.8",
+"url": "https://spdx.org/licenses/OLDAP-2.8.html"
+},
+"openssl": {
+"deprecated": false,
+"free": true,
+"fullName": "OpenSSL License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "openssl",
+"spdxId": "OpenSSL",
+"url": "https://spdx.org/licenses/OpenSSL.html"
+},
+"opubl": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Publication License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "opubl",
+"spdxId": "OPUBL-1.0",
+"url": "https://spdx.org/licenses/OPUBL-1.0.html"
+},
+"osl2": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Software License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "osl2",
+"spdxId": "OSL-2.0",
+"url": "https://spdx.org/licenses/OSL-2.0.html"
+},
+"osl21": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Software License 2.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "osl21",
+"spdxId": "OSL-2.1",
+"url": "https://spdx.org/licenses/OSL-2.1.html"
+},
+"osl3": {
+"deprecated": false,
+"free": true,
+"fullName": "Open Software License 3.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "osl3",
+"spdxId": "OSL-3.0",
+"url": "https://spdx.org/licenses/OSL-3.0.html"
+},
+"paratype": {
+"deprecated": false,
+"free": true,
+"fullName": "ParaType Free Font Licensing Agreement v1.3",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "paratype",
+"spdxId": "ParaType-Free-Font-1.3",
+"url": "https://spdx.org/licenses/ParaType-Free-Font-1.3.html"
+},
+"parity70": {
+"deprecated": false,
+"free": true,
+"fullName": "Parity Public License 7.0.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "parity70",
+"spdxId": "Parity-7.0.0",
+"url": "https://spdx.org/licenses/Parity-7.0.0.html"
+},
+"php301": {
+"deprecated": false,
+"free": true,
+"fullName": "PHP License v3.01",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "php301",
+"spdxId": "PHP-3.01",
+"url": "https://spdx.org/licenses/PHP-3.01.html"
+},
+"postgresql": {
+"deprecated": false,
+"free": true,
+"fullName": "PostgreSQL License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "postgresql",
+"spdxId": "PostgreSQL",
+"url": "https://spdx.org/licenses/PostgreSQL.html"
+},
+"postman": {
+"deprecated": false,
+"free": false,
+"fullName": "Postman EULA",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "postman",
+"url": "https://www.getpostman.com/licenses/postman_base_app"
+},
+"prosperity30": {
+"deprecated": false,
+"free": false,
+"fullName": "Prosperity-3.0.0",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "prosperity30",
+"url": "https://prosperitylicense.com/versions/3.0.0.html"
+},
+"psfl": {
+"deprecated": false,
+"free": true,
+"fullName": "Python Software Foundation License version 2",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "psfl",
+"spdxId": "Python-2.0",
+"url": "https://spdx.org/licenses/Python-2.0.html"
+},
+"publicDomain": {
+"deprecated": false,
+"free": true,
+"fullName": "Public Domain",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "publicDomain"
+},
+"qhull": {
+"deprecated": false,
+"free": true,
+"fullName": "Qhull License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "qhull",
+"spdxId": "Qhull",
+"url": "https://spdx.org/licenses/Qhull.html"
+},
+"qpl": {
+"deprecated": false,
+"free": true,
+"fullName": "Q Public License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "qpl",
+"spdxId": "QPL-1.0",
+"url": "https://spdx.org/licenses/QPL-1.0.html"
+},
+"qwtException": {
+"deprecated": false,
+"free": true,
+"fullName": "Qwt exception 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "qwtException",
+"spdxId": "Qwt-exception-1.0",
+"url": "https://spdx.org/licenses/Qwt-exception-1.0.html"
+},
+"reticulum": {
+"deprecated": false,
+"free": false,
+"fullName": "Reticulum License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "reticulum",
+"url": "https://reticulum.network/license"
+},
+"ruby": {
+"deprecated": false,
+"free": true,
+"fullName": "Ruby License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ruby",
+"spdxId": "Ruby",
+"url": "https://spdx.org/licenses/Ruby.html"
+},
+"sendmail": {
+"deprecated": false,
+"free": true,
+"fullName": "Sendmail License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sendmail",
+"spdxId": "Sendmail",
+"url": "https://spdx.org/licenses/Sendmail.html"
+},
+"sfl": {
+"deprecated": false,
+"free": false,
+"fullName": "Source First License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sfl",
+"url": "https://gitlab.futo.org/videostreaming/grayjay/-/blob/master/LICENSE.md"
+},
+"sgi-b-20": {
+"deprecated": false,
+"free": true,
+"fullName": "SGI Free Software License B v2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sgi-b-20",
+"spdxId": "SGI-B-2.0",
+"url": "https://spdx.org/licenses/SGI-B-2.0.html"
+},
+"sgmlug": {
+"deprecated": false,
+"free": true,
+"fullName": "SGMLUG Parser Materials License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sgmlug",
+"spdxId": "SGMLUG-PM",
+"url": "https://spdx.org/licenses/SGMLUG-PM.html"
+},
+"sissl11": {
+"deprecated": false,
+"free": true,
+"fullName": "Sun Industry Standards Source License 1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sissl11",
+"spdxId": "SISSL",
+"url": "https://spdx.org/licenses/SISSL.html"
+},
+"sleepycat": {
+"deprecated": false,
+"free": true,
+"fullName": "Sleepycat License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sleepycat",
+"spdxId": "Sleepycat",
+"url": "https://spdx.org/licenses/Sleepycat.html"
+},
+"smail": {
+"deprecated": false,
+"free": true,
+"fullName": "SMAIL General Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "smail",
+"spdxId": "SMAIL-GPL",
+"url": "https://spdx.org/licenses/SMAIL-GPL.html"
+},
+"smlnj": {
+"deprecated": false,
+"free": true,
+"fullName": "Standard ML of New Jersey License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "smlnj",
+"spdxId": "SMLNJ",
+"url": "https://spdx.org/licenses/SMLNJ.html"
+},
+"sspl": {
+"deprecated": false,
+"free": false,
+"fullName": "Server Side Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sspl",
+"spdxId": "SSPL-1.0",
+"url": "https://spdx.org/licenses/SSPL-1.0.html"
+},
+"stk": {
+"deprecated": false,
+"free": true,
+"fullName": "Synthesis Tool Kit 4.3",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "stk",
+"url": "https://github.com/thestk/stk/blob/master/LICENSE"
+},
+"sudo": {
+"deprecated": false,
+"free": true,
+"fullName": "Sudo License (ISC-style)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "sudo",
+"url": "https://www.sudo.ws/about/license/"
+},
+"sustainableUse": {
+"deprecated": false,
+"free": false,
+"fullName": "Sustainable Use License",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "sustainableUse",
+"spdxId": "SUL-1.0",
+"url": "https://spdx.org/licenses/SUL-1.0.html"
+},
+"tcltk": {
+"deprecated": false,
+"free": true,
+"fullName": "TCL/TK License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "tcltk",
+"spdxId": "TCL",
+"url": "https://spdx.org/licenses/TCL.html"
+},
+"tcpWrappers": {
+"deprecated": false,
+"free": true,
+"fullName": "TCP Wrappers License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "tcpWrappers",
+"spdxId": "TCP-wrappers",
+"url": "https://spdx.org/licenses/TCP-wrappers.html"
+},
+"teamspeak": {
+"deprecated": false,
+"free": false,
+"fullName": "Teamspeak client license",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "teamspeak",
+"url": "https://www.teamspeak.com/en/privacy-and-terms/"
+},
+"tekHvcLicense": {
+"deprecated": false,
+"free": true,
+"fullName": "TekHVC License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "tekHvcLicense",
+"spdxId": "TekHVC",
+"url": "https://spdx.org/licenses/TekHVC.html"
+},
+"torque11": {
+"deprecated": false,
+"free": true,
+"fullName": "TORQUE v2.5+ Software License v1.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "torque11",
+"spdxId": "TORQUE-1.1",
+"url": "https://spdx.org/licenses/TORQUE-1.1.html"
+},
+"tost": {
+"deprecated": false,
+"free": true,
+"fullName": "Tomorrow Open Source Technology License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "tost",
+"spdxId": "Pixar",
+"url": "https://spdx.org/licenses/Pixar.html"
+},
+"tsl": {
+"deprecated": false,
+"free": false,
+"fullName": "Timescale License Agreement",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "TSL",
+"url": "https://github.com/timescale/timescaledb/blob/main/tsl/LICENSE-TIMESCALE"
+},
+"ubdlException": {
+"deprecated": false,
+"free": true,
+"fullName": "Unmodified Binary Distribution exception",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ubdlException",
+"spdxId": "UBDL-exception",
+"url": "https://spdx.org/licenses/UBDL-exception.html"
+},
+"ucd": {
+"deprecated": false,
+"free": true,
+"fullName": "Unicode Character Database License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ucd",
+"url": "https://fedoraproject.org/wiki/Licensing:UCD"
+},
+"ufl": {
+"deprecated": false,
+"free": true,
+"fullName": "Ubuntu Font License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "ufl",
+"spdxId": "Ubuntu-font-1.0",
+"url": "https://spdx.org/licenses/Ubuntu-font-1.0.html"
+},
+"unfree": {
+"deprecated": false,
+"free": false,
+"fullName": "Unfree",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "unfree"
+},
+"unfreeRedistributable": {
+"deprecated": false,
+"free": false,
+"fullName": "Unfree redistributable",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unfreeRedistributable"
+},
+"unfreeRedistributableFirmware": {
+"deprecated": false,
+"free": true,
+"fullName": "Unfree redistributable firmware",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unfreeRedistributableFirmware"
+},
+"unicode-30": {
+"deprecated": false,
+"free": true,
+"fullName": "Unicode License v3",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unicode-30",
+"spdxId": "Unicode-3.0",
+"url": "https://spdx.org/licenses/Unicode-3.0.html"
+},
+"unicode-dfs-2015": {
+"deprecated": false,
+"free": true,
+"fullName": "Unicode License Agreement - Data Files and Software (2015)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unicode-dfs-2015",
+"spdxId": "Unicode-DFS-2015",
+"url": "https://spdx.org/licenses/Unicode-DFS-2015.html"
+},
+"unicode-dfs-2016": {
+"deprecated": false,
+"free": true,
+"fullName": "Unicode License Agreement - Data Files and Software (2016)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unicode-dfs-2016",
+"spdxId": "Unicode-DFS-2016",
+"url": "https://spdx.org/licenses/Unicode-DFS-2016.html"
+},
+"unicodeTOU": {
+"deprecated": false,
+"free": true,
+"fullName": "Unicode Terms of Use",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unicodeTOU",
+"spdxId": "Unicode-TOU",
+"url": "https://spdx.org/licenses/Unicode-TOU.html"
+},
+"universalFOSSException-10": {
+"deprecated": false,
+"free": true,
+"fullName": "Universal FOSS Exception, Version 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "universalFOSSException-10",
+"spdxId": "Universal-FOSS-exception-1.0",
+"url": "https://spdx.org/licenses/Universal-FOSS-exception-1.0.html"
+},
+"unlicense": {
+"deprecated": false,
+"free": true,
+"fullName": "The Unlicense",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "unlicense",
+"spdxId": "Unlicense",
+"url": "https://spdx.org/licenses/Unlicense.html"
+},
+"upl": {
+"deprecated": false,
+"free": true,
+"fullName": "Universal Permissive License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "upl",
+"spdxId": "UPL-1.0",
+"url": "https://spdx.org/licenses/UPL-1.0.html"
+},
+"vim": {
+"deprecated": false,
+"free": true,
+"fullName": "Vim License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "vim",
+"spdxId": "Vim",
+"url": "https://spdx.org/licenses/Vim.html"
+},
+"virtualbox-puel": {
+"deprecated": false,
+"free": false,
+"fullName": "Oracle VM VirtualBox Extension Pack Personal Use and Evaluation License (PUEL)",
+"licenseType": "simple",
+"redistributable": false,
+"shortName": "virtualbox-puel",
+"url": "https://www.virtualbox.org/wiki/VirtualBox_PUEL"
+},
+"vol-sl": {
+"deprecated": false,
+"free": true,
+"fullName": "Volatility Software License, Version 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "vol-sl",
+"url": "https://www.volatilityfoundation.org/license/vsl-v1.0"
+},
+"vsl10": {
+"deprecated": false,
+"free": true,
+"fullName": "Vovida Software License v1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "vsl10",
+"spdxId": "VSL-1.0",
+"url": "https://spdx.org/licenses/VSL-1.0.html"
+},
+"w3c": {
+"deprecated": false,
+"free": true,
+"fullName": "W3C Software Notice and License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "w3c",
+"spdxId": "W3C",
+"url": "https://spdx.org/licenses/W3C.html"
+},
+"w3c-19980720": {
+"deprecated": false,
+"free": true,
+"fullName": "W3C Software Notice and License (1998-07-20)",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "w3c-19980720",
+"spdxId": "W3C-19980720",
+"url": "https://spdx.org/licenses/W3C-19980720.html"
+},
+"wadalab": {
+"deprecated": false,
+"free": true,
+"fullName": "Wadalab Font License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "wadalab",
+"url": "https://fedoraproject.org/wiki/Licensing:Wadalab?rd=Licensing/Wadalab"
+},
+"watcom": {
+"deprecated": false,
+"free": false,
+"fullName": "Sybase Open Watcom Public License 1.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "watcom",
+"spdxId": "Watcom-1.0",
+"url": "https://spdx.org/licenses/Watcom-1.0.html"
+},
+"wordnet": {
+"deprecated": false,
+"free": true,
+"fullName": "WordNet License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "wordnet",
+"spdxId": "WordNet",
+"url": "https://spdx.org/licenses/WordNet.html"
+},
+"wtfpl": {
+"deprecated": false,
+"free": true,
+"fullName": "Do What The F*ck You Want To Public License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "wtfpl",
+"spdxId": "WTFPL",
+"url": "https://spdx.org/licenses/WTFPL.html"
+},
+"wxWindowsException31": {
+"deprecated": false,
+"free": true,
+"fullName": "wxWindows Library Licence, Version 3.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "wxWindowsException31",
+"spdxId": "WxWindows-exception-3.1",
+"url": "https://spdx.org/licenses/WxWindows-exception-3.1.html"
+},
+"x11": {
+"deprecated": false,
+"free": true,
+"fullName": "X11 License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "x11",
+"spdxId": "X11",
+"url": "https://spdx.org/licenses/X11.html"
+},
+"x11BsdClause": {
+"deprecated": false,
+"free": true,
+"fullName": "X11 License with third BSD clause",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "x11BsdClause",
+"url": "https://gitlab.freedesktop.org/xorg/driver/xf86-video-geode/-/blob/d147c3f1b6907ae9db6f12853cedd450537d99d2/COPYING"
+},
+"x11NoPermitPersons": {
+"deprecated": false,
+"free": true,
+"fullName": "X11 no permit persons clause",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "x11NoPermitPersons",
+"spdxId": "X11-no-permit-persons",
+"url": "https://spdx.org/licenses/X11-no-permit-persons.html"
+},
+"xerox": {
+"deprecated": false,
+"free": true,
+"fullName": "Xerox License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "xerox",
+"spdxId": "Xerox",
+"url": "https://spdx.org/licenses/Xerox.html"
+},
+"xfig": {
+"deprecated": false,
+"free": true,
+"fullName": "xfig",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "xfig",
+"spdxId": "Xfig",
+"url": "https://spdx.org/licenses/Xfig.html"
+},
+"xinetd": {
+"deprecated": false,
+"free": true,
+"fullName": "xinetd License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "xinetd",
+"spdxId": "xinetd",
+"url": "https://spdx.org/licenses/xinetd.html"
+},
+"xskat": {
+"deprecated": false,
+"free": true,
+"fullName": "XSkat License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "xskat",
+"spdxId": "XSkat",
+"url": "https://spdx.org/licenses/XSkat.html"
+},
+"zlib": {
+"deprecated": false,
+"free": true,
+"fullName": "zlib License",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "zlib",
+"spdxId": "Zlib",
+"url": "https://spdx.org/licenses/Zlib.html"
+},
+"zpl20": {
+"deprecated": false,
+"free": true,
+"fullName": "Zope Public License 2.0",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "zpl20",
+"spdxId": "ZPL-2.0",
+"url": "https://spdx.org/licenses/ZPL-2.0.html"
+},
+"zpl21": {
+"deprecated": false,
+"free": true,
+"fullName": "Zope Public License 2.1",
+"licenseType": "simple",
+"redistributable": true,
+"shortName": "zpl21",
+"spdxId": "ZPL-2.1",
+"url": "https://spdx.org/licenses/ZPL-2.1.html"
+}
+}
