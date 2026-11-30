@@ -98,6 +98,10 @@ derivation {
 
     # --- build ----------------------------------------------------------------
     cd iwx
+    # The TX rate decoder against the standard's rate tables (userland).
+    gcc -O1 -o iwx-rate-test iwx_rate.c iwx_rate_test.c \
+      || { echo "FATAL: iwx_rate_test build failed" >&2; exit 1; }
+    ./iwx-rate-test >&2 || { echo "FATAL: iwx_rate_test failed" >&2; exit 1; }
     # -std=gnu17: the gate's sys/systm.h declares `int nodev(); int nulldev();`, which C23 (GCC 15) reads as (void), so
     # every cb_ops initialiser mismatches (gcc1 STDENV-SWITCH.md 2.2). The real fix is prototypes in the gate.
     gmake -f Makefile.illumos -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" \
