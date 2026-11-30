@@ -719,64 +719,7 @@ let
   #   * the etc/fs/<fstype>/mount helpers are ELF with RUNPATH /usr/gcc/10/lib: they are
   #     relocated onto the world's flat lib dirs (the RUNPATH mk-proto-world gives every
   #     world object), and the build fails if ldd binds any of them outside the store.
-  stock = derivation {
-    name = "illumos-stock-etc-var"; pname = "illumos-stock-etc-var"; system = "x86_64-solaris"; gate = gate';
-    inherit world;
-    links = ./data/stock-links.tsv;
-    builder = "/usr/bin/bash";
-    args = [ "-c" ''
-      set -eu
-      cd "$gate"; /usr/bin/mkdir -p "$out"; /usr/bin/tar cf - etc var | (cd "$out" && /usr/bin/tar xf -)
-      cd "$out"
-      # The links: every relative link whose target is not inside the tree must be listed, and vice versa.
-      /usr/bin/find etc var -type l | /usr/bin/sort | while read -r l; do
-        t=$(/usr/bin/ls -l "$l" | /usr/bin/sed 's/.* -> //')
-        ( cd "$(/usr/bin/dirname "$l")" && [ -e "$t" ] ) || printf '%s\t%s\n' "$l" "$t"
-      done > "$TMPDIR/found.tsv"
-      /usr/bin/grep -v '^#' "$links" | LC_ALL=C /usr/bin/sort > "$TMPDIR/want.tsv"
-      LC_ALL=C /usr/bin/sort -o "$TMPDIR/found.tsv" "$TMPDIR/found.tsv"
-      /usr/bin/cmp -s "$TMPDIR/found.tsv" "$TMPDIR/want.tsv" || {
-        echo "FATAL: the gate's dangling /etc /var links differ from data/stock-links.tsv:" >&2
-        /usr/bin/diff "$TMPDIR/want.tsv" "$TMPDIR/found.tsv" >&2; exit 1; }
-      /usr/bin/cut -f1 "$TMPDIR/want.tsv" | while read -r l; do /usr/bin/rm "$l"; done
-      /usr/bin/cp "$links" "$out/compat-links.tsv"
-      # The ELF RUNPATHs.
-      r=0
-      for f in $(/usr/bin/find etc var -type f); do
-        /usr/bin/elfdump -d "$f" 2>/dev/null | /usr/bin/grep -q NEEDED || continue
-        /usr/bin/chmod u+w "$f"; /usr/bin/elfedit -e "dyn:runpath $world/lib-32:$world/lib-64" "$f"
-        bad=$(/usr/bin/ldd "$f" 2>&1 | /usr/bin/awk '/not found/ || (/=>/ && $NF !~ /^\/nix\/store\//)')
-        [ -z "$bad" ] || { echo "FATAL: $f binds outside the store: $bad" >&2; exit 1; }
-        r=$((r+1))
-      done
-      [ "$r" -gt 0 ] || { echo "FATAL: no dynamic objects relocated (the gate tree changed?)" >&2; exit 1; }
-      # The #! lines.
-      n=0
-      for f in $(/usr/bin/find etc var -type f -perm -u+x); do
-        [ "$(/usr/bin/head -c 2 "$f")" = '#!' ] || continue
-        case "$(/usr/bin/head -1 "$f" | /usr/bin/sed 's/^#![[:space:]]*//')" in
-          /sbin/sh) i=sh ;;
-          /bin/ksh) i=ksh ;;
-          *) continue ;;
-        esac
-        /usr/bin/chmod u+w "$f"
-        { echo "#!/usr/bin/env $i"; /usr/bin/tail -n +2 "$f"; } > "$TMPDIR/sb" && /usr/bin/cat "$TMPDIR/sb" > "$f"
-        n=$((n+1))
-      done
-      [ "$n" -gt 0 ] || { echo "FATAL: no #!/sbin/sh or #!/bin/ksh rewritten (the gate tree changed?)" >&2; exit 1; }
-      # PATH, SUPATH and the /usr/gnu/bin examples.
-      /usr/bin/chmod u+w etc/default/login etc/skel/.profile
-      /usr/bin/grep -v -e '^PATH=' -e '^SUPATH=' -e '^# PATH=' -e '^# sample with ' etc/default/login > "$TMPDIR/l"
-      /usr/bin/cat "$TMPDIR/l" > etc/default/login
-      /usr/bin/grep -v -e '^# Uncommenting PATH below' -e '^# adds /usr/sbin and /sbin' -e '^# export PATH=' \
-        etc/skel/.profile > "$TMPDIR/p"
-      /usr/bin/cat "$TMPDIR/p" > etc/skel/.profile
-      if /usr/bin/grep -n -e /usr/gnu/ -e 'PATH=' etc/default/login etc/skel/.profile >&2; then
-        echo "FATAL: etc/default/login or etc/skel/.profile still names a PATH" >&2; exit 1
-      fi
-      echo "stock: relocated $r dynamic objects onto $world, dropped $(/usr/bin/wc -l < "$TMPDIR/want.tsv") compatibility links, rewrote $n #! lines" >&2
-    '' ];
-  };
+  stock = import ./mk-stock.nix { gate = gate'; inherit world; links = ./data/stock-links.tsv; };
   # the /etc driver database rendered from the gate's pkg manifests (./data/drivers).
   drivers = builtins.path { path = ./data/drivers; name = "illumos-driver-db"; };
 
@@ -1821,29 +1764,7 @@ let
   # etc/man.conf. Copies files OUT of the gate (like `stock`), so it carries NO
   # reference back to the gate -> the toplevel's build-only-closure check still
   # passes. No ELF here, so no RUNPATH/relocation pass is needed.
-  worldMan = derivation {
-    name = "illumos-world-man"; pname = "illumos-world-man"; system = "x86_64-solaris"; gate = gate';
-    builder = "/usr/bin/bash";
-    args = [ "-c" ''
-      set -eu
-      /usr/bin/mkdir -p "$out/share/man" "$out/etc"
-      if [ -d "$gate/usr/share/man" ]; then
-        ( cd "$gate/usr/share/man" && /usr/bin/tar cf - . ) \
-          | ( cd "$out/share/man" && /usr/bin/tar xf - )
-      fi
-      # The gate links a few man1 pages (csh, ctags, edit, file, vedit) to ../../../has/man/man1has, as SUNWcs.man1.inc
-      # does; carry that tree at $out/has/man so the links resolve inside this path.
-      if [ -d "$gate/usr/has/man" ]; then
-        /usr/bin/mkdir -p "$out/has/man"
-        ( cd "$gate/usr/has/man" && /usr/bin/tar cf - . ) | ( cd "$out/has/man" && /usr/bin/tar xf - )
-      fi
-      [ -e "$gate/etc/man.conf" ] && /usr/bin/cp "$gate/etc/man.conf" "$out/etc/man.conf" || true
-      # a real count so a zero (empty gate man tree) is visible, not silent.
-      n=$(/usr/bin/find "$out/share/man" -type f 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-      printf '%s\n' "$n" > "$out/.manifest-man"
-      echo "world-man: $n base man files" >&2
-    '' ];
-  };
+  worldMan = import ./mk-world-man.nix { gate = gate'; };
 
   # nix: the shipped Nix (nix.package's default), as nixpkgs' pkgs.nix.  Flake
   # outputs already name it nix (flake.nix's renamed); this makes <nixpkgs> agree.
