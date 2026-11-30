@@ -1,15 +1,16 @@
 # gcc-src.nix (aarch64) -- GCC 14.3.0 built FROM SOURCE on aarch64 illumos, the aarch64 twin of
 # ../gcc-src.nix. Source: richlowe/gcc il-14_3_0-arm64 (upstream GCC has no aarch64-solaris
 # target); that fork already carries OmniOS's 0032 -D_TS_ERRNO libstdc++ patch (checked: the
-# repo's copy reports "previously applied"). stage0 = braich developer/gcc14 (the IPS seed, as
-# x86 uses /usr/gcc/14); it compiles cc1/cc1plus, then the new xgcc builds libgcc/libstdc++.
+# repo's copy reports "previously applied"). stage0 = the frozen seed's gcc 14 wrapper (served; ./seed-main), as
+# x86's gcc 15 takes the seed gcc 14 wrapper: it compiles cc1/cc1plus, then the new xgcc builds libgcc/libstdc++.
+# So rebuilding this gcc needs no host compiler (/opt/gcc-14); the host's GNU as stays (no aarch64-solaris binutils).
 # Configure follows the arm64-gate harness (Makefile COMMON_GCC_OPTS + gcc target flags):
 # LP64 only, illumos ld (not GNU ld), GNU as, -mno-outline-atomics -mtls-dialect=trad for the
 # target libs (illumos aarch64 ld has no TLSDESC relocations: measured on nix's libnixutil).
 # Outputs as x86: out = the compiler (build-time only), lib = libstdc++/libgcc_s/libatomic.
 # ld: the store link-editor slice (default.nix ld). collect2 runs it, so every store build links with the
 # gate ld of THIS proto, not the build host's /usr/bin/ld (an older host ld left GD TLS code on an IE slot).
-{ gate, libcSlice, ld, stage0 ? "/opt/gcc-14", system ? "aarch64-solaris" }:
+{ gate, libcSlice, ld, stage0, system ? "aarch64-solaris" }:
 
 let
   version = "14.3.0";
