@@ -585,6 +585,11 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	x=$(inflight); (( x < BUILDER_PUBLISH_SLOTS )) ||
 	    { log "$1: $x submissions in flight, the cap (BUILDER_PUBLISH_SLOTS=$BUILDER_PUBLISH_SLOTS): $2 is submitted on a later tick"; return 1; }
 	nowsrv "$1" "$2" "the stage" && return 1
+	# every input this store holds for the drv is intact: root's writes land in the store unseen (2026-11-29: an llvm built and
+	# published against a python with stray __pycache__), and --check above rebuilt from those same inputs
+	x=$(nix-store -qR --include-outputs "${3%^*}" 2> /dev/null | grep -v '\.drv$' | while read -r f; do
+		nix-store --check-validity "$f" 2> /dev/null && print -r -- "$f"; done | xargs nix-store --verify-path 2>&1 > /dev/null) ||
+	    { log "decline $1: an input of ${3%^*} fails nix-store --verify-path, so its build is not this drv's ($(print -r -- "$x" | head -1 | cut -c1-200)): not memo'd, a later tick retries"; return 1; }
 	# the stage: a file:// cache holding the out's NAR and narinfo, with its references' served narinfos (nix copy needs them valid there)
 	fst=$(mktemp -d "$BUILDER_STATE/pub/stage.XXXXXX") || return 1
 	for f in $(nix-store -q --references "$2"); do [[ $f == "$2" ]] && continue; x=${f#/nix/store/}
