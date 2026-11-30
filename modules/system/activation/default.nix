@@ -442,14 +442,23 @@ let
     #   solnix-rebuild build|dry-build  [--flake <ref>[#<host>]]
     #   solnix-rebuild switch|boot --rollback       (also: solnix-rebuild rollback)
     #   solnix-rebuild list-generations
+    #   solnix-rebuild switch|boot --upgrade|--upgrade-all
     # As nixos-rebuild: with no --flake and no toplevel, /etc/nixos/flake.nix (if it
     # exists) names the flake and the host name the configuration; --flake without
     # #<host> means #$(hostname). switch and boot add the build to the system
     # profile, then the NEW generation's own switch-to-configuration activates it.
     # build leaves ./result and needs no root, as nixos-rebuild build does.
+    # --upgrade first runs `nix-channel --update` on root's system channel and on
+    # each channel holding a .update-on-nixos-rebuild file (--upgrade-all: every
+    # channel), as nixos-rebuild does. The system channel has two names here,
+    # `nixos` and `solnix` (modules/config/nix-channel.nix), updated together. The
+    # system itself is built from a flake or a toplevel, never from the channel, so
+    # the update moves what nix-env and nix-shell install. A flake's inputs come
+    # from its flake.lock, which --upgrade leaves alone, as nixos-rebuild does:
+    # `nix flake update` or --recreate-lock-file moves them.
     # Accepted and ignored for nixos-rebuild compatibility: --install-bootloader
     # (every boot/switch writes the BE menu), --use-remote-sudo, --no-build-nix,
-    # --fast, --upgrade, --upgrade-all, --no-reexec. nix build options
+    # --fast, --no-reexec. nix build options
     # (--show-trace, -L, --option N V, --override-input I R, --impure, ...) are
     # passed to nix build.
     set -u
@@ -476,7 +485,7 @@ let
     # Parse by rotation: each original word is shifted off the front once; the
     # words meant for nix build are appended at the back, so afterwards "$@" is
     # exactly the nix build options, each still one word.
-    action=""; flake=""; top=""; rollback=0
+    action=""; flake=""; top=""; rollback=0; upgrade=0; upgrade_all=0
     n=$#
     while [ "$n" -gt 0 ]; do
       a=$1; shift; n=$((n - 1))
@@ -489,7 +498,9 @@ let
           flake=$1; shift; n=$((n - 1)) ;;
         --flake=*) flake=''${a#--flake=} ;;
         --rollback) rollback=1 ;;
-        --install-bootloader|--use-remote-sudo|--no-build-nix|--fast|--upgrade|--upgrade-all|--no-reexec) : ;;
+        --upgrade) upgrade=1 ;;
+        --upgrade-all) upgrade=1; upgrade_all=1 ;;
+        --install-bootloader|--use-remote-sudo|--no-build-nix|--fast|--no-reexec) : ;;
         --option|--override-input)
           [ "$n" -ge 2 ] || { echo "$me: $a needs two arguments" >&2; exit 1; }
           set -- "$@" "$a" "$1" "$2"; shift 2; n=$((n - 2)) ;;
@@ -508,6 +519,35 @@ let
     [ "$action" = dry-run ] && action=dry-build
     [ "$action" = list ] && action=list-generations
     [ "$action" = rollback ] && { action=boot; rollback=1; }
+
+    if [ "$upgrade" = 1 ]; then
+      need_root
+      # nix-channel --update rebuilds the channels profile from the subscriptions
+      # alone, so a channel in the profile that root does not subscribe to would
+      # vanish (a 26.11 image subscribes `solnix` only, and its profile also has
+      # `nixos`). Refuse rather than drop it.
+      chans=$PROFILES/per-user/root/channels
+      subs=" $(nix-channel --list 2>/dev/null | awk '{print $1}' | tr '\n' ' ')"
+      lost=""; names=""
+      for c in "$chans"/*; do
+        [ -d "$c" ] || continue
+        n=$(basename "$c")
+        case "$subs" in *" $n "*) ;; *) lost="$lost $n" ;; esac
+      done
+      for n in $subs; do
+        if [ "$n" = nixos ] || [ "$n" = solnix ] || [ -e "$chans/$n/.update-on-nixos-rebuild" ] \
+           || [ "$upgrade_all" = 1 ]; then
+          names="$names $n"
+        fi
+      done
+      if [ -n "$lost" ]; then
+        echo "$me: warning: not updating channels: root's channels profile has$lost, which /root/.nix-channels does not subscribe, and nix-channel --update would drop it. Subscribe it first, e.g. nix-channel --add $(nix-channel --list 2>/dev/null | awk 'NR == 1 {print $2}')$lost" >&2
+      elif [ -z "$names" ]; then
+        echo "$me: warning: --upgrade given, but root subscribes to no channel to update" >&2
+      else
+        nix-channel --update $names || echo "$me: warning: nix-channel --update$names failed" >&2
+      fi
+    fi
 
     case $action in
       list-generations) exec /sbin/sh "$STC" list-generations ;;
@@ -537,6 +577,7 @@ let
     if [ -n "$flake" ]; then
       case $flake in *#*) ;; *) flake="$flake#$(hostname)" ;; esac
       fl=''${flake%%#*}; host=''${flake#*#}
+      [ "$upgrade" = 1 ] && echo "$me: warning: --upgrade does not update a flake: its flake.lock pins solnix. For newer packages, run nix flake update --flake $fl first, or add --recreate-lock-file" >&2
       attr="$fl#solnixConfigurations.\"$host\".config.system.build.toplevel"
       NIX="nix --extra-experimental-features nix-command --extra-experimental-features flakes"
       case $action in
