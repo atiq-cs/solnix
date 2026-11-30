@@ -1,0 +1,197 @@
+bottom 99d586a on illumos (applied by pkgs/illumos/cli/rust-extra.nix before its inline edits; drop each hunk when upstream
+has an illumos arm for it):
+- memory/arc.rs: the "zfs" feature's ARC line reads zfs:0:arcstats size, c_max and c_min through libkstat, as its Linux
+  arm reads /proc/spl/kstat/zfs/arcstats.  collection.rs: --free-arc takes Linux's arithmetic (used - (size - c_min)),
+  since sysinfo's illumos used memory counts the ARC as used (freemem excludes the kernel heap the ARC lives in), as
+  Linux's MemAvailable does.
+- processes/unix/process_ext.rs: Nice and Priority from /proc/<pid>/psinfo's pr_lwp, as prstat(1) shows them.
+- widgets/process_table/process_data.rs: R/s, W/s, T.Read and T.Write read N/A: illumos counts no bytes per process.
+
+diff -ruN a/src/collection/memory/arc.rs b/src/collection/memory/arc.rs
+--- a/src/collection/memory/arc.rs
++++ b/src/collection/memory/arc.rs
+@@ -1,6 +1,12 @@
+-#[cfg(all(feature = "zfs", any(target_os = "linux", target_os = "freebsd")))]
++#[cfg(all(
++    feature = "zfs",
++    any(target_os = "linux", target_os = "freebsd", target_os = "illumos")
++))]
+ use super::MemData;
+-#[cfg(all(feature = "zfs", any(target_os = "linux", target_os = "freebsd")))]
++#[cfg(all(
++    feature = "zfs",
++    any(target_os = "linux", target_os = "freebsd", target_os = "illumos")
++))]
+ /// Return ARC usage.
+ pub(crate) fn get_arc_usage() -> Option<(MemData, u64)> {
+     use std::num::NonZeroU64;
+@@ -71,6 +77,60 @@
+                     (0, 0, 0)
+                 }
+             }
++            target_os = "illumos" => {
++                // The ARC's statistics are the zfs:0:arcstats kstat (`kstat -p zfs:0:arcstats`),
++                // read through libkstat. Each statistic is a kstat_named_t: a 31-byte name, a type
++                // byte, then the value, 8-aligned at offset 32.
++                use std::ffi::{CStr, c_char, c_int, c_void};
++
++                #[link(name = "kstat")]
++                unsafe extern "C" {
++                    fn kstat_open() -> *mut c_void;
++                    fn kstat_close(kc: *mut c_void) -> c_int;
++                    fn kstat_lookup(
++                        kc: *mut c_void, module: *const c_char, instance: c_int,
++                        name: *const c_char,
++                    ) -> *mut c_void;
++                    fn kstat_read(kc: *mut c_void, ksp: *mut c_void, buf: *mut c_void) -> c_int;
++                    fn kstat_data_lookup(ksp: *mut c_void, name: *const c_char) -> *mut c_void;
++                }
++
++                #[repr(C)]
++                struct KstatNamed {
++                    name: [c_char; 31],
++                    data_type: u8,
++                    value: u64,
++                }
++                const KSTAT_DATA_UINT64: u8 = 4;
++
++                fn value(ksp: *mut c_void, name: &CStr) -> u64 {
++                    // SAFETY: ksp is a kstat that kstat_read() has filled, and kstat_data_lookup()
++                    // returns null or a pointer to one of its named statistics.
++                    let named = unsafe { kstat_data_lookup(ksp, name.as_ptr()) };
++                    match unsafe { named.cast::<KstatNamed>().as_ref() } {
++                        Some(named) if named.data_type == KSTAT_DATA_UINT64 => named.value,
++                        _ => 0,
++                    }
++                }
++
++                // SAFETY: every pointer passed is either one libkstat returned (checked for null)
++                // or a NUL-terminated literal, and kc is closed once, after its last use.
++                unsafe {
++                    let kc = kstat_open();
++                    if kc.is_null() {
++                        (0, 0, 0)
++                    } else {
++                        let ksp = kstat_lookup(kc, c"zfs".as_ptr(), 0, c"arcstats".as_ptr());
++                        let stats = if !ksp.is_null() && kstat_read(kc, ksp, std::ptr::null_mut()) != -1 {
++                            (value(ksp, c"c_max"), value(ksp, c"size"), value(ksp, c"c_min"))
++                        } else {
++                            (0, 0, 0)
++                        };
++                        kstat_close(kc);
++                        stats
++                    }
++                }
++            }
+             _ => (0, 0, 0),
+         }
+     };
+diff -ruN a/src/collection/processes/unix/process_ext.rs b/src/collection/processes/unix/process_ext.rs
+--- a/src/collection/processes/unix/process_ext.rs
++++ b/src/collection/processes/unix/process_ext.rs
+@@ -19,6 +19,7 @@
+     cfg_select! {
+         target_os = "freebsd" => unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) },
+         target_os = "macos" => unsafe { libc::getpriority(libc::PRIO_PROCESS, pid as u32) },
++        target_os = "illumos" => illumos_nice_priority(pid).0,
+         _ => 0,
+     }
+ }
+@@ -67,10 +68,35 @@
+                 0
+             }
+         }
++        target_os = "illumos" => illumos_nice_priority(pid).1,
+         _ => 0,
+     }
+ }
+ 
++/// Returns the nice value and the priority of a process's representative LWP, as prstat(1)
++/// shows them: nice from -20 to 19, and the class priority, where a higher value runs first.
++/// They are psinfo_t's pr_lwp (an lwpsinfo_t at offset 288): pr_nice (biased by NZERO) at 315,
++/// pr_oldpri at 318, pr_pri at 320. A class without nice values (SYS, RT) leaves pr_oldpri 0, as
++/// a zombie does: those read nice 0 (ps(1) prints the class name). An unreadable psinfo reads 0.
++#[cfg(target_os = "illumos")]
++fn illumos_nice_priority(pid: Pid) -> (i32, i32) {
++    const NZERO: i32 = 20;
++    let Ok(psinfo) = std::fs::read(format!("/proc/{pid}/psinfo")) else {
++        return (0, 0);
++    };
++    let signed_byte = |offset: usize| psinfo.get(offset).map_or(0, |byte| i32::from(*byte as i8));
++    let priority = psinfo
++        .get(320..324)
++        .and_then(|bytes| bytes.try_into().ok())
++        .map_or(0, i32::from_ne_bytes);
++    let nice = if signed_byte(318) != 0 {
++        signed_byte(315) - NZERO
++    } else {
++        0
++    };
++    (nice, priority)
++}
++
+ pub(crate) trait UnixProcessExt {
+     fn sysinfo_process_data(
+         sys: &System, use_current_cpu_total: bool, unnormalized_cpu: bool, total_memory: u64,
+diff -ruN a/src/collection.rs b/src/collection.rs
+--- a/src/collection.rs
++++ b/src/collection.rs
+@@ -542,12 +542,12 @@
+ 
+             #[cfg(feature = "zfs")]
+             {
+-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "illumos"))]
+                 if let Some(arc) = memory::arc::get_arc_usage() {
+                     if let Some(mem) = &mut self.data.memory {
+                         if self.free_arc_mem {
+                             if arc.0.used_bytes > arc.1 {
+-                                #[cfg(target_os = "linux")]
++                                #[cfg(any(target_os = "linux", target_os = "illumos"))]
+                                 {
+                                     // Keep arc min like htop; the subtraction
+                                     // below won't underflow because of
+diff -ruN a/src/widgets/process_table/process_data.rs b/src/widgets/process_table/process_data.rs
+--- a/src/widgets/process_table/process_data.rs
++++ b/src/widgets/process_table/process_data.rs
+@@ -201,6 +201,20 @@
+ 
+ /// Returns a string given a value that is converted to the closest SI-variant.
+ /// If the value is greater than a giga-X, then it will return a decimal place.
++/// Whether a process column has no source on illumos, which counts no bytes read and written per
++/// process: prusage_t has block counts, which ZFS never bumps, and pr_ioch, one total of every
++/// read(2) and write(2). Those columns read N/A there rather than a column of zeros.
++fn has_no_illumos_source(column: &ProcColumn) -> bool {
++    cfg!(target_os = "illumos")
++        && matches!(
++            column,
++            ProcColumn::ReadPerSecond
++                | ProcColumn::WritePerSecond
++                | ProcColumn::TotalRead
++                | ProcColumn::TotalWrite
++        )
++}
++
+ fn dec_bytes_string(value: u64) -> String {
+     let converted_values = get_decimal_bytes(value);
+     if value >= GIGA_LIMIT {
+@@ -324,6 +338,9 @@
+     }
+ 
+     fn to_string(&self, column: &ProcColumn) -> String {
++        if has_no_illumos_source(column) {
++            return "N/A".to_string();
++        }
+         match column {
+             &ProcColumn::Priority => self.priority.to_string(),
+             #[cfg(unix)]
+@@ -364,6 +381,9 @@
+         // TODO: Optimize the string allocations here...
+         // TODO: Also maybe just pull in the to_string call but add a variable
+         // for the differences.
++        if has_no_illumos_source(column) {
++            return Some("N/A".into());
++        }
+         Some(match column {
+             #[cfg(unix)]
+             ProcColumn::Nice => self.nice.to_string().into(),

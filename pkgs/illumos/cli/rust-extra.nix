@@ -29,13 +29,14 @@ in
   ruff = { prep = jemallocFix; };
   qsv = { prep = jemallocFix; };   # tikv-jemalloc-sys, as ruff (its configure also needs GNU grep/sed: /usr/gnu first on PATH)
   uv = { prep = jemallocFix; };
-  # starship-battery (default "battery") and nvml have no illumos arm: build without them; "zfs" (the ARC on the memory
-  # widget) has Linux/FreeBSD arms only, so it stays off too.
+  # starship-battery (default "battery") and nvml have no illumos arm: build without them.  "zfs" (nixpkgs' default build
+  # has it): the memory widget's ARC line and --free-arc, whose illumos arm rust-fixups/bottom-illumos.patch adds.
   # sysinfo has no illumos backend in any release: its illumos build is the "unknown" stub, so every collector bottom takes
   # from it (CPU, memory, swap, disks, network, processes, temperatures) read zero. Carry the illumos backend of sysinfo
   # PR #1741 (notpeter/sysinfo dfcd8a2c, MIT: kstat, /proc, /etc/mnttab + statvfs, ksensor), ported to the 0.40.3 API
   # (rust-fixups/sysinfo-0.40.3-illumos.patch says how). Drop it when a sysinfo release has an illumos backend.
-  bottom = { noDefault = true; prep = ''
+  bottom = { noDefault = true; features = "zfs"; prep = ''
+    patch -p1 --no-backup-if-mismatch < ${./rust-fixups/bottom-illumos.patch} || { echo "FATAL: bottom illumos patch" >&2; exit 1; }
     d=$V/sysinfo; grep -q '^version = "0.40.3"$' $d/Cargo.toml || { echo "FATAL: bottom's sysinfo is not 0.40.3" >&2; exit 1; }
     ( cd $d && patch -p1 --no-backup-if-mismatch < ${./rust-fixups/sysinfo-0.40.3-illumos.patch} ) || { echo "FATAL: sysinfo illumos patch" >&2; exit 1; }
     [ -f $d/src/unix/illumos/kstat.rs ] && grep -q 'target_os = "illumos"' $d/src/unix/mod.rs || { echo "FATAL: sysinfo illumos backend missing" >&2; exit 1; }
@@ -72,12 +73,6 @@ p, arm = sys.argv[1], open(sys.argv[2]).read(); s = open(p).read(); a = '    not
 if s.count(a) != 1: sys.exit("FATAL: bottom io-usage cfg anchor")
 open(p, "w").write(s.replace(a, arm + a))   # cfg_select takes the first arm that matches: illumos before not(freebsd)
 PY
-    # the disk table looks a row's I/O up by the last component of its name, so lixi's rpool/var/log and rpool/var/svc/log
-    # both read "log": key a ZFS dataset (a name not starting with '/') by its whole name, as bottom's "zfs" feature does
-    f=src/app/data/store.rs; a='any(feature = "zfs", target_os = "freebsd")'
-    [ "$(grep -cF "$a" $f)" = 2 ] || { echo "FATAL: bottom io-key cfg anchor" >&2; exit 1; }
-    sed -i 's/any(feature = "zfs", target_os = "freebsd")/any(feature = "zfs", target_os = "freebsd", target_os = "illumos")/' $f
-    [ "$(grep -cF 'any(feature = "zfs", target_os = "freebsd", target_os = "illumos")' $f)" = 2 ] || { echo "FATAL: bottom io-key cfg" >&2; exit 1; }
     # the vendored crate's checksums: the patched files are this build's own, so cargo checks none of them
     printf '{"files":{},"package":"%s"}' "$(sed -n 's/.*"package":"\([0-9a-f]*\)".*/\1/p' $d/.cargo-checksum.json)" > $d/.cargo-checksum.json
   ''; };
