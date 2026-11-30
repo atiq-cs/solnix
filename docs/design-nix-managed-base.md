@@ -98,6 +98,30 @@ module (modules/tasks/nix-store.nix, nullfs/unionfs) is enabled only for VM and 
 (modules/virtualisation/qemu-vm.nix, configurations/freebsd-netboot), and nix-daemon runs as a plain init
 service with nixbld users (modules/services/system/nix-daemon.nix).
 
+### The builder's own root writes (2026-11-29)
+
+The store stays writable (the decision above), and one consequence bit on 2026-11-29.  Root ignores the store's r-x
+modes, so a root process that writes beside what it reads writes into the store.  The fleet's three builders held 11 such
+paths, all `__pycache__` bytecode that root python wrote into python, meson, glib and gobject-introspection outputs.  One
+writer was the builder itself: it runs its gate scripts (gate-checks.py, cache-submit.py) under a store python as root, and
+an aarch64 gate python that ships no `.pyc` got 77 of them.  An llvm was built and published against one modified python
+before anyone noticed.  The content was harmless, but such a path no longer matches its NAR (`nix-store --verify-path`
+fails), and a build that uses it no longer comes from its drv's inputs.
+
+What the builder does about it:
+
+- builder.nix puts `PYTHONDONTWRITEBYTECODE=1` in the builder's environment (the zone builder's too), and the gate
+  scripts inherit it.  It changes no output.
+- Before it stages a first publish, the builder runs `nix-store --verify-path` over every valid path in the drv's
+  input closure, and declines the job (not memo'd) if one fails.  `--check` rebuilds from those same inputs, so it
+  can't see this.  It costs about 2 min for an llvm-sized closure (168 paths, 6.7 GB).
+
+That covers the builder and catches anyone else's write before it can be published.  It doesn't stop a root shell
+from writing.  NixOS stops that with the read-only mount, so that only the daemon writes.  The illumos form of that
+split runs the builder's tree without `file_dac_write` (`ppriv -s IL=zone,-file_dac_write`; L alone makes the process
+privilege-aware and drops its children to the basic set), with its builds going through a nix-daemon of its own.
+That design is written up separately and isn't built yet.
+
 ## Everything on the target is built from source
 
 The maintainer's rule: every file on the target is a derivation built from source by a recipe in this
