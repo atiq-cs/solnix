@@ -1921,7 +1921,10 @@ in
   # writes its metainfo through xmltree's HashMap attributes, so the attribute order changed between builds (--check, measured).
   # Set here, not in graphics/: that dir is every COSMIC app's fixups input (./.), so an edit there moves them all
   # (measured). buildKey is computed as cargoApp computes it, from the new attrs.
-  cosmic-term = let a = removeAttrs cosmic.cosmic-term.drvAttrs [ "buildKey" ] // {
+  # appFixups runs cosmic-widen-linux.py on its libcosmic, as for every other COSMIC app. Without it libcosmic's
+  # target_os = "linux" gate drops the window's app_id, so the panel and dock can't find the desktop entry and
+  # show the default icon. cosmic-apps-src-fixup.py has no cosmic-term arm, so it edits nothing here.
+  cosmic-term = let a = removeAttrs cosmic.cosmic-term.drvAttrs [ "buildKey" ] // { appFixups = "cosmic-term";
       install = "app target/xdgen/com.system76.CosmicTerm.desktop; meta res/com.system76.CosmicTerm.metainfo.xml; tree res/icons/hicolor share/icons/hicolor"; };
     in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
   # cosmic-term with iced's wgpu renderer (Vulkan on Mesa anv, wgpu's GLES on Mesa EGL as its fallback) as well as tiny-skia: a
@@ -1930,6 +1933,7 @@ in
   # libEGL.so.1 (Mesa) by name: both on its RUNPATH. ICED_BACKEND=wgpu,tiny-skia tries wgpu, then tiny-skia.
   cosmic-term-wgpu = let a = removeAttrs cosmic.cosmic-term.drvAttrs [ "buildKey" ] // {
       name = "cosmic-term-wgpu-1.11.0"; pname = "cosmic-term-wgpu"; features = "wayland,dbus-config,wgpu";
+      appFixups = "cosmic-term";   # the app_id, as cosmic-term above
       libDirs = "${cosmic.cosmic-term.drvAttrs.libDirs} ${cli.vulkan-loader} ${graphics.mesa}";
       prep = "python3 ${./wgpu-illumos.py} $PWD/vendor";
       wrap = "ICED_BACKEND=wgpu,tiny-skia UMEM_OPTIONS=backend=mmap";
