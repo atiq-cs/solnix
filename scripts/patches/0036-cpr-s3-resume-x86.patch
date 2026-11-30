@@ -1,4 +1,4 @@
-solnix: make suspend to RAM (S3) work on current illumos x86.  Six bugs in cpr's x86 suspend and wake
+solnix: make suspend to RAM (S3) work on current illumos x86.  Seven bugs in cpr's x86 suspend and wake
 paths, each confirmed in a QEMU/KVM guest of the solnix image (q35, ICH9-LPC.disable_s3=0, -cpu host, 4 vCPUs,
 SeaBIOS and OVMF), and each fixed below.  Lanes susp1 and susp4, 2026-11-30; evidence in werk
 /scratch/solnix-fanout1/susp1/ and susp4/ (DONE.md).
@@ -31,6 +31,12 @@ SeaBIOS and OVMF), and each fixed below.  Lanes susp1 and susp4, 2026-11-30; evi
 6. A sleep step that fails returns success.  ppm reports acpi_enter_sleepstate()'s failure only in
    pm_ctlops()'s return value, which i_cpr_power_down() discarded, so uadmin returned 0 although the system
    never slept.  Fix: return EIO.
+
+7. Nothing turns ACPI mode back on after a wake.  The spec has the firmware set SCI_EN before it jumps to the
+   waking vector; acpi_exit_sleepstate() and ACPICA's AcpiLeaveSleepState() assume it did.  Seen: after a
+   resume in the q35 guest (SeaBIOS) PM1_CNT reads 0x0000 (0x0001 before), so every later ACPI event goes to
+   SMI and the OS never sees it.  Fix: set SCI_EN first thing after the wake, as Linux's acpi_suspend_enter()
+   does ("This violates the spec but is required for bug compatibility"); a no-op on firmware that set it.
 
 Not fixed here: the guest's second suspend didn't sleep because SeaBIOS 1.16.3 doesn't restore the q35 LPC's
 PMBASE after QEMU's wake reset (a firmware bug, werk /scratch/solnix-fanout1/susp4/DONE.md), and e1000g
@@ -71,6 +77,25 @@ diff --git a/usr/src/uts/common/cpr/cpr_main.c b/usr/src/uts/common/cpr/cpr_main
  	/*
  	 * clear the affinity set in cpr_suspend_cpus()
  	 */
+diff --git a/usr/src/uts/i86pc/io/ppm/acpisleep.c b/usr/src/uts/i86pc/io/ppm/acpisleep.c
+--- a/usr/src/uts/i86pc/io/ppm/acpisleep.c
++++ b/usr/src/uts/i86pc/io/ppm/acpisleep.c
+@@ -163,6 +163,15 @@
+ 	PT(PT_WOKE);
+ 	PMD(PMD_SX, ("!We woke up!\n"))
+ 
++	/*
++	 * The ACPI spec has the firmware set SCI_EN before it jumps to the
++	 * waking vector, and not all firmware does; without it every ACPI
++	 * event (power button, lid, EC, GPEs) goes to SMI instead of the SCI.
++	 * Set it, as Linux does on every S3 resume; it is already set on
++	 * firmware that follows the spec.
++	 */
++	(void) AcpiWriteBitRegister(ACPI_BITREG_SCI_ENABLE, 1);
++
+ 	PT(PT_LSS);
+ 	if (AcpiLeaveSleepStatePrep(Sx) != AE_OK) {
+ 		PT(PT_LSS_FAIL);
 diff --git a/usr/src/uts/i86pc/ml/cpr_wakecode.S b/usr/src/uts/i86pc/ml/cpr_wakecode.S
 --- a/usr/src/uts/i86pc/ml/cpr_wakecode.S
 +++ b/usr/src/uts/i86pc/ml/cpr_wakecode.S
