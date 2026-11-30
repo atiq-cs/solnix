@@ -2239,7 +2239,8 @@ in
   inherit (fontsData) nerd-fonts-fira-code nerd-fonts-sauce-code-pro nerd-fonts-ubuntu-mono nerd-fonts-symbols-only fira-go source-serif
     work-sans ubuntu-classic font-awesome iosevka-bin noto-fonts terminus_font unifont;
   inherit (desktop) pop-launcher cosmic-wallpapers sound-theme-freedesktop adwaita-icon-theme dejavu-fonts liberation-fonts
-    noto-fonts-color-emoji xdg-utils xdg-user-dirs solnix-help solnix-nm solnix-power solnix-accounts solnix-timedate;
+    noto-fonts-color-emoji xdg-utils xdg-user-dirs solnix-help solnix-nm solnix-power solnix-accounts solnix-timedate
+    solnix-login1;
   inherit llvmPackages llvmPackages_23 llvmPackages_21;
   # top-level llvm and lld are 21.1.8, as in nixpkgs (llvm = llvmPackages.llvm, nixpkgs' default set = 21); lldb stays on 23:
   # there is no lldb 21 (the illumos port is 23-only). llvmPackages (COSMIC's libclang) stays 23.
