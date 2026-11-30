@@ -35,7 +35,8 @@
       let b = baseNameOf path;
       in !(type == "regular" && (builtins.elem b [ "btintelfw" "hcitest" "netbt" "sockbt" "ubt" "btabi_test" "sockbt_test" ]
                                  || builtins.match ".*\\.o" b != null))
-         && builtins.match "\\.unison.*" b == null;
+         && builtins.match "\\.unison.*" b == null
+         && !(type == "directory" && b == "btconfig");   # btconfig(8) and its test unit: ./btconfig.nix
   }
 }:
 

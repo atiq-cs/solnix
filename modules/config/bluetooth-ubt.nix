@@ -6,7 +6,8 @@
 #   enable        lays the three modules into the BE kernel tree, gives ubt a
 #                 major in the driver DB (no alias) and registers the socket
 #                 family (/etc/sock2path.d/solnix-bluetooth: 33 4 1 sockbt,
-#                 which inittab's soconfig loads at boot). Nothing attaches:
+#                 which inittab's soconfig loads at boot), and puts btconfig(8)
+#                 (pkgs.solnix.btconfig) on PATH. Nothing attaches:
 #                 `update_drv -a -i '"usbif8087,33.config1.0"' ubt` binds the
 #                 X1E's AX211 at run time.
 #   attachAtBoot  also writes the driver_aliases line, so ubt attaches to the
@@ -17,7 +18,7 @@
 # the firmware loader (pkgs.solnix.btintelfw), which must run before
 # `btconfig ubt0 up`: ubt refuses to bring up a controller still in its
 # bootloader (ENODEV) rather than reset it.
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   cfg = config.hardware.bluetoothUbt;
@@ -37,6 +38,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    environment.systemPackages = [ pkgs.solnix.btconfig ];
     environment.generatedEtc."sock2path.d/solnix-bluetooth" = ''
       # PF_BLUETOOTH (33) SOCK_RAW (4) BTPROTO_HCI (1): socketmod/sockbt (hardware.bluetoothUbt)
       33 4 1 sockbt

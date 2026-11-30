@@ -891,6 +891,20 @@ let
     };
   };
 
+  # btconfig: btconfig(8) + libbluetooth (NetBSD, vendored unmodified) for the netbt stack, and misc/btfx, the
+  # transcript-replay unit its fixture test runs against (./btconfig.nix, src/ports/bluetooth/btconfig, plan P8).
+  btconfig = import ./btconfig.nix {
+    inherit kmodPath libc; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd ld;
+    bluetoothDriver = bluetooth-driver;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # tphkey: ThinkPad HKEY hotkeys (mic-mute, brightness, display, airplane, F9-F12, Fn+PrtSc) as an
   # evdev keyboard (src/ports/tphkey, hardware.thinkpad.hotkeys).
   tphkey-driver = import ./tphkey-driver.nix {
@@ -1890,6 +1904,8 @@ in
   inherit (bluetooth) btintelfw hcitest;
   # and the kernel half (netbt, sockbt, ubt) with its driver-DB/kernel helpers (modules/config/bluetooth-ubt.nix).
   inherit bluetooth-driver bluetoothAliases mkBluetoothDriversDb mkBluetoothKernel;
+  # btconfig(8) for those units (hardware.bluetoothUbt puts it on PATH).
+  inherit btconfig;
   # iwx wifi (AX2xx): module only; mkIwxDriversDb/mkIwxKernel below.
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
   inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
