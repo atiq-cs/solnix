@@ -52,4 +52,7 @@
   documentation.doc.enable = lib.mkForce false;
   # The installed system's closure (installer.nix) belongs in the media store, never the ramdisk.
   system.extraDependencies = lib.mkForce [ ];
+  # No perl on the live ramdisk (NixOS's profiles/minimal.nix empties defaultPackages the same way): its 58 MB
+  # would push the closure past make-installer-image.sh's ramdisk cap.  The installed system keeps it.
+  environment.defaultPackages = lib.mkForce [ ];
 }
