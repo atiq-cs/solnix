@@ -277,7 +277,13 @@ static sock_downcalls_t sbt_downcalls = {
 	sbt_send,
 	NULL,			/* sd_send_uio */
 	NULL,			/* sd_recv_uio */
-	sock_poll_notsupp,
+	/*
+	 * NULL, as udp's: sockfs's so_poll() then reports POLLIN from its own
+	 * receive queue, where su_recv put the record. A non-NULL sd_poll
+	 * replaces that check, and sock_poll_notsupp's EOPNOTSUPP masked as
+	 * event bits leaves poll(POLLIN) asleep with a packet queued.
+	 */
+	NULL,			/* sd_poll */
 	sock_shutdown_notsupp,
 	sbt_clr_flowctrl,
 	sbt_ioctl,
