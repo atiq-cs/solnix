@@ -285,6 +285,8 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 			s->s_5ghz = IEEE80211_IS_CHAN_5GHZ(ni->ni_chan) ? 1 : 0;
 		}
 		s->s_ht = (ni->ni_flags & IEEE80211_NODE_HT) ? 1 : 0;
+		s->s_vht = (ni->ni_flags & IEEE80211_NODE_VHT) ? 1 : 0;
+		s->s_he = (ni->ni_flags & IEEE80211_NODE_HE) ? 1 : 0;
 	}
 	/* The firmware's own TX rate, once it has reported one for this BSS. */
 	if (s->s_connected && sc->sc_txrate_ver != 0) {

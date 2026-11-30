@@ -39,6 +39,8 @@ struct iwm_il_state {
 	uint8_t		s_chan;		/* BSS IEEE channel, 0 if none */
 	uint8_t		s_5ghz;
 	uint8_t		s_ht;
+	uint8_t		s_vht;		/* VHT negotiated (IEEE80211_NODE_VHT) */
+	uint8_t		s_he;		/* HE negotiated (IEEE80211_NODE_HE) */
 	uint16_t	s_freq;		/* BSS MHz, 0 if none */
 	/* the firmware-reported TX rate; iwx only (iwm leaves both empty) */
 	uint32_t	s_kbps;		/* PHY rate, 0 if unknown */

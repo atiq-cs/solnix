@@ -522,11 +522,33 @@ iwm_fill_esslist(const struct iwm_il_node *n, int cnt, void *buf, uint_t sz)
 }
 
 /*
+ * The mac_wifi_media_t (sys/mac_wifi.h) of the current association: none
+ * when not associated, else the newest PHY the node negotiated, in its band.
+ * 802.11b/g share 2.4 GHz and the node does not say which, so a 2.4 GHz
+ * legacy link reports g (illumos net80211's wl_get_phy says ERP for both).
+ */
+static uint32_t
+iwm_wifi_media(const struct iwm_il_state *st)
+{
+	if (!st->s_connected)
+		return (WIFI_MEDIA_NONE);
+	if (st->s_he)
+		return (st->s_5ghz ? WIFI_MEDIA_80211AX_5GHZ :
+		    WIFI_MEDIA_80211AX_2GHZ);
+	if (st->s_vht)
+		return (WIFI_MEDIA_80211AC);
+	if (st->s_ht)
+		return (st->s_5ghz ? WIFI_MEDIA_80211N_5GHZ :
+		    WIFI_MEDIA_80211N_2GHZ);
+	return (st->s_5ghz ? WIFI_MEDIA_80211A : WIFI_MEDIA_80211G);
+}
+
+/*
  * mc_getprop. REAL: ESSID, BSSID, LINKSTATUS, ESS_LIST, RSSI,
  * DESIRED_RATES (the current TX rate, as wl_get_desrates), ENCRYPTION,
  * AUTH_MODE (open), BSSTYPE (BSS), CAPABILITY (no WEP/WPA advertised, so
  * dladm connect-wifi -k refuses a keyed network up front instead of failing
- * later). Everything else ENOTSUP.
+ * later), MEDIA (iwm_wifi_media). Everything else ENOTSUP.
  */
 static int
 iwm_m_getprop(void *arg, const char *name, mac_prop_id_t id, uint_t sz,
@@ -656,6 +678,20 @@ iwm_m_getprop(void *arg, const char *name, mac_prop_id_t id, uint_t sz,
 		 * by the _wpa_psk private property below; wpad is not used.
 		 */
 		((wl_capability_t *)val)->caps = IEEE80211_C_WPA2;
+		break;
+	case MAC_PROP_MEDIA:
+		/*
+		 * The PHY of the association as a mac_wifi_media_t, which is
+		 * how libdladm learns of 802.11ac and 802.11ax: PHY_CONFIG
+		 * below can only say a, b, g, or n.  HE and VHT nodes also
+		 * carry IEEE80211_NODE_HT, so test the newest first.  Note
+		 * that OpenBSD iwx never sets IEEE80211_NODE_HE today.
+		 */
+		if (sz < sizeof (uint32_t)) {
+			err = EINVAL;
+			break;
+		}
+		*(uint32_t *)val = iwm_wifi_media(&st);
 		break;
 	case MAC_PROP_WL_PHY_CONFIG:
 		/*

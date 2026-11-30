@@ -22,6 +22,9 @@
  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
  * Use is subject to license terms.
  */
+/*
+ * Copyright 2026 Gregory Burd <greg@burd.me>
+ */
 
 #ifndef	_SYS_MAC_WIFI_H
 #define	_SYS_MAC_WIFI_H
@@ -36,6 +39,30 @@ extern "C" {
 
 #include <sys/types.h>
 #include <sys/net80211_proto.h>
+
+/*
+ * WiFi-specific media types for use with MAC_PROP_MEDIA: the 802.11 PHY that
+ * the link is currently associated with.  A driver reports the PHY it actually
+ * negotiated with the access point, not the best one the hardware supports:
+ * an 802.11ac adapter associated with an 802.11n access point reports
+ * WIFI_MEDIA_80211N_5GHZ.  A driver that cannot tell should not implement
+ * MAC_PROP_MEDIA at all (or should report WIFI_MEDIA_UNKNOWN), and consumers
+ * then fall back to MAC_PROP_WL_PHY_CONFIG.  Append new values to the end;
+ * do not reorder.
+ */
+typedef enum {
+	WIFI_MEDIA_UNKNOWN	= 0,
+	WIFI_MEDIA_NONE,		/* not associated */
+	WIFI_MEDIA_80211A,		/* OFDM, 5 GHz (clause 17) */
+	WIFI_MEDIA_80211B,		/* DSSS/HR-DSSS, 2.4 GHz (clauses 15, 16) */
+	WIFI_MEDIA_80211G,		/* ERP, 2.4 GHz (clause 18) */
+	WIFI_MEDIA_80211N_2GHZ,		/* HT, 2.4 GHz (clause 19) */
+	WIFI_MEDIA_80211N_5GHZ,		/* HT, 5 GHz (clause 19) */
+	WIFI_MEDIA_80211AC,		/* VHT, 5 GHz (clause 21) */
+	WIFI_MEDIA_80211AX_2GHZ,	/* HE, 2.4 GHz (clause 27) */
+	WIFI_MEDIA_80211AX_5GHZ,	/* HE, 5 GHz (clause 27) */
+	WIFI_MEDIA_80211AX_6GHZ		/* HE, 6 GHz (clause 27) */
+} mac_wifi_media_t;
 
 #ifdef	_KERNEL
 
