@@ -1688,3 +1688,22 @@ GICv2, u-boot; §8–§12) or onto an RPi4, run it, and confirm `LD_DEBUG=libs`
 resolves libc/libgcc_s from `/nix/store` (not the guest /usr). That is the
 aarch64 analog of the x86 on-host GATE-1b RUN and the only step that
 fundamentally requires the arch's hardware/emulator.
+
+## 15. The seed gcc and the world gcc (w13, 2026-11-30)
+
+The aarch64 set has two gcc 14.3.0 derivations, and only one of them is a bootstrap tool.
+
+The seed gcc is main's frozen one, in `pkgs/illumos/aarch64/seed-main` (served; the seed's build tools are compiled with
+it).  The world gcc (`packages.aarch64-solaris.gcc`, `pkgs/illumos/aarch64/gcc-src.nix`) is a second build of the same
+recipe, from the same stage0 (`/opt/gcc-14` on the aarch64 build host, braich's developer/gcc14 package), with
+install-tools dropped: fixincl and mkheaders bake configure's host `/usr/gnu/bin/sed` into the out (infra gate B13), and
+nixpkgs deletes install-tools for the same reason.  The world gcc takes no input from the seed gcc.  Every store-only
+recipe in the world builds with the world gcc.
+
+x86 is a real two-stage chain: its world gcc 15 has the seed gcc 14 wrapper as its stage0 (`pkgs/illumos/gcc15-src.nix`),
+so only the seed needs the OI host's `/usr/gcc/14`.  On aarch64, rebuilding the world gcc still needs the build host's
+`/opt/gcc-14`.  Making aarch64 self-hosting the same way (the world gcc's stage0 = the seed gcc) is a follow-up; it moves
+every aarch64 derivation, so it waits for a deliberate wave.
+
+The seed itself does not move with the world: `seed-main` changes only by replacing the whole directory from a newer
+main (its README), so the seed's outs stay the served ones.
