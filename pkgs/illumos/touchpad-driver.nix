@@ -20,7 +20,7 @@
 #
 # usbdigi (the USB HID touchscreen and pen beside the touchpad, hardware.touchscreen.usbDigitizer) builds
 # here too, from the same parser (hidptp.c), with the same gate against misc/usba.  Before any module is
-# linked, the parser's two userland tests run: hidptp_test on lixi's ELAN touchpad descriptor and digi_test
+# linked, the parser's two userland tests run: hidptp_test on a captured ELAN touchpad descriptor and digi_test
 # on the captured Wacom descriptors in scripts/hidparser-test/corpus.
 #
 # OUTPUT: $out/kernel/drv/amd64/{dwiic,ihid,usbdigi}, $out/kernel/drv/usbdigi.conf, $out/.touchpad-gate

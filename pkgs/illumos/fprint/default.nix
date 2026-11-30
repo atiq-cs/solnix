@@ -18,7 +18,7 @@
 #   * no gtk-doc, man pages or installed tests.
 # The in-build checks run each package's own C test suite; the Python suites (libfprint's virtual devices, fprintd's
 # tests/fprintd.py) need pygobject, pycairo and python-dbusmock, which solnix does not package, so they run outside the build
-# against these outs (fp1's evidence, TEST-ON-LIXI.md).
+# against these outs (fp1's evidence).
 { base, world, graphics, cli, gtk, media }:
 let
   inherit (base) mkSrcPkg hostTools pkgconf zlib gettext openssl;

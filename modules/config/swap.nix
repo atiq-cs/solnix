@@ -2,8 +2,8 @@
 # modules/config/swap.nix -- swapDevices (NixOS's option, nixos/modules/config/swap.nix) and the /etc/vfstab it lands in.
 #
 # illumos reserves swap for every anonymous allocation (it does not overcommit), so the reservation limit is RAM plus
-# the swap devices. With none, a machine runs out of reservation long before it runs out of memory: lixi (32 GB RAM, no
-# swap) hit it in 17 s while a GPU job held memory, and ESR, the COSMIC panel and ipmgmtd crashed, and exec failed.
+# the swap devices. With none, a machine runs out of reservation long before it runs out of memory: a 32 GB laptop with
+# no swap hit it in 17 s while a GPU job held memory, and ESR, the COSMIC panel and ipmgmtd crashed, and exec failed.
 # solnix-install creates a <pool>/swap zvol, and solnix-generate-config lists it here.
 #
 # /etc/vfstab is generated, as NixOS generates /etc/fstab: the gate's stock lines (./vfstab.stock, a copy of the

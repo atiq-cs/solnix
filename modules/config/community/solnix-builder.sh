@@ -169,8 +169,8 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 	while sleep "$BUILDER_FETCH_POLL"; do
 		kill -0 "$1" 2> /dev/null || return 0
 		ftn=$(printf '%(%s)T' now)
-		# up each nix's parents to <pid>, or to a root: init (ppid 0), or a non-global zone's zsched, its own parent (lixu: the walk
-		# spun for hours on every process outside the tree, 2026-11-26)
+		# up each nix's parents to <pid>, or to a root: init (ppid 0), or a non-global zone's zsched, its own parent (on a zoned
+		# builder the walk spun for hours on every process outside the tree, 2026-11-26)
 		for fq in $(ps -e -o pid= -o ppid= -o args= | nawk -v r="$1" '{p[$1] = $2; if ($3 ~ /(^|\/)nix(-store)?$/) c[$1]}
 		    END {for (q in c) {x = p[q]; while (x > 1 && x != r && p[x] != x) x = p[x]; if (x == r) print q}}'); do
 			fs="$(ps -o time= -o rss= -p "$fq") $(ls -lL "/proc/$fq/fd" 2> /dev/null | nawk '{s += $5} END {print s + 0}')"

@@ -1579,7 +1579,7 @@ let
     '' ];
   };
 
-  # The USB HID touchscreen + pen usbdigi binds to, by exact id (hardware.touchscreen.usbDigitizer): lixi's
+  # The USB HID touchscreen + pen usbdigi binds to, by exact id (hardware.touchscreen.usbDigitizer): the
   # Wacom "Pen and multitouch sensor" (X1 Extreme Gen 5). The USB node's compatible list names the id before
   # hid's usbif,class3, so this alias takes the sensor from hid and nothing else.
   usbDigitizerAliases = [ "usb56a,52a3" ];
