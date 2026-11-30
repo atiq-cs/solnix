@@ -65,19 +65,29 @@ while IFS= read -r f; do
 done < <(git ls-files '*.c' '*.h' '*.S' '*.patch' '*.sh' '*.nix' '*.dts' '*.py' 2>/dev/null | ours)
 
 # 3. shell scripts that do not parse. Only files with a sh/bash shebang: some
-#    tracked fragments are meant to be sourced and legitimately have none.
+#    tracked fragments are meant to be sourced and legitimately have none. A
+#    ksh93 script (the SMF methods solnix-builder.sh, solnix-cache-proxy.sh) is
+#    parsed by a ksh93: bash rejects ksh93 syntax such as printf '%(%s)T'. With
+#    no ksh93 here, the check fails: they are never skipped.
 echo "-- shell syntax --"
+_ksh=$(command -v ksh93 || command -v ksh || true) _noksh=0
 while IFS= read -r f; do
 	[ -f "$f" ] || continue
-	case "$(head -1 "$f" 2>/dev/null)" in
-	'#!'*sh*) ;;
+	_sb=$(head -1 "$f" 2>/dev/null)
+	case "$_sb" in
+	'#!'*ksh*) _sh=$_ksh ;;
+	'#!'*sh*) _sh=bash ;;
 	*) continue ;;
 	esac
-	if ! bash -n "$f" 2>/dev/null; then
+	if [ -z "$_sh" ]; then
+		_noksh=$((_noksh + 1))
+		fail=1
+	elif ! "$_sh" -n "$f" 2>/dev/null; then
 		note "FAIL $f does not parse"
 		fail=1
 	fi
 done < <(git ls-files '*.sh' 'scripts/*' 2>/dev/null | ours)
+[ "$_noksh" = 0 ] || note "FAIL $_noksh ksh93 scripts not parsed: no ksh93 on PATH (nix shell nixpkgs#ksh)"
 
 if [ "$fail" -eq 0 ]; then
 # --- a .nix header naming a DIFFERENT file is a TRAP ---------------------------
@@ -184,6 +194,34 @@ if [ -n "$_big" ]; then
   echo "$_big" | sed 's/^/  /' >&2
   echo "  Untrack with git rm --cached; they are rebuilt by make-iso-usb.sh." >&2
   exit 1
+fi
+
+
+# No machine name in text a system or image ships (maintainer, 2026-11-21: "the image should not name my machines").
+# The image identity gate rejected main 600aa649's installer media for three comments in solnix-install and
+# install-be.sh; this catches the same thing at commit time. Shipped means the solnix-channel copy
+# (modules/config/nix-channel.nix: default.nix, lib/, pkgs/, and the scripts/ entries in its keepScripts) and
+# what the modules lay into a generation (modules/, plus every scripts/ file a module names). Each name in
+# image-bytes-scan.py's CHANNEL_NAMES counts as a whole word in any case, so the two lists cannot drift. No allowlist.
+# pkgs/illumos/aarch64/seed-main is the frozen aarch64 seed and stays out of scope.
+_names=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import importlib.util as u
+s = u.spec_from_file_location("ibs", "scripts/image-bytes-scan.py"); m = u.module_from_spec(s); s.loader.exec_module(m)
+print("|".join(n.decode() for n in m.CHANNEL_NAMES))' 2>/dev/null)
+if [ -z "$_names" ]; then
+  echo "repo-integrity: FAIL -- cannot read CHANNEL_NAMES from scripts/image-bytes-scan.py" >&2
+  fail=1
+else
+  _modscripts=$(git grep -h -o -E '(\.\./)+scripts/[A-Za-z0-9._/-]+' -- modules | sed -E 's,^(\.\./)+,,' | sort -u)
+  _shipped=$(git ls-files -- default.nix lib pkgs modules scripts/patches scripts/oi-cc-wrapper.sh scripts/oi-closure.sh \
+               scripts/oi-gate-slices.sh scripts/oi-smf-gates.sh scripts/oi-world-slices.sh scripts/gate-c-hello.sh \
+               $_modscripts | grep -v '^pkgs/illumos/aarch64/seed-main/')
+  _hn=$(printf '%s\n' "$_shipped" | xargs grep -n -i -w -E "$_names" 2>/dev/null | head -10)
+  if [ -n "$_hn" ]; then
+    echo "repo-integrity: FAIL -- a machine name in a file a system or image ships:" >&2
+    printf '%s\n' "$_hn" | cut -c1-160 | sed 's/^/  /' >&2
+    echo "  Describe the machine instead (\"a 32 GB laptop\"); the image identity gate rejects these." >&2
+    fail=1
+  fi
 fi
 
 
