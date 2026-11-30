@@ -95,7 +95,69 @@ extern int nouveau_i2c_bit_add_bus(struct i2c_adapter *);
  * Linux's definition or a direct call into the OpenBSD/illumos equivalent;
  * the ones with real bodies are in port/nv_linux.c and port/nv_illumos.c.
  */
-#define kzalloc_obj(obj)		kzalloc(sizeof (obj), GFP_KERNEL)
+/*
+ * Linux 7.0's typed allocators (include/linux/slab.h): kzalloc_obj(*p) and
+ * friends allocate sizeof (typeof (*p)) (times COUNT, or plus COUNT flexible
+ * array members), with GFP_KERNEL unless a flags argument follows.  A size that
+ * overflows yields NULL, where Linux saturates it so the allocation fails.
+ * Linux's __set_flex_counter is a no-op here: OpenBSD's __counted_by is empty.
+ */
+#define __nv_default_gfp(a, b, ...)	b
+#define nv_default_gfp(...)		__nv_default_gfp(, ##__VA_ARGS__, GFP_KERNEL)
+#define __nv_alloc_objs(KMALLOC, GFP, TYPE, COUNT) ({				\
+	size_t __nv_sz;								\
+	__builtin_mul_overflow(sizeof (TYPE), (size_t)(COUNT), &__nv_sz) ?	\
+	    (TYPE *)NULL : (TYPE *)KMALLOC(__nv_sz, GFP); })
+#define __nv_alloc_flex(KMALLOC, GFP, TYPE, FAM, COUNT) ({			\
+	size_t __nv_sz;								\
+	(__builtin_mul_overflow(sizeof (((TYPE *)0)->FAM[0]), (size_t)(COUNT),	\
+	    &__nv_sz) || __builtin_add_overflow(__nv_sz, sizeof (TYPE), &__nv_sz)) ? \
+	    (TYPE *)NULL : (TYPE *)KMALLOC(__nv_sz, GFP); })
+#define kmalloc_obj(P, ...)	__nv_alloc_objs(kmalloc, nv_default_gfp(__VA_ARGS__), typeof(P), 1)
+#define kmalloc_objs(P, N, ...)	__nv_alloc_objs(kmalloc, nv_default_gfp(__VA_ARGS__), typeof(P), N)
+#define kzalloc_obj(P, ...)	__nv_alloc_objs(kzalloc, nv_default_gfp(__VA_ARGS__), typeof(P), 1)
+#define kzalloc_objs(P, N, ...)	__nv_alloc_objs(kzalloc, nv_default_gfp(__VA_ARGS__), typeof(P), N)
+#define kzalloc_flex(P, FAM, N, ...)	\
+	__nv_alloc_flex(kzalloc, nv_default_gfp(__VA_ARGS__), typeof(P), FAM, N)
+#define kvmalloc_obj(P, ...)	__nv_alloc_objs(kvmalloc, nv_default_gfp(__VA_ARGS__), typeof(P), 1)
+#define kvmalloc_objs(P, N, ...)	__nv_alloc_objs(kvmalloc, nv_default_gfp(__VA_ARGS__), typeof(P), N)
+#define kvzalloc_obj(P, ...)	__nv_alloc_objs(kvzalloc, nv_default_gfp(__VA_ARGS__), typeof(P), 1)
+#define kvzalloc_objs(P, N, ...)	__nv_alloc_objs(kvzalloc, nv_default_gfp(__VA_ARGS__), typeof(P), N)
+
+/* Linux 7.0's stddef.h: a flexible-array struct overlapped by the members that follow it. */
+#define TRAILING_OVERLAP(TYPE, NAME, FAM, MEMBERS)				\
+	union {									\
+		TYPE NAME;							\
+		struct {							\
+			unsigned char __offset_to_FAM[offsetof(TYPE, FAM)];	\
+			MEMBERS							\
+		};								\
+	}
+
+/*
+ * drm core names from Linux 7.0 that OpenBSD's drm (at 6.18.55) has under
+ * their old names: ttm_bo_fini() is ttm_bo_put() (7.0's ttm_bo.c defines it
+ * as exactly that), and drm_gpuvm_bo_obtain_locked() is the renamed
+ * drm_gpuvm_bo_obtain() (9bf4ca1e; it only adds a WARN for immediate-mode
+ * VMs, which nouveau's is not).
+ */
+#define ttm_bo_fini(bo)				ttm_bo_put(bo)
+#define drm_gpuvm_bo_obtain_locked(gpuvm, obj)	drm_gpuvm_bo_obtain((gpuvm), (obj))
+
+/*
+ * Linux 7.0's ttm_device_init() takes TTM_ALLOCATION_POOL_* flags where
+ * OpenBSD's (6.18.55) takes the two booleans they replaced; transform.sed
+ * renames nouveau's call to this.
+ */
+#define TTM_ALLOCATION_POOL_USE_DMA_ALLOC	(1U << 8)
+#define TTM_ALLOCATION_POOL_USE_DMA32		(1U << 9)
+#define nouveau_ttm_device_init(bdev, funcs, dev, mapping, vma, flags)		\
+	ttm_device_init((bdev), (funcs), (dev), (mapping), (vma),		\
+	    ((flags) & TTM_ALLOCATION_POOL_USE_DMA_ALLOC) != 0,			\
+	    ((flags) & TTM_ALLOCATION_POOL_USE_DMA32) != 0)
+#ifndef SZ_256
+#define SZ_256					256
+#endif
 #define __mutex_init(l, name, key)	rw_init((l), (name))
 extern int kstrtol(const char *, unsigned int, long *);
 
@@ -232,5 +294,8 @@ struct regulator;
 #define dma_alloc_attrs(d, s, h, gfp, attrs)	((void)(attrs), NULL)
 #define dma_free_attrs(d, s, v, h, attrs)	do { } while (0)
 #define iommu_map(dom, iova, pa, sz, prot, gfp)	(-ENODEV)
+/* Linux's !CONFIG_COMMON_CLK stubs, for gp10b's clk (Tegra). */
+#define clk_round_rate(c, rate)			((void)(c), 0L)
+#define clk_set_rate(c, rate)			((void)(c), 0)
 
 #endif /* _NOUVEAU_PRELUDE_H */

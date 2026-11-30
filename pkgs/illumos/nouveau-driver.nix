@@ -1,4 +1,4 @@
-# pkgs.solnix.nouveau-driver -- Linux nouveau (v6.18.55, src/drm-port/nouveau/linux)
+# pkgs.solnix.nouveau-driver -- Linux nouveau (v7.0.14, src/drm-port/nouveau/linux)
 # on the OpenBSD drm core i915 runs on, as an illumos kernel module, built as a
 # pure derivation on the ./i915-driver.nix pattern.
 #
