@@ -1395,8 +1395,16 @@ L12=$(env BUILDER_SKIP="$SK12" ksh93 "$S" plan "$W/live.json" "$W/live.tsv" 2>&1
 if ! print -r -- "$L12" | egrep -q '^([^ ]*-seed|illumos-early|illumos-userland) '; then print "SKIP live skip: the live queue lists no seed rows today (not counted as a pass)"; else
 (( $(print -r -- "$L12" | grep -c ' SKIP ') > 0 )) && ! print -r -- "$L12" | egrep -q '^([^ ]*-seed|illumos-early|illumos-userland) BUILD' &&
   ok "the live listing with the module's default: $(print -r -- "$L12" | grep -c ' SKIP ') rows SKIP, none of them BUILD" || no "live skip: $(print -r -- "$L12" | grep -E 'seed|illumos-(early|userland) ')"; fi
-grep -q 'BUILDER_SKIP = lib.concatStringsSep " " cfg.skipPnames' "$G/modules/config/community/builder.nix" && grep -q 'default = \[ "\*-seed" "illumos-early" "illumos-userland" \];' "$G/modules/config/community/builder.nix" &&
-  ok "builder.nix: skipPnames defaults to the seed rows and is passed as BUILDER_SKIP" || no "builder.nix skipPnames"
+grep -q 'BUILDER_SKIP = lib.concatStringsSep " " cfg.skipPnames' "$G/modules/config/community/builder.nix" && grep -q 'default = \[ "\*-seed" "illumos-early" "illumos-userland" \] ++ kernelBatch;' "$G/modules/config/community/builder.nix" &&
+  ok "builder.nix: skipPnames defaults to the seed rows and the kernel batch, passed as BUILDER_SKIP" || no "builder.nix skipPnames"
+# the kernel batch (lxb1): the jobs every builder declined each tick (drv-gate --closure FAILs on kernel-nd's host PATH) SKIP
+KB12=$(nawk '/^  kernelBatch = \[/ {k = 1} k {print} k && /\];/ {exit}' "$G/modules/config/community/builder.nix" | tr -d '[]";' | sed 's/kernelBatch =//')
+print "{\"rows\":[$(row nvidia-oss-modules 615.71.09 policy-refresh),$(row nvidia-drm-driver 615.71.09 policy-refresh),$(row illumos-kernel-nd 0 policy-refresh)]}" > "$W/k12.json"
+p12=$(env BUILDER_SKIP="$SK12 $KB12" ksh93 "$S" plan "$W/k12.json" "$W/s12.tsv" 2>&1)
+[[ $p12 == "nvidia-oss-modules SKIP (BUILDER_SKIP)"$'\n'"nvidia-drm-driver SKIP (BUILDER_SKIP)"$'\n'"illumos-kernel-nd SKIP (BUILDER_SKIP)" ]] &&
+  ok "builder.nix kernelBatch: nvidia-oss-modules, nvidia-drm-driver, illumos-kernel-nd SKIP" || no "kernel batch skip: $p12 (kernelBatch '$KB12')"
+[[ $(env BUILDER_SKIP="$SK12" ksh93 "$S" plan "$W/k12.json" "$W/s12.tsv" 2>&1 | grep -c ' SKIP ') == 0 ]] &&
+  ok "NEG the seed rows' list alone: none of the three SKIP" || no "kernel batch skip NEG"
 # 12f: log stamps in UTC whatever TZ says (lixi: 12:40:46Z for 17:40Z)
 ut12() { typeset u0 u1 l; u0=$(date -u +%Y-%m-%dT%H:%M); l=$(env TZ=US/Eastern BUILDER_LOAD_MAX=0 BUILDER_BUSY=0 BUILDER_STATE=$W/st12u ksh93 "$1" once 2>&1 | grep ' builder: ' | head -1)
   u1=$(date -u +%Y-%m-%dT%H:%M); l=${l%% *}; [[ $l == *Z && ( ${l:0:16} == "$u0" || ${l:0:16} == "$u1" ) ]]; }
