@@ -28,7 +28,10 @@
 # the old cross default (the x86 host's currentSystem) is kept for the slices-on-x86 path.
 # stage: "final" = every recipe store-only (a64h; ./tools.nix: store PATH + path gate), its tools from the "seed" instance, which is
 # this same set built the stage0 way (/usr/gnu, /opt/ooce, /opt/nixboot). NixOS's stdenv bootstrap in two stages; the seed's outs
-# are the served aarch64 rows. gate/libc/ld/rtld/sys/gcc are shared bootstrap tools (one drv in both stages).
+# are the served aarch64 rows. gate/libc/ld/rtld are shared bootstrap tools (one drv in both stages). gcc and sys are not, so
+# ./seed-main/README.md's "same drvs" check holds for those four only: the seed keeps main's frozen gcc 14 and sys, and this
+# stage builds its own gcc 14 (the same recipe and stage0 /opt/gcc-14, with install-tools dropped: ./gcc-src-build.sh) and its
+# own sys (the kernelObjects RUNPATH fix in ../mk-illumos-component.nix); the frozen copy has neither.
 { gate ? null, protoDir ? null, system ? builtins.currentSystem, stage ? "final" }:
 let
   gate' = if gate != null then gate
