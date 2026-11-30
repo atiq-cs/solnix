@@ -97,10 +97,12 @@ in {
     # The volume, brightness, input-source and screen-reader keys run `busctl --user call <dest> <path> <iface>
     # <method>`: busctl is systemd's, and illumos has none, so those keys did nothing. dbus-send makes the same
     # session-bus call. Mute and MuteMic run wpctl, which exists. Suspend (the key, and cosmic-idle's idle suspend) runs
-    # `systemctl suspend`, also systemd's: it becomes the login1 Suspend call systemctl makes (services.logind).
+    # `systemctl suspend`, also systemd's: it becomes the login1 Suspend call systemctl makes (services.logind). The bus
+    # is named: this libdbus's compiled-in system socket is under its own store path, and the system bus listens at
+    # /var/run/dbus/system_bus_socket (modules/config/dbus.nix, zbus's default), so `dbus-send --system` missed it.
     install = ''
       sed -E -e 's#busctl --user call ([^ ]+) ([^ ]+) ([^ ]+) ([^ "]+)#${graphics.dbus}/bin/dbus-send --session --type=method_call --dest=\1 \2 \3.\4#' \
-        -e 's#"systemctl suspend"#"${graphics.dbus}/bin/dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager.Suspend boolean:true"#' \
+        -e 's#"systemctl suspend"#"${graphics.dbus}/bin/dbus-send --bus=unix:path=/var/run/dbus/system_bus_socket --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager.Suspend boolean:true"#' \
         data/system_actions.ron > system_actions.ron
       if grep busctl system_actions.ron; then echo "system_actions: busctl left" >&2; exit 1; fi
       if grep systemctl system_actions.ron; then echo "system_actions: systemctl left" >&2; exit 1; fi
