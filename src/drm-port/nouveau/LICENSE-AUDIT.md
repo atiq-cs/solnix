@@ -4,12 +4,16 @@ Rule (docs/x1-gpu-route.md §2.1): no GPL-only or LGPL-only file is compiled int
 dual-licensed file is used under its permissive licence; a file with no notice inside a Linux tree counts as
 GPL-2.0-only until it is traced to a permissive original.
 
-## Audit (src/drm-port/license-audit.sh, 2026-11-18)
+## Audit (src/drm-port/license-audit.sh, 2026-11-30, at v7.0.14)
 
 ```
-src/drm-port/nouveau/linux  total=1209 PERM=1154 PD=0 DUAL=1 GPL=0 NONE=54
-src/drm-port/nouveau/port   total=15   PERM=15   PD=0 DUAL=0 GPL=0 NONE=0
+src/drm-port/nouveau/linux  total=1212 PERM=1157 PD=0 DUAL=1 GPL=0 NONE=54
+src/drm-port/nouveau/port   total=51   PERM=51   PD=0 DUAL=0 GPL=0 NONE=0
 ```
+
+v7.0.14 adds four files over v6.18.55 (nvkm/subdev/clk/gk20a_devfreq.[ch], gp10b.[ch], each MIT by SPDX) and
+removes one (nvkm/engine/disp/gb202.c).  The NONE list is the same 54 headers as at v6.18.55 (compared with
+`port/none-trace.tsv`), so the trace below still covers it.
 
 - PERM: MIT, by SPDX line or the MIT permission grant in the header.
 - DUAL: `nouveau_ttm.c`, `GPL-2.0 OR MIT`.  Used under MIT, header kept.

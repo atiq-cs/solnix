@@ -158,7 +158,6 @@ nvkm/engine/disp/dp.c
 nvkm/engine/disp/g84.c
 nvkm/engine/disp/g94.c
 nvkm/engine/disp/ga102.c
-nvkm/engine/disp/gb202.c
 nvkm/engine/disp/gf119.c
 nvkm/engine/disp/gk104.c
 nvkm/engine/disp/gk110.c
@@ -420,6 +419,7 @@ nvkm/subdev/clk/gf100.c
 nvkm/subdev/clk/gk104.c
 nvkm/subdev/clk/gk20a.c
 nvkm/subdev/clk/gm20b.c
+nvkm/subdev/clk/gp10b.c
 nvkm/subdev/clk/gt215.c
 nvkm/subdev/clk/mcp77.c
 nvkm/subdev/clk/nv04.c
