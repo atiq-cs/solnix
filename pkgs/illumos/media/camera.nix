@@ -37,8 +37,15 @@ let
   # The env every cargo build here takes, as cargo-build.sh sets it for cargoPkg: rustc links through the meson build's gcc
   # wrapper (store RUNPATH baked at link time), debug info kept for $debug, the build dir and rust remapped out of the NAR,
   # thin LTO off (its .llvm.<hash> symbol suffixes differ build to build: helix, hylki), the illumos libintl for gettext-sys.
+  # rustc links with an absolute -o under $W, and illumos ld names the output's STT_FILE symbol (.SUNW_ldynsym, .symtab) after
+  # the -o path as given, so the NAR named mk-src-pkg's build dir (gate B8, measured): rustld hands cc64 that path relative
+  # to the linker's cwd, as c-recipes4.nix's svt-av1 does with its -o.
   cargoEnv = ''
-    export CARGO_HOME="$W/cargo-home" CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER="$W/cc64" CARGO_PROFILE_RELEASE_LTO=false
+    printf '%s\n' '#!/usr/bin/bash' 'a=(); o=0' \
+      'for x in "$@"; do [ $o = 1 ] && x=$(realpath --relative-to=. "$x"); [ "$x" = -o ] && o=1 || o=0; a+=("$x"); done' \
+      "exec $W/cc64 \"\''${a[@]}\"" > "$W/rustld"
+    chmod +x "$W/rustld"
+    export CARGO_HOME="$W/cargo-home" CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER="$W/rustld" CARGO_PROFILE_RELEASE_LTO=false
     export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none CARGO_BUILD_JOBS=''${NIX_BUILD_CORES:-8}
     export RUSTFLAGS="--remap-path-prefix=$W=/build --remap-path-prefix=${rust}=/build/rust" SOURCE_DATE_EPOCH=315532800
     export GETTEXT_DIR="$gate" GETTEXT_LIB_DIR="$gate/usr/lib/amd64" GETTEXT_INCLUDE_DIR="$gate/usr/include"
@@ -169,6 +176,9 @@ bad = bytearray(png); bad[-20] ^= 0xff; open("'"$W"'/bad.png", "wb").write(bytes
       grep -q "$W/vendor" .cargo/config.toml || { echo "FATAL: snapshot vendor config" >&2; exit 1; }
       ${clientFixups "polling rustix"}
       ${cargoEnv}
+      # one codegen unit: with 16, cargo's thin local LTO gave promoted locals .llvm.<hash> names that differed build to
+      # build (--check DIFFERS in .symtab/.dynstr only, measured on snap1-s1), as helix's in cli/rust-dd1.nix
+      export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
       ${mesonBuild "-Dx11=disabled"}
       ${dropCaches}
       s="$out/share/gsettings-schemas/snapshot-50.0/glib-2.0"; mkdir -p "$s"; mv "$out/share/glib-2.0/schemas" "$s/"; rmdir "$out/share/glib-2.0"
