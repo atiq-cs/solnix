@@ -234,6 +234,30 @@ def expand(s, env, depth=0):
         return expand(v, env, depth + 1) if depth < 4 else v
     return re.sub(r"\$\{(\w+):\+([^{}]*)\}|\$\{?(\w+)\}?", rep, s)
 
+def _open_quote(code, i):
+    """The quote (' or ") still open at code[i], reading the shell line code from its start unquoted, or ""."""
+    q, j = "", 0
+    while j < i:
+        c = code[j]
+        if c == "\\" and q != "'":
+            j += 2
+            continue
+        if not q and c in "'\"":
+            q = c
+        elif c == q:
+            q = ""
+        j += 1
+    return q
+
+def _value(code, m, g):
+    """The value (regex group g) of the NAME= assignment m on one shell line. When the = ends a quoted string (grep -e
+    '^PATH=' -e x), the shell word goes on after that closing quote, if at all: read the value from there, not the
+    ' -e ' between that quote and the next one."""
+    v, q = m.group(g), _open_quote(code, m.start())
+    if q and v.startswith(q):
+        v = re.match(r"\"[^\"]*\"|'[^']*'|[^\s;)&|]*", code[m.start(g) + 1:]).group(0)
+    return v.strip("\"'")
+
 def path_assignments(text):
     """Every PATH=... in builder text: (value, line). Shell comments are dropped first."""
     out = []
@@ -241,7 +265,7 @@ def path_assignments(text):
         code = line if not line.lstrip().startswith("#") else ""
         code = re.sub(r"\s#.*$", "", code)
         for m in re.finditer(r"(?<![\w$])PATH=(\"[^\"]*\"|'[^']*'|[^\s;)&|]*)", code):
-            out.append((m.group(1).strip("\"'"), line.strip()[:160]))
+            out.append((_value(code, m, 1), line.strip()[:160]))
     return out
 
 def tool_assignments(text):
@@ -249,7 +273,7 @@ def tool_assignments(text):
     for line in text.splitlines():
         code = re.sub(r"\s#.*$", "", line if not line.lstrip().startswith("#") else "")
         for m in re.finditer(r"(?<![\w$./-])(" + "|".join(TOOL_VARS) + r")=(\"[^\"]*\"|'[^']*'|[^\s;)&|]*)", code):
-            out.append((m.group(1), m.group(2).strip("\"'"), line.strip()[:160]))
+            out.append((m.group(1), _value(code, m, 2), line.strip()[:160]))
     return out
 
 def bad_path_entries(value, env):
@@ -1689,6 +1713,7 @@ def selftest():
         e.update({"PATH": "/usr/gnu/bin:/usr/bin:/usr/sbin", "stage0": "/usr/gcc/13", "outputs": "out lib"}); e.update(extra or {})
         if drop: del e[drop]
         return fake_drv(tag, ["-c", "export PATH=/usr/gnu/bin:/usr/bin:/usr/sbin"], e, name=name, system=system, builder=builder)
+    STOCK_GREP = "/usr/bin/grep -v -e '^PATH=' -e '^SUPATH=' -e '^# PATH=' -e '^# sample with ' etc/default/login > \"$TMPDIR/l\""
     cases = [  # (label, drv, expect PASS?, check id that must appear)
         ("good: store-only PATH, store MAKE, CA .sh", D("good", args=[good_sh], srcs=[good_sh], env={"PATH": T + "/bin"}), True, None),
         ("A1 env PATH=/usr/bin", D("a1env", env={"PATH": T + "/bin:/usr/bin"}), False, "A1-path"),
@@ -1697,6 +1722,11 @@ def selftest():
         ("A1 PATH via an env var holding /usr/sbin", D("a1var", args=["-c", "export PATH=$tp:$tools/bin"], env={"tp": "/usr/sbin"}), False, "A1-path"),
         ("A1 PATH with a relative entry", D("a1rel", args=["-c", "PATH=bin:$tools/bin make"]), False, "A1-path"),
         ("A1 PATH with $HOME/.cargo/bin as the host's home", D("a1home", env={"PATH": "/home/gburd/.cargo/bin"}), False, "A1-path"),
+        # illumos-stock-etc-var ay2x7b3x: a grep pattern ending in PATH= is not an assignment (its quote is not a value's)
+        ("good: grep -e '^PATH=' -e '^SUPATH=' (stock's etc/default/login filter)", D("a1grep", args=["-c", STOCK_GREP]), True, None),
+        ("A1 stock's grep line, then export PATH=/usr/bin", D("a1grep2", args=["-c", STOCK_GREP + "; export PATH=/usr/bin"]), False, "A1-path"),
+        ("A1 PATH=/usr/bin inside a quoted sh -c", D("a1q", args=["-c", "sh -c 'PATH=/usr/bin:$PATH make'"]), False, "A1-path"),
+        ("A1 grep '^PATH='/usr/bin (the word goes on after the quote)", D("a1q2", args=["-c", "grep '^PATH='/usr/bin f"]), False, "A1-path"),
         ("A1-tool MAKE=/usr/gnu/bin/make (jq 1.8.2 class)", D("a1mk", args=["-c", "./configure MAKE=/usr/gnu/bin/make"]), False, "A1-tool"),
         ("A1-tool env CONFIG_SHELL=/usr/bin/bash", D("a1cs", env={"CONFIG_SHELL": "/usr/bin/bash"}), False, "A1-tool"),
         ("A2 env LD_LIBRARY_PATH", D("a2ld", env={"LD_LIBRARY_PATH": "/usr/lib"}), False, "A2-env"),
