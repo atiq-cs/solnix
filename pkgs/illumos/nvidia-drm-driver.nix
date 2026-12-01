@@ -134,6 +134,13 @@ derivation {
       if "$W/t/neg_dmabuf$neg" > "$W/t/neg_dmabuf$neg.out" 2>&1; then echo "FATAL: NEGATIVE CONTROL test_dmabuf $neg DID NOT FAIL" >&2; exit 1; fi
       echo "gate: negative control (test_dmabuf $neg) FAILS as required: $(grep -c '^FAIL' "$W/t/neg_dmabuf$neg.out")" >&2
     done
+    # obsd_file.c with fd_getfile's major check removed: case_foreign's i915 fd must then reach the import
+    mkdir -p "$W/t/dbm"; cp -r "$W/t/db/." "$W/t/dbm/"
+    sed 's/getmajor(vp->v_rdev) == obsd_file_major &&/1 \&\&/' "$W/t/db/obsd_file.c" > "$W/t/dbm/obsd_file.c"
+    cmp -s "$W/t/db/obsd_file.c" "$W/t/dbm/obsd_file.c" && { echo "FATAL: obsd_file.c major-check mutant not made" >&2; exit 1; }
+    gcc -m64 -O2 -Wall -Werror -Wno-format-truncation -I$W/t/dbm -o "$W/t/neg_dmabuf_major" "$S/test/test_dmabuf.c"
+    if "$W/t/neg_dmabuf_major" > "$W/t/neg_dmabuf_major.out" 2>&1; then echo "FATAL: NEGATIVE CONTROL test_dmabuf major DID NOT FAIL" >&2; exit 1; fi
+    echo "gate: negative control (test_dmabuf major) FAILS as required: $(grep -c '^FAIL' "$W/t/neg_dmabuf_major.out")" >&2
 
     F="-m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -ffreestanding -nostdinc -std=gnu11 -O2"
     F="$F -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $C/obsd_prelude.h -I$C"
