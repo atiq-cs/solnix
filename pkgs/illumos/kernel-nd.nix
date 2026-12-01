@@ -75,6 +75,10 @@
 # consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
 # device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
 # (PipeWire's spa-v4l2 skips a format whose sizes it cannot enumerate).  scripts/test-usbvc-v4l2.sh.
+# 0041-lx-nvidia-devices.patch lets an lx zone use NVIDIA's devices: lx_ioctl hands any ioctl on an nvidia,
+# nvidia_uvm or nvidia_modeset fd to the driver unchanged (the illumos port already takes Linux's ioctl ABI),
+# lxd shows their Linux device numbers (195:N, 195:254, 510:N), and /proc/devices names them, so NVIDIA's own
+# Linux userspace (nvidia-smi, libcuda, the Vulkan ICD) runs in the zone (lane nvlx1, measured on an A10G).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -107,7 +111,8 @@
               ../../scripts/patches/0026-vmem-create-shift-uts.patch
               ../../scripts/patches/0031-hidparser-push-pop.patch
               ../../scripts/patches/0032-usbvc-chpoll.patch
-              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch ]
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
+              ../../scripts/patches/0041-lx-nvidia-devices.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -241,6 +246,9 @@ derivation {
       || { echo "FATAL: usbvc chpoll patch (0032) not applied" >&2; exit 1; }
     grep -q '^usbvc_v4l2_enum_framesizes(' $V/usbvc_v4l2.c && grep -q 'VIDIOC_ENUM_FRAMESIZES' usr/src/uts/common/sys/videodev2.h \
       || { echo "FATAL: usbvc V4L2 frame enumeration patch (0033) not applied" >&2; exit 1; }
+    grep -q '^lx_ioctl_is_nvidia(file_t \*fp)' usr/src/uts/common/brand/lx/syscall/lx_ioctl.c \
+      && grep -q 'lxd_nvidia_devt_translator },' usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c \
+      || { echo "FATAL: lx NVIDIA devices patch (0041) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
