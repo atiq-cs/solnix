@@ -2,6 +2,17 @@
 # wl124: libwayland 1.24.0 + wayland-protocols 1.49 (x86, wave11); false keeps 1.23.1 + 1.38 (aarch64, until its rebuild).
 { mkSrcPkg, tools, pkgconf, zlib, world, perl ? null, hostTools ? [ ], gnupatch ? null, python3 ? null, wl124 ? false }:
 let m = tools.mesonBuild; pc = "export PATH=${pkgconf}/bin:$PATH";
+  # The device patch's major()/minor() fix, checked against the patched xf86drm.c (./libdrm-devnum-test.c): the
+  # test must pass with the patch's lines and fail without them (the negative control).
+  devnumCheck = ''
+    sed -n '/^#undef major$/,/^#define makedev(a, b)/p' xf86drm.c > devnum.h
+    [ "$(grep -c . devnum.h)" = 6 ] || { echo "FATAL: the device patch's major/minor block is not in xf86drm.c" >&2; exit 1; }
+    $CC -D__EXTENSIONS__ -I. -o devnum-test ${./libdrm-devnum-test.c} && ./devnum-test \
+      || { echo "FATAL: libdrm-devnum-test: a solnix DRM minor does not decode" >&2; exit 1; }
+    $CC -D__EXTENSIONS__ -DDEVNUM_NEG -o devnum-neg ${./libdrm-devnum-test.c} && ./devnum-neg \
+      || { echo "FATAL: libdrm-devnum-test's negative control passed: the test cannot see the bug" >&2; exit 1; }
+    rm -f devnum.h devnum-test devnum-neg
+  '';
   # patch is on /usr/gnu/bin on the OI bhost (gnupatch==null -> no-op); a solnix host has no /usr/gnu, so put the store patch on PATH.
   pp = if gnupatch == null then "" else "export PATH=${gnupatch}/bin:$PATH";
   # python3: dbus's test/data/copy_data_for_tests.py runs via /usr/bin/env python3 at BUILD time. OI bhost: /usr/bin/python3.14; solnix host: the store python3.
@@ -107,6 +118,7 @@ rec {
       patch -p1 < ${./patches/libdrm-2.4.120-illumos-device.patch}
       # PCI info through the caller's fd (seatd passes card0; /dev/dri stays 0600 root)
       patch -p1 < ${./patches/libdrm-2.4.120-illumos-fd-pciinfo.patch}
+      ${devnumCheck}
       ${pc}
       ${m "-Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled -Dvmwgfx=disabled -Dfreedreno=disabled -Dvc4=disabled -Detnaviv=disabled -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false -Dudev=false -Dc_args=-D__EXTENSIONS__"}
     '';
