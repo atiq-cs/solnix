@@ -12,7 +12,7 @@
 # GATE (fail closed).  The build FAILS unless:
 #   * every nouveau, drm-core and port object compiles (gate.mk's report);
 #   * unresolved = 0 against the gate proto kernel and against kernelNd
-#     (unix + genunix + misc/acpica + misc/gfx_private, the module's _depends_on);
+#     (unix + genunix + misc/acpica + misc/gfx_private + misc/dmabuf, the module's _depends_on);
 #   * the module exports no global but _init/_fini/_info/_depends_on;
 #   * no module global collides with a global of kernelNd's kernel or modules;
 #   * SIMD (src/drm-port/i915/simd-gate.sh, as i915-driver.nix): every object
@@ -36,20 +36,21 @@
 , solnixDev                  # gcc 14.3.0 + binutils (gnm, gobjdump) + gmake on PATH
 , ld                         # pkgs.solnix.ld: the gate link-editor slice
 , obsdDrm                    # i915-driver's pinned OpenBSD drm tree (37a498de)
+, dmabuf                     # pkgs.solnix.dmabuf-module: misc/dmabuf, a _depends_on (its exports resolve here)
 , kmodPath ? null            # store bin dirs replacing /usr/bin:/usr/sbin:/usr/gnu/bin; null = old
 , pathGate ? null
 , system ? "x86_64-solaris"
 , portSrc ? builtins.path {
     path = ../../src/drm-port;
     name = "solnix-drm-port-nouveau-src";
-    # the three directories the module is built from, without objects, and
+    # the four directories the module is built from, without objects, and
     # nvidia-drm's BAR1 arithmetic (the cdev's devmap of VRAM shares it)
     filter = path: type:
       let
         base = toString ../../src/drm-port;
         rel = builtins.substring (builtins.stringLength base + 1) 1000 (toString path);
         top = builtins.head (builtins.split "/" rel);
-      in ((top == "nouveau" || top == "i915" || top == "obsd-compat")
+      in ((top == "nouveau" || top == "i915" || top == "obsd-compat" || top == "dmabuf")
           && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null))
          || rel == "nvidia-drm" || rel == "nvidia-drm/nvidia_drm_bar1.h";
   }
@@ -57,7 +58,7 @@
 
 derivation {
   name = "nouveau-driver"; pname = "nouveau-driver";
-  inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
+  inherit system gate kernelNd solnixDev ld portSrc obsdDrm dmabuf;
   # The module is a copy of object code: it must name no store path.
   allowedReferences = [ ];
   builder = "/usr/bin/bash";
@@ -106,9 +107,11 @@ derivation {
     # in place of the stubs; this copy only, so i915's compat is unchanged.
     ( cd "$C" && patch -p1 --no-backup-if-mismatch -F0 < "$N/port/obsd-compat-dma32.patch" ) >&2
     ( cd "$C" && patch -p1 --no-backup-if-mismatch -F0 < "$N/port/obsd-compat-busdma.patch" ) >&2
-    ( cd "$C" && gmake obj GATE_INC="$gate/usr/include" ) > "$T/compat.log" 2>&1 \
+    # misc/dmabuf's slot table (dmabuf/obsd_dmabuf.c) in place of obsd_file.c's private one
+    ( cd "$C" && gmake -f Makefile -f "$P/dmabuf/compat.mk" shared GATE_INC="$gate/usr/include" ) > "$T/compat.log" 2>&1 \
       || { tail -20 "$T/compat.log" >&2; exit 1; }
     grep -q -- '-mno-sse' "$T/compat.log" || { echo "FATAL: obsd-compat built without -mno-sse" >&2; exit 1; }
+    [ -f "$C/obsd_dmabuf.o" ] && [ ! -f "$C/obsd_file.o" ] || { echo "FATAL: compat is not the shared-table set" >&2; exit 1; }
     ls "$W"/obj/*.o "$C"/obsd_*.o > "$T/objs.txt"
     nobj=$(grep -c . "$T/objs.txt")
 
@@ -121,9 +124,9 @@ derivation {
 
     # --- GATE: symbols ----------------------------------------------------------
     cd "$T"
-    ksyms() {   # exported globals of unix + genunix + misc/acpica + misc/gfx_private under $1
+    ksyms() {   # exported globals of unix + genunix + misc/acpica + misc/gfx_private under $1, + misc/dmabuf
       for k in "$1/platform/i86pc/kernel/amd64/unix" "$1/kernel/amd64/genunix" "$1/kernel/misc/amd64/acpica" \
-               "$1/platform/i86pc/kernel/misc/amd64/gfx_private"; do
+               "$1/platform/i86pc/kernel/misc/amd64/gfx_private" "$dmabuf/kernel/misc/amd64/dmabuf"; do
         [ -f "$k" ] || { echo "FATAL: reference kernel $k missing" >&2; exit 1; }
         $NM -p "$k"
       done | awk '$2 ~ /^[TDBRC]$/ {print $3}' | sort -u

@@ -1046,9 +1046,10 @@ static struct dev_ops nouveau_il_dev_ops = {
 
 /*
  * _DSM, _ROM and the GPU's ACPI node (port/include/linux/acpi.h) are
- * misc/acpica's; gfxp_umem_* (devmap) are misc/gfx_private's, as for i915.
+ * misc/acpica's; gfxp_umem_* (devmap) are misc/gfx_private's, as for i915;
+ * the dma-buf slot table (fnew, fd_getfile) is misc/dmabuf's.
  */
-char _depends_on[] = "misc/acpica misc/gfx_private";
+char _depends_on[] = "misc/acpica misc/gfx_private misc/dmabuf";
 
 static struct modldrv nouveau_il_modldrv = {
 	&mod_driverops,

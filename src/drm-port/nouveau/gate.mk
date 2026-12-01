@@ -60,14 +60,18 @@ DF += -include $(HERE)/port/nv_busdma.h
 
 # Symbols the module may take from the kernel: unix, genunix, and the misc modules a GPU driver depends on
 # (gfx_private for the console handover, as i915; acpica for _DSM/_PR3).
+# DMABUF_MOD: a built misc/dmabuf (pkgs.solnix.dmabuf-module's kernel/misc/amd64/dmabuf), whose exports resolve
+# the shared dma-buf table's calls; unset, they count as unresolved.
+DMABUF_MOD ?=
 KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genunix \
-             $(GATE)/platform/i86pc/kernel/misc/amd64/gfx_private $(GATE)/kernel/misc/amd64/acpica
+             $(GATE)/platform/i86pc/kernel/misc/amd64/gfx_private $(GATE)/kernel/misc/amd64/acpica $(DMABUF_MOD)
 
 .PHONY: gate strict tree objs link negctl cc1
 .DEFAULT_GOAL := gate
 
 $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch \
-            $(HERE)/port/ttm-tt-nocopyswap.patch $(PORT)/i915/obsd-minorindex.patch $(PORT)/i915/obsd-jiffies.patch
+            $(HERE)/port/ttm-tt-nocopyswap.patch $(PORT)/i915/obsd-minorindex.patch $(PORT)/i915/obsd-jiffies.patch \
+            $(PORT)/dmabuf/obsd-primeimport.patch
 	mkdir -p $(W)
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
@@ -87,6 +91,8 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-minorindex.patch
 	# jiffies read from lbolt on each use (as i915-driver.nix).
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-jiffies.patch
+	# a foreign dma-buf (misc/dmabuf hands them to every registered driver) is EOPNOTSUPP, not the notyet panic
+	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/dmabuf/obsd-primeimport.patch
 	# obsd-compat/obsd_vm.c defines kmap_atomic_prot/kunmap_atomic; rename OpenBSD's, as i915-driver.nix does.
 	$(SED) -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$$/obsd_orig_kunmap_atomic(void *addr)/' $(W)/obsd.new/drm_linux.c
 	test $$(grep -c '^obsd_orig_k' $(W)/obsd.new/drm_linux.c) -eq 2
@@ -140,13 +146,13 @@ cc1: $(W)/.tree
 # below 4 GB) and port/obsd-compat-busdma.patch (TTM's bus_dma calls are port/nv_busdma.c's), so
 # obsd-compat/ itself, which i915 and nvidia-drm build from, is unchanged.  W is fresh per run (see the
 # header), so compat/ is new here.
-$(W)/compat/obsd_kern.o: $(HERE)/port/obsd-compat-dma32.patch $(HERE)/port/obsd-compat-busdma.patch
+$(W)/compat/obsd_kern.o: $(HERE)/port/obsd-compat-dma32.patch $(HERE)/port/obsd-compat-busdma.patch $(PORT)/dmabuf/compat.mk
 	mkdir -p $(W)/compat && cp $(COMPAT)/*.c $(COMPAT)/*.h $(COMPAT)/Makefile $(W)/compat/
 	for d in dev lib machine sys uvm ddb; do cp -R $(COMPAT)/$$d $(W)/compat/; done
 	chmod -R u+w $(W)/compat
 	cd $(W)/compat && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-compat-dma32.patch
 	cd $(W)/compat && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-compat-busdma.patch
-	cd $(W)/compat && gmake obj GATE_INC=$(INC) CC=$(CC)
+	cd $(W)/compat && gmake -f Makefile -f $(PORT)/dmabuf/compat.mk shared GATE_INC=$(INC) CC=$(CC)
 
 $(W)/.link: $(W)/.objs $(W)/compat/obsd_kern.o
 	ls $(W)/obj/*.o > $(W)/link-objs.txt
