@@ -953,6 +953,16 @@ let
     '' ];
   };
 
+  # solnix-loudness -- the leveller and limiter LADSPA plugin of services.pipewire.loudness (./audio/solnix-loudness.nix).
+  solnix-loudness = import ./audio/solnix-loudness.nix {
+    inherit libc world; inherit (srcPkgs) coreutils findutils gnugrep; inherit (cli) ladspa-header;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # libfuse-solnix -- the FUSE 3 low-level API over a loopback NFSv3 server (no FUSE kernel module on illumos).
   libfuse-solnix = import ./libfuse-solnix.nix {
     inherit libc world; inherit (srcPkgs) coreutils findutils gnugrep;
@@ -1885,7 +1895,7 @@ in
   # tree when hardware.wirelessIwm.attachAtBoot. mkIwmKernel/iwmFirmware take
   # the unfree opt-in so the blob stays out of any non-opted closure.
   inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp solnix-sandbox
-    libfuse-solnix;
+    libfuse-solnix solnix-loudness;
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
   inherit ibtFirmware sof-firmware;
   inherit (bluetooth) btintelfw hcitest;
