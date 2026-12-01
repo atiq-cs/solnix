@@ -94,11 +94,20 @@ weston's output:
 | unpatched, the same | llvmpipe (EGL dropped Zink) | 231939 |
 | patched, GALLIUM_DRIVER=zink MESA_VK_WSI_DEBUG=sw | zink Vulkan 1.4 (llvmpipe) | 0 (the black window above) |
 
-Zink on NVK through nvrun has not run on an A10G yet.
+On an A10G (g5.2xlarge, 2026-12-01): main's kernel, nouveau 27wznx9y, mesa fxbcadff and nvrun s4c2fk2y, the same
+client and census, run as an unprivileged user.  On weston-pixman, `nvrun eglwl` reports "zink Vulkan 1.4 (NVIDIA
+A10G (NVK GA102))" and puts all 231939 client pixels on screen in 10 runs of 10, at about 1100-1180 fps (640x480).
+GALLIUM_DRIVER=zink instead of the override gives zink on NVK and a black window (0 pixels, 2 runs of 2), and dropping
+the override gives llvmpipe.  Inside a nested cosmic-comp that composites with zink on NVK, the same client draws
+its window at 175-179 fps.  The client asks for wl_shm buffers only.  Note that Zink's clear colour comes out one
+step darker in red than llvmpipe's (25 against 26), so the census allows plus or minus one.
 
-On lixi the session composites on iris and may advertise linux-dmabuf, and then EGL takes its drm path with Zink and
-might try to hand NVK buffers to i915.  nouveau exports no dma-buf today, and i915's import of a foreign one is the
-`notyet` panic path (docs/x1-gpu-runtime-audit.md).  So don't run Zink GL apps on lixi until a g5 run with a
-dma-buf-capable compositor shows which path they take.  nvrun's Vulkan path is safe there: MESA_VK_WSI_DEBUG=sw never
-offers the compositor a dma-buf.  Note that GALLIUM_DRIVER=zink gives black windows; don't use it.
+That nested cosmic-comp offers no linux-dmabuf (its winit backend can't bind one on the host's EGL), so EC2 has not
+shown the case lixi has: a compositor on i915's KMS that offers linux-dmabuf, where EGL takes its drm platform.
+There Zink still renders on NVK (nvrun's VK_DRIVER_FILES lists only NVK) and kopper presents through the Vulkan WSI,
+which MESA_VK_WSI_DEBUG=sw keeps on wl_shm.  Even if a buffer did go the other way, no foreign dma-buf can reach
+i915's import: obsd-compat's fd_getfile accepts only i915's own dma-buf minors, and nouveau can't export one yet.
+So the `notyet` panic path in i915's import (docs/x1-gpu-runtime-audit.md) stays unreachable.  Run the first Zink GL
+app on lixi with the maintainer anyway, after the Vulkan one.  Note that GALLIUM_DRIVER=zink gives black windows;
+don't use it.
 Xwayland's glxgears path does not exist: mesa and Xwayland are built without GLX.
