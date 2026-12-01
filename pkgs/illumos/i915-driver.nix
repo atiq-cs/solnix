@@ -13,7 +13,7 @@
 #
 # GATE (fail closed). The build FAILS unless:
 #   * unresolved = 0 against the gate proto kernel and against kernelNd
-#     (unix + genunix + misc/gfx_private, the module's _depends_on);
+#     (unix + genunix + misc/gfx_private + misc/dmabuf, the module's _depends_on);
 #   * the module exports no global but _init/_fini/_info/_depends_on (krtld
 #     looks _depends_on up by name, kobj.c depends_on; it must stay global);
 #   * no module global collides with a global of kernelNd's unix, genunix or
@@ -43,19 +43,20 @@
 , kernelNd                   # pkgs.solnix.kernelNd: the kernel the images ship
 , solnixDev                  # gcc 14.3.0 + binutils (gobjdump) + gmake on PATH
 , ld                         # pkgs.solnix.ld: the gate link-editor slice
+, dmabuf                     # pkgs.solnix.dmabuf-module: misc/dmabuf, a _depends_on (its exports resolve here)
 , kmodPath ? null             # wave6: store bin dirs replacing /usr/bin:/usr/sbin:/usr/gnu/bin (default.nix kmodTools); null = old
 , pathGate ? null
 , system ? "x86_64-solaris"
 , portSrc ? builtins.path {
     path = ../../src/drm-port;
     name = "solnix-drm-port-i915-src";
-    # only the two directories the module is built from, without objects
+    # the directories the module is built from, without objects
     filter = path: type:
       let
         base = toString ../../src/drm-port;
         rel = builtins.substring (builtins.stringLength base + 1) 1000 (toString path);
         top = builtins.head (builtins.split "/" rel);
-      in (top == "i915" || top == "obsd-compat")
+      in (top == "i915" || top == "obsd-compat" || top == "dmabuf")
          && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null);
   }
 , obsdDrm ? derivation {
@@ -80,7 +81,7 @@
 
 derivation {
   name = "i915-driver"; pname = "i915-driver";
-  inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
+  inherit system gate kernelNd solnixDev ld portSrc obsdDrm dmabuf;
   # The module is a copy of object code: it must name no store path (gcc's
   # __FILE__ of a gate header would otherwise pull the whole proto in).
   allowedReferences = [ ];
@@ -140,6 +141,9 @@ derivation {
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-minorindex.patch" ) >&2
     # jiffies is read from lbolt on each use (obsd-compat/obsd_time.c), not a variable a 10 ms ddi_periodic refreshed.
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-jiffies.patch" ) >&2
+    # misc/dmabuf hands every registered driver a foreign dma-buf: its import is EOPNOTSUPP, never the notyet panic.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/dmabuf/obsd-primeimport.patch" ) >&2
+    ! grep -q 'panic(__func__)' "$O/drm_prime.c" "$O/i915/gem/i915_gem_dmabuf.c" || { echo "FATAL: obsd-primeimport.patch not applied" >&2; exit 1; }
     grep -q 'obsd_jiffies()$' "$O/include/linux/jiffies.h" || { echo "FATAL: obsd-jiffies.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
@@ -179,8 +183,10 @@ derivation {
     fi
     nobj=$(ls "$W"/obj/*.o | grep -c .)
     [ "$nobj" -eq "$nf" ] || { echo "FATAL: $nobj objects for $nf files" >&2; exit 1; }
-    ( cd "$C" && gmake obj GATE_INC="$G" ) > "$W/compat.log" 2>&1 || { tail -20 "$W/compat.log" >&2; exit 1; }
+    # misc/dmabuf's slot table (dmabuf/obsd_dmabuf.c) in place of obsd_file.c's private one
+    ( cd "$C" && gmake -f Makefile -f "$P/dmabuf/compat.mk" shared GATE_INC="$G" ) > "$W/compat.log" 2>&1 || { tail -20 "$W/compat.log" >&2; exit 1; }
     grep -q -- '-mno-sse' "$W/compat.log" || { echo "FATAL: obsd-compat built without -mno-sse" >&2; exit 1; }
+    [ -f "$C/obsd_dmabuf.o" ] && [ ! -f "$C/obsd_file.o" ] || { echo "FATAL: compat is not the shared-table set" >&2; exit 1; }
     gcc $F -I$P/i915 -I$P/i915/openbsd-orig/include -Werror -Wall \
       -c "$P/i915/i915_illumos.c" -o "$W/i915_illumos.o"
     gcc $F -I$P/i915 -c "$P/i915/i915_drmglue.c" -o "$W/i915_drmglue.o" > "$W/drmglue.log" 2>&1 \
@@ -199,9 +205,9 @@ derivation {
 
     # --- GATE: symbols --------------------------------------------------------
     cd "$W"
-    ksyms() {   # exported globals of unix + genunix + misc/gfx_private under $1
+    ksyms() {   # exported globals of unix + genunix + misc/gfx_private under $1, + misc/dmabuf
       for k in "$1/platform/i86pc/kernel/amd64/unix" "$1/kernel/amd64/genunix" \
-               "$1/platform/i86pc/kernel/misc/amd64/gfx_private"; do
+               "$1/platform/i86pc/kernel/misc/amd64/gfx_private" "$dmabuf/kernel/misc/amd64/dmabuf"; do
         [ -f "$k" ] || { echo "FATAL: reference kernel $k missing" >&2; exit 1; }
         $NM -p "$k"
       done | awk '$2 ~ /^[TDBRC]$/ {print $3}' | sort -u
