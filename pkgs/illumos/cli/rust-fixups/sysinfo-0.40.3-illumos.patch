@@ -7,6 +7,9 @@ a kernel without scripts/patches/0039. solnix addition: coretemp's ksensor nodes
 labels Linux's coretemp hwmon gives them ("coretemp Package id N", "coretemp Core M"). solnix
 addition: a ZFS Disk's I/O is its own dataset's logical bytes, from its file system's unix:0:vopstats_<fsid> kstat
 (read_bytes/write_bytes; fsid = the mnttab dev= option), as OpenZFS's per-dataset objset kstats count on Linux.
+solnix addition: Gpus' total_memory/used_memory for an nvidia GPU come from the driver's nvidia:N:mem kstat (src/drm-port/
+nvidia-oss/patches/0040), which never wakes the GPU: total once RM has read it, used only while RM manages the GPU and
+the reading is at most 5 s old (nvidia:N:rtd3 rm_up, age_s); the illumos kstat reader builds with the gpu feature too.
 
 diff -ruN a/src/common/component.rs b/src/common/component.rs
 --- a/src/common/component.rs
@@ -123,7 +126,7 @@ diff -ruN a/src/lib.rs b/src/lib.rs
 diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 --- a/src/unix/illumos/component.rs
 +++ b/src/unix/illumos/component.rs
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,370 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::CStr;
@@ -243,7 +246,9 @@ diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 +    pub(crate) fn refresh(&mut self) {
 +        self.temperature = match &self.source {
 +            Source::Sensor(path) => read_temperature(path),
-+            Source::Kstat(index) => KstatReader::new().and_then(|reader| read_kstat(&reader, *index)).flatten(),
++            Source::Kstat(index) => KstatReader::new()
++                .and_then(|reader| read_kstat(&reader, *index))
++                .flatten(),
 +        };
 +        if let Some(temperature) = self.temperature {
 +            self.max = Some(self.max.map_or(temperature, |max| max.max(temperature)));
@@ -384,7 +389,12 @@ diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 +fn read_kstat(reader: &KstatReader, index: usize) -> Option<Option<f32>> {
 +    let (module, instance, name, statistic, _, _) = KSTAT_TEMPERATURES[index];
 +    let record = reader.lookup(Some(module), instance, Some(name))?;
-+    Some(record.signed(statistic).filter(|value| *value >= 0).map(|value| value as f32))
++    Some(
++        record
++            .signed(statistic)
++            .filter(|value| *value >= 0)
++            .map(|value| value as f32),
++    )
 +}
 +
 +fn temperature_from_scalar(scalar: &SensorIoctlScalar) -> Option<f32> {
@@ -444,11 +454,27 @@ diff -ruN a/src/unix/illumos/component.rs b/src/unix/illumos/component.rs
 +        let root = Path::new(SENSOR_ROOT);
 +        let names = |node: &str| component_names(&root.join(node), root);
 +        let owned = |id: &str, label: &str| (id.to_owned(), label.to_owned());
-+        assert_eq!(names("cpu/chip0"), owned("cpu/chip0", "coretemp Package id 0"));
-+        assert_eq!(names("cpu/chip0.core0"), owned("cpu/chip0.core0", "coretemp Core 0"));
-+        assert_eq!(names("cpu/chip1.core31"), owned("cpu/chip1.core31", "coretemp Core 31"));
++        assert_eq!(
++            names("cpu/chip0"),
++            owned("cpu/chip0", "coretemp Package id 0")
++        );
++        assert_eq!(
++            names("cpu/chip0.core0"),
++            owned("cpu/chip0.core0", "coretemp Core 0")
++        );
++        assert_eq!(
++            names("cpu/chip1.core31"),
++            owned("cpu/chip1.core31", "coretemp Core 31")
++        );
 +        // Not coretemp's: the label stays the path.
-+        for node in ["cpu/procnode.0", "cpu/chip", "cpu/chip0.core", "cpu/chip01", "cpu/chip0.core+1", "pch/ts.0"] {
++        for node in [
++            "cpu/procnode.0",
++            "cpu/chip",
++            "cpu/chip0.core",
++            "cpu/chip01",
++            "cpu/chip0.core+1",
++            "pch/ts.0",
++        ] {
 +            assert_eq!(names(node), owned(node, node));
 +        }
 +    }
@@ -1207,10 +1233,16 @@ diff -ruN a/src/unix/illumos/disk.rs b/src/unix/illumos/disk.rs
 diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 --- a/src/unix/illumos/ffi.rs
 +++ b/src/unix/illumos/ffi.rs
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,243 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +use libc::c_void;
 +use libc::{c_char, c_int};
 +
@@ -1245,13 +1277,25 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +const _: [(); 8] = [(); std::mem::size_of::<SwapTable>()];
 +
 +#[repr(C)]
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) struct KstatCtl {
 +    _private: [u8; 0],
 +}
 +
 +#[repr(C)]
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) struct Kstat {
 +    _private: [u8; 0],
 +}
@@ -1273,7 +1317,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[repr(C)]
 +#[derive(Copy, Clone)]
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) struct KstatString {
 +    pub(crate) ptr: *const c_char,
 +    pub(crate) len: u32,
@@ -1282,7 +1332,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[repr(C)]
 +#[derive(Copy, Clone)]
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) union KstatValue {
 +    pub(crate) chars: [c_char; 16],
 +    pub(crate) i32_: i32,
@@ -1293,7 +1349,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +}
 +
 +#[repr(C)]
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) struct KstatNamed {
 +    pub(crate) name: [c_char; 31],
 +    pub(crate) data_type: u8,
@@ -1302,13 +1364,37 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +
 +#[cfg(feature = "system")]
 +pub(crate) const KSTAT_DATA_CHAR: u8 = 0;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) const KSTAT_DATA_INT32: u8 = 1;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) const KSTAT_DATA_UINT32: u8 = 2;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) const KSTAT_DATA_INT64: u8 = 3;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) const KSTAT_DATA_UINT64: u8 = 4;
 +#[cfg(feature = "system")]
 +pub(crate) const KSTAT_DATA_STRING: u8 = 9;
@@ -1333,7 +1419,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +#[cfg(feature = "disk")]
 +const _: [(); 80] = [(); std::mem::size_of::<KstatIo>()];
 +
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +#[link(name = "kstat")]
 +unsafe extern "C" {
 +    pub(crate) fn kstat_open() -> *mut KstatCtl;
@@ -1345,7 +1437,13 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +        name: *const c_char,
 +    ) -> *mut Kstat;
 +    pub(crate) fn kstat_read(ctl: *mut KstatCtl, stat: *mut Kstat, data: *mut c_void) -> c_int;
-+    #[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++    #[cfg(any(
++        feature = "component",
++        feature = "disk",
++        feature = "gpu",
++        feature = "network",
++        feature = "system"
++    ))]
 +    pub(crate) fn kstat_data_lookup(stat: *mut Kstat, name: *const c_char) -> *mut c_void;
 +}
 +
@@ -1358,9 +1456,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 +    pub(crate) fn di_child_node(node: *mut DevInfoNode) -> *mut DevInfoNode;
 +    #[cfg(feature = "gpu")]
 +    pub(crate) fn di_sibling_node(node: *mut DevInfoNode) -> *mut DevInfoNode;
-+    #[cfg(feature = "disk")]
 +    pub(crate) fn di_driver_name(node: *mut DevInfoNode) -> *const c_char;
-+    #[cfg(feature = "disk")]
 +    pub(crate) fn di_instance(node: *mut DevInfoNode) -> c_int;
 +    pub(crate) fn di_prop_lookup_ints(
 +        dev: libc::dev_t,
@@ -1384,7 +1480,7 @@ diff -ruN a/src/unix/illumos/ffi.rs b/src/unix/illumos/ffi.rs
 diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 --- a/src/unix/illumos/gpu.rs
 +++ b/src/unix/illumos/gpu.rs
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,439 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::CStr;
@@ -1394,6 +1490,7 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +use crate::{Gpu, PCI};
 +
 +use super::ffi;
++use super::kstat::KstatReader;
 +
 +const CLASS_CODE_PROPERTY: &CStr = c"class-code";
 +const DEVICE_ID_PROPERTY: &CStr = c"device-id";
@@ -1415,8 +1512,23 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +    pci: PCI,
 +    vendor: Option<String>,
 +    model: Option<String>,
++    // The bound driver's instance, for its kstats (nvidia only, for now).
++    nvidia_instance: Option<i32>,
++    memory: Option<MemoryReading>,
 +    pub(crate) updated: bool,
 +}
++
++// The nvidia driver's nvidia:N:mem kstat.  The driver fills it while its
++// resource manager has the GPU up and keeps the last values while the GPU is
++// off; reading it never wakes the GPU.  `used` is None when the reading is
++// stale: RM not managing the GPU now, or not for MEM_FRESH_S seconds.
++#[derive(Clone, Copy, Debug, PartialEq)]
++struct MemoryReading {
++    total: u64,
++    used: Option<u64>,
++}
++
++const MEM_FRESH_S: u64 = 5;
 +
 +impl GpuInner {
 +    pub(crate) fn pci(&self) -> &PCI {
@@ -1436,11 +1548,11 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +    }
 +
 +    pub(crate) fn total_memory(&self) -> Option<u64> {
-+        None
++        self.memory.map(|m| m.total)
 +    }
 +
 +    pub(crate) fn used_memory(&self) -> Option<u64> {
-+        None
++        self.memory.and_then(|m| m.used)
 +    }
 +}
 +
@@ -1454,6 +1566,7 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +            sysinfo_debug!("failed to create a libdevinfo snapshot");
 +            return;
 +        };
++        let kstats = KstatReader::new();
 +
 +        snapshot.for_each_node(|node| {
 +            let node = DevInfoNode { node };
@@ -1468,8 +1581,14 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +                return;
 +            };
 +            let pci = pci_from_reg(reg as u32);
++            let nvidia_instance = node.nvidia_instance();
++            let memory = nvidia_instance
++                .zip(kstats.as_ref())
++                .and_then(|(instance, kstats)| nvidia_memory(kstats, instance));
 +
 +            if let Some(gpu) = self.gpus.iter_mut().find(|gpu| gpu.inner.pci == pci) {
++                gpu.inner.nvidia_instance = nvidia_instance;
++                gpu.inner.memory = memory;
 +                gpu.inner.updated = true;
 +                return;
 +            }
@@ -1495,6 +1614,8 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +                    pci,
 +                    vendor,
 +                    model,
++                    nvidia_instance,
++                    memory,
 +                    updated: true,
 +                },
 +            });
@@ -1546,6 +1667,19 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +}
 +
 +impl DevInfoNode {
++    // The instance of the nvidia driver bound to this node, if it is bound.
++    fn nvidia_instance(&self) -> Option<i32> {
++        // SAFETY: The node belongs to a live snapshot; the name, when present, is a
++        // NUL-terminated string owned by it.
++        let driver = unsafe { ffi::di_driver_name(self.node) };
++        if driver.is_null() || unsafe { CStr::from_ptr(driver) } != c"nvidia" {
++            return None;
++        }
++        // SAFETY: Same as above.
++        let instance = unsafe { ffi::di_instance(self.node) };
++        (instance >= 0).then_some(instance)
++    }
++
 +    fn integer_property(&self, name: &CStr) -> Option<i32> {
 +        let mut value = std::ptr::null_mut();
 +        // SAFETY: The node and property name are valid, and `value` points to writable storage.
@@ -1579,6 +1713,36 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +            )
 +        }
 +    }
++}
++
++fn nvidia_memory(kstats: &KstatReader, instance: i32) -> Option<MemoryReading> {
++    let mem = kstats.lookup(Some(c"nvidia"), instance, Some(c"mem"))?;
++    let rm_up = kstats
++        .lookup(Some(c"nvidia"), instance, Some(c"rtd3"))
++        .and_then(|rtd3| rtd3.integer("rm_up"));
++    memory_reading(
++        mem.integer("valid")?,
++        mem.integer("total_bytes")?,
++        mem.integer("used_bytes")?,
++        mem.integer("age_s")?,
++        rm_up,
++    )
++}
++
++// `rm_up` is the rtd3 kstat's rm_up, None when the GPU has no RTD3 (the driver
++// never powers it off; age_s alone says when RM went down).
++fn memory_reading(
++    valid: u64,
++    total: u64,
++    used: u64,
++    age_s: u64,
++    rm_up: Option<u64>,
++) -> Option<MemoryReading> {
++    if valid == 0 || total == 0 {
++        return None;
++    }
++    let used = (rm_up != Some(0) && age_s <= MEM_FRESH_S).then_some(used.min(total));
++    Some(MemoryReading { total, used })
 +}
 +
 +fn is_display_controller(class_code: u32) -> bool {
@@ -1652,6 +1816,36 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 +    use std::io::Cursor;
 +
 +    use super::*;
++
++    #[test]
++    fn memory_readings() {
++        let total = 24_146_608_128;
++        // never read: no memory at all
++        assert_eq!(memory_reading(0, 0, 0, 0, None), None);
++        // fresh, RM up (or no RTD3 on this GPU)
++        let fresh = Some(MemoryReading {
++            total,
++            used: Some(3 << 20),
++        });
++        assert_eq!(memory_reading(1, total, 3 << 20, 1, Some(1)), fresh);
++        assert_eq!(memory_reading(1, total, 3 << 20, 1, None), fresh);
++        // RM down (the GPU is off, or RM shut down): the total only
++        let stale = Some(MemoryReading { total, used: None });
++        assert_eq!(memory_reading(1, total, 3 << 20, 1, Some(0)), stale);
++        // the last answer is old: RM went down on a GPU without RTD3, or its locks stayed busy
++        assert_eq!(
++            memory_reading(1, total, 3 << 20, MEM_FRESH_S + 1, None),
++            stale
++        );
++        // a used value above the total is clamped
++        assert_eq!(
++            memory_reading(1, total, total + 1, 0, None),
++            Some(MemoryReading {
++                total,
++                used: Some(total)
++            })
++        );
++    }
 +
 +    #[test]
 +    fn display_controller_class() {
@@ -1729,11 +1923,17 @@ diff -ruN a/src/unix/illumos/gpu.rs b/src/unix/illumos/gpu.rs
 diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 --- a/src/unix/illumos/kstat.rs
 +++ b/src/unix/illumos/kstat.rs
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,161 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::CStr;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +use std::ffi::CString;
 +use std::ptr;
 +
@@ -1760,7 +1960,13 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 +        }
 +    }
 +
-+    #[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++    #[cfg(any(
++        feature = "component",
++        feature = "disk",
++        feature = "gpu",
++        feature = "network",
++        feature = "system"
++    ))]
 +    pub(crate) fn lookup(
 +        &self,
 +        module: Option<&CStr>,
@@ -1806,13 +2012,25 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 +    }
 +}
 +
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +pub(crate) struct KstatRecord<'a> {
 +    _reader: &'a KstatReader,
 +    stat: *mut ffi::Kstat,
 +}
 +
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +impl KstatRecord<'_> {
 +    fn named(&self, name: &str) -> Option<&ffi::KstatNamed> {
 +        let name = CString::new(name).ok()?;
@@ -1870,7 +2088,7 @@ diff -ruN a/src/unix/illumos/kstat.rs b/src/unix/illumos/kstat.rs
 diff -ruN a/src/unix/illumos/mod.rs b/src/unix/illumos/mod.rs
 --- a/src/unix/illumos/mod.rs
 +++ b/src/unix/illumos/mod.rs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,109 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +#[cfg(any(
@@ -1881,7 +2099,13 @@ diff -ruN a/src/unix/illumos/mod.rs b/src/unix/illumos/mod.rs
 +    feature = "system"
 +))]
 +mod ffi;
-+#[cfg(any(feature = "component", feature = "disk", feature = "network", feature = "system"))]
++#[cfg(any(
++    feature = "component",
++    feature = "disk",
++    feature = "gpu",
++    feature = "network",
++    feature = "system"
++))]
 +mod kstat;
 +
 +cfg_select! {
@@ -2121,7 +2345,7 @@ diff -ruN a/src/unix/illumos/network_common.rs b/src/unix/illumos/network_common
 diff -ruN a/src/unix/illumos/network.rs b/src/unix/illumos/network.rs
 --- a/src/unix/illumos/network.rs
 +++ b/src/unix/illumos/network.rs
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,270 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::collections::{HashMap, hash_map};
@@ -2243,7 +2467,10 @@ diff -ruN a/src/unix/illumos/network.rs b/src/unix/illumos/network.rs
 +            };
 +            let counters = record.as_ref().map(read_counters).unwrap_or_default();
 +            let mtu = read_mtu(bytes);
-+            let link_speed = record.as_ref().and_then(|r| r.integer("ifspeed")).filter(|s| *s != 0);
++            let link_speed = record
++                .as_ref()
++                .and_then(|r| r.integer("ifspeed"))
++                .filter(|s| *s != 0);
 +            let mac_addr = read_mac_addr(bytes);
 +
 +            match self.interfaces.entry(name) {
