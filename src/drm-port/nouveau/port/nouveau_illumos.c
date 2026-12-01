@@ -103,6 +103,7 @@ struct nouveau_il {
 	struct device		il_parent;	/* the "pci" parent */
 	struct drm_device	*il_drm;	/* drm_attach_pci's device */
 	int			il_bus, il_dev, il_fn;
+	int			il_cardn;	/* the N of card<N>, -1 unset */
 	kmutex_t		il_lock;	/* drm attach, detach, power */
 	int			il_drm_state;	/* 0 not up, 1 up, -1 failed */
 	int			il_drmunit;	/* drm_cd unit */
@@ -152,6 +153,8 @@ static void *nouveau_il_state;
 static id_space_t *nouveau_il_clones;
 /* Instance of each interrupt cookie (nouveau_il_irq_dip). */
 static dev_info_t *nouveau_il_dips[NOUVEAU_IL_MAXUNIT];
+/* nouveau.conf's drm-card-base, as the last attach read it (default 0). */
+static int nouveau_il_card_base;
 
 /*
  * Count one call of nouveau's interrupt handler for the instance behind
@@ -328,6 +331,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	il = ddi_get_soft_state(nouveau_il_state, inst);
 	il->il_dip = dip;
+	il->il_cardn = -1;
 	if (pci_config_setup(dip, &il->il_cfg) != DDI_SUCCESS)
 		goto fail;
 	ven = pci_config_get16(il->il_cfg, PCI_ID_REG);
@@ -354,17 +358,23 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	 * The names are global (/dev/dri/<name>, devlink.tab's
 	 * ddi_display:drm rule), so they count from "drm-card-base"
 	 * (nouveau.conf, default 0), as nvidia_drm.conf's: a hybrid laptop
-	 * where i915 is card0 sets 1.
+	 * where i915 is card0 sets 1.  The minor's instance field is that N,
+	 * not the driver instance: libdrm (drm_minor) and drm-rs name a node
+	 * from the field alone and require /dev/dri/card<field> to carry the
+	 * node's dev_t, as nvidia_drm_minor.h explains.  With the driver
+	 * instance there, card1 resolved to card0's name, and no DRM client
+	 * (NVK's device scan, smithay's DrmNode) saw card1 as a DRM device.
 	 */
-	base = ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
-	    "drm-card-base", 0) + inst;
+	nouveau_il_card_base = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "drm-card-base", 0);
+	base = nouveau_il_card_base + inst;
 	(void) snprintf(card, sizeof (card), "card%d", base);
 	(void) snprintf(render, sizeof (render), "renderD%d", 128 + base);
 	if (ddi_create_minor_node(dip, card, S_IFCHR,
-	    I915_IL_MINOR(inst, I915_IL_CARD, 0), DDI_NT_DISPLAY_DRM, 0) !=
+	    I915_IL_MINOR(base, I915_IL_CARD, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS ||
 	    ddi_create_minor_node(dip, render, S_IFCHR,
-	    I915_IL_MINOR(inst, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
+	    I915_IL_MINOR(base, I915_IL_RENDER, 0), DDI_NT_DISPLAY_DRM, 0) !=
 	    DDI_SUCCESS) {
 		ddi_remove_minor_node(dip, NULL);
 		cv_destroy(&il->il_pmcv);
@@ -432,6 +442,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		mutex_exit(&il->il_lock);
 	}
 	nouveau_il_dips[inst] = dip;
+	il->il_cardn = base;
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
 	    "open, %s until then\n", inst, ven,
 	    pci_config_get16(il->il_cfg, PCI_ID_REG + 2),
@@ -649,13 +660,35 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	return (DDI_SUCCESS);
 }
 
+/*
+ * The driver instance behind a minor, whose instance field is the N of
+ * card<N> (nouveau_il_attach): an attached instance is found by its N, one
+ * not attached yet as N - drm-card-base.  -1 for neither.
+ */
+static int
+nouveau_il_minor_inst(minor_t m)
+{
+	struct nouveau_il *il;
+	int n = (int)I915_IL_INST(m), i;
+
+	for (i = 0; i < NOUVEAU_IL_MAXUNIT; i++) {
+		il = ddi_get_soft_state(nouveau_il_state, i);
+		if (il != NULL && il->il_cardn == n)
+			return (i);
+	}
+	i = n - nouveau_il_card_base;
+	return (i >= 0 && i < NOUVEAU_IL_MAXUNIT ? i : -1);
+}
+
 static int
 nouveau_il_getinfo(dev_info_t *dip, ddi_info_cmd_t cmd, void *arg, void **res)
 {
 	struct nouveau_il *il;
-	int inst = (int)I915_IL_INST(getminor((dev_t)arg));
+	int inst = nouveau_il_minor_inst(getminor((dev_t)arg));
 
 	(void) dip;
+	if (inst < 0)
+		return (DDI_FAILURE);
 	switch (cmd) {
 	case DDI_INFO_DEVT2DEVINFO:
 		il = ddi_get_soft_state(nouveau_il_state, inst);
@@ -681,8 +714,9 @@ extern int drmioctl(dev_t, u_long, caddr_t, int, struct proc *);
 static struct nouveau_il *
 nouveau_il_get(dev_t dev)
 {
-	return (ddi_get_soft_state(nouveau_il_state,
-	    (int)I915_IL_INST(getminor(dev))));
+	int inst = nouveau_il_minor_inst(getminor(dev));
+
+	return (inst < 0 ? NULL : ddi_get_soft_state(nouveau_il_state, inst));
 }
 
 /* The dev_t drm sees: same major, the OpenBSD minor (i915_drmioc.h). */
