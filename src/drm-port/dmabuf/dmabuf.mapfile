@@ -1,0 +1,24 @@
+#
+# dmabuf.mapfile -- misc/dmabuf exports the module entry points and its
+# interface (dmabuf_il.h); everything else is local.
+#
+$mapfile_version 2
+
+SYMBOL_SCOPE {
+	global:
+		_init;
+		_fini;
+		_info;
+		dmabuf_il_register;
+		dmabuf_il_unregister;
+		dmabuf_il_fnew;
+		dmabuf_il_frele;
+		dmabuf_il_get;
+		dmabuf_il_insert;
+		dmabuf_il_getfile;
+		dmabuf_il_lastclose;
+		dmabuf_il_pin;
+		dmabuf_il_unpin;
+	local:
+		*;
+};

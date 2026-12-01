@@ -796,8 +796,9 @@ static struct dev_ops i915_il_dev_ops = {
 	.devo_quiesce = ddi_quiesce_not_supported,
 };
 
-/* gfxp_fb_* and gfxp_umem_* live in misc/gfx_private, as for vgatext. */
-char _depends_on[] = "misc/gfx_private";
+/* gfxp_fb_* and gfxp_umem_* live in misc/gfx_private, as for vgatext; the
+ * dma-buf slot table (fnew, fd_getfile) in misc/dmabuf. */
+char _depends_on[] = "misc/gfx_private misc/dmabuf";
 
 static struct modldrv i915_il_modldrv = {
 	&mod_driverops,

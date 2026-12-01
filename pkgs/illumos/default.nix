@@ -815,6 +815,23 @@ let
     inherit kmodPath; pathGate = kmodGate;
     gate = gate';
     inherit kernelNd ld;
+    dmabuf = dmabuf-module;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
+  # pkgs.solnix.dmabuf-module -- misc/dmabuf (./dmabuf-module.nix,
+  # src/drm-port/dmabuf): the dma-buf slot table i915 and nouveau share, so a
+  # PRIME buffer of one is recognised by the other.  Both name it in
+  # _depends_on; mkGpuKernel lays it next to i915.
+  dmabuf-module = import ./dmabuf-module.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd ld;
+    inherit (i915-driver) obsdDrm;
     solnixDev = buildEnv {
       name = "solnix-dev";
       paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
@@ -831,6 +848,7 @@ let
     gate = gate';
     inherit kernelNd kernelNdSrcPatched ld;
     inherit (i915-driver) obsdDrm;
+    dmabuf = dmabuf-module;
     solnixDev = buildEnv {
       name = "solnix-dev";
       paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake cliBase.gnupatch ];
@@ -1951,7 +1969,8 @@ let
   };
 
   # mkGpuKernel base { nvidia; gspFirmware; } -- `base` (a kernel slice, e.g.
-  # mkIwxKernel's) with kernel/drv/amd64/i915 laid in, plus nvidia,
+  # mkIwxKernel's) with kernel/drv/amd64/i915 and its misc/dmabuf
+  # (kernel/misc/amd64/dmabuf, a _depends_on) laid in, plus nvidia,
   # nvidia_modeset and nvidia_i2c when nvidia = true, plus NVIDIA's GSP
   # firmware (kernel/firmware/nvidia/<version>/) when gspFirmware is the
   # licence-accepted nvidiaGspFirmware. No driver.conf is laid: nvidia.conf
@@ -1967,12 +1986,13 @@ let
     PATH = "/usr/bin:/usr/sbin";
     inherit base;
     i915 = i915-driver;
+    dmabuf = dmabuf-module;
     nv = if nvidia then nvidia-oss-modules else "";
     gsp = if gspFirmware == null then "" else gspFirmware;
     ifw = if i915Firmware == null then "" else i915Firmware;
     strip = [ base slices.kernel kernelNdSrcPatched ];
     inherit stripPerl;
-    disallowedReferences = [ base slices.kernel kernelNdSrcPatched kernelNd i915-driver stripPerl ]
+    disallowedReferences = [ base slices.kernel kernelNdSrcPatched kernelNd i915-driver dmabuf-module stripPerl ]
       ++ (if nvidia then [ nvidia-oss-modules ] else [ ]);
     args = [ "-c" ''
       set -eu
@@ -1980,12 +2000,16 @@ let
       ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
       # one file per name (an optimised store links identical files; tar keeps that, and the edits below are per name)
       ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
-      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64" "$out/kernel/firmware"; do
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64" "$out/kernel/firmware" \
+               "$out/kernel/misc" "$out/kernel/misc/amd64"; do
         [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
       done
       mkdir -p "$out/kernel/drv/amd64"
       mods=i915
       cp "$i915/kernel/drv/amd64/i915" "$out/kernel/drv/amd64/i915"
+      mkdir -p "$out/kernel/misc/amd64"
+      cp "$dmabuf/kernel/misc/amd64/dmabuf" "$out/kernel/misc/amd64/dmabuf"
+      chmod 0555 "$out/kernel/misc/amd64/dmabuf"
       if [ -n "$nv" ]; then
         mods="$mods nvidia nvidia_modeset nvidia_i2c"
         for m in nvidia nvidia_modeset nvidia_i2c; do cp "$nv/kernel/drv/amd64/$m" "$out/kernel/drv/amd64/$m"; done
@@ -2074,7 +2098,7 @@ in
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
   inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware nvidiaLinuxUserspace i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
-  inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
+  inherit i915-driver dmabuf-module i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
   inherit nouveau-driver nouveauFirmware mkNouveauBootKernel;
   # tinymesa: NAK from mesa's 26.3.1 tree (./mesa), for tinygrad's NV backend.
