@@ -55,6 +55,13 @@ pactl set-default-sink oss_output._dev_dsp               # as it was
 
 Turning the option off and rebuilding removes the autostart entry.  Nothing is left behind.
 
+## With the speaker tuning
+
+If services.pipewire.speakerTuning is set too (docs/speaker-tuning-dax3.md), you get one output, not two: "Built-in
+Audio (speaker tuning)", whose chain runs the speaker EQ first and the leveller and limiter last.  The leveller
+makes up the quiet that the tuning's pregain leaves behind, and the limiter is the last thing before the speakers.
+If the tuning file can't be read, the session falls back to the loudness output alone.
+
 ## How it was tested
 
 The plugin's build runs its unit tests at 48 kHz and 44.1 kHz.  They check the K-weighted loudness, the boost, the
@@ -71,5 +78,10 @@ the null sink's monitor was recorded:
   at -16.00 LUFS.
 - Option on with other values (target -20, maxBoost 6.5, release 2, ceiling -2): +6.50 dB, -20.00 LUFS, -2.010 dBTP.
 - PipeWire carried the plugin's latency: both chain nodes report a process latency of 288 samples.
+
+- Both options on (lane loud5): the session ran one chain, the tuning's 48 builtin filters and then the plugin, fed
+  by both channels' last filter.  Judged against the EQ-only output of the same signal, its loud passage came out at
+  -16.00 LUFS; with the leveller ahead of the EQ it would have been -28.25 LUFS.  The click stayed at -1.010 dBTP.
+  With the tuning file moved away, the loudness output came up alone and levelled as above.
 
 Nobody has listened to it on real speakers yet.

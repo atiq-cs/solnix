@@ -21,9 +21,10 @@ It applies:
 Then it attenuates the whole chain by its highest boost, so it can't clip.
 
 It skips Dolby's dynamic stages: the volume leveler, the regulator (a limiter), the virtualizer, and the
-adaptive part of the IEQ.  PipeWire has no builtin equivalent, and solnix ships no LV2 or LADSPA plugins.  Because
-of the attenuation, the tuned output is quieter than untuned at the same volume setting.  Raise the volume to
-compare at equal loudness.
+adaptive part of the IEQ.  PipeWire has no builtin equivalent.  Because of the attenuation, the tuned output is
+quieter than untuned at the same volume setting.  Raise the volume to compare at equal loudness, or turn on
+services.pipewire.loudness as well (docs/loudness.md): solnix's own leveller and limiter then run at the end of
+this chain and make up the difference.
 
 ## 1. Get the XML (on any machine with innoextract)
 
@@ -85,7 +86,7 @@ pactl set-default-sink oss_output._dev_dsp               # untuned
 The tuned output is quieter by its pregain (the generated file's header says how much, typically 6 to 12 dB), so
 raise its volume until both sound equally loud before you judge them.  Expect more body in the low mids and a more
 even top end, no deeper bass than the drivers can play (the high-pass is part of the tuning), and no loudness
-"punch" (that is the leveler and regulator, which aren't reproduced).  Try `profile = "dynamic"` or `"voice"`
+"punch" (that is the leveler and regulator, which aren't reproduced; services.pipewire.loudness is solnix's own).  Try `profile = "dynamic"` or `"voice"`
 if music doesn't suit.
 
 ## How it was tested

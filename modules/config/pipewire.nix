@@ -58,15 +58,20 @@ let
   # The filter chain from the user's DAX3 XML (see the header), started once the daemon's socket is up. Its sink feeds
   # WirePlumber's OSS sink (monitors/oss.lua names it after /dev/dsp). A missing or unreadable file leaves the session as it was:
   # the converter fails, says why, and nothing starts.
+  # With loudness on as well, the converter ends this chain with the leveller (EQ first, so the leveller makes up the
+  # tuning's pregain and the limiter is last), the loudness entry isn't added, and a tuning that can't be read falls back
+  # to the loudness chain alone.
   tuning = cfg.speakerTuning;
   tuningDir = "$XDG_RUNTIME_DIR/solnix-speaker-tuning";
+  tuningLoudness = lib.optionalString loud.enable (" --loudness ${loudnessPlugin}"
+    + lib.concatMapStrings (c: " --loudness-control ${c.name}=${num c.value}") loudnessControls);
   tuningStart = pkgs.writeScript "solnix-speaker-tuning" ''
     #!/usr/bin/sh
     /usr/bin/mkdir -p "${tuningDir}/filter-chain.conf.d" || exit 1
     /usr/bin/ln -sf ${cfg.package}/share/pipewire/filter-chain.conf "${tuningDir}/filter-chain.conf" || exit 1
     ${s.dax2pipewire}/bin/dax2pipewire ${lib.escapeShellArg tuning.dax3Xml} --profile ${lib.escapeShellArg tuning.profile} \
-      --sink oss_output._dev_dsp --description "Built-in Audio (speaker tuning)" \
-      -o "${tuningDir}/filter-chain.conf.d/60-dax3.conf" || exit 1
+      --sink oss_output._dev_dsp --description "Built-in Audio (speaker tuning)"${tuningLoudness} \
+      -o "${tuningDir}/filter-chain.conf.d/60-dax3.conf" || ${if loud.enable then "exec ${loudnessCmd}" else "exit 1"}
     PIPEWIRE_CONFIG_DIR="${tuningDir}" exec ${cfg.package}/bin/pipewire -c filter-chain.conf
   '';
   outputLevels = pkgs.writeScript "solnix-audio-levels" ''
@@ -84,6 +89,13 @@ let
   # the chain holds only the option's numbers.
   loud = cfg.loudness;
   num = v: builtins.toJSON v;
+  loudnessPlugin = "${s.solnix-loudness}/lib/ladspa/solnix_loudness.so";
+  # The plugin's controls as the converter takes them; loudnessConf below sets the same ones.
+  loudnessControls = [
+    { name = "target"; value = loud.target; } { name = "maxBoost"; value = loud.maxBoost; }
+    { name = "release"; value = loud.release; } { name = "ceiling"; value = loud.ceiling; } { name = "enable"; value = 1; }
+  ];
+  loudnessCmd = "${cfg.package}/bin/pipewire -c ${loudnessConf}";
   loudnessConf = pkgs.writeText "solnix-loudness-filter-chain.conf" ''
     context.properties = { log.level = 0 }
     context.spa-libs = {
@@ -216,9 +228,8 @@ in
       "xdg/autostart/wireplumber.desktop" = autostart "WirePlumber" (waitFor "pipewire-0" "wireplumber" "${cfg.wireplumber.package}/bin/wireplumber");
     } // lib.optionalAttrs cfg.pulse.enable {
       "xdg/autostart/pipewire-pulse.desktop" = autostart "PipeWire PulseAudio" (waitFor "pipewire-0" "pipewire-pulse" "${cfg.package}/bin/pipewire-pulse");
-    } // lib.optionalAttrs loud.enable {
-      "xdg/autostart/solnix-loudness.desktop" = autostart "PipeWire loudness"
-        (waitFor "pipewire-0" "loudness" "${cfg.package}/bin/pipewire -c ${loudnessConf}");
+    } // lib.optionalAttrs (loud.enable && tuning.dax3Xml == null) {
+      "xdg/autostart/solnix-loudness.desktop" = autostart "PipeWire loudness" (waitFor "pipewire-0" "loudness" loudnessCmd);
     } // lib.optionalAttrs (tuning.dax3Xml != null) {
       "xdg/autostart/solnix-speaker-tuning.desktop" = autostart "PipeWire speaker tuning" (waitFor "pipewire-0" "speaker-tuning" "${tuningStart}");
     };

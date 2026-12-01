@@ -17,8 +17,8 @@ let
 in
 rec {
   # dax2pipewire 0-unstable-2026-08-16 (MIT): the stdlib-only converter, from a DAX3 tuning XML to a filter-chain sink made of
-  # PipeWire's builtin filters only (linear, bq_peaking, bq_highpass/lowpass/lowshelf/highshelf; solnix ships no LV2 or LADSPA
-  # plugin). Upstream's script with ./patches/dax2pipewire-1304887b-solnix.patch:
+  # PipeWire's builtin filters (linear, bq_peaking, bq_highpass/lowpass/lowshelf/highshelf). Upstream's script with
+  # ./patches/dax2pipewire-1304887b-solnix.patch:
   #   * the 20-band target is the audio optimizer per channel (gain_l/gain_r or ch_00/ch_01; zero when audio-optimizer-enable is 0)
   #     plus the profile's IEQ voicing at ieq-amount percent (stte/speaker-tuning-to-easyeffects' reading). Upstream used the
   #     optimizer alone.
@@ -27,6 +27,8 @@ rec {
   #   * the speaker PEQ (bells, shelves, order-N high/low-pass as Butterworth sections) follows the bands. Upstream dropped it.
   #   * the sink names its target with target.object (WirePlumber 0.5's key) and sits above the hardware sink's priority, so
   #     it is the default sink until the user picks another.
+  # and ./patches/dax2pipewire-solnix-loudness.patch: --loudness <so> (with --loudness-control name=value) ends the chain with
+  # solnix's leveller and limiter (./solnix-loudness.nix), fed by both channels' last stage, for services.pipewire.loudness.
   # The check converts ./tests/synthetic-dax3.xml (every value invented) and compares the conf's band gains with the dump's.
   dax2pipewire = mkSrcPkg {
     pname = "dax2pipewire"; version = "0-unstable-2026-08-16";
@@ -35,6 +37,7 @@ rec {
     deps = [ world ]; nativeTools = [ python3 gnupatch bash ] ++ hostTools;
     build = ''
       patch -p1 < ${./patches/dax2pipewire-1304887b-solnix.patch}
+      patch -p1 < ${./patches/dax2pipewire-solnix-loudness.patch}
       export PYTHONDONTWRITEBYTECODE=1
       mkdir -p "$out/bin" "$out/lib/dax2pipewire" "$out/share/licenses/dax2pipewire"
       cp scripts/dax2pipewire.py "$out/lib/dax2pipewire/"
@@ -49,6 +52,11 @@ rec {
       ${chk ''grep -E "name = r_2[0-9] .*bq_highpass" "$W/t.conf" | wc -l'' "^ *2$"}
       ${chk ''"$out/bin/dax2pipewire" ${./tests/synthetic-dax3.xml} --profile game --dump'' "no profile .game.; file has: dynamic, music"}
       ${chk ''"$out/bin/dax2pipewire" "$W/none.xml" --dump'' "none.xml: cannot read the tuning: .Errno 2. No such file"}
+      "$out/bin/dax2pipewire" ${./tests/synthetic-dax3.xml} --sink test_sink --loudness /l.so --loudness-control target=-16 \
+        -o "$W/tl.conf"
+      ${chk ''grep -c -E "output = .[lr]_22:Out. input = .loudness:In [LR]." "$W/tl.conf"'' "^2$"}
+      ${chk ''grep -E "^ *outputs = " "$W/tl.conf"'' "outputs = \\[ .loudness:Out L. .loudness:Out R. \\]"}
+      ${chk ''"$out/bin/dax2pipewire" ${./tests/synthetic-dax3.xml} --sink x --loudness /l.so --loudness-control target=x'' "wants NAME=NUMBER"}
     '';
   };
 
