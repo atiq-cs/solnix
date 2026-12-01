@@ -1,0 +1,19 @@
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -102,6 +102,16 @@
+ #endif
+ 
+ #ifdef __sun
++/* sys/sysmacros.h, included after sys/mkdev.h above, redefines major() and minor() as the SVR3 macros of a 16-bit
++ * dev_t (minor() keeps the low 8 bits), so every use below would read a solnix DRM minor's instance field as 0 and
++ * its major wrong: only card0 and renderD128 resolved (nvbe1, 2026-12-01).  The dev_t is the SVR4 64-bit one:
++ * use sys/mkdev.h's functions (graphics/libdrm-devnum-test.c checks this include order). */
++#undef major
++#undef minor
++#undef makedev
++#define major(d)	__major(NEWDEV, (d))
++#define minor(d)	__minor(NEWDEV, (d))
++#define makedev(a, b)	__makedev(NEWDEV, (a), (b))
+ /* solnix i915 minors (src/drm-port/i915/i915_drmioc.h): clone << 16 |
+  * instance << 8 | kind (0 card, 64 console text, 128 render). fstat of an
+  * open fd sees its clone minor; the /dev/dri nodes carry clone 0. Map to the
