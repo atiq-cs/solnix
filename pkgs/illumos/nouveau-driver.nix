@@ -6,8 +6,9 @@
 # the package and the N1 gate cannot drift: the same 758 nouveau objects, the
 # OpenBSD drm core (files.drm drm + ttm + drm_sched, drm_drv.c, drm_gpuvm.c) with
 # i915's five drm-core patches, port/nouveau-glue.patch and port/transform.sed,
-# the port/ shims, and port/nouveau_illumos.c (the DDI attach).  The link is
-# i915's: ld -r -Breduce with nouveau.mapfile.
+# the port/ shims, port/nouveau_illumos.c (the DDI attach) and the D3cold
+# helper src/drm-port/dgpu-pr3 (nouveau.conf pr3; its uts headers from
+# kernelNdSrcPatched).  The link is i915's: ld -r -Breduce with nouveau.mapfile.
 #
 # GATE (fail closed).  The build FAILS unless:
 #   * every nouveau, drm-core and port object compiles (gate.mk's report);
@@ -33,6 +34,7 @@
 #   $out/.nouveau-gate             what was checked
 { gate                       # the gate proto (usr/include + reference kernel)
 , kernelNd                   # pkgs.solnix.kernelNd: the kernel the images ship
+, kernelNdSrcPatched         # its patched source: usr/src/uts for dgpu-pr3's headers
 , solnixDev                  # gcc 14.3.0 + binutils (gnm, gobjdump) + gmake on PATH
 , ld                         # pkgs.solnix.ld: the gate link-editor slice
 , obsdDrm                    # i915-driver's pinned OpenBSD drm tree (37a498de)
@@ -42,14 +44,14 @@
 , portSrc ? builtins.path {
     path = ../../src/drm-port;
     name = "solnix-drm-port-nouveau-src";
-    # the three directories the module is built from, without objects, and
+    # the four directories the module is built from, without objects, and
     # nvidia-drm's BAR1 arithmetic (the cdev's devmap of VRAM shares it)
     filter = path: type:
       let
         base = toString ../../src/drm-port;
         rel = builtins.substring (builtins.stringLength base + 1) 1000 (toString path);
         top = builtins.head (builtins.split "/" rel);
-      in ((top == "nouveau" || top == "i915" || top == "obsd-compat")
+      in ((top == "nouveau" || top == "i915" || top == "obsd-compat" || top == "dgpu-pr3")
           && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null))
          || rel == "nvidia-drm" || rel == "nvidia-drm/nvidia_drm_bar1.h";
   }
@@ -58,6 +60,7 @@
 derivation {
   name = "nouveau-driver"; pname = "nouveau-driver";
   inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
+  utsSrc = "${kernelNdSrcPatched}/usr/src/uts";
   # The module is a copy of object code: it must name no store path.
   allowedReferences = [ ];
   builder = "/usr/bin/bash";
@@ -87,7 +90,9 @@ derivation {
     # __FILE__ (WARN/BUG strings) names the build dir and the gate path; map both
     # away so the module is the same bytes on every build.
     XF="-fmacro-prefix-map=$T/=/ -fmacro-prefix-map=$gate/=/"
-    ( cd "$N" && gmake -f gate.mk OBSD="$obsdDrm" GATE="$gate" W="$W" J="$J" XF="$XF" objs ) > "$T/objs.log" 2>&1 \
+    XF="$XF -fmacro-prefix-map=$utsSrc/=/"
+    ( cd "$N" && gmake -f gate.mk OBSD="$obsdDrm" GATE="$gate" UTSSRC="$utsSrc" W="$W" J="$J" XF="$XF" objs ) \
+      > "$T/objs.log" 2>&1 \
       || { tail -30 "$T/objs.log" >&2; echo "FATAL: gate.mk objs" >&2; exit 1; }
     R=$W/report
     nok=$(grep -c . "$R/ok.txt" || true); nall=$(grep -c . "$N/port/objs.txt")
@@ -99,7 +104,7 @@ derivation {
       fi
     done
     [ "$nok" -eq "$nall" ] || { echo "FATAL: $nok of $nall nouveau objects" >&2; exit 1; }
-    for a in nvport-nouveau_illumos.o nvport-nouveau_glue.o nvport-nv_maple.o nvport-nv_busdma.o; do
+    for a in nvport-nouveau_illumos.o nvport-nouveau_glue.o nvport-nv_maple.o nvport-nv_busdma.o nvport-dgpu_pr3.o; do
       [ -f "$W/obj/$a" ] || { echo "FATAL: $a not built" >&2; exit 1; }
     done
     # GFP_DMA32 pages below 4 GB (nouveau's fb flush page), and TTM's bus_dma calls from port/nv_busdma.c
@@ -183,7 +188,8 @@ derivation {
     neg=$W/obj/nv-nvkm_core_object.o
     grep -qx "$neg" objs.txt || { echo "FATAL: simd-sse control object not linked" >&2; exit 1; }
     sed "s#^$neg\$#$T/neg-sse/obj/nv-nvkm_core_object.o#" objs.txt > neg-sse/objs.txt
-    ( cd "$N" && gmake -s -f gate.mk OBSD="$obsdDrm" GATE="$gate" W="$W" XF="$XF -msse -msse2 -O3 -ftree-vectorize" \
+    ( cd "$N" && gmake -s -f gate.mk OBSD="$obsdDrm" GATE="$gate" UTSSRC="$utsSrc" W="$W" \
+        XF="$XF -msse -msse2 -O3 -ftree-vectorize" \
         CCONLY=nvkm/core/object.c CCOUT="$T/neg-sse/obj/nv-nvkm_core_object.o" cc1 ) > neg-sse/cc.log 2>&1 \
       || { cat neg-sse/cc.log >&2; echo "FATAL: simd-sse control did not compile" >&2; exit 1; }
     link neg-sse/nouveau neg-sse/objs.txt

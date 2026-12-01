@@ -25,8 +25,9 @@
  *     drm reference holds the device.
  *   runtime power-off (N5, nouveau.conf runpm, default 1): the same detach
  *     once nothing has held the device for NOUVEAU_IL_HOLDOFF_S, then PCI
- *     D3hot; the next open of card0 or renderD128 brings the GPU back to D0
- *     and attaches again (nouveau_il_power_off).
+ *     D3hot, or D3cold through the root port's _PR3 with pr3=1
+ *     (src/drm-port/dgpu-pr3); the next open of card or renderD brings the
+ *     GPU back to D0 and attaches again (nouveau_il_power_off).
  *
  * NOT BOUND TO ANYTHING.  Nothing installs an alias for this driver unless a
  * system sets hardware.graphics.nvidia.driver = "nouveau"
@@ -39,8 +40,9 @@
  *   kstat nouveau:<inst>:gsp {managed}: 1 while GSP-RM runs on the GPU and
  *     answers (nouveau_glue_gsp_managed), read live; the thermal guard's
  *     "managed" test (N5).
- *   kstat nouveau:<inst>:pm {d3, offs, ons}: 1 while the GPU is in D3hot,
- *     and the runtime power-offs and power-ons so far.
+ *   kstat nouveau:<inst>:pm {d3, d3cold, offs, ons}: 1 while the GPU is in
+ *     D3hot, 1 while its slot is cut, and the runtime power-offs and
+ *     power-ons so far.
  */
 #include <sys/types.h>
 #include <sys/modctl.h>
@@ -53,6 +55,7 @@
 #include <obsd_prelude.h>
 #include "i915_drmioc.h"
 #include "nvidia_drm_bar1.h"
+#include "dgpu_pr3.h"
 
 /* The port patch of nouveau_drm.c (nouveau-glue.patch). */
 struct drm_device;
@@ -118,6 +121,9 @@ struct nouveau_il {
 	clock_t			il_idle_since;	/* lbolt of the idle edge */
 	int			il_pmcap;	/* PM cap offset, 0 unknown */
 	int			il_d3;		/* in D3hot (since an off) */
+	int			il_pr3mode;	/* nouveau.conf pr3 */
+	dgpu_pr3_t		*il_pr3;	/* pr3=1 and a _PR3 resource */
+	int			il_cold;	/* slot cut (D3cold) */
 	int			il_nod3_noted;	/* no-D3hot note logged */
 	uint32_t		il_cfgsave[NOUVEAU_IL_NCFG];
 	uint64_t		il_offs, il_ons;
@@ -144,6 +150,7 @@ struct nouveau_il_gsp_kstat {
 /* kstat nouveau:<inst>:pm, computed at each read (nouveau_il_pm_update). */
 struct nouveau_il_pm_kstat {
 	kstat_named_t	pk_d3;
+	kstat_named_t	pk_d3cold;
 	kstat_named_t	pk_offs;
 	kstat_named_t	pk_ons;
 };
@@ -208,6 +215,7 @@ nouveau_il_pm_update(kstat_t *ks, int rw)
 		return (EACCES);
 	mutex_enter(&il->il_lock);
 	pk->pk_d3.value.ui32 = (uint32_t)il->il_d3;
+	pk->pk_d3cold.value.ui32 = (uint32_t)il->il_cold;
 	pk->pk_offs.value.ui64 = il->il_offs;
 	pk->pk_ons.value.ui64 = il->il_ons;
 	mutex_exit(&il->il_lock);
@@ -283,6 +291,58 @@ nouveau_il_pci_power(struct nouveau_il *il, int to_d3)
 	if (v != (il->il_cfgsave[0] & 0xffff))
 		pci_config_put16(il->il_cfg, PCI_COMMAND_STATUS_REG,
 		    (uint16_t)il->il_cfgsave[0]);
+}
+
+/* The power state nouveau left the GPU in, for the log. */
+static const char *
+nouveau_il_pstate(struct nouveau_il *il)
+{
+	return (il->il_cold ? "D3cold" : il->il_d3 ? "D3hot" : "D0");
+}
+
+/*
+ * Power the GPU down, with il_lock held and no drm attach up: D3cold
+ * through the root port's _PR3 power resource when nouveau.conf's pr3=1
+ * found one at attach (dgpu_pr3.c), else N5's D3hot.  A D3cold that cannot
+ * save the config space cuts nothing, and D3hot is used.
+ */
+static void
+nouveau_il_power_down(struct nouveau_il *il)
+{
+	if (il->il_pr3 != NULL && dgpu_pr3_off(il->il_pr3, il->il_cfg) == 0) {
+		il->il_cold = 1;
+		return;
+	}
+	nouveau_il_pci_power(il, 1);
+}
+
+/*
+ * Back to D0 for the nouveau attach, with il_lock held.  From D3cold: _ON,
+ * then the Resizable BAR, BAR and Max_Payload_Size restore and its verify,
+ * before nvkm maps a BAR (the X1 Extreme Gen 5's BAR1 is a 16 GB resized
+ * BAR, and its _ON restores no config space).  From D3hot: N5's exit, and
+ * with pr3=2 the same restore and verify (the restore's code, on a GPU
+ * whose slot cannot be cut).  0, or EIO: the GPU is not fit for nvkm (after
+ * a D3cold it is cut again, and the next open tries again).
+ */
+static int
+nouveau_il_power_up(struct nouveau_il *il)
+{
+	uint16_t cmd;
+
+	if (il->il_cold) {
+		if (dgpu_pr3_on(il->il_pr3, il->il_cfg) != 0)
+			return (EIO);
+		il->il_cold = 0;
+		return (0);
+	}
+	nouveau_il_pci_power(il, 0);
+	if (il->il_pr3mode != 2)
+		return (0);
+	if (dgpu_restore_bars(il->il_dip, il->il_cfg, "pr3 check", &cmd) != 0)
+		return (EIO);
+	pci_config_put16(il->il_cfg, PCI_COMMAND_STATUS_REG, cmd);
+	return (0);
 }
 
 /* PCI bus/dev/fn of the node, from the first "reg" entry's phys.hi. */
@@ -409,6 +469,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		struct nouveau_il_pm_kstat *pk = il->il_pm_ks->ks_data;
 
 		kstat_named_init(&pk->pk_d3, "d3", KSTAT_DATA_UINT32);
+		kstat_named_init(&pk->pk_d3cold, "d3cold", KSTAT_DATA_UINT32);
 		kstat_named_init(&pk->pk_offs, "offs", KSTAT_DATA_UINT64);
 		kstat_named_init(&pk->pk_ons, "ons", KSTAT_DATA_UINT64);
 		il->il_pm_ks->ks_private = il;
@@ -434,10 +495,36 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	 * BIOS discrete-only graphics mode), so set runpm=0 there; lixi runs
 	 * hybrid with its console on i915, and a g5 has no framebuffer.
 	 */
+	/*
+	 * "pr3=1" (nouveau.conf, default 0 until the X1 Extreme Gen 5 has run
+	 * it): the power-downs cut the slot through the root port's _PR3
+	 * (dgpu_pr3.c).  The GPU's other functions (HDMI audio) lose power
+	 * with it, so they go offline first, before any of them attaches, and
+	 * stay offline.  Without a _PR3 resource (an EC2 g5), or with a
+	 * function that will not go offline, the GPU uses D3hot as with pr3=0.
+	 * "pr3=2" keeps D3hot and runs the BAR restore and its verify at each
+	 * return to D0 (nouveau_il_power_up).
+	 */
+	il->il_pr3mode = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "pr3", 0);
+	if (il->il_pmtq != NULL && il->il_pr3mode == 1) {
+		const char *why = NULL;
+
+		il->il_pr3 = dgpu_pr3_init(dip, &why);
+		if (il->il_pr3 != NULL &&
+		    dgpu_pr3_offline_siblings(il->il_pr3) != 0) {
+			why = "a function of the GPU will not go offline";
+			dgpu_pr3_fini(il->il_pr3);
+			il->il_pr3 = NULL;
+		}
+		if (il->il_pr3 == NULL)
+			cmn_err(CE_NOTE, "!nouveau%d: pr3=1: %s; D3hot "
+			    "instead", inst, why);
+	}
 	if (il->il_pmtq != NULL) {
 		mutex_enter(&il->il_lock);
-		nouveau_il_pci_power(il, 1);
-		if (il->il_d3)
+		nouveau_il_power_down(il);
+		if (il->il_d3 || il->il_cold)
 			il->il_offs++;
 		mutex_exit(&il->il_lock);
 	}
@@ -446,7 +533,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
 	    "open, %s until then\n", inst, ven,
 	    pci_config_get16(il->il_cfg, PCI_ID_REG + 2),
-	    il->il_d3 ? "D3hot" : "D0");
+	    nouveau_il_pstate(il));
 	ddi_report_dev(dip);
 	return (DDI_SUCCESS);
 
@@ -474,8 +561,9 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 
 	if (il->il_drm_state != 0)
 		return (il->il_drm_state > 0 ? 0 : ENXIO);
-	/* back from a runtime power-off: D0 first (nouveau_il_pci_power) */
-	nouveau_il_pci_power(il, 0);
+	/* back from a runtime power-off: D0 first (nouveau_il_power_up) */
+	if ((err = nouveau_il_power_up(il)) != 0)
+		return (err);
 	il->il_drm_state = -1;
 	il->il_memt.bs_dip = dip;
 	il->il_iot.bs_dip = dip;
@@ -558,10 +646,10 @@ nouveau_il_power_off(struct nouveau_il *il)
 	il->il_drmunit = -1;
 	il->il_drm_state = 0;
 	il->il_offs++;
-	nouveau_il_pci_power(il, 1);
+	nouveau_il_power_down(il);
 	cmn_err(CE_CONT, "?nouveau%d: idle for %d s: detached, %s\n",
 	    ddi_get_instance(il->il_dip), NOUVEAU_IL_HOLDOFF_S,
-	    il->il_d3 ? "D3hot" : "D0");
+	    nouveau_il_pstate(il));
 }
 
 /*
@@ -647,7 +735,9 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		nouveau_glue_drm_free(il->il_drm);
 	}
 	/* leave the GPU in D0 for whatever binds it next */
-	nouveau_il_pci_power(il, 0);
+	(void) nouveau_il_power_up(il);
+	if (il->il_pr3 != NULL)
+		dgpu_pr3_fini(il->il_pr3);
 	mutex_exit(&il->il_lock);
 	nouveau_il_dips[inst] = NULL;
 	if (il->il_intr_ks != NULL)
