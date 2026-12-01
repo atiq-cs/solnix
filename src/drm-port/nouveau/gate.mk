@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # gate.mk -- solnix N1 compile gate for the vendored Linux nouveau (src/drm-port/nouveau/linux).
 #
-#   gmake -f gate.mk OBSD=<OpenBSD drm tree at 37a498de> GATE=<gate proto> [J=16] [XF=<extra cc flags>]
+#   gmake -f gate.mk OBSD=<OpenBSD drm tree at 37a498de> GATE=<gate proto> UTSSRC=<illumos usr/src/uts> [J=16]
+#        [XF=<extra cc flags>]
 #
 # Steps, each a target:
 #   tree     copy linux/ and the OpenBSD drm tree to $(W); apply i915's two OpenBSD patches (the module the
@@ -26,6 +27,7 @@
 
 OBSD   ?= $(error set OBSD to the OpenBSD sys/dev/pci/drm tree at 37a498de)
 GATE   ?= $(error set GATE to the illumos gate proto (its usr/include and kernel/))
+UTSSRC ?= $(error set UTSSRC to an illumos usr/src/uts (kernelNdSrcPatched's), for src/drm-port/dgpu-pr3)
 W      ?= $(CURDIR)/gate-work
 J      ?= 16
 XF     ?=
@@ -57,6 +59,11 @@ NF += -DCONFIG_NOUVEAU_I2C_INTERNAL=1
 DF  = $(KF) -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC) -DPS_EXITING=0x00000008
 # port/nv_busdma.h: ttm_pool.c's #ifdef bus_dmamem_alloc_range path, so GTT pages may lie above 4 GB.
 DF += -include $(HERE)/port/nv_busdma.h
+
+# A plain illumos kernel file (src/drm-port/dgpu-pr3): the kernel flags without the OpenBSD prelude.
+PF  = -m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -D_SYSCALL32 -D_ELF64 -ffreestanding -nostdinc
+PF += -std=gnu11 -O2 -fno-strict-aliasing -fno-common -Wall -Werror -Wno-unknown-pragmas $(XF)
+PF += -I$(INC) -idirafter $(UTSSRC)/intel -idirafter $(UTSSRC)/common
 
 # Symbols the module may take from the kernel: unix, genunix, and the misc modules a GPU driver depends on
 # (gfx_private for the console handover, as i915; acpica for _DSM/_PR3).
@@ -115,15 +122,21 @@ define compile_list
 endef
 
 $(W)/.objs: $(W)/.tree $(W)/drm-files.txt $(HERE)/port/objs.txt $(HERE)/port/nouveau_prelude.h \
-             $(HERE)/port/port-objs.txt $(HERE)/port/nv_busdma.h $(wildcard $(HERE)/port/*.c)
+             $(HERE)/port/port-objs.txt $(HERE)/port/nv_busdma.h $(wildcard $(HERE)/port/*.c) \
+             $(wildcard $(PORT)/dgpu-pr3/*)
+	@test -d "$(UTSSRC)/common/sys" || { echo "UTSSRC=$(UTSSRC) has no common/sys (an illumos usr/src/uts)"; exit 1; }
 	rm -f $(W)/obj/*.o $(W)/obj/*.rc
 	$(call compile_list,$(HERE)/port/objs.txt,$(NV),$(NF),nv-)
 	$(call compile_list,$(W)/drm-files.txt,$(OB),$(DF),drm-)
 	$(call compile_list,$(HERE)/port/port-objs.txt,$(HERE)/port,$(NF),nvport-)
 	# The DDI attach file is a plain illumos driver file, built as i915_illumos.c is: the compat prelude only.
-	cd $(HERE)/port && { $(CC) $(KF) -I$(PORT)/i915 -I$(PORT)/nvidia-drm -I$(INC) -Wall -Werror -c nouveau_illumos.c \
-	  -o $(W)/obj/nvport-nouveau_illumos.o > $(W)/obj/nvport-nouveau_illumos.o.log 2>&1; \
+	cd $(HERE)/port && { $(CC) $(KF) -I$(PORT)/i915 -I$(PORT)/nvidia-drm -I$(PORT)/dgpu-pr3 -I$(INC) -Wall -Werror \
+	  -c nouveau_illumos.c -o $(W)/obj/nvport-nouveau_illumos.o > $(W)/obj/nvport-nouveau_illumos.o.log 2>&1; \
 	  echo "$$? nouveau_illumos.c" > $(W)/obj/nvport-nouveau_illumos.o.rc; }
+	# The D3cold helper (src/drm-port/dgpu-pr3) is a plain illumos kernel file: no compat prelude, and the
+	# uts headers the proto lacks (sys/pci_cap.h, sys/acpi/, sys/acpica.h) from UTSSRC, as dgputemp's.
+	cd $(PORT)/dgpu-pr3 && { $(CC) $(PF) -c dgpu_pr3.c -o $(W)/obj/nvport-dgpu_pr3.o > $(W)/obj/nvport-dgpu_pr3.o.log 2>&1; \
+	  echo "$$? dgpu_pr3.c" > $(W)/obj/nvport-dgpu_pr3.o.rc; }
 	cat $(W)/obj/nv-*.rc | awk '$$1==0 {print $$2}' | sort > $(R)/ok.txt
 	cat $(W)/obj/nv-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/fail.txt
 	cat $(W)/obj/drm-*.rc | awk '$$1!=0 {print $$2}' | sort > $(R)/drm-fail.txt

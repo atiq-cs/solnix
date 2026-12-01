@@ -861,7 +861,7 @@ let
   nouveau-driver = import ./nouveau-driver.nix {
     inherit kmodPath; pathGate = kmodGate;
     gate = gate';
-    inherit kernelNd ld;
+    inherit kernelNd kernelNdSrcPatched ld;
     inherit (i915-driver) obsdDrm;
     solnixDev = buildEnv {
       name = "solnix-dev";
