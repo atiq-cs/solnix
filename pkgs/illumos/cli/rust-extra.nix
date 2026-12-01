@@ -30,16 +30,18 @@ in
   qsv = { prep = jemallocFix; };   # tikv-jemalloc-sys, as ruff (its configure also needs GNU grep/sed: /usr/gnu first on PATH)
   uv = { prep = jemallocFix; };
   # starship-battery (default "battery") and nvml have no illumos arm: build without them.  "zfs" (nixpkgs' default build
-  # has it): the memory widget's ARC line and --free-arc, whose illumos arm rust-fixups/bottom-illumos.patch adds.
+  # has it): the memory widget's ARC line and --free-arc, whose illumos arm rust-fixups/bottom-illumos.patch adds.  "gpu"
+  # (without nvml): the memory widget's GPU rows, from sysinfo's Gpus (the nvidia driver's nvidia:N:mem kstat).
   # sysinfo has no illumos backend in any release: its illumos build is the "unknown" stub, so every collector bottom takes
   # from it (CPU, memory, swap, disks, network, processes, temperatures) read zero. Carry the illumos backend of sysinfo
   # PR #1741 (notpeter/sysinfo dfcd8a2c, MIT: kstat, /proc, /etc/mnttab + statvfs, ksensor), ported to the 0.40.3 API
   # (rust-fixups/sysinfo-0.40.3-illumos.patch says how). Drop it when a sysinfo release has an illumos backend.
-  bottom = { noDefault = true; features = "zfs"; prep = ''
+  bottom = { noDefault = true; features = "zfs,gpu"; prep = ''
     patch -p1 --no-backup-if-mismatch < ${./rust-fixups/bottom-illumos.patch} || { echo "FATAL: bottom illumos patch" >&2; exit 1; }
     d=$V/sysinfo; grep -q '^version = "0.40.3"$' $d/Cargo.toml || { echo "FATAL: bottom's sysinfo is not 0.40.3" >&2; exit 1; }
     ( cd $d && patch -p1 --no-backup-if-mismatch < ${./rust-fixups/sysinfo-0.40.3-illumos.patch} ) || { echo "FATAL: sysinfo illumos patch" >&2; exit 1; }
     [ -f $d/src/unix/illumos/kstat.rs ] && grep -q 'target_os = "illumos"' $d/src/unix/mod.rs || { echo "FATAL: sysinfo illumos backend missing" >&2; exit 1; }
+    grep -q 'c"nvidia"' $d/src/unix/illumos/gpu.rs && [ -f src/collection/gpu/illumos.rs ] || { echo "FATAL: bottom illumos GPU memory missing" >&2; exit 1; }
     # bottom refreshes sysinfo's disk list only on Windows and FreeBSD (collection.rs): on illumos it stayed empty ("No data")
     f=src/collection.rs; a='            #[cfg(any(target_os = "windows", target_os = "freebsd"))]'
     [ "$(grep -cxF "$a" $f)" = 1 ] || { echo "FATAL: bottom disk-refresh cfg anchor" >&2; exit 1; }

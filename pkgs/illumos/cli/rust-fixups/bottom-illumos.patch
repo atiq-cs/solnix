@@ -6,6 +6,9 @@ has an illumos arm for it):
   Linux's MemAvailable does.
 - processes/unix/process_ext.rs: Nice and Priority from /proc/<pid>/psinfo's pr_lwp, as prstat(1) shows them.
 - widgets/process_table/process_data.rs: R/s, W/s, T.Read and T.Write read N/A: illumos counts no bytes per process.
+- collection/gpu/illumos.rs (new) + collection.rs: with the "gpu" feature, the memory widget gets a row per GPU from
+  sysinfo's Gpus (the nvidia driver's nvidia:N:mem kstat, which never wakes the GPU), only while the reading is fresh;
+  a GPU that RTD3 has off, or whose RM is down, gets no row, as Linux bottom drops a GPU that isn't awake.  No NVML.
 
 diff -ruN a/src/collection/memory/arc.rs b/src/collection/memory/arc.rs
 --- a/src/collection/memory/arc.rs
@@ -136,7 +139,48 @@ diff -ruN a/src/collection/processes/unix/process_ext.rs b/src/collection/proces
 diff -ruN a/src/collection.rs b/src/collection.rs
 --- a/src/collection.rs
 +++ b/src/collection.rs
-@@ -542,12 +542,12 @@
+@@ -131,6 +131,8 @@
+     pub(crate) disks: sysinfo::Disks,
+     #[cfg(target_os = "windows")]
+     pub(crate) users: sysinfo::Users,
++    #[cfg(all(target_os = "illumos", feature = "gpu"))]
++    pub(crate) gpus: sysinfo::Gpus,
+ }
+ 
+ impl SysinfoSource {
+@@ -146,6 +148,8 @@
+             disks: Disks::new()?,
+             #[cfg(target_os = "windows")]
+             users: Users::new()?,
++            #[cfg(all(target_os = "illumos", feature = "gpu"))]
++            gpus: Gpus::new()?,
+         })
+     }
+ }
+@@ -434,7 +438,10 @@
+     fn update_gpus(&mut self) {
+         if self.widgets_to_harvest.use_gpu {
+             let mut local_gpu: Vec<(String, memory::MemData)> = Vec::new();
++            // illumos has no per-process GPU data: only NVML and Linux's drm fill these.
++            #[cfg_attr(target_os = "illumos", allow(unused_mut))]
+             let mut local_gpu_pids: Vec<IntHashMap<Pid, (u64, u32)>> = Vec::new();
++            #[cfg_attr(target_os = "illumos", allow(unused_mut))]
+             let mut local_gpu_total_mem: u64 = 0;
+ 
+             #[cfg(feature = "nvidia")]
+@@ -481,6 +488,11 @@
+                 }
+             }
+ 
++            #[cfg(target_os = "illumos")]
++            if self.widgets_to_harvest.use_mem {
++                local_gpu.append(&mut illumos::get_gpu_memory(&mut self.sys.gpus));
++            }
++
+             self.data.gpu = (!local_gpu.is_empty()).then_some(local_gpu);
+             self.gpu_pids = (!local_gpu_pids.is_empty()).then_some(local_gpu_pids);
+             self.gpus_total_mem = (local_gpu_total_mem > 0).then_some(local_gpu_total_mem);
+@@ -542,12 +554,12 @@
  
              #[cfg(feature = "zfs")]
              {
@@ -195,3 +239,65 @@ diff -ruN a/src/widgets/process_table/process_data.rs b/src/widgets/process_tabl
          Some(match column {
              #[cfg(unix)]
              ProcColumn::Nice => self.nice.to_string().into(),
+diff -ruN a/src/collection/gpu.rs b/src/collection/gpu.rs
+--- a/src/collection/gpu.rs
++++ b/src/collection/gpu.rs
+@@ -6,5 +6,8 @@
+         pub mod intel;
+         pub mod amd;
+     }
++    all(target_os = "illumos", feature = "gpu") => {
++        pub mod illumos;
++    }
+     _ => {}
+ }
+diff -ruN a/src/collection/gpu/illumos.rs b/src/collection/gpu/illumos.rs
+--- a/src/collection/gpu/illumos.rs
++++ b/src/collection/gpu/illumos.rs
+@@ -0,0 +1,46 @@
++//! GPU memory on illumos, from sysinfo's `Gpus`.
++//!
++//! sysinfo's illumos backend reads the nvidia driver's `nvidia:N:mem` kstat,
++//! which never wakes the GPU.  A GPU whose resource manager is down (powered
++//! off by runtime D3, or never opened) has a total but no used value; it gets
++//! no row, as Linux bottom drops a GPU that isn't awake.
++
++use std::num::NonZeroU64;
++
++use crate::collection::memory::MemData;
++
++/// One `(name, MemData)` per GPU with a fresh memory reading, for the memory
++/// widget.  `gpus` is refreshed here.
++pub fn get_gpu_memory(gpus: &mut sysinfo::Gpus) -> Vec<(String, MemData)> {
++    gpus.refresh(true);
++    gpus.iter()
++        .filter_map(|gpu| {
++            let row = memory_row(gpu.total_memory(), gpu.used_memory())?;
++            Some((gpu.model().unwrap_or("GPU").to_owned(), row))
++        })
++        .collect()
++}
++
++fn memory_row(total: Option<u64>, used: Option<u64>) -> Option<MemData> {
++    Some(MemData {
++        total_bytes: NonZeroU64::new(total?)?,
++        used_bytes: used?,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn rows_only_for_fresh_readings() {
++        let row = memory_row(Some(24_146_608_128), Some(3 << 20)).unwrap();
++        assert_eq!(row.total_bytes.get(), 24_146_608_128);
++        assert_eq!(row.used_bytes, 3 << 20);
++        // the GPU is off or RM is down: a total but no used value
++        assert!(memory_row(Some(24_146_608_128), None).is_none());
++        // no reading at all, or a zero total
++        assert!(memory_row(None, None).is_none());
++        assert!(memory_row(Some(0), Some(0)).is_none());
++    }
++}
