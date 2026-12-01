@@ -90,6 +90,10 @@
 # 0039-ksensor-user-read.patch lets a user who is not root read a ksensor(4D) node (ksensor_open() demanded
 # PRIV_SYS_DEVICES), so btm and cosmic-monitor show the CPU temperatures for a desktop user; the nodes' 0444 mode is
 # data/gate-drivers.txt's.  It touches no header, so gate.nix (the proto) does not take it.  scripts/test-ksensor-user.sh.
+# 0041-lx-nvidia-devices.patch lets an lx zone use NVIDIA's devices: lx_ioctl hands any ioctl on an nvidia,
+# nvidia_uvm or nvidia_modeset fd to the driver unchanged (the illumos port already takes Linux's ioctl ABI),
+# lxd shows their Linux device numbers (195:N, 195:254, 510:N), and /proc/devices names them, so NVIDIA's own
+# Linux userspace (nvidia-smi, libcuda, the Vulkan ICD) runs in the zone (lane nvlx1, measured on an A10G).
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -127,7 +131,8 @@
               ../../scripts/patches/0035-audiohd-alc287-thinkpad-i2s-spk.patch
               ../../scripts/patches/0036-cpr-s3-resume-x86.patch
               ../../scripts/patches/0038-usbvc-v4l2-simplify-intervals.patch
-              ../../scripts/patches/0039-ksensor-user-read.patch ]
+              ../../scripts/patches/0039-ksensor-user-read.patch
+              ../../scripts/patches/0041-lx-nvidia-devices.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -269,6 +274,9 @@ derivation {
       || { echo "FATAL: usbvc reduced frame interval patch (0038) not applied" >&2; exit 1; }
     grep -q '^	if (crgetzoneid(credp) != GLOBAL_ZONEID) {$' usr/src/uts/common/io/ksensor/ksensor_drv.c \
       || { echo "FATAL: ksensor user read patch (0039) not applied" >&2; exit 1; }
+    grep -q '^lx_ioctl_is_nvidia(file_t \*fp)' usr/src/uts/common/brand/lx/syscall/lx_ioctl.c \
+      && grep -q 'lxd_nvidia_devt_translator },' usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c \
+      || { echo "FATAL: lx NVIDIA devices patch (0041) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
