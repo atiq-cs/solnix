@@ -11,11 +11,14 @@
  *     mapped and no firmware is read.  With runpm (the default) the GPU is
  *     parked in PCI D3hot until the first open, and nouveau.conf's
  *     ddi-forceattach brings this attach to early boot.
- *   first open of card0 or renderD128: the nouveau attach
- *     (nouveau_obsd_attach in the port patch of nouveau_drm.c: drm_attach_pci,
- *     then nvkm_device_pci_new and nouveau_drm_device_init, which boots
- *     GSP-RM).  Deferred to the first open so that binding the driver never
- *     powers up the GPU by itself (N5: the thermal guard decides when).
+ *   first use of an open card or renderD clone (any ioctl but
+ *     DRM_IOCTL_GET_PCIINFO, a read, a poll or an mmap; nouveau_il_live): the
+ *     nouveau attach (nouveau_obsd_attach in the port patch of nouveau_drm.c:
+ *     drm_attach_pci, then nvkm_device_pci_new and nouveau_drm_device_init,
+ *     which boots GSP-RM), then drmopen.  An open alone does neither, so a
+ *     device scan that opens every DRM node for its PCI ids (libdrm's
+ *     drmGetDevices2, run by Mesa's EGL and Vulkan loaders) leaves the GPU
+ *     in D3hot; GET_PCIINFO is answered from the node's properties.
  *   cdev: clone minors per open (i915_drmioc.h layout) into drmopen/
  *     drmclose/drmread/drmioctl; ioctls decoded from the Linux _IOC encoding
  *     solnix userland uses (i915_ioc_xlate), the argument copied in and out
@@ -127,7 +130,30 @@ struct nouveau_il {
 	int			il_nod3_noted;	/* no-D3hot note logged */
 	uint32_t		il_cfgsave[NOUVEAU_IL_NCFG];
 	uint64_t		il_offs, il_ons;
+	uint_t			il_npend;	/* clones opened, not promoted */
+	uint64_t		il_pciinfo;	/* GET_PCIINFO without an attach */
 };
+
+/*
+ * A clone's state (nouveau_il_clone_st, by clone index; il_lock of its
+ * instance).  An open makes a PENDING clone: no drm_file and nothing done to
+ * the GPU.  Its first use beyond DRM_IOCTL_GET_PCIINFO promotes it
+ * (nouveau_il_live): the nouveau attach if the GPU is not up, then drmopen.
+ */
+#define	NOUVEAU_IL_CL_PENDING	0x1
+#define	NOUVEAU_IL_CL_EXCL	0x2	/* opened FEXCL */
+#define	NOUVEAU_IL_CL_LIVE	0x4	/* drmopen done: a drm_file */
+static uint8_t nouveau_il_clone_st[I915_IL_CLONE_MAX + 1];
+
+/* struct drm_pciinfo (OpenBSD drm.h), the argument of DRM_IOCTL_GET_PCIINFO. */
+struct nouveau_il_pciinfo {
+	uint16_t	domain;
+	uint8_t		bus, dev, func;
+	uint16_t	vendor_id, device_id, subvendor_id, subdevice_id;
+	uint8_t		revision_id;
+};
+CTASSERT(sizeof (struct nouveau_il_pciinfo) == 16);
+#define	NOUVEAU_IL_PCIINFO_NR	0x15	/* DRM_IOR(0x15, struct drm_pciinfo) */
 
 /*
  * The interrupt counters of one instance, as kstat nouveau:<inst>:intr:
@@ -153,6 +179,7 @@ struct nouveau_il_pm_kstat {
 	kstat_named_t	pk_d3cold;
 	kstat_named_t	pk_offs;
 	kstat_named_t	pk_ons;
+	kstat_named_t	pk_pciinfo;
 };
 
 static void *nouveau_il_state;
@@ -218,6 +245,7 @@ nouveau_il_pm_update(kstat_t *ks, int rw)
 	pk->pk_d3cold.value.ui32 = (uint32_t)il->il_cold;
 	pk->pk_offs.value.ui64 = il->il_offs;
 	pk->pk_ons.value.ui64 = il->il_ons;
+	pk->pk_pciinfo.value.ui64 = il->il_pciinfo;
 	mutex_exit(&il->il_lock);
 	return (0);
 }
@@ -472,6 +500,7 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		kstat_named_init(&pk->pk_d3cold, "d3cold", KSTAT_DATA_UINT32);
 		kstat_named_init(&pk->pk_offs, "offs", KSTAT_DATA_UINT64);
 		kstat_named_init(&pk->pk_ons, "ons", KSTAT_DATA_UINT64);
+		kstat_named_init(&pk->pk_pciinfo, "pciinfo", KSTAT_DATA_UINT64);
 		il->il_pm_ks->ks_private = il;
 		il->il_pm_ks->ks_update = nouveau_il_pm_update;
 		kstat_install(il->il_pm_ks);
@@ -712,7 +741,7 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	if (cmd != DDI_DETACH || il == NULL)
 		return (DDI_FAILURE);
 	mutex_enter(&il->il_lock);
-	if (il->il_drm_state < 0 ||
+	if (il->il_drm_state < 0 || il->il_npend > 0 ||
 	    (il->il_drm_state > 0 && nouveau_il_held(il))) {
 		/* a failed attach left state behind; files or maps hold it */
 		mutex_exit(&il->il_lock);
@@ -817,16 +846,44 @@ nouveau_il_odev(struct nouveau_il *il, dev_t dev)
 	    i915_il_ominor(getminor(dev), (uint32_t)il->il_drmunit)));
 }
 
-/* drm clones only; the bare nodes have no drm_file. */
-static struct nouveau_il *
-nouveau_il_drmfile(dev_t dev)
+/*
+ * The instance of a clone that has a drm_file, promoting a pending one
+ * first: the nouveau attach (GSP boot, ~2 s) if the GPU is not up, then
+ * drmopen with the open's flags.  0 and *ilp, or an errno; a pending clone
+ * whose promotion failed stays pending, and its next use tries again.
+ * The bare nodes (clone 0) have no drm_file.
+ */
+static int
+nouveau_il_live(dev_t dev, struct nouveau_il **ilp)
 {
 	struct nouveau_il *il = nouveau_il_get(dev);
+	minor_t m = getminor(dev);
+	uint8_t *st = &nouveau_il_clone_st[I915_IL_CLONE(m)];
+	int err = 0;
 
-	if (il == NULL || il->il_drm_state <= 0 ||
-	    I915_IL_CLONE(getminor(dev)) == 0)
-		return (NULL);
-	return (il);
+	if (il == NULL || I915_IL_CLONE(m) == 0)
+		return (ENXIO);
+	mutex_enter(&il->il_lock);
+	if (*st & NOUVEAU_IL_CL_LIVE)
+		goto out;
+	if (!(*st & NOUVEAU_IL_CL_PENDING)) {
+		err = ENXIO;
+		goto out;
+	}
+	if ((err = nouveau_il_drm_attach(il)) != 0)
+		goto out;
+	err = drmopen(nouveau_il_odev(il, dev),
+	    (*st & NOUVEAU_IL_CL_EXCL) ? O_EXCL : 0, S_IFCHR, curproc);
+	if (err != 0) {
+		nouveau_il_idle(il);	/* an attach this use made, unused */
+		goto out;
+	}
+	*st = NOUVEAU_IL_CL_LIVE;
+	il->il_npend--;
+out:
+	mutex_exit(&il->il_lock);
+	*ilp = il;
+	return (err);
 }
 
 static int
@@ -835,8 +892,6 @@ nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 	struct nouveau_il *il = nouveau_il_get(*devp);
 	minor_t m = getminor(*devp);
 	id_t clone;
-	dev_t ndev;
-	int err;
 
 	(void) cr;
 	if (il == NULL || otyp != OTYP_CHR || I915_IL_CLONE(m) != 0)
@@ -844,41 +899,53 @@ nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 	if (I915_IL_KIND(m) != I915_IL_CARD && I915_IL_KIND(m) != I915_IL_RENDER)
 		return (ENXIO);
 
+	/*
+	 * The open touches neither the GPU nor drm: the clone is pending until
+	 * its first use (nouveau_il_live).  A device scan (libdrm's
+	 * drmGetDevices2 opens every node it may, for DRM_IOCTL_GET_PCIINFO;
+	 * Mesa's EGL and Vulkan loaders run one at start) then leaves the GPU
+	 * in D3hot, instead of booting GSP-RM for ~2 s on each scan.
+	 */
+	if ((clone = id_alloc_nosleep(nouveau_il_clones)) == -1)
+		return (EBUSY);
 	mutex_enter(&il->il_lock);
-	if ((err = nouveau_il_drm_attach(il)) != 0)
-		goto out;
-	if ((clone = id_alloc_nosleep(nouveau_il_clones)) == -1) {
-		err = EBUSY;
-		goto out;
-	}
-	ndev = makedevice(getmajor(*devp),
-	    I915_IL_MINOR(I915_IL_INST(m), I915_IL_KIND(m), clone));
-	err = drmopen(nouveau_il_odev(il, ndev), (flag & FEXCL) ? O_EXCL : 0,
-	    S_IFCHR, curproc);
-	if (err != 0) {
+	if (il->il_drm_state < 0) {
+		mutex_exit(&il->il_lock);
 		id_free(nouveau_il_clones, clone);
-		goto out;
+		return (ENXIO);		/* the attach failed for good */
 	}
-	*devp = ndev;
-out:
-	if (err != 0)
-		nouveau_il_idle(il);	/* an attach this open made, unused */
+	nouveau_il_clone_st[clone] = NOUVEAU_IL_CL_PENDING |
+	    ((flag & FEXCL) ? NOUVEAU_IL_CL_EXCL : 0);
+	il->il_npend++;
 	mutex_exit(&il->il_lock);
-	return (err);
+	*devp = makedevice(getmajor(*devp),
+	    I915_IL_MINOR(I915_IL_INST(m), I915_IL_KIND(m), clone));
+	return (0);
 }
 
 static int
 nouveau_il_close(dev_t dev, int flag, int otyp, cred_t *cr)
 {
-	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il *il = nouveau_il_get(dev);
+	uint8_t *st = &nouveau_il_clone_st[I915_IL_CLONE(getminor(dev))];
 	dev_t odev;
 	int err;
 
 	(void) flag; (void) otyp; (void) cr;
-	if (il == NULL)
+	if (il == NULL || I915_IL_CLONE(getminor(dev)) == 0)
 		return (0);
-	odev = nouveau_il_odev(il, dev);
 	mutex_enter(&il->il_lock);
+	if (!(*st & NOUVEAU_IL_CL_LIVE)) {
+		/* never promoted: no drm_file, the GPU untouched */
+		if (*st & NOUVEAU_IL_CL_PENDING)
+			il->il_npend--;
+		*st = 0;
+		id_free(nouveau_il_clones, (id_t)I915_IL_CLONE(getminor(dev)));
+		mutex_exit(&il->il_lock);
+		return (0);
+	}
+	*st = 0;
+	odev = nouveau_il_odev(il, dev);
 	nouveau_glue_pollhead_clean(odev);
 	err = drmclose(odev, 0, S_IFCHR, curproc);
 	id_free(nouveau_il_clones, (id_t)I915_IL_CLONE(getminor(dev)));
@@ -890,11 +957,12 @@ nouveau_il_close(dev_t dev, int flag, int otyp, cred_t *cr)
 static int
 nouveau_il_read(dev_t dev, struct uio *uio, cred_t *cr)
 {
-	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il *il;
+	int err;
 
 	(void) cr;
-	if (il == NULL)
-		return (ENXIO);
+	if ((err = nouveau_il_live(dev, &il)) != 0)
+		return (err);
 	return (drmread(nouveau_il_odev(il, dev), uio,
 	    (uio->uio_fmode & (FNDELAY | FNONBLOCK)) ? IO_NDELAY : 0));
 }
@@ -903,12 +971,56 @@ static int
 nouveau_il_chpoll(dev_t dev, short events, int anyyet, short *reventsp,
     struct pollhead **phpp)
 {
-	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il *il;
+	int err;
 
-	if (il == NULL)
-		return (ENXIO);
+	if ((err = nouveau_il_live(dev, &il)) != 0)
+		return (err);
 	return (nouveau_glue_chpoll(nouveau_il_odev(il, dev), events, anyyet,
 	    reventsp, phpp));
+}
+
+/*
+ * DRM_IOCTL_GET_PCIINFO on a clone that is still pending: answered from the
+ * node's properties, with the values drm_getpciinfo gives once attached
+ * (domain 0, revision 0: OpenBSD's drm_attach_pci), so libdrm's per-device
+ * cache agrees either way.  Returns 1 with *errp set when it answered, 0
+ * when the clone is live (the ioctl goes to drm as usual).
+ */
+static int
+nouveau_il_pciinfo(dev_t dev, void *arg, int mode, int *errp)
+{
+	struct nouveau_il *il = nouveau_il_get(dev);
+	struct nouveau_il_pciinfo pi;
+	dev_info_t *dip;
+	int live;
+
+	if (il == NULL || I915_IL_CLONE(getminor(dev)) == 0) {
+		*errp = ENXIO;
+		return (1);
+	}
+	mutex_enter(&il->il_lock);
+	live = (nouveau_il_clone_st[I915_IL_CLONE(getminor(dev))] &
+	    NOUVEAU_IL_CL_LIVE) != 0;
+	if (!live)
+		il->il_pciinfo++;
+	mutex_exit(&il->il_lock);
+	if (live)
+		return (0);
+	dip = il->il_dip;
+	bzero(&pi, sizeof (pi));
+	pi.bus = (uint8_t)il->il_bus;
+	pi.dev = (uint8_t)il->il_dev;
+	pi.func = (uint8_t)il->il_fn;
+#define	NOUVEAU_IL_PROP(n)	(uint16_t)ddi_prop_get_int(DDI_DEV_T_ANY, dip, \
+	DDI_PROP_DONTPASS, (n), 0)
+	pi.vendor_id = NOUVEAU_IL_PROP("vendor-id");
+	pi.device_id = NOUVEAU_IL_PROP("device-id");
+	pi.subvendor_id = NOUVEAU_IL_PROP("subsystem-vendor-id");
+	pi.subdevice_id = NOUVEAU_IL_PROP("subsystem-id");
+#undef	NOUVEAU_IL_PROP
+	*errp = ddi_copyout(&pi, arg, sizeof (pi), mode) != 0 ? EFAULT : 0;
+	return (1);
 }
 
 /*
@@ -921,17 +1033,21 @@ static int
 nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
     int *rval)
 {
-	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il *il;
 	struct i915_ioc x;
 	caddr_t buf = NULL;
 	int err;
 
 	(void) cr;
-	if (il == NULL)
-		return (ENXIO);
 	if (i915_ioc_xlate((uint32_t)cmd, &x) != 0)
 		return (ENOTTY);
 	*rval = 0;
+	if ((cmd & 0xff) == NOUVEAU_IL_PCIINFO_NR && I915_LIOC_TYPE(cmd) == 'd' &&
+	    x.size == sizeof (struct nouveau_il_pciinfo) &&
+	    nouveau_il_pciinfo(dev, (void *)arg, mode, &err))
+		return (err);
+	if ((err = nouveau_il_live(dev, &il)) != 0)
+		return (err);
 	/* NVIF copies its own variable-length argument, as on Linux. */
 	if ((cmd & 0xff) == NOUVEAU_IL_NVIF_NR) {
 		if (mode & FKIOCTL)
@@ -1096,7 +1212,7 @@ static int
 nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
     size_t *maplen, uint_t model)
 {
-	struct nouveau_il *il = nouveau_il_drmfile(dev);
+	struct nouveau_il *il;
 	struct nouveau_il_map *mp;
 	devmap_handle_t *h = (devmap_handle_t *)dhp;
 	void *kva, *obj;
@@ -1107,8 +1223,8 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	int wb = 0, err;
 
 	(void) model;
-	if (il == NULL)
-		return (ENXIO);
+	if ((err = nouveau_il_live(dev, &il)) != 0)
+		return (err);
 	err = nouveau_glue_bo_map(nouveau_il_odev(il, dev), (uint64_t)off, len,
 	    &kva, &pa, &size, &wb, &obj);
 	if (err != 0)
