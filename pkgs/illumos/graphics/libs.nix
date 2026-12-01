@@ -80,9 +80,21 @@ rec {
       # cc.get_supported_arguments() drops it (msghdr then has no msg_control: measured).
       grep -q "' -D_XOPEN_SOURCE=500'" meson.build || { echo "FATAL: dbus XOPEN anchor" >&2; exit 1; }
       sed -i "s/' -D_XOPEN_SOURCE=500'/'-D_XOPEN_SOURCE=500'/" meson.build
+      # --localstatedir=/var, as NixOS: the system bus address, its pid file and the machine-id path compiled into
+      # libdbus are /var/run/dbus/system_bus_socket, /var/run/dbus/pid and /var/lib/dbus/machine-id, where
+      # modules/config/dbus.nix runs the bus (under the default prefix-relative var, every libdbus client missed it).
+      # runtime_dir is /var/run, not NixOS's /run: /run is per boot environment here.  Like NixOS's
+      # meson-install-dirs.patch, install neither /var/run/dbus nor /var/lib/dbus: they are the running system's.
+      grep -qx "        runstatedir / 'dbus'," bus/meson.build \
+        && grep -qx "    get_option('localstatedir') / 'lib' / 'dbus'," tools/meson.build \
+        || { echo "FATAL: dbus install_emptydirs anchors" >&2; exit 1; }
+      sed -i "/^        runstatedir \/ 'dbus',\$/d" bus/meson.build
+      sed -i "/^    get_option('localstatedir') \/ 'lib' \/ 'dbus',\$/d" tools/meson.build
       ${py}   # test/data/copy_data_for_tests.py: /usr/bin/env python3
       ${pc}
-      ${m "-Dsystemd=disabled -Dx11_autolaunch=disabled -Dselinux=disabled -Dapparmor=disabled -Dlibaudit=disabled -Depoll=disabled -Dinotify=disabled -Dkqueue=disabled -Dlaunchd=disabled -Ddoxygen_docs=disabled -Dducktype_docs=disabled -Dxml_docs=disabled -Dqt_help=disabled -Dmodular_tests=disabled -Dsession_socket_dir=/tmp '-Dc_link_args=-lsocket -lnsl'"}
+      ${m "--localstatedir=/var -Druntime_dir=/var/run -Dsystemd=disabled -Dx11_autolaunch=disabled -Dselinux=disabled -Dapparmor=disabled -Dlibaudit=disabled -Depoll=disabled -Dinotify=disabled -Dkqueue=disabled -Dlaunchd=disabled -Ddoxygen_docs=disabled -Dducktype_docs=disabled -Dxml_docs=disabled -Dqt_help=disabled -Dmodular_tests=disabled -Dsession_socket_dir=/tmp '-Dc_link_args=-lsocket -lnsl'"}
+      grep -qx 'system_bus_default_address=unix:path=/var/run/dbus/system_bus_socket' "$out/lib/amd64/pkgconfig/dbus-1.pc" \
+        || { echo "FATAL: dbus system bus address is not /var/run/dbus/system_bus_socket" >&2; exit 1; }
       # run check: dbus-run-session (what start-cosmic uses) starts a bus that answers ListNames.
       # dbus-run-session execs "dbus-daemon" by bare name, so the just-built daemon must be on PATH
       # (on the OI host a /usr/bin/dbus-daemon satisfied this; a clean solnix host has none -- test the built one).

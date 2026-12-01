@@ -3,7 +3,8 @@
 # Like NixOS: dbus-daemon --system from the store, the messagebus user, /etc/dbus-1/system.conf
 # that includes the system.d policy files of services.dbus.packages (cosmic-greeter's
 # com.system76.CosmicGreeter.conf). Departures: an SMF service instead of a systemd unit, the
-# socket at /var/run/dbus/system_bus_socket (zbus's and libdbus's compiled-in default), no
+# socket at /var/run/dbus/system_bus_socket (the D-Bus specification's system bus, zbus's default,
+# and libdbus's as pkgs.solnix.dbus builds it with --localstatedir=/var; GLib's is /run: ./fprintd.nix), no
 # activation helper (a setuid launcher; nothing here is bus-activated).
 { config, lib, pkgs, ... }:
 let
@@ -21,8 +22,7 @@ let
       <syslog/>
       <auth>EXTERNAL</auth>
       <listen>unix:path=/var/run/dbus/system_bus_socket</listen>
-      <!-- the default policy of the package's system.conf, which cannot be included: its
-           listen and pidfile are store paths (the package's localstatedir) -->
+      <!-- the default policy of the package's system.conf -->
       <policy context="default">
         <allow user="*"/>
         <deny own="*"/>
