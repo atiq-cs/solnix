@@ -582,7 +582,10 @@ let
     spirv-headers vulkan-headers vulkan-loader glslang; inherit (gtk) ninja cbindgen; llvmPackages = llvmPackages_23;
     rust = rust199; inherit (cargo) cargoPkg; gate = gate'; meson = gtk.meson_1_10; inherit world; };
   llvmPackages = llvmPackages_23;
-  nvrun = import ./mesa/nvrun.nix { inherit (graphics) mesa; inherit (srcPkgs) bash coreutils gnused; };
+  # libdrm-devfix: libdrm with the device-number fix, for nvrun until the shared libdrm has it (./libdrm-devfix.nix).
+  libdrm-devfix = import ./libdrm-devfix.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai;
+    gnupatch = if buildTools == [ ] then null else cliBase.gnupatch; };
+  nvrun = import ./mesa/nvrun.nix { inherit (graphics) mesa; inherit libdrm-devfix; inherit (srcPkgs) bash coreutils gnused; };
   # COSMIC's fonts and icon themes on store tools only (./desktop/cosmic-data.nix). The host-PATH graphics/cosmic-data.nix is
   # deleted (wave6 rebuilds COSMIC: its fixups = ./. input moves anyway); gtk took its noto-sans 5d35mbxi from there.
   cosmicData = import ./desktop/cosmic-data.nix { fetchurl = import <nix/fetchurl.nix>; tools = hostfixTools; inherit world;
@@ -1909,7 +1912,7 @@ in
   # tinymesa: NAK from mesa's 26.3.1 tree (./mesa), for tinygrad's NV backend.
   inherit (mesaSet) tinymesa spirv-llvm-translator bindgen-cli;
   # nvrun: a Vulkan app on NVK, its frames shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
-  inherit nvrun;
+  inherit nvrun libdrm-devfix;
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
