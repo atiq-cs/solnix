@@ -24,6 +24,7 @@ good() { local G=$1 TL=/nix/store/00000000000000000000000000000000-solnix-system
   ln -s ../../devices/pseudo/sad@0:admin "$G/dev/sad/admin"
   mkdir -p "$G/run/wrappers/bin"
   for w in passwd su ping w crontab login; do : > "$G/run/wrappers/bin/$w"; chmod 4555 "$G/run/wrappers/bin/$w"; done
+  ln -s /var/run/dbus "$G/run/dbus"
   mkdir -p "$G/etc/svc/profile/site"
   echo '<service name="system/update-man-index" version="1" type="service"><instance name="default" enabled="false"/></service>' > "$G/etc/svc/profile/site/solnix.xml"
   mkdir -p "$G/etc/ssl/certs" "$G/nix/store/22222222222222222222222222222222-cacert/etc/ssl/certs"
@@ -64,6 +65,8 @@ etc-hardlink|: > etc/a; ln etc/a etc/b|hard-linked files in /etc or /var
 no-wrapper|rm run/wrappers/bin/ping|setuid programs missing from /run/wrappers/bin
 verbose-boot|mkdir -p boot; echo 'boot-args="-v"' > boot/loader.conf|loader.conf boots verbose
 wrapper-not-setuid|chmod 0555 run/wrappers/bin/su|setuid programs missing from /run/wrappers/bin
+no-run-dbus|rm run/dbus|/run/dbus is not a link to /var/run/dbus
+run-dbus-dir|rm run/dbus; mkdir run/dbus|/run/dbus is not a link to /var/run/dbus
 no-ls-line|sed -i '/^ls::/d' etc/inittab|no RAM store for nix
 no-rw-store|rmdir nix/.rw-store|no RAM store for nix
 ls-not-in-store|rm nix/store/33333333333333333333333333333333-solnix-live-store|no RAM store for nix

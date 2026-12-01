@@ -440,6 +440,10 @@ closure_contract_checks() {
   done
   if [ -z "$miss" ]; then _ok "setuid programs are installed in /run/wrappers/bin (passwd su ping w crontab login)"
   else _fail "setuid programs missing from /run/wrappers/bin:$miss"; fi
+  # 13b. /run/dbus names /var/run/dbus, where the system bus listens: GLib's GDBus clients look for
+  #     /run/dbus/system_bus_socket (wireplumber, xdg-desktop-portal, firefox, fprintd's tools).
+  if [ "$(_rl "$R/run/dbus")" = /var/run/dbus ]; then _ok "/run/dbus -> /var/run/dbus (GLib's system bus path)"
+  else _fail "/run/dbus is not a link to /var/run/dbus: GLib clients miss the system bus"; fi
   # 14. no verbose boot by default. -v prints ~100 extra lines while the console is
   #     the early-boot framebuffer, which scrolls pixel by pixel: on the X1's 4K
   #     panel every x86_feature line crawled (measured on the first NVMe boot).

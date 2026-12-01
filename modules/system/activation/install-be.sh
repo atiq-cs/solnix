@@ -627,6 +627,12 @@ relink ../../devices/pseudo/sad@0:user dev/sad/user
 
 # 7. this BE is one generation: /run/{current,booted}-system are fixed for it.
 relink "$TOP" run/current-system; relink "$TOP" run/booted-system
+# The system bus listens at /var/run/dbus/system_bus_socket (modules/config/dbus.nix).  GLib's GDBus has
+# /run/dbus/system_bus_socket compiled in (gdbusaddress.c), NixOS's path, so wireplumber, xdg-desktop-portal,
+# firefox and fprintd look there.  /run is this BE's directory and /var/run a tmpfs (fs-minimal), where the
+# dbus service makes dbus/ before it listens: the link dangles until then, as the socket would be missing.
+[ -d run/dbus ] && [ ! -h run/dbus ] && { rmdir run/dbus || die "/run/dbus is a non-empty directory: the bus is at /var/run/dbus"; }
+relink /var/run/dbus run/dbus
 # setuid/setgid programs (NixOS security.wrappers, /run/wrappers/bin). The store
 # keeps no setuid bits, so the world's copies of the gate's setuid programs
 # (pkgs/illumos/data/drivers/setuid.tsv, from the pkg(5) manifests) ran

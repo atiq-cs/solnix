@@ -51,9 +51,6 @@ in
       { assertion = config.services.dbus.enable; message = "services.fprintd needs services.dbus.enable (the system bus)"; }
     ];
     environment.systemPackages = [ cfg.package ];
-    # fprintd and its tools (fprintd-enroll, -verify, -list) are GLib programs, and GLib's compiled-in system bus is
-    # /run/dbus/system_bus_socket; solnix's bus listens under /var/run (./dbus.nix).  pam_fprintd (basu) has /var/run built in.
-    environment.variables.DBUS_SYSTEM_BUS_ADDRESS = "unix:path=/var/run/dbus/system_bus_socket";
     services.dbus.packages = [ cfg.package ];
     # fprintd's own data/fprintd.conf (the file storage backend); fprintd reads /etc/fprintd.conf (-Dsysconfdir).
     environment.generatedEtc."fprintd.conf" = "[storage]\ntype=file\n";
@@ -64,7 +61,6 @@ in
       model = "contract";
       requires = [ "svc:/system/dbus:default" ];
       environment.PATH = "/usr/sbin:/usr/bin:/sbin:/bin";
-      environment.DBUS_SYSTEM_BUS_ADDRESS = "unix:path=/var/run/dbus/system_bus_socket";
       # --no-timeout: fprintd otherwise exits after 30 s idle, for D-Bus activation to start it again.
       start.exec = "/usr/bin/bash -c ${lib.escapeShellArg "mkdir -p -m 0700 /var/lib/fprint && exec ${cfg.package}/libexec/fprintd --no-timeout"} &";
       stop.exec = ":kill";

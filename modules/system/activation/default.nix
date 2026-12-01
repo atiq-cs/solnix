@@ -111,6 +111,10 @@ let
     OLDM="$OLD/manifest/solnix"
     [ -n "$OLD" ] && [ -d "$OLDM" ] || OLDM=""
 
+    # 0. /run/dbus -> /var/run/dbus, as install-be lays it in every BE (GLib's system bus path).  A running BE laid
+    #    without it gets it here, before step 4 restarts the GLib bus clients (fprintd) that need it.
+    [ -h /run/dbus ] || [ -e /run/dbus ] || ln -s /var/run/dbus /run/dbus || echo "WARNING: cannot link /run/dbus" >&2
+
     # The FMRI of a manifest lib/smf/xml.nix generated: one service, one instance.
     fmri_of() {
       _s=$(sed -n "s/.*<service name='\([^']*\)'.*/\1/p" "$1" | head -1)
