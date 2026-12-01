@@ -67,7 +67,9 @@ let
   nvBound = gfx.nvidia.attachAtBoot;
   nvMedia = gfx.onMedia && gfx.nvidia.onMedia;
   wantNv = nvMedia || nvBound;
-  wantGpu = gfx.onMedia || i915Bound || nvBound;
+  # nouveau bound at boot (hardware.graphics.nvidia.driver = "nouveau"): one dGPU driver per BE.
+  nouveauBound = gfx.nvidia.driver == "nouveau";
+  wantGpu = gfx.onMedia || i915Bound || nvBound || nouveauBound;
   # DRM minors as NixOS (systemd 50-udev-default.rules): renderD* 0666 for everyone; the OpenBSD drm core refuses
   # every ioctl not marked DRM_RENDER_ALLOW on a render minor (drm_ioctl.c drm_ioctl_permit), so no modeset and no
   # master there. card* and i915's text-0 (the firmware framebuffer, gfxp_fb) stay 0600 root: card's first opener
@@ -76,13 +78,15 @@ let
   gpuDrivers = [ ({ name = "i915"; aliases = if i915Bound then s.i915Aliases else [ ]; } // drmPerms) ]
     ++ lib.optionals nvMedia nvDrivers;
   nvDrivers = [
-      { name = "nvidia"; perm = "0666 root sys"; aliases = if nvBound then s.nvidiaAliases else [ ]; }
+      { name = "nvidia"; perm = "0666 root sys"; aliases = if nvBound then gfx.nvidia.aliases else [ ]; }
       { name = "nvidia_modeset"; perm = "0666 root sys"; aliases = [ ]; }
       { name = "nvidia_i2c"; perm = null; aliases = [ ]; }
     ];
   # nvidia-drm (hardware.graphics.nvidia.drm): a major after nvidia's. card/renderD as i915's; its ctl minor is
   # root-only (0600, and drv_priv in the driver). Its DRM minors use i915's ddi_display:drm devlink line.
   nvDrmDrivers = lib.optionals gfx.nvidia.drm [ ({ name = "nvidia_drm"; aliases = [ ]; } // drmPerms) ];
+  # nouveau: card1 (0600, the seat's) and renderD129 (0666), as i915's; its DRM minors use the same devlink line.
+  nouveauDrivers = [ ({ name = "nouveau"; aliases = gfx.nvidia.aliases; } // drmPerms) ];
   gpuDb = if wantGpu then s.mkDriversDbWith wifiDb gpuDrivers else wifiDb;
   gpuKern0 = if wantGpu then s.mkGpuKernel wifiKern {
     nvidia = wantNv;
@@ -91,7 +95,10 @@ let
   } else wifiKern;
   # nvidia bound at boot: nvidia.conf, tzmon's opt-out (none with rtd3), GSP firmware in usr/kernel (graphics-gpu.nix).
   gpuKern = if nvBound then s.mkNvidiaBootKernel gpuKern0 (s.nvidiaGspFirmware gfx.nvidia.acceptFirmwareLicense)
-    { rtd3 = gfx.nvidia.rtd3; modeset = gfx.nvidia.modeset; drm = gfx.nvidia.drm; } else gpuKern0;
+    { rtd3 = gfx.nvidia.rtd3; modeset = gfx.nvidia.modeset; drm = gfx.nvidia.drm; }
+    else if nouveauBound then s.mkNouveauBootKernel gpuKern0
+      { firmware = s.nouveauFirmware gfx.nvidia.acceptFirmwareLicense; cardBase = if i915Bound then 1 else 0; }
+    else gpuKern0;
   # the touchpad (options in ./touchpad-i2c-hid.nix) last: dwiic + ihid, the dacf rule.
   wantTouchpad = config.hardware.touchpad.i2cHid.enable;
   tpDb = if wantTouchpad then s.mkTouchpadDriversDb gpuDb else gpuDb;
@@ -106,7 +113,7 @@ let
   nvUvm = nvBound && gfx.nvidia.uvm;
   nvUvmDrivers = lib.optionals nvUvm [ { name = "nvidia_uvm"; perm = "0666 root sys"; aliases = [ ]; } ];
   finalDb1a = if nvBound then s.mkNvidiaBootDb (s.mkDriversDbWith finalDb0 (nvDrivers ++ nvDrmDrivers ++ nvUvmDrivers))
-    else finalDb0;
+    else if nouveauBound then s.mkDriversDbWith finalDb0 nouveauDrivers else finalDb0;
   finalDb1 = if nvUvm then s.mkNvidiaUvmDb finalDb1a else finalDb1a;
   # the lx brand's drivers (solnix.lxDrivers, set by zones.nix for an lx zone) after everything else, so no
   # existing driver moves: omnios's IPS driver actions (driver-inotify.p5m, system-zones*.p5m). Without them
@@ -469,8 +476,7 @@ in
   # from as early as SMF starts anything (a single-user dependent, like the early services that need no /nix
   # writes) and reboots at maxTempC or an unreadable sensor. The bring-up waits for the guard and the dump device,
   # so a first-attach panic leaves a dump.
-  (lib.mkIf nvBound {
-    environment.systemPackages = [ s.nvidia-probe ] ++ lib.optional gfx.nvidia.drm s.libdrm-tests;   # modetest -D /dev/dri/card1
+  (lib.mkIf (nvBound || nouveauBound) {
     smf.services.solnix-nvidia-guard = {
       enable = true;
       category = "site";
@@ -481,10 +487,22 @@ in
         MAXT = toString gfx.nvidia.maxTempC;
         INTERVAL = "1";
         LOG = "/var/log/solnix-nvidia.log";
-      } // lib.optionalAttrs gfx.nvidia.rtd3 { EXPECT_OFF = "1"; };
+      } // lib.optionalAttrs gfx.nvidia.rtd3 { EXPECT_OFF = "1"; }
+        # nouveau: GSP-RM's kstat and nouveau's two nodes (mkNouveauBootKernel's drm-card-base)
+        // lib.optionalAttrs nouveauBound {
+          DRIVER = "nouveau";
+          DRMNODES = if i915Bound then "/dev/dri/card1 /dev/dri/renderD129" else "/dev/dri/card0 /dev/dri/renderD128";
+        };
       start.exec = "/bin/sh ${./nvidia-guard.sh} &";
       stop.exec = ":kill";
     };
+  })
+  (lib.mkIf nouveauBound {
+    # nvrun: a Vulkan or GL program on NVK, shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
+    environment.systemPackages = [ s.nvrun ];
+  })
+  (lib.mkIf nvBound {
+    environment.systemPackages = [ s.nvidia-probe ] ++ lib.optional gfx.nvidia.drm s.libdrm-tests;   # modetest -D /dev/dri/card1
     smf.services.solnix-nvidia = {
       enable = true;
       category = "site";

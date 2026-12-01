@@ -215,6 +215,14 @@ printf '%s\n' 80 88 91 85 > "$T/seq.gput_C"
 run nouveau-kill-card0-wrong ok  x SAMPLES=4 DRIVER=nouveau
 sigs nouveau-kill-card0-wrong ""
 rm -f "$T/fuser.nodes" "$T"/seq.*; echo 999999 > "$T/fuser.exact"
+# nouveau with nouveau.conf pr3=1: an idle GPU is cut (D3cold, src/drm-port/dgpu-pr3), so it has no reading, and
+# the guard accepts that only when the power resource and the power GPIO both say off, as for nvidia's RTD3
+echo 0 > "$T/managed"
+off 0 0; run nouveau-off-d3cold       ok     "" SAMPLES=5 DRIVER=nouveau
+# ... the negative controls: the slot reads powered (the cut failed, or the sensor broke) with no reading
+off 1 0; run nouveau-off-psta-on      reboot "" SAMPLES=40 DRIVER=nouveau GRACE=5
+off 0 1; run nouveau-off-pr3-on       reboot "" SAMPLES=40 DRIVER=nouveau GRACE=5
+rm -f "$T/managed" "$T/psta" "$T/pr3_sta"
 # the bring-up (nvidia-up.sh) must refuse to start RM unless the guard renews OKFILE
 U=$(dirname "$G")/nvidia-up.sh
 for c in devfsadm dumpadm mdb; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done; chmod +x "$T"/bin/*
