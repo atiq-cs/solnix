@@ -985,12 +985,16 @@ static void
 case_foreign(void)
 {
 	struct tfile f;
-	uint32_t h = 0;
-	int fi, fr, e;
+	uint32_t h = 0, hx;
+	int fi, fr, fx = -1, e;
 
 	file_open(&f);
-	fi = u_open_other(VCHR, makedevice(MAJ_I915,
-	    I915_IL_MINOR(0, I915_IL_DMABUF, 1)));
+	/* a live export, so the i915 fd below names a slot that holds a buffer */
+	hx = dumb_create(&f, SZ_A, 0x11);
+	EXPECT(handle_to_fd(&f, hx, &fx) == 0 && fx >= 0,
+	    "foreign: HANDLE_TO_FD gives an fd (%d)", fx);
+	fi = u_open_other(VCHR, makedevice(MAJ_I915, I915_IL_MINOR(0,
+	    I915_IL_DMABUF, I915_IL_CLONE(getminor(getf(fx)->f_vnode->v_rdev)))));
 	e = fd_to_handle(&f, fi, &h);
 	EXPECT(e == -EBADF, "foreign: an i915 dma-buf fd is EBADF (%d)", e);
 	fr = u_open_other(VREG, 0);
@@ -1000,6 +1004,8 @@ case_foreign(void)
 	EXPECT(e == -EBADF, "foreign: a closed fd is EBADF (%d)", e);
 	(void) u_close(fi);
 	(void) u_close(fr);
+	(void) u_close(fx);
+	gem_close(&f, hx);
 	file_close(&f);
 	expect_clean("foreign");
 }
