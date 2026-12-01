@@ -21,12 +21,13 @@
 #       BEs only, for now: docs/x1e-gpu-runtime-bind.md section D.
 #   hardware.graphics.nvidia.driver  which driver a BE binds to the dGPU: one
 #       per BE, never both (their GSP firmware and GPU state differ). "none"
-#       (the default) keeps today's choice, nvidia.attachAtBoot.
+#       (the default) keeps today's choice, nvidia.attachAtBoot. "nouveau"
+#       binds Linux nouveau (NVK's kernel driver) under the same thermal guard.
 #
 # The driver DB and kernel tree are rendered together with the wifi drivers'
 # in modules/config/wireless-iwx.nix (one place renders the final
 # system.build.driversDb / kernelTree); this file holds the options.
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   cfg = config.hardware.graphics;
 in
@@ -123,11 +124,33 @@ in
         default) changes nothing: the GPU is bound only by
         nvidia.attachAtBoot (NVIDIA's open modules) or not at all. "nouveau"
         selects Linux nouveau on the drm core i915 runs on
-        (pkgs.solnix.nouveau-driver, src/drm-port/nouveau); it excludes
-        nvidia.attachAtBoot. Laying and binding nouveau in a BE is not wired
-        yet: it waits on the thermal-guard design for nouveau (nvk1's PLAN,
-        N5), so an evaluation that sets it fails. Until then the module is
-        loaded by hand on an EC2 g5 test host.
+        (pkgs.solnix.nouveau-driver, src/drm-port/nouveau), the kernel driver
+        NVK (Mesa's Vulkan driver) and Zink run on; it excludes
+        nvidia.attachAtBoot. The BE lays the module, nouveau.conf
+        (/dev/dri/card1 and renderD129, i915 keeps card0; runtime power-off;
+        the attach right after the console is up), linux-firmware's GA102 and
+        GA103 images (under usr/kernel, out of the boot archive) and the EC
+        sensor module, binds nouveau to nvidia.aliases, and opts tzmon out of
+        its boot-time dGPU power-off. nouveau parks the GPU in PCI D3hot from
+        its attach until a program uses card1 or renderD129, and again 5 s
+        after the last one lets go; opening a node alone (a device scan) does
+        not wake it. site/solnix-nvidia-guard runs as with nvidia, judging
+        "managed" by kstat nouveau:0:gsp:managed and finding the GPU's
+        clients on those two nodes. COSMIC is kept to card0, and nvrun runs a
+        Vulkan or GL program on the dGPU. Needs nvidia.acceptFirmwareLicense.
+        Keep it to a boot-once BE until it has run on the X1E.
+      '';
+    };
+    nvidia.aliases = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = pkgs.solnix.nvidiaAliases;
+      defaultText = lib.literalExpression "pkgs.solnix.nvidiaAliases";
+      example = [ "pciex10de,2237" ];
+      description = ''
+        The driver_aliases the dGPU's driver (nvidia.attachAtBoot or
+        nvidia.driver = "nouveau") binds to. The default is the X1E's RTX
+        3080 Ti Laptop GPU (GA103, 10de:2420); an EC2 g5 test host names its
+        A10G (pciex10de,2237).
       '';
     };
     nvidia.rtd3 = lib.mkOption {
@@ -225,11 +248,12 @@ in
     };
   };
   config.assertions = [{
-    assertion = !cfg.nvidia.acceptFirmwareLicense || (cfg.onMedia && cfg.nvidia.onMedia) || cfg.nvidia.attachAtBoot;
+    assertion = !cfg.nvidia.acceptFirmwareLicense || (cfg.onMedia && cfg.nvidia.onMedia) || cfg.nvidia.attachAtBoot
+      || cfg.nvidia.driver == "nouveau";
     message = ''
       hardware.graphics.nvidia.acceptFirmwareLicense lays NVIDIA's GSP firmware
-      next to the nvidia modules, which only hardware.graphics.onMedia or
-      hardware.graphics.nvidia.attachAtBoot ships.
+      next to the nvidia modules or nouveau, which only hardware.graphics.onMedia,
+      hardware.graphics.nvidia.attachAtBoot or nvidia.driver = "nouveau" ships.
     '';
   } {
     assertion = !cfg.nvidia.rtd3 || cfg.nvidia.attachAtBoot;
@@ -271,11 +295,17 @@ in
       binds exactly one.
     '';
   } {
-    assertion = cfg.nvidia.driver != "nouveau";
+    assertion = cfg.nvidia.driver != "nouveau" || cfg.nvidia.acceptFirmwareLicense;
     message = ''
-      hardware.graphics.nvidia.driver = "nouveau" is not wired into a BE yet:
-      binding it waits on the nouveau thermal-guard design (nvk1 PLAN, N5).
-      Load pkgs.solnix.nouveau-driver by hand on a test host instead.
+      hardware.graphics.nvidia.driver = "nouveau" needs NVIDIA's GSP-RM firmware
+      (linux-firmware's LICENCE.nvidia): nouveau does not drive a GA10x
+      without it. Set hardware.graphics.nvidia.acceptFirmwareLicense = true.
+    '';
+  } {
+    assertion = cfg.nvidia.driver != "nouveau" || !(cfg.nvidia.rtd3 || cfg.nvidia.modeset || cfg.nvidia.drm || cfg.onMedia);
+    message = ''
+      hardware.graphics.nvidia.rtd3, .modeset and .drm are the nvidia driver's,
+      and onMedia lays the nvidia modules: none goes with nvidia.driver = "nouveau".
     '';
   } {
     assertion = !(cfg.nvidia.attachAtBoot && cfg.onMedia);

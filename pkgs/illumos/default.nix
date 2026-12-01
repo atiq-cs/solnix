@@ -1195,6 +1195,67 @@ let
     '' + (if modeset || drm then msLay else "") + (if drm then drmLay else "")) ];
   } // (if modeset || drm then { nvmods = nvidia-oss-modules; } else { })
     // (if drm then { nvdrm = nvidia-drm-driver; } else { }));
+  # mkNouveauBootKernel base { firmware; cardBase; pr3; } -- `base` (mkGpuKernel's
+  # tree, i915 laid, no nvidia) plus what a BE that binds nouveau to the dGPU
+  # needs (hardware.graphics.nvidia.driver = "nouveau", graphics-gpu.nix):
+  #   kernel/drv/amd64/nouveau  pkgs.solnix.nouveau-driver's module;
+  #   kernel/drv/nouveau.conf   rendered here, as nvidia.conf is: drm-card-base
+  #       (1 where i915 is card0: card1 + renderD129), runpm=1 (N5: D3hot from
+  #       the attach to the first open, and 5 s after the last close),
+  #       ddi-forceattach=1 (the attach 2 s after the banner, and no
+  #       auto-unload that would leave the GPU in D0 with no driver), pr3;
+  #   kernel/drv/tzmon.conf     solnix-dgpu-off=0: tzmon's boot-time dGPU cut
+  #       leaves the GPU's config space reading all 1s, and nouveau's attach
+  #       reads it (gpu7 PLAN section 4, stage 2 step 3);
+  #   kernel/misc/amd64/dgputemp  the EC sensor the thermal guard reads;
+  #   usr/kernel/firmware/drm/nvidia/  nouveau-firmware (GA102 + the GA103
+  #       links, 61 MB of GSP-RM), on the module path that obsd-compat's
+  #       loadfirmware opens (firmware_open "drm") but out of the boot_archive.
+  # The module must carry gpu7's D3hot park (its nouveau.conf names
+  # ddi-forceattach): without it the GPU sits in D0 with no driver from POST
+  # to the first open, the case that went 53 -> 94 C in ten minutes.
+  mkNouveauBootKernel = base: { firmware, cardBase ? 1, pr3 ? 0 }: derivation {
+    name = "illumos-kernel-nouveau";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base firmware dgputemp;
+    nv = nouveau-driver;
+    conf = builtins.concatStringsSep "\n" [
+      "# solnix: rendered by mkNouveauBootKernel (hardware.graphics.nvidia.driver = \"nouveau\")"
+      "drm-card-base=${toString cardBase};" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
+    ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      # one file per name (an optimised store links identical files; tar keeps that, and the edits below are per name)
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64" "$out/kernel/drv/tzmon.conf" \
+               "$out/kernel/misc" "$out/kernel/misc/amd64" "$out/usr" "$out/usr/kernel"; do
+        [ -e "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      [ -f "$out/kernel/drv/tzmon.conf" ] || { echo "FATAL: no kernel/drv/tzmon.conf in the base tree" >&2; exit 1; }
+      [ ! -e "$out/kernel/drv/amd64/nvidia" ] || { echo "FATAL: the nvidia module in a nouveau BE" >&2; exit 1; }
+      grep -q '^ddi-forceattach=1;' "$nv/share/nouveau/nouveau.conf" \
+        || { echo "FATAL: this nouveau-driver has no boot-time D3hot park (gpu7): it would leave the GPU in D0" >&2; exit 1; }
+      cp "$nv/kernel/drv/amd64/nouveau" "$out/kernel/drv/amd64/nouveau"
+      chmod 0555 "$out/kernel/drv/amd64/nouveau"
+      printf "$conf" > "$out/kernel/drv/nouveau.conf"
+      cp "$dgputemp/kernel/misc/amd64/dgputemp" "$out/kernel/misc/amd64/dgputemp"
+      grep -q '^solnix-dgpu-off' "$out/kernel/drv/tzmon.conf" && { echo "FATAL: tzmon.conf already sets solnix-dgpu-off" >&2; exit 1; }
+      printf '%s\n' '# solnix: nouveau drives the dGPU and parks it itself; no boot-time power-off' 'solnix-dgpu-off=0;' \
+        >> "$out/kernel/drv/tzmon.conf"
+      chmod 0444 "$out/kernel/drv/nouveau.conf" "$out/kernel/drv/tzmon.conf"
+      mkdir -p "$out/usr/kernel/firmware/drm"
+      # tar, not cp -R (which follows the GA103 links and copies 61 MB of GSP-RM twice)
+      ( cd "$firmware/kernel/firmware/drm" && tar cf - . ) | ( cd "$out/usr/kernel/firmware/drm" && tar xf - )
+      [ -h "$out/usr/kernel/firmware/drm/nvidia/ga103/gsp" ] || { echo "FATAL: the GA103 gsp link was not kept" >&2; exit 1; }
+      [ ! -e "$out/kernel/firmware/drm/nvidia" ] && [ -s "$out/usr/kernel/firmware/drm/nvidia/ga103/gsp/gsp-570.144.bin" ] \
+        || { echo "FATAL: nouveau firmware not in usr/kernel only, or no GA103 GSP link" >&2; exit 1; }
+      grep -qx 'drm-card-base=${toString cardBase};' "$out/kernel/drv/nouveau.conf" || { echo "FATAL: nouveau.conf" >&2; exit 1; }
+    '' ];
+  };
   # i915-firmware (DMC + GuC + HuC for Alder Lake-P), unfree, redistributable
   # (linux-firmware LICENSE.i915); gated on the explicit opt-in.
   i915Firmware = acceptFirmwareLicense:
@@ -1905,7 +1966,7 @@ in
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
-  inherit nouveau-driver nouveauFirmware;
+  inherit nouveau-driver nouveauFirmware mkNouveauBootKernel;
   # tinymesa: NAK from mesa's 26.3.1 tree (./mesa), for tinygrad's NV backend.
   inherit (mesaSet) tinymesa spirv-llvm-translator bindgen-cli;
   # nvrun: a Vulkan app on NVK, its frames shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
