@@ -58,6 +58,13 @@ let
       memCap = lib.mkOption { type = t.nullOr (t.strMatching "[0-9]+[kmgt]"); default = null; example = "4g";
         description = "capped-memory swap: the zone's reserved memory (kernel-enforced; NixOS MemoryMax)."; };
       maxLwps = lib.mkOption { type = t.nullOr t.ints.positive; default = null; description = "zone.max-lwps (NixOS TasksMax)."; };
+      # NixOS containers.<n>.allowedDevices takes { node, modifier } (a cgroup device rule).  A zone is granted a
+      # device by path (zonecfg `add device`, match = a /dev glob), and the node's own mode decides read or write,
+      # so there is no modifier.
+      allowedDevices = lib.mkOption {
+        type = t.listOf (t.submodule { options.node = lib.mkOption { type = t.str; description = "A /dev path or glob."; }; });
+        default = [ ]; example = [ { node = "/dev/nvidiactl"; } { node = "/dev/nvidia0"; } ];
+        description = "Devices the zone may open (NixOS containers.<n>.allowedDevices): one zonecfg `add device` each."; };
       # not the host's: a DHCP host declares none (the lease names them), and a VPC resolver (EC2 172.31.0.2) does not
       # answer a NATed zone's queries (zones1-b1: "no answer from 172.31.0.2"); public ones, as the builder zone uses
       nameservers = lib.mkOption { type = t.listOf t.str; default = if hostNs != [ ] then hostNs else [ "1.1.1.1" "9.9.9.9" ];
@@ -164,7 +171,7 @@ let
       add capped-memory
       set swap=${z.memCap}
       end
-      ''}${lib.optionalString (z.maxLwps != null) "set max-lwps=${toString z.maxLwps}\n"}add attr
+      ''}${lib.optionalString (z.maxLwps != null) "set max-lwps=${toString z.maxLwps}\n"}${lib.concatMapStrings (d: "add device\nset match=${d.node}\nend\n") z.allowedDevices}add attr
       set name=solnix-zone
       set type=string
       set value=managed
