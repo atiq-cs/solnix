@@ -112,6 +112,7 @@ derivation {
     cp dmabuf "$out/kernel/misc/amd64/dmabuf"; chmod 0555 "$out/kernel/misc/amd64/dmabuf"
     {
       echo "test=$(tail -1 "$W/t/test_dmabuf_il.out") negctl-test=3/3"
+      echo "test-sg=$(tail -1 "$W/t/test_dmabuf_sg.out") negctl-test-sg=3/3"
       echo "undefined=$nund unresolved-proto=$np unresolved-kernel-nd=$nn exports=$(grep -c . defined.txt) collisions=$ncol/$nkall"
       echo "negctl-unresolved=$nneg simd=$nsimd obsd-drm=$(cat "$obsdDrm/OPENBSD_REV")"
     } > "$out/.dmabuf-gate"

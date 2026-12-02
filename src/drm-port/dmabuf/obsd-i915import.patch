@@ -1,0 +1,214 @@
+--- a/i915/gem/i915_gem_dmabuf.c
++++ b/i915/gem/i915_gem_dmabuf.c
+@@ -14,6 +14,8 @@
+ #include "i915_drv.h"
+ #include "i915_gem_object.h"
+ #include "i915_scatterlist.h"
++#include "dmabuf_il.h"
++#include "dmabuf_sg.h"
+ 
+ MODULE_IMPORT_NS("DMA_BUF");
+ 
+@@ -290,6 +292,128 @@
+ 
+ #endif /* notyet */
+ 
++/*
++ * illumos: a dma-buf of another driver (misc/dmabuf, dmabuf/dmabuf_il.h).
++ * OpenBSD's attach path is notyet, so the pages come from the exporter's
++ * page hand-off instead.  They are pinned once, at import, and stay pinned
++ * until the object is freed, so get_pages cannot fail later and the
++ * exporter cannot move them under a binding.  The object keeps its own
++ * reservation object: no dma_resv crosses drivers, so a user of this
++ * buffer (the compositor) waits on the dma-buf fd's poll(2) or
++ * DMA_BUF_IOCTL_EXPORT_SYNC_FILE, which the exporter serves.  The pages
++ * have no struct vm_page here (dmabuf_sg.h), so the object is bound by DMA
++ * address only and has no CPU mmap of its own: a CPU reader maps the
++ * dma-buf fd.  Uncached (I915_CACHE_NONE), as Linux binds an import; a
++ * framebuffer of it must be LINEAR (intel_fb_bo.c).
++ */
++struct i915_gem_foreign {
++	struct dma_buf		*dmabuf;	/* held: get_dma_buf */
++	dmabuf_il_pages_t	pages;		/* pinned by the exporter */
++};
++
++static int i915_gem_object_get_pages_foreign(struct drm_i915_gem_object *obj)
++{
++	struct drm_i915_private *i915 = to_i915(obj->base.dev);
++	struct i915_gem_foreign *f = obj->foreign;
++	struct sg_table *st;
++
++	assert_object_held(obj);
++
++	st = kmalloc(sizeof(*st), GFP_KERNEL);
++	if (!st)
++		return -ENOMEM;
++	if (sg_alloc_table(st, dmabuf_sg_nents(&f->pages), GFP_KERNEL)) {
++		kfree(st);
++		return -ENOMEM;
++	}
++	dmabuf_sg_fill(st, &f->pages);
++
++	/* As i915_gem_object_get_pages_dmabuf: no struct pages to clflush. */
++	if (i915_gem_object_can_bypass_llc(obj) ||
++	    (!HAS_LLC(i915) && !IS_DG1(i915)))
++		wbinvd_on_all_cpus();
++
++	__i915_gem_object_set_pages(obj, st);
++	return 0;
++}
++
++static void i915_gem_object_put_pages_foreign(struct drm_i915_gem_object *obj,
++					      struct sg_table *st)
++{
++	sg_free_table(st);
++	kfree(st);
++}
++
++static void i915_gem_object_release_foreign(struct drm_i915_gem_object *obj)
++{
++	struct i915_gem_foreign *f = obj->foreign;
++
++	dmabuf_il_unpin(f->dmabuf->file, &f->pages);
++	dma_buf_put(f->dmabuf);
++	kfree(f);
++	obj->foreign = NULL;
++}
++
++static const struct drm_i915_gem_object_ops i915_gem_object_foreign_ops = {
++	.name = "i915_gem_object_foreign",
++	.flags = I915_GEM_OBJECT_NO_MMAP,
++	.get_pages = i915_gem_object_get_pages_foreign,
++	.put_pages = i915_gem_object_put_pages_foreign,
++	.release = i915_gem_object_release_foreign,
++};
++
++bool i915_gem_object_is_foreign(const struct drm_i915_gem_object *obj)
++{
++	return obj->ops == &i915_gem_object_foreign_ops;
++}
++
++/*
++ * The import: the exporter's pin, checked against the buffer
++ * (dmabuf_sg_check), then an object over those pages.  EOPNOTSUPP when the
++ * exporter shares no pages (another i915, or any driver registered
++ * without a page hand-off).
++ */
++static struct drm_gem_object *
++i915_gem_prime_import_foreign(struct drm_device *dev, struct dma_buf *dma_buf,
++			      struct lock_class_key *lock_class)
++{
++	struct drm_i915_gem_object *obj;
++	struct i915_gem_foreign *f;
++	int ret;
++
++	f = kzalloc(sizeof(*f), GFP_KERNEL);
++	if (!f)
++		return ERR_PTR(-ENOMEM);
++	ret = -dmabuf_il_pin(dma_buf->file, &f->pages);
++	if (ret)
++		goto fail_free;
++	ret = -dmabuf_sg_check(&f->pages, dma_buf->size);
++	if (ret)
++		goto fail_unpin;
++	obj = i915_gem_object_alloc();
++	if (!obj) {
++		ret = -ENOMEM;
++		goto fail_unpin;
++	}
++	get_dma_buf(dma_buf);
++	f->dmabuf = dma_buf;
++
++	drm_gem_private_object_init(dev, &obj->base, dma_buf->size);
++	i915_gem_object_init(obj, &i915_gem_object_foreign_ops, lock_class,
++			     I915_BO_ALLOC_USER);
++	obj->foreign = f;
++	i915_gem_object_set_cache_coherency(obj, I915_CACHE_NONE);
++	obj->read_domains = I915_GEM_DOMAIN_GTT;
++	obj->write_domain = 0;
++	return &obj->base;
++
++fail_unpin:
++	dmabuf_il_unpin(dma_buf->file, &f->pages);
++fail_free:
++	kfree(f);
++	return ERR_PTR(ret);
++}
++
+ struct drm_gem_object *i915_gem_prime_import(struct drm_device *dev,
+ 					     struct dma_buf *dma_buf)
+ {
+@@ -353,13 +477,10 @@
+ 
+ 	return ERR_PTR(ret);
+ #else
+-	/*
+-	 * illumos: the attach above is the stub (NULL), so a dma-buf of
+-	 * another driver (misc/dmabuf hands those to every registered
+-	 * driver) has no pages to import here: refuse it.
+-	 */
+-	ret = -EOPNOTSUPP;
+-	return ERR_PTR(ret);
++	/* illumos: the attach above is the stub (NULL); see the foreign ops */
++	(void) attach;
++	(void) ret;
++	return i915_gem_prime_import_foreign(dev, dma_buf, &lock_class);
+ #endif
+ }
+ 
+--- a/i915/gem/i915_gem_object_types.h
++++ b/i915/gem/i915_gem_object_types.h
+@@ -732,6 +732,8 @@
+ 		u64 encode;
+ 
+ 		void *gvt_info;
++
++		void *foreign;	/* illumos: a misc/dmabuf import */
+ 	};
+ };
+ 
+--- a/i915/gem/i915_gem_dmabuf.h
++++ b/i915/gem/i915_gem_dmabuf.h
+@@ -9,10 +9,14 @@
+ struct drm_gem_object;
+ struct drm_device;
+ struct dma_buf;
++struct drm_i915_gem_object;
+ 
+ struct drm_gem_object *i915_gem_prime_import(struct drm_device *dev,
+ 					     struct dma_buf *dma_buf);
+ 
+ struct dma_buf *i915_gem_prime_export(struct drm_gem_object *gem_obj, int flags);
+ 
++/* illumos: an object over another driver's dma-buf pages (misc/dmabuf) */
++bool i915_gem_object_is_foreign(const struct drm_i915_gem_object *obj);
++
+ #endif /* __I915_GEM_DMABUF_H__ */
+--- a/i915/display/intel_fb_bo.c
++++ b/i915/display/intel_fb_bo.c
+@@ -5,6 +5,7 @@
+ 
+ #include <drm/drm_framebuffer.h>
+ 
++#include "gem/i915_gem_dmabuf.h"
+ #include "gem/i915_gem_object.h"
+ 
+ #include "i915_drv.h"
+@@ -53,6 +54,17 @@
+ 	}
+ 
+ 	/*
++	 * illumos: another driver's pages (misc/dmabuf) come in its layout;
++	 * only LINEAR is a layout both sides agree on.
++	 */
++	if (i915_gem_object_is_foreign(obj) &&
++	    mode_cmd->modifier[0] != DRM_FORMAT_MOD_LINEAR) {
++		drm_dbg_kms(display->drm,
++			    "a foreign dma-buf scans out LINEAR only\n");
++		return -EINVAL;
++	}
++
++	/*
+ 	 * gen2/3 display engine uses the fence if present,
+ 	 * so the tiling mode must match the fb modifier exactly.
+ 	 */
