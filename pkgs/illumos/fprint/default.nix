@@ -104,15 +104,20 @@ rec {
   # libfprint 1.94.10 (LGPL-2.1-only): nixpkgs' libfprint with -Ddrivers=all (the virtual drivers fprintd's tests use, and
   # every USB driver: goodixmoc lists 27c6:6594), no udev rules or hwdb, no gtk-doc.  The check is libfprint's C test suite
   # (fpi-ssm, fpi-device, fp-context, fp-device, the hwdb listing) and the supported-devices list naming 27c6:6594 as goodixmoc's.
+  # ./libfprint-1.94.10-wakeup-no-port-path.patch: libusb's illumos backend reports no parent device, so the wakeup/persist
+  # sysfs path came out empty and its length underflowed: fprintd aborted at startup with any USB reader (lixi, 2026-12-02;
+  # upstream issue #900).  Its /driver/configure_wakeup/no_parent test in fpi-device aborts without the fix.
   libfprint = mkSrcPkg {
     pname = "libfprint"; version = "1.94.10";
     src = fetch "https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v1.94.10/libfprint-v1.94.10.tar.gz" "8d5b202e836f69076c90ead0a654b0ee275788922359ebc9d7706bb5cde7ca54";
     deps = [ world glib libgusb libusb1 json-glib graphics.pixman openssl cairo ]; linkDeps = pcPriv ++ [ gobject-introspection ];
-    nativeTools = [ glib gobject-introspection ] ++ mesonTools;
+    nativeTools = [ glib gobject-introspection cli.gnupatch ] ++ mesonTools;
     build = ''${giSh}
+      patch -p1 < ${./libfprint-1.94.10-wakeup-no-port-path.patch}
       "$BASH" ${../version-script-mapfile.sh} wrap
       ${mesonBuild "-Ddrivers=all -Dudev_rules=disabled -Dudev_hwdb=disabled -Dgtk-examples=false -Ddoc=false -Dintrospection=true -Dinstalled-tests=false"}
       ${mesonTests "" "fpi-ssm fpi-device fp-context fp-device udev-hwdb"}
+      ${chk ''_b/tests/test-fpi-device -p /driver/configure_wakeup/no_parent'' "^ok [0-9]+ /driver/configure_wakeup/no_parent$"}
       ${chk ''_b/libfprint/fprint-list-supported-devices | grep -F "27c6:6594"'' "^27c6:6594 \\| Goodix MOC Fingerprint Sensor$"}
     '';
   };
