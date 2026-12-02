@@ -504,6 +504,10 @@ let
   hsPkg = import ./haskell/haskell-pkg.nix { inherit ghc world; inherit (srcPkgs) gccWrapper binutils; tools = hostfixTools;
     storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; zeroChecksum = ./zero-checksum.sh; pathGate = ./path-gate.sh;
     illumosBin = ./illumos-bin.sh; outHostRefs = ./out-host-refs.sh; };
+  # haskell-pkg-dd1.nix's hsPkg, as the shellcheck line below builds it (the same drvs), for ./haskell/hs-tools2.nix
+  hsPkgDd1 = import ./haskell/haskell-pkg-dd1.nix { inherit ghc world; inherit (srcPkgs) gccWrapper binutils; tools = hostfixTools;
+    storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; zeroChecksum = ./zero-checksum.sh; pathGate = ./path-gate.sh;
+    illumosBin = ./illumos-bin.sh; outHostRefs = ./out-host-refs.sh; };
   haskellLeaves = rec {
     happy-lib = hsPkg { pname = "happy-lib"; version = "2.1.7"; sha256 = "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn";
       check = ''ls "$out"/lib/ghc-*/lib/package.conf.d/happy-lib-2.1.7-*.conf''; };
@@ -2060,6 +2064,9 @@ in
     hsPkg = import ./haskell/haskell-pkg-dd1.nix { inherit ghc world; inherit (srcPkgs) gccWrapper binutils; tools = hostfixTools;
       storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; zeroChecksum = ./zero-checksum.sh; pathGate = ./path-gate.sh;
       illumosBin = ./illumos-bin.sh; outHostRefs = ./out-host-refs.sh; }; }) shellcheck;
+  # tools2: nixfmt and the Hackage libraries it adds to hs-dd1's (./haskell/hs-tools2.nix, a new file)
+  inherit (import ./haskell/hs-tools2.nix { tools = hostfixTools; inherit (srcPkgs) diffutils bash;
+    dd1 = import ./haskell/hs-dd1.nix { tools = hostfixTools; hsPkg = hsPkgDd1; }; hsPkg = hsPkgDd1; }) nixfmt;
   inherit bsdfetch bhyve bhyve-firmware;
   inherit (torrent) libtorrent-rasterbar solnix-torrent;
   xz = srcPkgs.nixChain.xz;
