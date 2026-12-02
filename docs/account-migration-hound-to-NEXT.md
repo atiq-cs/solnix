@@ -7,8 +7,8 @@ the maintainer was asked for it on 12-02.  This is the plan for moving the fleet
 that the plan depends on, and the fallback if the account comes too late.  When the move has happened, the same file
 records what was done.
 
-The recipe is docs/account-migration-ants-to-hound.md's, run by one script instead of five: werk
-/scratch/solnix-fanout1/hnd2/account-move.sh (shellcheck clean).  What changes is that hound's base snapshots
+The recipe is docs/account-migration-ants-to-hound.md's, run by one script instead of five:
+scripts/account-move.sh (shellcheck clean).  What changes is that hound's base snapshots
 already exist, so the final snapshot of every disk is incremental.
 
 ## What we promised infra
@@ -95,7 +95,10 @@ None of these depend on hound.  Each was read back by sha256.
   then it discarded the swap zvol and zero-initialized the pool's free space (`zpool initialize` with
   zfs_initialize_value=0).  Its lists of what it removed and kept are next to each image.  A raw-device scan for
   PEM key bodies follows, and every body found is named by file: in fvote all five are public test fixtures (OI's
-  cherrypy test.pem and four in Go's crypto test data).  To restore one, write it to a volume, add a launch key to
+  cherrypy test.pem and four in Go's crypto test data); in lx7 all four are too (the same cherrypy test.pem, and
+  three OpenSSL 3.5.9 demo and test keys inside its gzip source tarball in /nix/store).  The lx7 scrub also
+  removed 75 key-shaped files, all copies of solnix's own scripts and of gcc, Go and nix test fixtures in source
+  trees under /root and /var/tmp.  To restore one, write it to a volume, add a launch key to
   root's authorized_keys (as ud-lx6.sh does), and boot: OI's sshd method runs `ssh-keygen -A`, so the restored host
   gets new host keys.
 - **The fleet AMIs:** the July x86 AMI = floki and werk /scratch/solnix-bank/img4-20261115/ (raw 6d60c4fa...), the
@@ -112,7 +115,7 @@ On werk, with the new account's profile and id:
 
 ```sh
 export FROM_PROFILE=hound TO_PROFILE=<next> TO_ACCOUNT=<12 digits> TO_NAME=<next>
-S=/scratch/solnix-fanout1/hnd2/account-move.sh
+S=~/ws/solnix/scripts/account-move.sh   # or a checkout of this branch
 bash $S preflight                 # both accounts, the share dry run, base snapshots, subnet, quotas, sg-guard
 export SUBNET=<the default subnet in us-west-2d that preflight printed>
 bash $S setup-target              # launch key pair, solnix-ssh-<next>, solnix-quarantine-<next> (no egress)
