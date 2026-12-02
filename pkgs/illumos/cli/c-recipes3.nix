@@ -323,9 +323,9 @@ printf("libev %d.%d backend %u timer %d\n", ev_version_major(), ev_version_minor
 
   # c-ares (MIT): async DNS (curl, nodejs, grpc). cmake, shared, tests off.
   c-ares = mkSrcPkg {
-    pname = "c-ares"; version = "1.34.7";
-    src = { url = "https://github.com/c-ares/c-ares/releases/download/v1.34.7/c-ares-1.34.7.tar.gz";
-            sha256 = "556f781dd188ad932dc8263fee0ad3aaba675b4cd8e54d86908681b43ce3e327"; };
+    pname = "c-ares"; version = "1.34.9";   # GHSA-wpr3-8q3r-4q8c (High) + 10 more, all <= 1.34.8; .asc: Brad House 75EB6CA0...B2E4720B
+    src = { url = "https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz";
+            sha256 = "9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f"; };
     deps = [ world ]; nativeTools = [ cmake ] ++ hostTools;
     build = ''
       ${cmakeB "-DCARES_SHARED=ON -DCARES_STATIC=OFF -DCARES_BUILD_TESTS=OFF -DCARES_BUILD_TOOLS=ON"}
@@ -333,7 +333,7 @@ printf("libev %d.%d backend %u timer %d\n", ev_version_major(), ev_version_minor
 #include <stdio.h>
 int main(void){ if(ares_library_init(ARES_LIB_INIT_ALL)) return 1; ares_channel_t *c; if(ares_init(&c) != ARES_SUCCESS) return 1;
 printf("c-ares %s\n", ares_version(NULL)); ares_destroy(c); ares_library_cleanup(); return 0; }'' "c" "$CC" "-lcares"}
-      ${chk ''"$W/t"'' "^c-ares 1\\.34\\.7$"}
+      ${chk ''"$W/t"'' "^c-ares 1\\.34\\.9$"}
     '';
   };
 
