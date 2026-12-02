@@ -21,6 +21,13 @@
 #    that the generation no longer declares (NixOS: a removed container is stopped and its unit goes). A zone's root
 #    is rebuilt on every install, so state that must survive lives in bindMounts. Zones not made here (no solnix-zone
 #    attr) are never touched.
+#  - NVIDIA: nvidia.enable gives an lx zone NVIDIA's own Linux userspace (CUDA, NVML, the Vulkan ICD) over the host's
+#    nvidia-oss RM, the NixOS hardware.nvidia-container-toolkit analog (its CDI spec grants a container the same
+#    /dev/nvidia* nodes and mounts the host driver's userspace into it; hardware.nvidia's package is unfree and
+#    evaluation fails without nixpkgs.config.allowUnfree, check-meta.nix).  Here the userspace is
+#    pkgs.solnix.nvidiaLinuxUserspace: unfree, built on this machine from NVIDIA's .run, never served by the cache.
+#    The install hook links its files into the zone root (the zone sees the GZ's store read-only); the nodes come
+#    from allowedDevices.  Needs the lx brand's NVIDIA patch (0041) in the kernel.
 # The brand is the `solnix` brand of builder-zone.nix (zone-brand/): one install hook for both, its per-zone settings
 # from the zonecfg attr solnix-install (an env file in the store), read by the hook through zonecfg.
 { config, lib, pkgs, ... }:
@@ -34,7 +41,12 @@ let
   # zone names: zonecfg allows [A-Za-z0-9][A-Za-z0-9_.-]* < 64; the VNIC names derive from it, so keep them short
   zoneName = t.strMatching "[a-z][a-z0-9]{0,11}";
   hostNs = config.networking.nameservers;
-  zoneOpts = { name, ... }: {
+  # NVIDIA's nodes, as nvidia-container-toolkit's CDI spec lists them: the control node, every GPU, UVM (CUDA's managed
+  # memory) and its tools node (profilers), and NVKMS (the Vulkan ICD opens it)
+  nvidiaNodes = [ "/dev/nvidiactl" "/dev/nvidia[0-9]*" "/dev/nvidia-uvm" "/dev/nvidia-uvm-tools" "/dev/nvidia-modeset" ];
+  # (args.config is the zone's own config; `config` stays the system's)
+  zoneOpts = args@{ name, ... }: {
+    config.allowedDevices = lib.mkIf args.config.nvidia.enable (map (n: { node = n; }) nvidiaNodes);
     options = {
       autoStart = lib.mkOption { type = t.bool; default = true; description = "Boot the zone when the host boots (and on switch)."; };
       brand = lib.mkOption { type = t.enum [ "solnix" "lx" ]; default = "solnix";
@@ -43,8 +55,11 @@ let
           Linux root file system lxRootfs and its own init (no zone-init, so no `services`), the GZ's tools under
           /native, the GZ's /nix/store read-only at /nix/store; bindMounts and caps as for solnix zones.
         ''; };
-      lxRootfs = lib.mkOption { type = t.package; default = alpineRootfs; defaultText = "Alpine 3.22.8 minirootfs";
-        description = "brand = lx: the zone's root file system as an uncompressed tar (unpacked at install). Default: Alpine's minirootfs."; };
+      # NVIDIA's libraries are glibc's, so a zone with nvidia.enable defaults to the lx apps' Debian image
+      lxRootfs = lib.mkOption { type = t.package;
+        default = if args.config.nvidia.enable then config.solnix.lxAppsZone.image else alpineRootfs;
+        defaultText = "Alpine 3.22.8 minirootfs; with nvidia.enable, solnix.lxAppsZone.image (Debian 13)";
+        description = "brand = lx: the zone's root file system as an uncompressed tar (unpacked at install). Default: Alpine's minirootfs, or Debian's with nvidia.enable (NVIDIA's libraries need glibc)."; };
       lxKernelVersion = lib.mkOption { type = t.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+"; default = "4.4.0";
         description = "brand = lx: the Linux version the zone reports (uname -r; the lx brand's kernel-version attr)."; };
       address = lib.mkOption { type = t.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+"; example = "10.231.0.2/24";
@@ -66,6 +81,15 @@ let
         type = t.listOf (t.submodule { options.node = lib.mkOption { type = t.str; description = "A /dev path or glob."; }; });
         default = [ ]; example = [ { node = "/dev/nvidiactl"; } { node = "/dev/nvidia0"; } ];
         description = "Devices the zone may open (NixOS containers.<n>.allowedDevices): one zonecfg `add device` each."; };
+      nvidia.enable = lib.mkOption { type = t.bool; default = false;
+        description = ''
+          brand = lx: give the zone NVIDIA's Linux userspace (libcuda, NVML, nvidia-smi, the Vulkan ICD and glvnd's
+          EGL pieces) and the host's /dev/nvidia* nodes, so CUDA and Vulkan compute programs run in it on the host's
+          GPU (NixOS hardware.nvidia-container-toolkit).  Unfree: needs nixpkgs.config.allowUnfree (or an
+          allowUnfreePredicate admitting "nvidia-linux-userspace"); the package is built on this machine from
+          NVIDIA's download.  On a host that binds the GPU itself (hardware.graphics.nvidia.attachAtBoot) it also
+          turns on hardware.graphics.nvidia.modeset, so the BE lays nvidia_modeset.conf and /dev/nvidia-modeset exists.
+        ''; };
       # not the host's: a DHCP host declares none (the lease names them), and a VPC resolver (EC2 172.31.0.2) does not
       # answer a NATed zone's queries (zones1-b1: "no answer from 172.31.0.2"); public ones, as the builder zone uses
       nameservers = lib.mkOption { type = t.listOf t.str; default = if hostNs != [ ] then hostNs else [ "1.1.1.1" "9.9.9.9" ];
@@ -116,6 +140,10 @@ let
     cp ${./zone-brand-lx/platform.xml} $out/platform.xml
   '';
   lxZones = lib.filterAttrs (_: z: z.brand == "lx") cfg;
+  nvZones = lib.filterAttrs (_: z: z.nvidia.enable) cfg;
+  nvAllowed = config.nixpkgs.config.allowUnfreePackage "nvidia-linux-userspace";
+  # only forced for a zone with nvidia.enable, after the allowUnfree assertion (it throws without the opt-in)
+  nvUserspace = s.nvidiaLinuxUserspace nvAllowed;
   # a resolv.conf with no nameserver is a zone with no DNS: refuse it at eval
   natted = lib.filterAttrs (_: z: z.link == null) cfg;
   sh = text: name: pkgs.writeTextFile { inherit name; executable = true; text = "#!/sbin/sh\n" + text; };
@@ -131,12 +159,13 @@ let
     resolv = pkgs.writeText "solnix-zone-${n}-resolv.conf" (lib.concatMapStrings (x: "nameserver ${x}\n") z.nameservers);
     hosts = pkgs.writeText "solnix-zone-${n}-hosts" "127.0.0.1 localhost\n${ipOf z.address} ${n}\n";
     # read by the brand's install hook (community/zone-install.sh, ZONE_MODE=shared; zone-lx-install.sh for lx)
-    installEnv = pkgs.writeText "solnix-zone-${n}-install.env" (if z.brand == "lx" then ''
-      LX_ROOTFS=${z.lxRootfs} LX_RESOLV=${resolv}
+    installEnv = pkgs.writeText "solnix-zone-${n}-install.env" installEnvText;
+    installEnvText = if z.brand == "lx" then ''
+      LX_ROOTFS=${z.lxRootfs} LX_RESOLV=${resolv}${lib.optionalString z.nvidia.enable " LX_NVIDIA=${nvUserspace}"}
     '' else ''
       ZONE_MODE=shared ZONE_TOP=/run/current-system ZONE_SW=${config.system.path} ZONE_INIT=${init}
       ZONE_RESOLV=${resolv} ZONE_HOSTS=${hosts}
-    '');
+    '';
     zonecfg = pkgs.writeText "solnix-zone-${n}.cfg" zonecfgText;
     # lx: lxinit sets the address (allowed-address) and the default route (defrouter) itself, and the lx brand
     # takes no limitpriv beyond its platform's default set
@@ -209,6 +238,8 @@ in
     description = "The solnix zone brand (config.xml + platform.xml), for system.zoneBrands.solnix."; };
   options.system.build.zonecfgs = lib.mkOption { type = t.attrsOf t.str; internal = true; readOnly = true;
     default = lib.mapAttrs (_: z: z.zonecfgText) zs; description = "Each zone's rendered zonecfg command file."; };
+  options.system.build.zoneInstallEnvs = lib.mkOption { type = t.attrsOf t.str; internal = true; readOnly = true;
+    default = lib.mapAttrs (_: z: z.installEnvText) zs; description = "Each zone's rendered install env (read by its brand's install hook)."; };
   options.system.build.zonesSpec = lib.mkOption { type = t.str; internal = true; readOnly = true; default = specText;
     description = "The rendered spec zones.sh applies (one line per zone)."; };
   # NixOS boot.enableContainers (default true): the machinery is there whether or not a container is declared. Here
@@ -235,12 +266,18 @@ in
              message = "solnix.zones: NATed zones need solnix.firewall.enable (ipnat is ipfilter's)."; }
            { assertion = lib.all (z: z.services == { }) (lib.attrValues lxZones);
              message = "solnix.zones.<name>.services: an lx zone runs its own Linux init, not zone-init; start services there."; }
+           { assertion = lib.all (z: z.brand == "lx") (lib.attrValues nvZones);
+             message = "solnix.zones.<name>.nvidia.enable: NVIDIA's userspace is Linux's; the zone needs brand = \"lx\"."; }
+           { assertion = nvZones == { } || nvAllowed;
+             message = "solnix.zones.<name>.nvidia.enable installs NVIDIA's proprietary userspace (nvidia-linux-userspace, unfree): set nixpkgs.config.allowUnfree = true, or an allowUnfreePredicate that admits it."; }
            { assertion = lib.all (z: z.nameservers != [ ]) (lib.attrValues cfg);
              message = "solnix.zones.<name>.nameservers is empty: the zone would have no DNS."; }
            { assertion = natted == { } || config.solnix.zonesNetwork.uplinks != [ ];
              message = "solnix.zones: no uplink to NAT the zones out of: set solnix.zonesNetwork.uplinks (networking.useDHCP names no interface; NixOS networking.nat.externalInterface)."; } ];
     system.zoneBrands.solnix = brand;  # builder-zone.nix sets the same path (system.build.solnixZoneBrand)
     system.zoneBrands.lx = lib.mkIf (lxZones != { }) lxBrand;
+    # nvidia_modeset.conf in the BE (without it devfsadm can't attach the pseudo node, nvlx1), when this host binds the GPU
+    hardware.graphics.nvidia.modeset = lib.mkIf (nvZones != { } && config.hardware.graphics.nvidia.attachAtBoot) (lib.mkDefault true);
     # the lx modules' drivers (omnios's IPS driver actions), rendered into the driver DB (wireless-iwx.nix's chain)
     solnix.lxDrivers = lxZones != { };
     # the links: an etherstub with the GZ's gateway VNIC, and a VNIC per zone (Crossbow module, made at boot)

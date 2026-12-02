@@ -52,6 +52,14 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
     'add device\\nset match=\\"/dev/nvidiactl\\"\\nend\\nadd device\\nset match=\\"/dev/dri/\*\\"\\nend\\nadd attr\\nset name=solnix-zone' \
     'c.system.build.zonecfgs.lnx' "{ $L; solnix.zones.lnx.allowedDevices = [ { node = \"/dev/nvidiactl\"; } { node = \"/dev/dri/*\"; } ]; }"
   want "allowedDevices: none by default" '^false$' 'builtins.match ".*add device.*" c.system.build.zonecfgs.lnx != null' "{ $L; }"
+  N="$L; solnix.zones.lnx.nvidia.enable = true"; U='nixpkgs.config.allowUnfreePredicate = p: p.pname == "nvidia-linux-userspace"'
+  want "nvidia.enable: NVIDIA's five nodes, Debian, the userspace in the install env" \
+    '^\["/dev/nvidiactl /dev/nvidia\[0-9\]\* /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia-modeset","debian-trixie-20261104-amd64-rootfs.tar",true\]$' \
+    '[ (toString (map (d: d.node) c.solnix.zones.lnx.allowedDevices)) c.solnix.zones.lnx.lxRootfs.name (builtins.match ".*LX_NVIDIA=/nix/store/[a-z0-9]+-nvidia-linux-userspace-615.71.09\n" c.system.build.zoneInstallEnvs.lnx != null) ]' "{ $N; $U; }"
+  want "NEG nvidia.enable without allowUnfree" 'unfree\): set nixpkgs.config.allowUnfree' 'c.system.assertionsChecked' "{ $N; }"
+  want "NEG nvidia.enable on a solnix-brand zone" 'the zone needs brand = .*lx' 'c.system.assertionsChecked' "{ $Z; solnix.zones.web.nvidia.enable = true; $U; }"
+  want "nvidia.enable off: no device, no userspace" '^\[\[\],false\]$' \
+    '[ c.solnix.zones.lnx.allowedDevices (builtins.match ".*nvidia.*" c.system.build.zoneInstallEnvs.lnx != null) ]' "{ $L; $U; }"
 fi
 K=$(command -v ksh93) || { echo "no ksh93: skipping the script checks"; exit $bad; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

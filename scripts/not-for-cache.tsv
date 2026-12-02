@@ -14,4 +14,5 @@ name	^nixpkgs-unfree|-nixpkgs-unfree	nixpkgs-unfree: not redistributable by this
 name	^(gcc14|clang)$	a slice copied from the build host's / (pkgs/illumos/toolchains.nix srcRoot = "/"): host-specific bits
 name	(^|-)(secrets?|sops|age-keys?|ssh-host-keys?)(-|$)	secret material
 unfree	^(iwm|iwx)-firmware-|^iwlwifi-.*\.ucode$|^LICENCE\.iwlwifi_firmware$	Intel wireless firmware: redistributable only under its licence; only a row that says unfree=y
+name	^nvidia-linux-userspace-	NVIDIA's proprietary Linux userspace (pkgs/illumos/nvidia-linux-userspace.nix): built on the user's machine only, never served, whatever the row flags say
 unfree	^nvidia-gsp-firmware-|^NVIDIA-Linux-	NVIDIA GSP firmware / driver .run: unfree; only a row that says unfree=y

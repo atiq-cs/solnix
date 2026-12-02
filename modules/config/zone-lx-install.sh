@@ -14,7 +14,7 @@ die() { print -u2 "zone-lx-install $Z: $*"; exit 254; }
 E=$(zonecfg -z "$Z" info attr name=solnix-install | sed -n 's/^[[:space:]]*value: //p')
 [[ -n $E ]] || die "no solnix-install attr"
 # shellcheck disable=SC1090  # the env file is the zone's own store path, named by its attr
-. "$E" || die "reading $E"	# LX_ROOTFS LX_RESOLV
+. "$E" || die "reading $E"	# LX_ROOTFS LX_RESOLV [LX_NVIDIA]
 [[ -f $LX_ROOTFS ]] || die "no rootfs tarball $LX_ROOTFS"
 [[ -d $2 ]] || die "no zonepath $2"
 mkdir -m 0755 "$R" || die "mkdir $R"
@@ -30,4 +30,18 @@ done
 cp "$LX_RESOLV" "$R/etc/resolv.conf" || die "etc/resolv.conf"
 print -r -- "$Z" > "$R/etc/hostname" || die "etc/hostname"
 mkdir -p "$R/nix/store" || die "mkdir nix/store"
+# nvidia.enable: NVIDIA's userspace (a tree under LX_NVIDIA's usr/), linked file by file into the zone's own /usr, so
+# the zone runs the store's copy through its read-only /nix/store and nothing of NVIDIA's is copied.  Every directory
+# on the way must be a real one (Debian's /lib is a link to usr/lib, but these paths are all under usr/), and a name
+# the rootfs already has is replaced: NVIDIA's libEGL.so.1 is glvnd's, the one the ICD was built against.
+if [[ -n ${LX_NVIDIA:-} ]]; then
+	[[ -d $LX_NVIDIA/usr ]] || die "no NVIDIA userspace tree $LX_NVIDIA"
+	(cd "$LX_NVIDIA" && find usr -type d) | while read -r d; do
+		[[ -h $R/$d ]] && die "$d in the rootfs is a link"
+		mkdir -p "$R/$d" || die "mkdir $d"
+	done || exit 254
+	(cd "$LX_NVIDIA" && find usr ! -type d) | while read -r f; do
+		rm -f "$R/$f" && ln -s "$LX_NVIDIA/$f" "$R/$f" || die "linking $f"
+	done || exit 254
+fi
 exit 0

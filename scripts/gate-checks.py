@@ -2480,7 +2480,8 @@ def selftest_out():
                   ("B12 a home-manager generation", C("home-manager-generation"), False, "B12-closure"),
                   ("B12 the gate proto as a built path", C("illumos-gate-proto"), False, "B12-closure"),
                   ("B12 unfree firmware without the row flag", C("iwm-firmware-20250410"), False, "B12-closure"),
-                  ("B12 the host gcc14 slice", C("gcc14"), False, "B12-closure")]
+                  ("B12 the host gcc14 slice", C("gcc14"), False, "B12-closure"),
+                  ("B12 NVIDIA's Linux userspace (never served)", C("zlib-1.3.2", "nvidia-linux-userspace-615.71.09"), False, "B12-closure")]
         for label, clo, want_pass, must in ccases:
             lines = []; rc = report(clo[0], check_closure(clo[0], clo, lane=set()), lines.append)
             ok = (rc == 0) == want_pass and (must is None or any(f" {must} " in l for l in lines))

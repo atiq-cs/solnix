@@ -11,6 +11,7 @@
 [
   ./nixos-compat.nix
   ./config/assertions.nix
+  ./config/nixpkgs-config.nix
   ./config/edition.nix
   ./config/release.nix
   ./config/nix-channel.nix

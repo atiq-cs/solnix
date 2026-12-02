@@ -191,6 +191,13 @@
           modules = [ ./configurations/cloud-ec2.nix ];
         };
 
+        # nvidia-zone test system (cloud-ec2 + an lx zone with NVIDIA's unfree userspace). Test-only: no image builds it.
+        nvidia-zone-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/nvidia-zone-test.nix ];
+        };
+
         # LX-4 test system (cloud-ec2 + an lx zone and a native zone). Test-only: no image builds it.
         lx4-test = solnixSystem {
           system = "x86_64-solaris";

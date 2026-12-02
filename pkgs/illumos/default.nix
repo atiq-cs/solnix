@@ -1106,6 +1106,13 @@ let
       tools = if buildTools == [ ] then null else builtins.concatStringsSep ":" ((map (p: "${p}/bin")
         [ srcPkgs.zstd-cli srcPkgs.gnutar srcPkgs.coreutils srcPkgs.gnused srcPkgs.gnugrep srcPkgs.findutils ])
         ++ [ "${world}/usr/bin" ]); };
+  # nvidia-linux-userspace allowUnfree -- NVIDIA's Linux 615.71.09 userspace (libcuda, NVML, the Vulkan ICD) as an
+  # lx zone overlay, unfree (solnix.zones.<name>.nvidia.enable).  A function, like nvidiaGspFirmware, so the flake's
+  # packages set never holds it; the same .run FOD and store tools.
+  nvidiaLinuxUserspace = allowUnfree: import ./nvidia-linux-userspace.nix { inherit allowUnfree;
+    tools = builtins.concatStringsSep ":" ((map (p: "${p}/bin")
+      [ srcPkgs.zstd-cli srcPkgs.gnutar srcPkgs.coreutils srcPkgs.gnused srcPkgs.gnugrep srcPkgs.findutils ])
+      ++ [ "${world}/usr/bin" ]); };
   # nvidia-probe -- the open modules' ioctl probe (src/drm-port/nvidia-oss-tools/
   # nvprobe.c): /dev/nvidiactl version + card list, the first /dev/nvidia0 open
   # (RmInitAdapter, GSP boot), root client/device/subdevice, GPU name and
@@ -2106,7 +2113,7 @@ in
   inherit btconfig;
   # iwx wifi (AX2xx): module only; mkIwxDriversDb/mkIwxKernel below.
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
-  inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
+  inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware nvidiaLinuxUserspace i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
   inherit i915-driver i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
