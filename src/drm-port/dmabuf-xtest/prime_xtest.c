@@ -15,8 +15,13 @@
  * pin migrates the BO to GART first).  Then the negative controls, each of
  * which must be refused: /dev/null and an fd of an unregistered driver are
  * EBADF in xtest AND in nouveau's PRIME_FD_TO_HANDLE; an alias (an fd over
- * xtest's own node naming nouveau's live slot) is EBADF in xtest.  The last
- * line is "prime_xtest: PASS"; a failing step prints FAIL and exits 1.
+ * xtest's own node naming nouveau's live slot) is EBADF in xtest.  Last,
+ * xtest as the exporter: a buffer of its own pages imports back into xtest
+ * through the table with the bytes written, nouveau's FD_TO_HANDLE of it is
+ * EOPNOTSUPP (nouveau imports no foreign buffer), a "short" export hands
+ * over one page fewer than the buffer has, and once the fds are closed no
+ * export and no pin is left.  The last line is "prime_xtest: PASS"; a
+ * failing step prints FAIL and exits 1.
  * No libdrm library: the ioctls are called directly, as uapi_test.c's.
  */
 #include <errno.h>
@@ -37,12 +42,28 @@
 #define	XTEST_IMPORT	(('x' << 8) | 1)
 #define	XTEST_ALIAS	(('x' << 8) | 2)
 #define	XTEST_REGISTER	(('x' << 8) | 3)
+#define	XTEST_EXPORT	(('x' << 8) | 4)
+#define	XTEST_STAT	(('x' << 8) | 5)
+#define	XTEST_EXPORT_SHORT	0x1u
+#define	XBUF_PAGES	2025u		/* a 1920x1080 XRGB8888 frame */
 
 struct xtest_import {
 	int32_t		xi_fd;
 	int32_t		xi_err;
 	uint64_t	xi_npages;
 	uint64_t	xi_fnv;
+};
+
+struct xtest_export {
+	uint64_t	xe_npages;
+	uint64_t	xe_src;
+	uint32_t	xe_flags;
+	int32_t		xe_fd;
+};
+
+struct xtest_stat {
+	uint32_t	xs_exports;
+	uint32_t	xs_pins;
 };
 
 static int fails;
@@ -96,6 +117,75 @@ n_import(int dfd, int fd, uint32_t *hp)
 		return (errno);
 	*hp = ph.handle;
 	return (0);
+}
+
+/* xtest's export of n pages of src: the fd, or -1 with errno set */
+static int
+x_export(int xfd, const void *src, uint64_t n, uint32_t flags)
+{
+	struct xtest_export xe = { .xe_npages = n,
+	    .xe_src = (uint64_t)(uintptr_t)src, .xe_flags = flags };
+
+	return (ioctl(xfd, XTEST_EXPORT, &xe) == 0 ? xe.xe_fd : -1);
+}
+
+/* "exports E pins P" is what xtest counts now */
+static int
+x_counts(int xfd, uint32_t e, uint32_t p)
+{
+	struct xtest_stat xs;
+
+	return (ioctl(xfd, XTEST_STAT, &xs) == 0 && xs.xs_exports == e &&
+	    xs.xs_pins == p);
+}
+
+/*
+ * xtest as the exporter: its own pages through the table, nouveau's
+ * refusal, the short hand-off, and nothing left after the closes.
+ */
+static void
+export_checks(int dfd, int xfd)
+{
+	uint8_t *src = malloc((size_t)XBUF_PAGES * 4096);
+	uint64_t np = 0, h = 0, want;
+	uint32_t hh, i;
+	int fd, e;
+
+	if (!step("malloc", src != NULL))
+		return;
+	for (i = 0; i < XBUF_PAGES * 4096; i++)
+		src[i] = (uint8_t)(i * 13 + (i >> 12));
+	want = fnv(src, (size_t)XBUF_PAGES * 4096);
+	(void) step("no export alive before", x_counts(xfd, 0, 0));
+	fd = x_export(xfd, src, XBUF_PAGES, 0);
+	if (!step("XTEST_EXPORT of xtest's own pages", fd >= 0)) {
+		free(src);
+		return;
+	}
+	(void) step("one export alive, nothing pinned", x_counts(xfd, 1, 0));
+	e = x_import(xfd, fd, &np, &h);
+	(void) step("xtest imports its export through the table: the pages "
+	    "and the bytes written", e == 0 && np == XBUF_PAGES && h == want);
+	(void) step("the import unpinned what it pinned", x_counts(xfd, 1, 0));
+	e = n_import(dfd, fd, &hh);
+	errno = e;
+	(void) step("NEG nouveau FD_TO_HANDLE of an xtest export is "
+	    "EOPNOTSUPP", e == EOPNOTSUPP);
+	(void) step("nouveau's refusal left no pin", x_counts(xfd, 1, 0));
+	(void) close(fd);
+	(void) step("close: no export, no pin", x_counts(xfd, 0, 0));
+
+	fd = x_export(xfd, src, XBUF_PAGES, XTEST_EXPORT_SHORT);
+	e = fd >= 0 ? x_import(xfd, fd, &np, &h) : errno;
+	(void) step("a short export hands over one page fewer",
+	    e == 0 && np == XBUF_PAGES - 1);
+	if (fd >= 0)
+		(void) close(fd);
+	errno = 0;
+	(void) step("NEG XTEST_EXPORT of 0 pages is EINVAL",
+	    x_export(xfd, src, 0, 0) == -1 && errno == EINVAL);
+	(void) step("after all: no export, no pin", x_counts(xfd, 0, 0));
+	free(src);
 }
 
 /* One BO through the whole path; returns its dma-buf fd (kept open). */
@@ -215,6 +305,7 @@ main(int argc, char **argv)
 		(void) close(alias);
 	}
 	(void) close(nul);
+	export_checks(dfd, xfd);
 	if (gart >= 0)
 		(void) close(gart);
 	if (vram >= 0)

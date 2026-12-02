@@ -874,6 +874,7 @@ let
     inherit kmodPath; pathGate = kmodGate;
     gate = gate';
     inherit kernelNd ld;
+    inherit (i915-driver) obsdDrm;
     dmabuf = dmabuf-module;
     solnixDev = buildEnv {
       name = "solnix-dev";
