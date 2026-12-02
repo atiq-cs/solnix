@@ -37,12 +37,12 @@ in {
     build = rep "expat" "gmake -j8 && gmake install" (''gmake -j8; gmake -j8 check >&2 || { cat tests/test-suite.log >&2; echo "FATAL: expat gmake check failed" >&2; exit 1; }'' + "\n"
       + ''grep -E 'Checks: [0-9]+, Failed: ' tests/runtests.log >&2; grep -Eq 'Checks: [0-9]{4,}, Failed: 0$' tests/runtests.log || { echo "FATAL: expat runtests" >&2; exit 1; }'' + "\ngmake install")
       (rep "expat" " --without-tests" "" args.build); };
-  # 3.8.7 (CVE-2026-5121/4424; same soname libarchive.so.13). libarchive_test runs in the build (702 tests on the aarch64 build host). Two fail on
+  # 3.8.11 (CVE-2026-14164 and the 3.8.8-3.8.11 security fixes; same soname libarchive.so.13). libarchive_test runs in the build (702 tests on the aarch64 build host). Two fail on
   # illumos and may fail here, no others: test_archive_string_conversion_fail_c/_fail_latin1 (new in 3.8) expect iconv(UTF-8 -> 646 or
   # ISO8859-1) to return -1 on U+043F, and illumos iconv returns 1 (the count of non-identical conversions, POSIX) with '?' put in its
   # place (measured on the aarch64 build host, a64t step16). Arch-independent libc behaviour, not this bump.
-  libarchive = { version = "3.8.7";
-    src = src "https://github.com/libarchive/libarchive/releases/download/v3.8.7/libarchive-3.8.7.tar.xz" "d3a8ba457ae25c27c84fd2830a2efdcc5b1d40bf585d4eb0d35f47e99e5d4774";
+  libarchive = { version = "3.8.11";
+    src = src "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz" "a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2";
     build = rep "libarchive" "gmake -j4; gmake install" (''gmake -j4; gmake -j8 libarchive_test; r=0; ./libarchive_test -r "$PWD/libarchive/test" > "$W/la-test.out" 2>&1 || r=$?'' + "\n"
       + ''sed -n '/^Totals:/,/^Details/p' "$W/la-test.out" >&2; run=$(sed -n 's/^  Tests run: *//p' "$W/la-test.out")'' + "\n"
       + ''bad=$(sed -n '/^Failing tests:/,/^$/p' "$W/la-test.out" | grep -E '^ +[0-9]+: ' | grep -Ev ': test_archive_string_conversion_fail_(c|latin1) ' || true)'' + "\n"
