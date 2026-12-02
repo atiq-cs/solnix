@@ -21,6 +21,12 @@
 #include <drm/drm_vma_manager.h>
 #include <drm/ttm/ttm_tt.h>
 #include <subdev/gsp.h>
+#include <linux/dma-buf.h>
+#include <drm/drm_prime.h>
+#include "dmabuf_il.h"
+
+extern void obsd_dmabuf_register_pages(dev_info_t *, major_t, int,
+    const dmabuf_il_pageops_t *);
 
 static struct drm_file *
 glue_file(dev_t odev)
@@ -204,6 +210,9 @@ struct glue_bomap {
 	struct ttm_bo_kmap_obj	kmap;
 };
 
+static int glue_bo_pin_map(struct nouveau_bo *, void **, uint64_t *, size_t *,
+    int *, void **);
+
 int
 nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
     uint64_t *pap, size_t *sizep, int *wbp, void **objp)
@@ -212,11 +221,6 @@ nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
 	struct drm_device *dev;
 	struct drm_vma_offset_node *node;
 	struct drm_gem_object *gem = NULL;
-	struct glue_bomap *m;
-	struct nouveau_bo *nvbo;
-	bool iomem;
-	uint32_t domain;
-	int ret;
 
 	if (fp == NULL)
 		return (ENXIO);
@@ -238,12 +242,25 @@ nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
 		drm_gem_object_put(gem);
 		return (EINVAL);
 	}
-	nvbo = nouveau_gem_object(gem);
+	return (glue_bo_pin_map(nouveau_gem_object(gem), kvap, pap, sizep, wbp,
+	    objp));
+}
 
-	/*
-	 * Pin in the placement the BO has now and reserve its I/O window.  A
-	 * BO behind the BAR is done; system pages are kmapped whole.
-	 */
+/*
+ * Pin a referenced BO in the placement it has now and reserve its I/O
+ * window: a BO behind the BAR comes back as *pap, system pages kmapped whole
+ * as *kvap.  The reference becomes the mapping's (nouveau_glue_bo_unmap
+ * drops it), or is dropped on an error.
+ */
+static int
+glue_bo_pin_map(struct nouveau_bo *nvbo, void **kvap, uint64_t *pap,
+    size_t *sizep, int *wbp, void **objp)
+{
+	struct glue_bomap *m;
+	bool iomem;
+	uint32_t domain;
+	int ret;
+
 	m = kzalloc(sizeof (*m), GFP_KERNEL);
 	m->nvbo = nvbo;
 	*kvap = NULL;
@@ -268,7 +285,7 @@ nouveau_glue_bo_map(dev_t odev, uint64_t off, size_t len, void **kvap,
 	}
 	if (ret != 0) {
 		kfree(m);
-		drm_gem_object_put(gem);
+		drm_gem_object_put(&nvbo->bo.base);
 		return (-ret);
 	}
 
@@ -344,4 +361,163 @@ nouveau_glue_nvif(dev_t odev, void *uarg, uint32_t size)
 	if (fp == NULL)
 		return (ENXIO);
 	return (-nouveau_abi16_ioctl(fp, uarg, size));
+}
+
+/*
+ * dma-buf fds (PRIME export), misc/dmabuf's minors of this node.  The
+ * cdev's open, close, prop_op "Size" and devmap of a DMABUF-kind minor come
+ * here with the minor's slot, as i915_drmglue.c's dma-buf trio does for
+ * i915.  Only this driver's own GEM exports are served: the file's dma_buf
+ * must be a drm_gem_prime_export of a nouveau BO.
+ */
+static struct nouveau_bo *
+glue_dmabuf_bo(uint32_t slot, struct file **fpp)
+{
+	struct file *fp = obsd_file_get(slot);
+	struct dma_buf *db;
+
+	if (fp == NULL)
+		return (NULL);
+	db = fp->f_data;
+	if (fp->f_type != DTYPE_DMABUF || db == NULL || db->ops == NULL ||
+	    db->ops->release != drm_gem_dmabuf_release) {
+		FRELE(fp, curproc);
+		return (NULL);
+	}
+	*fpp = fp;
+	return (nouveau_gem_object(db->priv));
+}
+
+/* open(9E) from misc/dmabuf's insert: only a live slot opens. */
+int
+nouveau_glue_dmabuf_open(uint32_t slot)
+{
+	struct file *fp = obsd_file_get(slot);
+
+	if (fp == NULL)
+		return (ENXIO);
+	FRELE(fp, curproc);
+	return (0);
+}
+
+/* The last close(9E) of the slot: drop the fds' references. */
+void
+nouveau_glue_dmabuf_close(uint32_t slot)
+{
+	obsd_file_lastclose(slot);
+}
+
+/* The exported BO's size for prop_op "Size", or -1 (not one of ours). */
+int64_t
+nouveau_glue_dmabuf_size(uint32_t slot)
+{
+	struct file *fp;
+	struct nouveau_bo *nvbo = glue_dmabuf_bo(slot, &fp);
+	int64_t sz;
+
+	if (nvbo == NULL)
+		return (-1);
+	sz = (int64_t)nvbo->bo.base.size;
+	FRELE(fp, curproc);
+	return (sz);
+}
+
+/*
+ * mmap of a dma-buf fd: nouveau_glue_bo_map's pin and kmap (or BAR address)
+ * of the exported BO, whatever process maps it.  The mapping holds its own
+ * GEM reference, so it outlives the fd as a GEM mmap outlives the handle.
+ */
+int
+nouveau_glue_dmabuf_map(uint32_t slot, void **kvap, uint64_t *pap,
+    size_t *sizep, int *wbp, void **objp)
+{
+	struct file *fp;
+	struct nouveau_bo *nvbo = glue_dmabuf_bo(slot, &fp);
+
+	if (nvbo == NULL)
+		return (ENXIO);
+	drm_gem_object_get(&nvbo->bo.base);
+	FRELE(fp, curproc);
+	return (glue_bo_pin_map(nvbo, kvap, pap, sizep, wbp, objp));
+}
+
+/*
+ * misc/dmabuf's page hand-off (dmabuf_il.h) for an importer in another
+ * driver: the BO pinned in GART (nouveau_gem_prime_pin, as Linux pins a
+ * PRIME export for a foreign importer) and the pfns of its TTM pages.  The
+ * importer holds the file from before the pin until after the unpin.  A BO
+ * that cannot move to GART (no_share, or pinned in VRAM by a scanout) is
+ * EBUSY, as Linux's pin fails for it.
+ */
+struct glue_dmabuf_pin {
+	struct nouveau_bo	*nvbo;
+	size_t			npages;
+	pfn_t			pfns[];
+};
+
+static int
+glue_dmabuf_pin(struct file *fp, dmabuf_il_pages_t *dp)
+{
+	struct dma_buf *db = fp->f_data;
+	struct nouveau_bo *nvbo;
+	struct glue_dmabuf_pin *p;
+	size_t i, n;
+	int ret;
+
+	if (db == NULL || db->ops == NULL ||
+	    db->ops->release != drm_gem_dmabuf_release)
+		return (EOPNOTSUPP);
+	nvbo = nouveau_gem_object(db->priv);
+	if (nvbo->no_share)
+		return (EPERM);
+	if ((ret = ttm_bo_reserve(&nvbo->bo, false, false, NULL)) != 0)
+		return (-ret);
+	if (nouveau_gem_prime_pin(&nvbo->bo.base) != 0) {
+		ttm_bo_unreserve(&nvbo->bo);
+		return (EBUSY);
+	}
+	if (nvbo->bo.ttm == NULL || nvbo->bo.resource->mem_type != TTM_PL_TT) {
+		nouveau_gem_prime_unpin(&nvbo->bo.base);
+		ttm_bo_unreserve(&nvbo->bo);
+		return (EBUSY);
+	}
+	n = nvbo->bo.ttm->num_pages;
+	p = kzalloc(sizeof (*p) + n * sizeof (pfn_t), GFP_KERNEL);
+	p->nvbo = nvbo;
+	p->npages = n;
+	for (i = 0; i < n; i++)
+		p->pfns[i] = nvbo->bo.ttm->pages[i]->pg_pfn;
+	ttm_bo_unreserve(&nvbo->bo);
+	drm_gem_object_get(&nvbo->bo.base);
+	dp->dp_npages = n;
+	dp->dp_pfns = p->pfns;
+	dp->dp_cookie = p;
+	return (0);
+}
+
+static void
+glue_dmabuf_unpin(struct file *fp, dmabuf_il_pages_t *dp)
+{
+	struct glue_dmabuf_pin *p = dp->dp_cookie;
+	struct nouveau_bo *nvbo = p->nvbo;
+
+	(void) fp;
+	if (ttm_bo_reserve(&nvbo->bo, false, false, NULL) == 0) {
+		nouveau_gem_prime_unpin(&nvbo->bo.base);
+		ttm_bo_unreserve(&nvbo->bo);
+	}
+	drm_gem_object_put(&nvbo->bo.base);
+	kfree(p);
+}
+
+static const dmabuf_il_pageops_t glue_dmabuf_pageops = {
+	.dpo_pin = glue_dmabuf_pin,
+	.dpo_unpin = glue_dmabuf_unpin,
+};
+
+/* DDI attach: this node's dma-buf minors, with the page hand-off. */
+void
+nouveau_glue_dmabuf_register(dev_info_t *dip, major_t maj, int inst)
+{
+	obsd_dmabuf_register_pages(dip, maj, inst, &glue_dmabuf_pageops);
 }

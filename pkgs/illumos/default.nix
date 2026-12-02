@@ -867,6 +867,21 @@ let
     };
   };
 
+  # pkgs.solnix.dmabuf-xtest -- TEST ONLY (./dmabuf-xtest.nix): a misc/dmabuf
+  # importer pseudo-driver and prime_xtest, the check of nouveau's PRIME
+  # export.  In no system closure; loaded by hand on a test host.
+  dmabuf-xtest = import ./dmabuf-xtest.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd ld;
+    dmabuf = dmabuf-module;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # pkgs.solnix.nouveau-driver -- Linux nouveau (GSP-RM) on the drm core i915
   # runs on (./nouveau-driver.nix, src/drm-port/nouveau): kernel/drv/amd64/nouveau,
   # the same pinned OpenBSD tree as i915-driver.  Not laid unless
@@ -1927,7 +1942,7 @@ in
   inherit iwx-driver iwxFirmware iwxAliases mkIwxDriversDb mkIwxKernel;
   inherit nvidia-oss-modules nvidiaOssCudaModules nvidia-drm-driver nvidiaGspFirmware i915Firmware nvidia-probe nvidiaAliases dgputemp mkNvidiaBootDb mkNvidiaBootKernel;
   # Intel iGPU (i915) and the GPU driver-DB/kernel helpers (modules/config/graphics-gpu.nix).
-  inherit i915-driver dmabuf-module i915Aliases mkDriversDbWith mkGpuKernel;
+  inherit i915-driver dmabuf-module dmabuf-xtest i915Aliases mkDriversDbWith mkGpuKernel;
   # nouveau (src/drm-port/nouveau): the module only, bound by nothing yet (hardware.graphics.nvidia.driver).
   inherit nouveau-driver nouveauFirmware;
   # tinymesa: NAK from mesa's 26.3.1 tree (./mesa), for tinygrad's NV backend.

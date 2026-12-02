@@ -70,6 +70,12 @@ extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, uint64_t *,
 extern void nouveau_glue_bo_unmap(void *);
 extern int nouveau_glue_gsp_managed(struct drm_device *);
 extern int nouveau_glue_nvif(dev_t, void *, uint32_t);
+extern void nouveau_glue_dmabuf_register(dev_info_t *, major_t, int);
+extern int nouveau_glue_dmabuf_open(uint32_t);
+extern void nouveau_glue_dmabuf_close(uint32_t);
+extern int64_t nouveau_glue_dmabuf_size(uint32_t);
+extern int nouveau_glue_dmabuf_map(uint32_t, void **, uint64_t *, size_t *,
+    int *, void **);
 
 /* DRM_COMMAND_BASE + DRM_NOUVEAU_NVIF (nouveau_drm.h): the ioctl number byte. */
 #define	NOUVEAU_IL_NVIF_NR	(0x40 + 0x07)
@@ -412,6 +418,11 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		il->il_pmtq = ddi_taskq_create(dip, "nouveau_pm", 1,
 		    TASKQ_DEFAULTPRI, 0);
 	nouveau_il_dips[inst] = dip;
+	/*
+	 * PRIME exports become fds on this node's DMABUF-kind minors
+	 * (misc/dmabuf); the cdev below serves them before any drm path.
+	 */
+	nouveau_glue_dmabuf_register(dip, ddi_driver_major(dip), inst);
 	cmn_err(CE_CONT, "?nouveau%d: %04x:%04x; nouveau attach on first "
 	    "open\n", inst, ven, pci_config_get16(il->il_cfg, PCI_ID_REG + 2));
 	ddi_report_dev(dip);
@@ -564,15 +575,18 @@ nouveau_il_off_task(void *arg)
 }
 
 /*
- * The device just stopped being held (the last close, or the last devmap
- * unmap after it): start the hold-off, queueing the off task unless it is
- * already waiting, which then restarts its hold-off.  il_lock held.
+ * The device just stopped being held by a file or a mapping (the last
+ * close, the last devmap unmap after it, or a dma-buf's last close): start
+ * the hold-off, queueing the off task unless it is already waiting, which
+ * then restarts its hold-off.  A drm reference that remains (a dma-buf
+ * another driver still holds) keeps the task waiting until it is dropped.
+ * il_lock held.
  */
 static void
 nouveau_il_idle(struct nouveau_il *il)
 {
 	if (il->il_pmtq == NULL || il->il_pmstop || il->il_drm_state <= 0 ||
-	    nouveau_il_held(il))
+	    nouveau_glue_open_count(il->il_drm) > 0 || il->il_maps > 0)
 		return;
 	il->il_idle_since = ddi_get_lbolt();
 	if (il->il_off_pending)
@@ -678,7 +692,8 @@ nouveau_il_drmfile(dev_t dev)
 	struct nouveau_il *il = nouveau_il_get(dev);
 
 	if (il == NULL || il->il_drm_state <= 0 ||
-	    I915_IL_CLONE(getminor(dev)) == 0)
+	    I915_IL_CLONE(getminor(dev)) == 0 ||
+	    I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF)
 		return (NULL);
 	return (il);
 }
@@ -693,7 +708,11 @@ nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 	int err;
 
 	(void) cr;
-	if (il == NULL || otyp != OTYP_CHR || I915_IL_CLONE(m) != 0)
+	if (il == NULL || otyp != OTYP_CHR)
+		return (ENXIO);
+	if (I915_IL_KIND(m) == I915_IL_DMABUF)	/* only misc/dmabuf opens these */
+		return (nouveau_glue_dmabuf_open(I915_IL_CLONE(m)));
+	if (I915_IL_CLONE(m) != 0)
 		return (ENXIO);		/* clones are never opened by name */
 	if (I915_IL_KIND(m) != I915_IL_CARD && I915_IL_KIND(m) != I915_IL_RENDER)
 		return (ENXIO);
@@ -729,6 +748,16 @@ nouveau_il_close(dev_t dev, int flag, int otyp, cred_t *cr)
 	int err;
 
 	(void) flag; (void) otyp; (void) cr;
+	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
+		/* the export's drm reference may have been the last holder */
+		nouveau_glue_dmabuf_close(I915_IL_CLONE(getminor(dev)));
+		if ((il = nouveau_il_get(dev)) != NULL) {
+			mutex_enter(&il->il_lock);
+			nouveau_il_idle(il);
+			mutex_exit(&il->il_lock);
+		}
+		return (0);
+	}
 	if (il == NULL)
 		return (0);
 	odev = nouveau_il_odev(il, dev);
@@ -759,6 +788,12 @@ nouveau_il_chpoll(dev_t dev, short events, int anyyet, short *reventsp,
 {
 	struct nouveau_il *il = nouveau_il_drmfile(dev);
 
+	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
+		/* MAP, as i915's: implicit fences are not waited for (yet) */
+		(void) anyyet; (void) phpp;
+		*reventsp = events & (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
+		return (0);
+	}
 	if (il == NULL)
 		return (ENXIO);
 	return (nouveau_glue_chpoll(nouveau_il_odev(il, dev), events, anyyet,
@@ -961,10 +996,18 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	int wb = 0, err;
 
 	(void) model;
-	if (il == NULL)
+	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
+		/* a dma-buf fd maps its BO from offset 0 */
+		if (off != 0 || (il = nouveau_il_get(dev)) == NULL)
+			return (EINVAL);
+		err = nouveau_glue_dmabuf_map(I915_IL_CLONE(getminor(dev)),
+		    &kva, &pa, &size, &wb, &obj);
+	} else if (il == NULL) {
 		return (ENXIO);
-	err = nouveau_glue_bo_map(nouveau_il_odev(il, dev), (uint64_t)off, len,
-	    &kva, &pa, &size, &wb, &obj);
+	} else {
+		err = nouveau_glue_bo_map(nouveau_il_odev(il, dev),
+		    (uint64_t)off, len, &kva, &pa, &size, &wb, &obj);
+	}
 	if (err != 0)
 		return (err);
 	if (len > size) {
@@ -1008,6 +1051,25 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	return (0);
 }
 
+/*
+ * prop_op(9E): lseek(fd, 0, SEEK_END) on a dma-buf fd reads the "Size"
+ * property (specfs spec_size), which is how Mesa learns an imported
+ * buffer's size, as i915_il_prop_op.
+ */
+static int
+nouveau_il_prop_op(dev_t dev, dev_info_t *dip, ddi_prop_op_t op, int flags,
+    char *name, caddr_t valuep, int *lengthp)
+{
+	int64_t sz;
+
+	if (dev != DDI_DEV_T_ANY && dev != DDI_DEV_T_NONE &&
+	    I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF &&
+	    (sz = nouveau_glue_dmabuf_size(I915_IL_CLONE(getminor(dev)))) >= 0)
+		return (ddi_prop_op_size(dev, dip, op, flags, name, valuep,
+		    lengthp, (uint64_t)sz));
+	return (ddi_prop_op(dev, dip, op, flags, name, valuep, lengthp));
+}
+
 static struct cb_ops nouveau_il_cb_ops = {
 	.cb_open = nouveau_il_open,
 	.cb_close = nouveau_il_close,
@@ -1021,7 +1083,7 @@ static struct cb_ops nouveau_il_cb_ops = {
 	.cb_mmap = nodev,
 	.cb_segmap = ddi_devmap_segmap,
 	.cb_chpoll = nouveau_il_chpoll,
-	.cb_prop_op = ddi_prop_op,
+	.cb_prop_op = nouveau_il_prop_op,
 	.cb_str = NULL,
 	.cb_flag = D_NEW | D_MP | D_64BIT | D_DEVMAP,
 	.cb_rev = CB_REV,

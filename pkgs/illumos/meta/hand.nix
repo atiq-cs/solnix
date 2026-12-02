@@ -41,6 +41,7 @@ in
   # Drivers: OpenBSD drivers on illumos glue (ISC), Linux nouveau and NVIDIA's open modules (MIT).
   iwm-driver = { homepage = "https://solnix.io"; license = isc; description = "Intel AC 7260-9560 wireless driver (OpenBSD iwm and net80211)"; };
   iwx-driver = { homepage = "https://solnix.io"; license = isc; description = "Intel AX2xx wireless driver (OpenBSD iwx and net80211)"; };
+  dmabuf-xtest = solnix // { description = "Test-only dma-buf importer pseudo-driver and nouveau PRIME export test"; };
   dmabuf-module = solnix // { description = "Shared dma-buf table for the illumos DRM drivers (PRIME between GPUs)"; };
   i915-driver = { homepage = "https://solnix.io"; license = mit; description = "Intel integrated GPU kernel module (OpenBSD inteldrm and drm)"; };
   touchpad-driver = {
