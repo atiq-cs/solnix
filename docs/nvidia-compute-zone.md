@@ -68,6 +68,18 @@ vulkaninfo --summary          # lists the GPU with DRIVER_ID_NVIDIA_PROPRIETARY
 The CUDA toolkit (nvcc, cuBLAS) for building CUDA programs is a separate NVIDIA download; NVIDIA's Debian 13
 repository has it (`cuda-nvcc-13-4`, `libcublas-dev-13-4`).  It goes in the zone, not in solnix.
 
+## Testing it
+
+configurations/nvidia-zone-test.nix is cloud-ec2 with two Debian zones: `cuda` with `nvidia.enable`, and `plain`
+without it (the negative case).  On a host whose GPU is bound to the nvidia-oss CUDA module set (nvidia,
+nvidia_uvm, nvidia_modeset) and which runs that configuration, boot both zones, then in each zone install
+`gcc libc6-dev vulkan-tools libx11-6 libxext6` and build scripts/test-nvidia-zone-vadd.c as /root/cu/vadd
+(`gcc -O2 -o vadd test-nvidia-zone-vadd.c -ldl`).  Then, in the global zone:
+
+```sh
+bash scripts/test-nvidia-zone.sh cuda plain
+```
+
 ## What was measured
 
 On an EC2 g5.xlarge (NVIDIA A10G), with configurations/nvidia-zone-test.nix, a zone `cuda` with `nvidia.enable`
@@ -77,13 +89,29 @@ and a zone `plain` without it, both Debian 13:
   device memory and with managed (UVM) memory, and `vulkaninfo` on NVIDIA's driver.  Its three negative checks
   pass too: the plain zone has no /dev/nvidia* and no NVIDIA files, and `cuInit` fails there even with NVIDIA's
   libcuda loaded from the store.
-- The soak and the llama.cpp numbers are in the lane's evidence (nvcuda1); the headline is in the table below.
+- The soak, in the cuda zone.  Two CUDA processes at once, each holding 4 GiB, both compute correctly and
+  `nvidia-smi` lists both.  A process killed with `kill -9` while it holds 8 GiB of device memory gives all of it
+  back (8463 MiB in use, then 0, with no compute process left).  Two runs of 1000 processes, each doing `cuInit`, a
+  context, a 1 MiB allocation and exit, all succeed, and the nvidia and UVM kernel memory caches hold exactly the
+  same number of buffers before and after.  A process forked from one that has called `cuInit` can't use CUDA in
+  the child (`cuInit` returns CUDA_ERROR_NOT_INITIALIZED), as on Linux; fork and exec works.
+- The thermal guard's client query (`fuser -d` on /dev/nvidia0, /dev/nvidiactl and /dev/nvidia-uvm, as
+  nvidia-guard.sh runs it in the global zone) lists a zone's CUDA process by its global-zone pid, and a
+  `kill -STOP` then `kill -CONT` from the global zone leaves the process computing correctly.
 
-| llama.cpp 0.7.0, Qwen3-8B Q4_K_M, A10G | prompt (pp512, t/s) | generation (tg128, t/s) |
-|---|---|---|
-| CUDA, in the zone | see EVIDENCE | see EVIDENCE |
-| NVIDIA Vulkan, in the zone | see EVIDENCE | see EVIDENCE |
-| NVK (Mesa, free), in the global zone | see EVIDENCE | see EVIDENCE |
+llama.cpp 0.7.0 with Qwen3-8B Q4_K_M (`llama-bench -ngl 99 -fa 0 -p 512 -n 128 -r 1`, a fresh process per run),
+on the same g5, in tokens per second.  CUDA and NVIDIA Vulkan alternated in six rounds; NVK ran from a second boot
+environment on the same instance with nouveau bound instead of nvidia, through nvrun, after one warm-up run.
+
+| backend | runs | prompt, pp512 (median, CV) | generation, tg128 (median, CV) |
+|---|---|---|---|
+| CUDA, in the zone | 6 | 2988 (5.0%) | 86.43 (0.14%) |
+| NVIDIA Vulkan, in the zone | 6 | 2545 (1.1%) | 82.01 (0.08%) |
+| NVK (Mesa 26.3.1, free), in the global zone | 3 | 1215 (0.2%) | 49.99 (0.35%) |
+
+CUDA generates 1.73 times as fast as NVK and processes the prompt 2.46 times as fast; NVIDIA's Vulkan driver
+reaches 95% of CUDA's generation speed.  Every CUDA generation run beat every NVIDIA Vulkan run, and those beat
+every NVK run.  CUDA's prompt speed varied more (2755 to 3131) than its ordering against the others.
 
 ## Limits
 
@@ -91,6 +119,10 @@ and a zone `plain` without it, both Debian 13:
   work, and isn't done.
 - `hardware.graphics.nvidia.attachAtBoot` lays the nvidia-oss modules without nvidia_uvm, so on such a host CUDA's
   managed memory, and CUDA itself, fails in the zone until the boot environment carries the CUDA module set.
+- Each CUDA process leaves an empty socket file, /tmp/.ABSK_cuda-uvmfd-..., in the zone.  libcuda opens a
+  Linux abstract-namespace socket, and lx stands those in with files under /tmp that it removes only when a later
+  bind reuses the name.  Each holds about 2 KB of kernel memory (a ZFS file) until removed; clear them with
+  `find /tmp -name '.ABSK_cuda-uvmfd*' -type s -delete` in the zone if a long-lived zone runs many short jobs.
 - One driver version, 615.71.09.  A new NVIDIA release means a new .run hash, new file hashes and new kernel
   modules, together.
 

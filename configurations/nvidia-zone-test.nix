@@ -1,6 +1,6 @@
 # nvidia-zone-test (test-only, not an image): cloud-ec2 plus one lx zone, cuda, with NVIDIA's CUDA/Vulkan userspace
 # (solnix.zones.<name>.nvidia.enable), for scripts/test-nvidia-zone.sh on an EC2 g5 (A10G).  The host binds the GPU
-# to nvidia-oss in a test BE laid by hand (the kit in docs/nvidia-compute-zone.md); this config is the zone side.
+# to nvidia-oss in a test BE laid by hand (docs/nvidia-compute-zone.md, "Testing it"); this config is the zone side.
 # Unfree: it opts in to NVIDIA's userspace only, by name.
 { config, lib, ... }: {
   imports = [ ./cloud-ec2.nix ];
