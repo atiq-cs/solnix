@@ -23,6 +23,8 @@
 #include <subdev/gsp.h>
 #include <linux/dma-buf.h>
 #include <drm/drm_prime.h>
+#include <linux/file.h>
+#include <linux/sync_file.h>
 #include "dmabuf_il.h"
 
 extern void obsd_dmabuf_register_pages(dev_info_t *, major_t, int,
@@ -400,10 +402,13 @@ nouveau_glue_dmabuf_open(uint32_t slot)
 	return (0);
 }
 
+static void glue_poll_free(uint32_t);
+
 /* The last close(9E) of the slot: drop the fds' references. */
 void
 nouveau_glue_dmabuf_close(uint32_t slot)
 {
+	glue_poll_free(slot);
 	obsd_file_lastclose(slot);
 }
 
@@ -520,4 +525,299 @@ void
 nouveau_glue_dmabuf_register(dev_info_t *dip, major_t maj, int inst)
 {
 	obsd_dmabuf_register_pages(dip, maj, inst, &glue_dmabuf_pageops);
+}
+
+/*
+ * Implicit sync on nouveau's dma-buf fds: Linux's dma-buf uAPI
+ * (DMA_BUF_IOCTL_EXPORT_SYNC_FILE, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, and
+ * poll(2)), served from the exported BO's reservation object.  Mesa's WSI
+ * and smithay order a client's GPU writes before a compositor's reads with
+ * these, so no dma_resv is ever shared between drivers: an importer in
+ * another driver waits on the fd, and only nouveau's own code reads or
+ * changes nouveau's resv.  A sync_file made here is one of this node's
+ * DMABUF-kind minors too (sync_file_create's fnew), so its poll(2) comes to
+ * nouveau_glue_dmabuf_chpoll as well, and only nouveau can read its fence
+ * back (dmabuf_il_getfile lets no sync_file cross drivers).
+ */
+#define	GLUE_SYNC_READ	1u	/* DMA_BUF_SYNC_READ */
+#define	GLUE_SYNC_WRITE	2u	/* DMA_BUF_SYNC_WRITE */
+#define	GLUE_SYNC_RW	(GLUE_SYNC_READ | GLUE_SYNC_WRITE)
+
+/*
+ * DMA_BUF_IOCTL_EXPORT_SYNC_FILE: a sync_file fd whose one fence stands for
+ * every fence an access of kind flags must wait for (a write waits for all
+ * of them, a read for the writers), or an already signalled stub when there
+ * is none, as Linux's dma_buf_export_sync_file.  ENOTTY when the slot is a
+ * sync_file rather than one of nouveau's dma-bufs.
+ */
+int
+nouveau_glue_dmabuf_export_sync(uint32_t slot, uint32_t flags, int *fdp)
+{
+	struct file *fp;
+	struct nouveau_bo *nvbo = glue_dmabuf_bo(slot, &fp);
+	struct dma_fence *f = NULL;
+	struct sync_file *sf;
+	int fd, ret;
+
+	if (nvbo == NULL)
+		return (ENOTTY);
+	if ((flags & ~GLUE_SYNC_RW) != 0 || (flags & GLUE_SYNC_RW) == 0) {
+		FRELE(fp, curproc);
+		return (EINVAL);
+	}
+	ret = -dma_resv_get_singleton(nvbo->bo.base.resv,
+	    dma_resv_usage_rw((flags & GLUE_SYNC_WRITE) != 0), &f);
+	FRELE(fp, curproc);
+	if (ret != 0)
+		return (ret);
+	if (f == NULL)
+		f = dma_fence_get_stub();
+	ret = ENOMEM;
+	if ((fd = get_unused_fd_flags(O_CLOEXEC)) < 0) {
+		ret = EMFILE;
+	} else if ((sf = sync_file_create(f)) == NULL) {
+		put_unused_fd(fd);
+	} else {
+		fd_install(fd, sf->file);
+		*fdp = fd;
+		ret = 0;
+	}
+	dma_fence_put(f);
+	return (ret);
+}
+
+/*
+ * DMA_BUF_IOCTL_IMPORT_SYNC_FILE: add the fence of sync_file fd sfd to the
+ * BO's resv, as a writer if flags has DMA_BUF_SYNC_WRITE and as a reader
+ * otherwise, so later readers (or every later access) wait for it.  Linux
+ * unwraps containers; here one level of dma_fence_array (what an exported
+ * sync_file holds) is unwrapped and a chain is EINVAL, as is a sync_file of
+ * another driver (sync_file_get_fence cannot see it).
+ */
+int
+nouveau_glue_dmabuf_import_sync(uint32_t slot, uint32_t flags, int sfd)
+{
+	struct file *fp;
+	struct nouveau_bo *nvbo = glue_dmabuf_bo(slot, &fp);
+	struct dma_fence *f, *leaf;
+	struct dma_resv *resv;
+	unsigned int i, n = 0;
+	int ret = 0;
+
+	if (nvbo == NULL)
+		return (ENOTTY);
+	if ((flags & ~GLUE_SYNC_RW) != 0 || (flags & GLUE_SYNC_RW) == 0 ||
+	    (f = sync_file_get_fence(sfd)) == NULL) {
+		FRELE(fp, curproc);
+		return (EINVAL);
+	}
+	dma_fence_array_for_each(leaf, i, f) {
+		if (dma_fence_is_container(leaf))
+			ret = EINVAL;
+		n++;
+	}
+	resv = nvbo->bo.base.resv;
+	if (ret == 0 && n > 0) {
+		(void) dma_resv_lock(resv, NULL);
+		ret = -dma_resv_reserve_fences(resv, n);
+		if (ret == 0) {
+			dma_fence_array_for_each(leaf, i, f)
+				dma_resv_add_fence(resv, leaf,
+				    (flags & GLUE_SYNC_WRITE) != 0 ?
+				    DMA_RESV_USAGE_WRITE : DMA_RESV_USAGE_READ);
+		}
+		dma_resv_unlock(resv);
+	}
+	dma_fence_put(f);
+	FRELE(fp, curproc);
+	return (ret);
+}
+
+/*
+ * poll(2) state of one slot, made by the first poll that has to wait and
+ * freed at the slot's last close.  arm[0] waits for the fence POLLIN waits
+ * for (a writer of the BO, or a sync_file's fence), arm[1] for POLLOUT's
+ * (any access).  One fence is armed per direction, the first unsignalled
+ * one: when it signals the pollers poll again and arm the next, as Linux's
+ * dma_buf_poll.  glue_poll_mtx guards the table and every arm's f.
+ */
+struct glue_poll;
+struct glue_poll_arm {
+	struct dma_fence_cb	cb;
+	struct dma_fence	*f;	/* armed and referenced, or NULL */
+	struct glue_poll	*p;
+};
+struct glue_poll {
+	pollhead_t		ph;
+	struct task		task;	/* the pollwakeup, on systq */
+	struct glue_poll_arm	arm[2];
+};
+static struct mutex glue_poll_mtx = MUTEX_INITIALIZER(IPL_NONE);
+static struct glue_poll *glue_polls[DMABUF_IL_SLOTS];
+
+/*
+ * An armed fence signalled, in the signaller's context with the fence's
+ * lock held.  The pollwakeup runs from systq instead: it may block on a
+ * poller's pollcache lock, and a poller holds that lock while chpoll takes
+ * this fence's lock to arm it.
+ */
+static void
+glue_poll_cb(struct dma_fence *f, struct dma_fence_cb *cb)
+{
+	struct glue_poll_arm *a = container_of(cb, struct glue_poll_arm, cb);
+
+	(void) f;
+	(void) task_add(systq, &a->p->task);
+}
+
+/* systq: drop the arms that fired, then wake every poller to poll again. */
+static void
+glue_poll_task(void *arg)
+{
+	struct glue_poll *p = arg;
+	struct dma_fence *done[2] = { NULL, NULL };
+	int i;
+
+	mtx_enter(&glue_poll_mtx);
+	for (i = 0; i < 2; i++) {
+		if (p->arm[i].f != NULL && dma_fence_is_signaled(p->arm[i].f)) {
+			done[i] = p->arm[i].f;
+			p->arm[i].f = NULL;
+		}
+	}
+	mtx_leave(&glue_poll_mtx);
+	for (i = 0; i < 2; i++)
+		dma_fence_put(done[i]);
+	pollwakeup(&p->ph, POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
+}
+
+static struct glue_poll *
+glue_poll_get(uint32_t slot)
+{
+	struct glue_poll *p;
+
+	mtx_enter(&glue_poll_mtx);
+	if ((p = glue_polls[slot]) == NULL) {
+		p = kzalloc(sizeof (*p), GFP_KERNEL);
+		task_set(&p->task, glue_poll_task, p);
+		p->arm[0].p = p->arm[1].p = p;
+		glue_polls[slot] = p;
+	}
+	mtx_leave(&glue_poll_mtx);
+	return (p);
+}
+
+/*
+ * The slot's last close: no fd is left to poll it.  Disarm under the lock
+ * (glue_poll_task may be dropping a fired arm's fence), wait for a wakeup a
+ * callback already queued, and free.  A removed callback can't fire, and
+ * one that had fired queued its task before the removal took the fence's
+ * lock, so after the barrier the arms still set are this function's.
+ */
+static void
+glue_poll_free(uint32_t slot)
+{
+	struct glue_poll *p = NULL;
+	int i;
+
+	mtx_enter(&glue_poll_mtx);
+	if (slot < DMABUF_IL_SLOTS) {
+		p = glue_polls[slot];
+		glue_polls[slot] = NULL;
+	}
+	for (i = 0; p != NULL && i < 2; i++) {
+		if (p->arm[i].f != NULL)
+			(void) dma_fence_remove_callback(p->arm[i].f,
+			    &p->arm[i].cb);
+	}
+	mtx_leave(&glue_poll_mtx);
+	if (p == NULL)
+		return;
+	taskq_barrier(systq);
+	for (i = 0; i < 2; i++)
+		dma_fence_put(p->arm[i].f);
+	pollhead_clean(&p->ph);
+	kfree(p);
+}
+
+/* The first unsignalled fence a poll of resv for usage waits on, or NULL. */
+static struct dma_fence *
+glue_resv_busy(struct dma_resv *resv, enum dma_resv_usage usage)
+{
+	struct dma_resv_iter it;
+	struct dma_fence *f, *busy = NULL;
+
+	dma_resv_iter_begin(&it, resv, usage);
+	dma_resv_for_each_fence_unlocked(&it, f) {
+		busy = dma_fence_get(f);	/* the walk skips signalled ones */
+		break;
+	}
+	dma_resv_iter_end(&it);
+	return (busy);
+}
+
+/*
+ * chpoll(9E) of a DMABUF-kind minor.  A dma-buf is readable (POLLIN) once
+ * its writers are done and writable (POLLOUT) once every access is, as
+ * Linux's dma_buf_poll; a sync_file is readable once its fence signalled
+ * and never writable, as Linux's sync_file_poll.
+ */
+int
+nouveau_glue_dmabuf_chpoll(uint32_t slot, short events, int anyyet,
+    short *reventsp, struct pollhead **phpp)
+{
+	const short ev[2] = { POLLIN | POLLRDNORM, POLLOUT | POLLWRNORM };
+	struct dma_fence *busy[2] = { NULL, NULL };
+	struct file *fp = obsd_file_get(slot);
+	struct nouveau_bo *nvbo;
+	struct sync_file *sf;
+	struct glue_poll *p;
+	short rev = 0, can = ev[0] | ev[1];
+	int i;
+
+	if (fp == NULL)
+		return (ENXIO);
+	if (fp->f_type == DTYPE_SYNC) {
+		sf = fp->f_data;
+		can = ev[0];
+		if ((events & ev[0]) != 0 && !dma_fence_is_signaled(sf->fence))
+			busy[0] = dma_fence_get(sf->fence);
+	} else {
+		FRELE(fp, curproc);
+		if ((nvbo = glue_dmabuf_bo(slot, &fp)) == NULL)
+			return (ENXIO);
+		if ((events & ev[0]) != 0)
+			busy[0] = glue_resv_busy(nvbo->bo.base.resv,
+			    DMA_RESV_USAGE_WRITE);
+		if ((events & ev[1]) != 0)
+			busy[1] = glue_resv_busy(nvbo->bo.base.resv,
+			    DMA_RESV_USAGE_READ);
+	}
+	for (i = 0; i < 2; i++) {
+		if (busy[i] == NULL)
+			rev |= events & ev[i] & can;
+	}
+	if ((rev == 0 && !anyyet) || (events & POLLET) != 0) {
+		p = glue_poll_get(slot);
+		*phpp = &p->ph;
+		mtx_enter(&glue_poll_mtx);
+		for (i = 0; i < 2; i++) {
+			if (busy[i] == NULL || p->arm[i].f != NULL)
+				continue;
+			p->arm[i].f = busy[i];
+			busy[i] = NULL;
+			if (dma_fence_add_callback(p->arm[i].f, &p->arm[i].cb,
+			    glue_poll_cb) != 0) {
+				busy[i] = p->arm[i].f;	/* signalled since */
+				p->arm[i].f = NULL;
+				rev |= events & ev[i] & can;
+			}
+		}
+		mtx_leave(&glue_poll_mtx);
+	}
+	for (i = 0; i < 2; i++)
+		dma_fence_put(busy[i]);
+	FRELE(fp, curproc);
+	*reventsp = rev;
+	return (0);
 }
