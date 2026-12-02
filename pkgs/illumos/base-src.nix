@@ -718,9 +718,9 @@ let
   # zlib-free (no -z), no optional hash/compression libraries: the media links
   # nothing it does not already carry.
   rsync = mkSrcPkg {
-    pname = "rsync"; version = "3.5.0";
-    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.5.0.tar.gz";
-            sha256 = "c7ffd1ef653e99540f661e47cb00b7f9cad1ee6b972399b16f93d672656e0d33"; };   # upstream .asc: Andrew Tridgell 9FEF112D
+    pname = "rsync"; version = "3.5.2";   # CVE-2026-119741 (High: sender CPU exhaustion)
+    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz";
+            sha256 = "a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8"; };   # upstream .asc: Zen Dodd 8EDF88F4 (maintainer since 3.5.1)
     deps = [ needWorld ];
     nativeTools = hostTools;   # store-only PATH + config.site (wave4: host /usr/gnu, /usr/bin perl/python3/xauth/openssl leaked into configure)
     build = ''
@@ -728,7 +728,7 @@ let
         --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man --disable-debug
       gmake -j4
       gmake install
-      "$out/bin/rsync" --version | grep -q '^rsync  *version 3.5.0' || { echo "FATAL: rsync --version" >&2; exit 1; }
+      "$out/bin/rsync" --version | grep -q '^rsync  *version 3.5.2' || { echo "FATAL: rsync --version" >&2; exit 1; }
     '';
   };
   # smartctl: its os_solaris backend speaks ATA/SCSI through USCSI (SATA/SAS
