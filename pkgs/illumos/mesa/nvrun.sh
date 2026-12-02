@@ -12,10 +12,7 @@ fi
 VK_DRIVER_FILES=@icd@
 MESA_VK_WSI_DEBUG=sw
 MESA_LOADER_DRIVER_OVERRIDE=zink
-# libdrm with the device-number fix (pkgs/illumos/libdrm-devfix.nix), searched before every RUNPATH: the shared
-# libdrm reads a DRM node's instance as 0, so NVK would find no GPU at card1.  Remove it with that package.
-LD_LIBRARY_PATH_64=@drmfix@${LD_LIBRARY_PATH_64:+:$LD_LIBRARY_PATH_64}
-export VK_DRIVER_FILES MESA_VK_WSI_DEBUG MESA_LOADER_DRIVER_OVERRIDE LD_LIBRARY_PATH_64
+export VK_DRIVER_FILES MESA_VK_WSI_DEBUG MESA_LOADER_DRIVER_OVERRIDE
 # Note that the loader adds VK_ADD_DRIVER_FILES to the list, and older loaders read VK_ICD_FILENAMES.
 unset VK_ADD_DRIVER_FILES VK_ICD_FILENAMES
 exec "$@"
