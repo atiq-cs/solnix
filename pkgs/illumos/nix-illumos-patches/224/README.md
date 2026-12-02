@@ -11,8 +11,9 @@ Modern Nix already partitions its Linux-only code (`platform.mk` sets
 `HOST_SOLARIS`/`HOST_UNIX`, so seccomp/namespaces/personality never compile) and
 feature-detects statvfs/pipe2/xattr, so the 2.3.16 hazard list collapses to
 these seven; 0008 adds the solnix: scheme, 0009 build users, 0010-0011 upstream's
-fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56), and 0012-0013 the
-builtin:fetchurl hangs after fork.
+fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56), 0012-0013 the
+builtin:fetchurl hangs after fork, and 0014-0015 upstream's NAR parser and
+daemon hardening (GHSA-vh5x-56v6-4368).
 
 | # | file | what / why |
 |---|------|------------|
@@ -29,6 +30,8 @@ builtin:fetchurl hangs after fork.
 | 0011 | `src/libstore/local-store.cc` | NOT an illumos fix: backport of upstream b97f0b86. addToStore unpacks a repair to a temporary path and moves it into place only after the hash check |
 | 0012 | `src/libstore/globals.cc`, `src/libstore/filetransfer.cc` | backport of 234/0010 plus upstream 8105307f (2.25.0): `initLibStore()` calls `curl_global_init()` once, before any thread or fork, and the curlFileTransfer constructor no longer runs it under `std::call_once`. A forked builtin:fetchurl child inherited that once lock held by a parent substitution thread and parked forever in pthread_once (a fresh host: 2 of its first 3 unserved fetchurl builds) |
 | 0013 | `src/libstore/builtins/fetchurl.cc`, `builtins.hh`, `unix/build/local-derivation-goal.cc`, `src/nix/main.cc` | illumos only: the builder child writes builtin:fetchurl's inputs (settings, derivation, outputs, netrc, CA) to a 0600 file in the build dir and execs `nix __builtin-fetchurl`, so the fetch inherits no lock a parent thread held at fork (nix's interrupt-callback mutex, OpenSSL's provider lock, libnsl's resolver mutex: 3 parked in 300 stress trials with 0012 alone, 0 with 0013) |
+| 0014 | `src/libutil/archive.cc`, `src/libutil/serialise.cc` | NOT an illumos fix: backport of upstream e450709c, 626f0b2e and 53860a63 (2.28.7). NAR parse and dump stop at 64 directory levels, tags/names/symlink targets are read with 32/255/4095-byte bounds, empty or NUL symlink targets are refused, and the daemon's coroutines run on a guarded stack (CVE-2026-44028) |
+| 0015 | `src/nix/unix/daemon.cc` | NOT an illumos fix: backport of upstream 4e64508b (2.28.7). The daemon stops accepting connections after 64 workers die of a crash signal, so SMF restarts it with a fresh address layout |
 
 Patch 0003 is the re-forward-port of the 2.3.16 patch-0002 (the pty code moved
 from `build.cc` to `local-derivation-goal.cc`). Patch 0004 is new to the modern

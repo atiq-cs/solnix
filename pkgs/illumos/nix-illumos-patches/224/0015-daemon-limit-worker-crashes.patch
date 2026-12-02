@@ -1,0 +1,97 @@
+Subject: daemon: stop accepting connections after 64 crashed workers
+
+Backport of upstream 4e64508ba64b ("daemon: Limit the number of crashes
+before exiting to 64", cherry-picked from 5d8406285b7d) as merged into
+2.28-maintenance for 2.28.7, to 2.24.15.  Part of the GHSA-vh5x-56v6-4368
+(CVE-2026-44028) hardening.
+
+Every forked daemon worker shares the parent's address space layout, so a
+client that can crash workers at will can probe it to defeat ASLR.  The
+SIGCHLD handler now counts workers that died of SIGILL, SIGSEGV, SIGBUS,
+SIGABRT, SIGSYS or SIGFPE, and the accept loop exits once 64 have, so the
+service manager restarts the daemon with a fresh layout.  On solnix that is
+SMF: svc:/system/nix-daemon is a contract service with ignore_error
+core,signal, which keeps a crashed build from taking the service down; the
+daemon's own exit still makes svc.startd restart it.
+diff --git a/src/nix/unix/daemon.cc b/src/nix/unix/daemon.cc
+index 182c472..f764ed1 100644
+--- a/src/nix/unix/daemon.cc
++++ b/src/nix/unix/daemon.cc
+@@ -17,6 +17,7 @@
+ #include "daemon.hh"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <climits>
+ #include <cstring>
+ 
+@@ -117,12 +118,38 @@ static ssize_t splice(int fd_in, void *off_in, int fd_out, void *off_out, size_t
+ #endif
+ 
+ 
++/* Check for anything that might be a crash. Too many crashes aren't
++   supposed to happen and we should limit the amount if someone is
++   intentionally triggering those as an ASLR bypass attempt (each forked
++   daemon worker has the same address space layout as we do). */
++static std::atomic<unsigned> crashCount = 0;
++
++/* Sanity check that using the atomic counter is fine in the signal handler. */
++static_assert(std::atomic<unsigned>::is_always_lock_free);
++
++/* For now we are just limiting the number of crashes experienced by this
++   daemon instance. The service manager restarts us, which gets us a fresh
++   address space layout - which is exactly what we want in case someone is
++   intentionally crashing the daemon to brute-force ASLR. */
++static constexpr unsigned crashLimit = 64;
++
+ static void sigChldHandler(int sigNo)
+ {
+     // Ensure we don't modify errno of whatever we've interrupted
+     auto saved_errno = errno;
+-    //  Reap all dead children.
+-    while (waitpid(-1, 0, WNOHANG) > 0) ;
++    //  Reap all dead children, counting the ones a crash signal killed.
++    int status;
++    while (waitpid(-1, &status, WNOHANG) > 0) {
++        if (!WIFSIGNALED(status))
++            continue;
++        int sig = WTERMSIG(status);
++        for (auto i : {SIGILL, SIGSEGV, SIGBUS, SIGABRT, SIGSYS, SIGFPE}) {
++            if (sig == i) {
++                ++crashCount;
++                break;
++            }
++        }
++    }
+     errno = saved_errno;
+ }
+ 
+@@ -298,6 +325,8 @@ static std::pair<TrustedFlag, std::string> authPeer(const PeerInfo & peer)
+  * the client. Otherwise, decide based on the authentication settings
+  * and user credentials (from the unix domain socket).
+  */
++MakeError(AbortServeSocket, BaseError);
++
+ static void daemonLoop(std::optional<TrustedFlag> forceTrustClientOpt)
+ {
+     if (chdir("/") == -1)
+@@ -339,6 +368,9 @@ static void daemonLoop(std::optional<TrustedFlag> forceTrustClientOpt)
+                 throw SysError("accepting connection");
+             }
+ 
++            if (crashCount >= crashLimit)
++                throw AbortServeSocket("too many daemon worker crashes (%1%)", crashLimit);
++
+             unix::closeOnExec(remote.get());
+ 
+             PeerInfo peer { .pidKnown = false };
+@@ -393,6 +425,9 @@ static void daemonLoop(std::optional<TrustedFlag> forceTrustClientOpt)
+ 
+         } catch (Interrupted & e) {
+             return;
++        } catch (AbortServeSocket &) {
++            /* Explicitly aborted, bail out. */
++            throw;
+         } catch (Error & error) {
+             auto ei = error.info();
+             // FIXME: add to trace?
