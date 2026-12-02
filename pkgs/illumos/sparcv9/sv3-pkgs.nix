@@ -179,9 +179,9 @@ in rec {
   };
   # cli/c-recipes3.nix's c-ares source; its own configure (sparcv9 has no cmake)
   c-ares = mkSrcPkg {
-    pname = "c-ares"; version = "1.34.7";
-    src = { url = "https://github.com/c-ares/c-ares/releases/download/v1.34.7/c-ares-1.34.7.tar.gz";
-            sha256 = "556f781dd188ad932dc8263fee0ad3aaba675b4cd8e54d86908681b43ce3e327"; };
+    pname = "c-ares"; version = "1.34.9";
+    src = { url = "https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz";
+            sha256 = "9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f"; };
     build = ''
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-tests
       gmake -j2; gmake install
