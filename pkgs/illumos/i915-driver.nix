@@ -144,6 +144,10 @@ derivation {
     # misc/dmabuf hands every registered driver a foreign dma-buf: its import is EOPNOTSUPP, never the notyet panic.
     ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/dmabuf/obsd-primeimport.patch" ) >&2
     ! grep -q 'panic(__func__)' "$O/drm_prime.c" "$O/i915/gem/i915_gem_dmabuf.c" || { echo "FATAL: obsd-primeimport.patch not applied" >&2; exit 1; }
+    # ... and a foreign dma-buf with misc/dmabuf's page hand-off (nouveau's) imports over the exporter's pinned pages.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/dmabuf/obsd-i915import.patch" ) >&2
+    grep -q 'i915_gem_prime_import_foreign(dev, dma_buf' "$O/i915/gem/i915_gem_dmabuf.c" \
+      || { echo "FATAL: obsd-i915import.patch not applied" >&2; exit 1; }
     grep -q 'obsd_jiffies()$' "$O/include/linux/jiffies.h" || { echo "FATAL: obsd-jiffies.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
@@ -167,7 +171,7 @@ derivation {
     F="$F -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $C/obsd_prelude.h -I$C"
     # __FILE__ (WARN/BUG strings) names the mktemp dir and the gate path; map
     # both away so the module is the same bytes on every build.
-    F="$F -I$O/include -I$O/include/uapi -I$O -I$O/i915 -I$G -fmacro-prefix-map=$W/= -fmacro-prefix-map=$gate/=/"
+    F="$F -I$O/include -I$O/include/uapi -I$O -I$O/i915 -I$P/dmabuf -I$G -fmacro-prefix-map=$W/= -fmacro-prefix-map=$gate/=/"
     mkdir -p "$W/obj"
     cd "$O"
     n=0
