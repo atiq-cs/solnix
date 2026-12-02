@@ -290,7 +290,11 @@ def published(path):
 
 def served_outs(src=RECIPES):
     if src.startswith("https://"):
-        code, body = http("GET", src)
+        # The authority check must see the published file, not a CDN edge's copy: on 2026-12-02 an edge served a
+        # 22-hour-old recipes.tsv despite max-age=300, and every new out planned WAIT-AUTHORITY.  A unique query
+        # string makes the edge miss and fetch from the origin.
+        sep = "&" if "?" in src else "?"
+        code, body = http("GET", f"{src}{sep}cb={secrets.token_hex(8)}")
         if code != 200:
             die(f"recipes.tsv: HTTP {code}")
     else:
