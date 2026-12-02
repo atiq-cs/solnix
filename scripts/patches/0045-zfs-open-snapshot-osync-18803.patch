@@ -1,0 +1,56 @@
+solnix: zfs -- an O_SYNC open or close of a snapshot file must not touch the snapshot's ZIL (illumos 18803).
+
+PROBLEM: a snapshot has no ZIL (zfsvfs->z_log == NULL).  zfs_open() calls zil_async_to_sync(z_log, ...) for an
+FSYNC/FDSYNC open, and zfs_close() calls it again on the last close, so open(2) of any snapshot file with O_SYNC or
+O_DSYNC dereferences the NULL log.  Any user who can read a snapshot can panic the system with it.  Measured on EC2
+(c7i.2xlarge, 2026-12-02): open(<pool>/<fs>/.zfs/snapshot/<snap>/file, O_RDONLY | O_SYNC) then close() panics
+main's kernel (4a5822399e3f-8cecd206), the July kernel (ac45d71fc2b0) and the kernel batch without this patch
+(4a5822399e3f-37b83b4c, 0009 v3 + 0023): BAD TRAP #pf addr=0x10, zil_async_to_sync+1e <- zfs_open+164 <- fop_open
+<- vn_openat <- openat.  0023's own test (mmap_snapshot_sync.ksh, `mmap_read_sync -s`) hits the same panic.
+
+FIX: skip zil_async_to_sync() in zfs_open() and zfs_close() for a snapshot, which never has transactions.
+
+SOURCE: illumos-gate 1d90b1599e399dd56ca8653dda32db3c34cd5f72 (18803, review 5346; imported from OpenZFS
+2301755dfb2ac086780f9938a51d836862fddb6f), unchanged, `git format-patch -1 1d90b1599e`; its header follows.  It is
+56 commits after our pin 4a5822399e.  Drop this patch at the first pin bump that includes 1d90b1599e.
+
+From 1d90b1599e399dd56ca8653dda32db3c34cd5f72 Mon Sep 17 00:00:00 2001
+From: Jitendra Patidar <jitendra.patidar@nutanix.com>
+Date: Wed, 7 Jan 2026 00:28:56 +0530
+Subject: [PATCH] 18803 Fix zfs_open() to skip zil_async_to_sync() for the
+ snapshot Imported from: OpenZFS 2301755dfb2ac086780f9938a51d836862fddb6f
+ Reviewed by: Brian Behlendorf <behlendorf1@llnl.gov> Reviewed by: Alexander
+ Motin <alexander.motin@TrueNAS.com> Reviewed by: George Wilson
+ <gwilson@zfsmail.com> Approved by: Gordon Ross <gordon.w.ross@gmail.com>
+
+---
+ usr/src/uts/common/fs/zfs/zfs_vnops.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/usr/src/uts/common/fs/zfs/zfs_vnops.c b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+index 44c84e6b1d..0bb7d9cb35 100644
+--- a/usr/src/uts/common/fs/zfs/zfs_vnops.c
++++ b/usr/src/uts/common/fs/zfs/zfs_vnops.c
+@@ -220,8 +220,9 @@ zfs_open(vnode_t **vpp, int flag, cred_t *cr, caller_context_t *ct)
+ 	 * Keep a count of the synchronous opens in the znode. On first
+ 	 * synchronous open we must convert all previous async transactions
+ 	 * into sync to keep correct ordering.
++	 * Skip it for snapshot, as it won't have any transactions.
+ 	 */
+-	if (flag & (FSYNC | FDSYNC)) {
++	if (!zfsvfs->z_issnap && (flag & (FSYNC | FDSYNC))) {
+ 		if (atomic_inc_32_nv(&zp->z_sync_cnt) == 1)
+ 			zil_async_to_sync(zfsvfs->z_log, zp->z_id);
+ 	}
+@@ -248,7 +249,7 @@ zfs_close(vnode_t *vp, int flag, int count, offset_t offset, cred_t *cr,
+ 	ZFS_VERIFY_ZP(zp);
+ 
+ 	/* Decrement the synchronous opens in the znode */
+-	if ((flag & (FSYNC | FDSYNC)) && (count == 1))
++	if (!zfsvfs->z_issnap && (flag & (FSYNC | FDSYNC)) && (count == 1))
+ 		atomic_dec_32(&zp->z_sync_cnt);
+ 
+ 	if (!zfs_has_ctldir(zp) && zp->z_zfsvfs->z_vscan &&
+-- 
+2.55.0
+

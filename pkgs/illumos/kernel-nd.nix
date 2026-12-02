@@ -94,6 +94,9 @@
 # nvidia_uvm or nvidia_modeset fd to the driver unchanged (the illumos port already takes Linux's ioctl ABI),
 # lxd shows their Linux device numbers (195:N, 195:254, 510:N), and /proc/devices names them, so NVIDIA's own
 # Linux userspace (nvidia-smi, libcuda, the Vulkan ICD) runs in the zone (lane nvlx1, measured on an A10G).
+# 0045-zfs-open-snapshot-osync-18803.patch is illumos 18803 (upstream 1d90b1599e, after our pin): zfs_open() and
+# zfs_close() skip zil_async_to_sync() on a snapshot, whose z_log is NULL, so an O_SYNC open of a snapshot file no
+# longer panics.  Drop it at the first pin bump that includes 1d90b1599e.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -132,7 +135,8 @@
               ../../scripts/patches/0036-cpr-s3-resume-x86.patch
               ../../scripts/patches/0038-usbvc-v4l2-simplify-intervals.patch
               ../../scripts/patches/0039-ksensor-user-read.patch
-              ../../scripts/patches/0041-lx-nvidia-devices.patch ]
+              ../../scripts/patches/0041-lx-nvidia-devices.patch
+              ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -250,6 +254,8 @@ derivation {
       || { echo "FATAL: zfs SEEK_HOLE mmap-flush patch (0009) not applied" >&2; exit 1; }
     grep -q "if (zfsvfs->z_log != NULL && ((flags & B_ASYNC) == 0 ||" usr/src/uts/common/fs/zfs/zfs_vnops.c \
       || { echo "FATAL: zfs_putpage snapshot ZIL patch (0023) not applied" >&2; exit 1; }
+    [ "$(grep -c '!zfsvfs->z_issnap && (flag & (FSYNC | FDSYNC))' usr/src/uts/common/fs/zfs/zfs_vnops.c)" = 2 ] \
+      || { echo "FATAL: zfs_open snapshot O_SYNC patch (0045) not applied" >&2; exit 1; }
     grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
       || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
