@@ -24,12 +24,13 @@
 # drmGetDevices2, drmCommand*), so no libdrm_intel or libdrm_nouveau and no libdrm move.
 #
 # The illumos edits are mesa-26.3.1-illumos.patch (the 24.0.9 set re-anchored on 26.3.1 plus what 26.x and NVK/zink add;
-# each hunk says why) and mesa-26.3.1-egl-zink-swrast.patch (EGL keeps zink when it falls back to the software
-# platform, the wl_shm path docs/gpu-offload-g2.md needs for GL), and mesa-26.3.1-nvk-vram-only.patch (NVK_VRAM_ONLY=1
-# places big device-local buffers in VRAM only, 2 MiB aligned, so nouveau >= 1.4.1 maps them with 2 MiB pages; off by
-# default: nouveau can still evict them to GART, where their VM_BIND ranges are unmapped, not remapped).  Two build
-# settings differ from nixpkgs because our LLVM does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives
-# in its own store path (llvmPackages split), so mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
+# each hunk says why), mesa-26.3.1-illumos-devnum.patch (dev_t decoding with the SVR4 major() and minor(), tested at
+# configure time), mesa-26.3.1-egl-zink-swrast.patch (EGL keeps zink when it falls back to the software platform, the
+# wl_shm path docs/gpu-offload-g2.md needs for GL), and mesa-26.3.1-nvk-vram-only.patch (NVK_VRAM_ONLY=1 places big
+# device-local buffers in VRAM only, 2 MiB aligned, so nouveau >= 1.4.1 maps them with 2 MiB pages; off by default:
+# nouveau can still evict them to GART, where their VM_BIND ranges are unmapped, not remapped).  Two build settings
+# differ from nixpkgs because our LLVM does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives in its own
+# store path (llvmPackages split), so mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
 # Its own directory, not graphics/: COSMIC's recipes take graphics/ whole as a source path (fixups), so a new file there
 # would rebuild every COSMIC package (measured with lane-push-check).
 { mkSrcPkg, tools, pkgconf, zlib, expat, libffi, wayland, wayland-protocols, libdrm, hostTools, gnupatch, python3,
@@ -149,9 +150,25 @@ let
     linkDeps = [ wayland-protocols libffi spirv-tools spirv-headers vulkan-headers llvm clang spirv-llvm-translator ];
     nativeTools = [ pkgconf python3 bison flex gnum4 gnupatch cmake ninja rust bindgen-cli cbindgen llvm wayland ] ++ hostTools;
   };
+  # The devnum patch's major()/minor() fix, checked against the patched tree (./mesa-devnum-test.c): the test must pass
+  # with the tree's src/util/illumos_devnum.h and fail without it (the negative control), and every file the patch
+  # covers must include the header.
+  devnumCheck = ''
+    for f in src/nouveau/vulkan/nvk_physical_device.c src/vulkan/wsi/wsi_common_wayland.c \
+             src/intel/vulkan/anv_physical_device.c src/gallium/drivers/zink/zink_screen.c \
+             src/gallium/drivers/iris/iris_utrace.c src/intel/perf/intel_perf.c; do
+      grep -q '^#include "util/illumos_devnum.h"$' "$f" || { echo "FATAL: $f lacks util/illumos_devnum.h" >&2; exit 1; }
+    done
+    $CC -D__EXTENSIONS__ -Isrc -o "$TMPDIR/devnum-test" ${./mesa-devnum-test.c} && "$TMPDIR/devnum-test" \
+      || { echo "FATAL: mesa-devnum-test: a solnix DRM minor does not decode" >&2; exit 1; }
+    $CC -D__EXTENSIONS__ -DDEVNUM_NEG -o "$TMPDIR/devnum-neg" ${./mesa-devnum-test.c} && "$TMPDIR/devnum-neg" \
+      || { echo "FATAL: mesa-devnum-test's negative control passed: the test cannot see the bug" >&2; exit 1; }
+  '';
   # The configure step, given the meson flags that differ: tinymesa keeps the NVK-only set it was built with.
   mesaConfigure = flags: ''
       patch -p1 < ${./mesa-26.3.1-illumos.patch}
+      patch -p1 --fuzz=0 < ${./mesa-26.3.1-illumos-devnum.patch}
+      ${devnumCheck}
       mkdir "$TMPDIR/pkgcache"
       ${crateLinks}
       export MESON_PACKAGE_CACHE_DIR="$TMPDIR/pkgcache"
