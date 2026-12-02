@@ -77,6 +77,8 @@ case "$MODE" in
     # That panic is a qemu-emulation artifact, not an image defect, so testing on
     # nvme cannot answer "does this media boot". ahci = the closest analogue to a
     # real USB stick presented as a block device.
+    # The cause is QEMU's: before 11.1 it drops the admin CQ's MSI-X vector when MSI-X is
+    # enabled after CC.EN, as illumos does (fixed upstream in qemu 2293d8b4bd88, v11.1.0).
     DEVA=()
     case "$BUS" in
       virtio) DEVA=(-device virtio-blk-pci,drive=d0) ;;
