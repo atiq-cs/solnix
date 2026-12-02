@@ -21,6 +21,14 @@ devices) and the resume still returns DDI_SUCCESS, since cpr panics on a failed 
 xhci_command_ring_init() now creates the ring's lock, cv and list only when it allocates the ring, so resume can call
 it again, and it resets the ring state to idle.
 
+One USBA change rides along, because without it no xhci resume works: usba_persistent_pipe_open(), which reopens a
+device's pipes on DDI_RESUME, reopened every pipe with usb_pipe_open() and the saved plain endpoint descriptor, and
+usb_pipe_xopen() refuses that for any but the default endpoint of a SuperSpeed device.  xhci's root hub is a USB 3
+device, so its interrupt pipe (port change polling) never came back: in a QEMU S3 test the USB stick and keyboard
+were gone after the first wake ("driver xhci attempting to open non-default of a USB 3.0 or newer device through
+usb_pipe_open()", then "Device is gone").  usba_ph_impl now also saves the extended descriptor, and the reopen uses
+usb_pipe_xopen() with it for every pipe but the default one.  illumos master (478432bc6f) has the same code.
+
 diff -u a/usr/src/uts/common/io/usb/hcd/xhci/xhci.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
 --- a/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
 +++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
@@ -276,6 +284,56 @@ diff -u a/usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c b/usr/src/uts/common/io
   * This is called relatively early on in a hub's life time. At this point, it's
   * descriptors have all been pulled and the default control pipe is still open.
   * What we need to do is go through and update the slot context to indicate that
+diff -u a/usr/src/uts/common/io/usb/usba/usbai_pipe_mgmt.c b/usr/src/uts/common/io/usb/usba/usbai_pipe_mgmt.c
+--- a/usr/src/uts/common/io/usb/usba/usbai_pipe_mgmt.c
++++ b/usr/src/uts/common/io/usb/usba/usbai_pipe_mgmt.c
+@@ -555,6 +555,7 @@
+ 	mutex_enter(&ph_impl->usba_ph_mutex);
+ 	ph_impl->usba_ph_dip = dip;
+ 	ph_impl->usba_ph_ep = ph_data->p_ep;
++	ph_impl->usba_ph_xep = ph_data->p_xep;
+ 	ph_impl->usba_ph_policy = ph_data->p_policy = *pipe_policy;
+ 	mutex_exit(&ph_impl->usba_ph_mutex);
+ 
+@@ -1723,11 +1724,33 @@
+ 				mutex_exit(&ph_impl->usba_ph_mutex);
+ 				mutex_exit(&usba_device->usb_mutex);
+ 
+-				rval = usb_pipe_open(ph_impl->usba_ph_dip,
+-				    &ph_impl->usba_ph_ep,
+-				    &ph_impl->usba_ph_policy,
+-				    USB_FLAGS_SLEEP | USBA_FLAGS_PRIVILEGED,
+-				    &pipe_handle);
++				/*
++				 * Reopen with the extended descriptor the
++				 * pipe was opened with: usb_pipe_xopen()
++				 * refuses a plain usb_ep_descr_t for any
++				 * but the default endpoint of a SuperSpeed
++				 * device, xhci's root hub included.  The
++				 * default pipe keeps the plain descriptor,
++				 * which usb_pipe_xopen() matches against
++				 * usba_default_ep_descr.
++				 */
++				if (i == 0) {
++					rval = usb_pipe_open(
++					    ph_impl->usba_ph_dip,
++					    &ph_impl->usba_ph_ep,
++					    &ph_impl->usba_ph_policy,
++					    USB_FLAGS_SLEEP |
++					    USBA_FLAGS_PRIVILEGED,
++					    &pipe_handle);
++				} else {
++					rval = usb_pipe_xopen(
++					    ph_impl->usba_ph_dip,
++					    &ph_impl->usba_ph_xep,
++					    &ph_impl->usba_ph_policy,
++					    USB_FLAGS_SLEEP |
++					    USBA_FLAGS_PRIVILEGED,
++					    &pipe_handle);
++				}
+ 
+ 				USB_DPRINTF_L3(DPRINT_MASK_USBAI,
+ 				    usbai_log_handle,
 diff -u a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
 --- a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
 +++ b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
@@ -287,3 +345,14 @@ diff -u a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h b/usr/src/uts/common/sys/us
  extern void xhci_hcd_fini(xhci_t *);
  
  /*
+diff -u a/usr/src/uts/common/sys/usb/usba/usba_types.h b/usr/src/uts/common/sys/usb/usba/usba_types.h
+--- a/usr/src/uts/common/sys/usb/usba/usba_types.h
++++ b/usr/src/uts/common/sys/usb/usba/usba_types.h
+@@ -44,6 +44,7 @@
+ 	struct usba_pipe_handle_data	*usba_ph_data;	/* actual pipe handle */
+ 	dev_info_t			*usba_ph_dip;	/* owner dip */
+ 	usb_ep_descr_t			usba_ph_ep;	/* save ep descr */
++	usb_ep_xdescr_t			usba_ph_xep;	/* and its extension */
+ 	usb_pipe_policy_t		usba_ph_policy; /* saved pipe policy */
+ 	uint_t				usba_ph_flags;
+ 
