@@ -1,14 +1,14 @@
 set -eu
 # builder for aarch64/gcc-src.nix (see its header). LP64 only: everything lives in lib/.
-export PATH=/usr/gnu/bin:/usr/bin:/usr/sbin
+export PATH="$tools"
+/usr/bin/bash "$pathGate"
 # Fixed build dir keyed on $buildKey (repro2 fix 3, as ../gcc-src.nix): the compiler names it, and --check builds at a scratch out.
 W=/var/tmp/gccsrc-$buildKey
 rm -rf "$W"; mkdir -m 700 "$W"; trap 'cd /; rm -rf "$W"' EXIT; cd "$W"
 # Deterministic archives (NixOS binutils --enable-deterministic-archives; wave3 gcc-detar, as ../gcc-src.nix): GNU ar/ranlib
 # stamp the armap and members with the build time, and cc1's executable_checksum is an md5 over those archives.
 mkdir "$W/detbin"
-cat > "$W/detbin/ar" <<'EOS'
-#!/usr/bin/bash
+{ echo "#!$bash/bin/bash"; cat <<'EOS'; } > "$W/detbin/ar"
 a=(); k=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -19,14 +19,14 @@ while [ $# -gt 0 ]; do
 done
 exec /usr/gnu/bin/ar "${a[@]}"
 EOS
-printf '#!/usr/bin/bash\nexec /usr/gnu/bin/ranlib -D "$@"\n' > "$W/detbin/ranlib"
+printf '#!%s\nexec /usr/gnu/bin/ranlib -D "$@"\n' "$bash/bin/bash" > "$W/detbin/ranlib"
 chmod +x "$W/detbin/ar" "$W/detbin/ranlib"; export PATH="$W/detbin:$PATH"
 tar xf "$gccSrc"; cd "gcc-$rev"
 tar xf "$gmpSrc"; mv gmp-6.3.0 gmp
 tar xf "$mpfrSrc"; mv mpfr-4.2.1 mpfr
 tar xf "$mpcSrc"; mv mpc-1.3.1 mpc
 mkdir ../b; cd ../b
-export CC="$stage0/bin/gcc" CXX="$stage0/bin/g++" CONFIG_SHELL=/usr/bin/bash M4=/usr/bin/gm4
+export CC="$stage0/bin/gcc" CXX="$stage0/bin/g++" CONFIG_SHELL="$bash/bin/bash" M4="$m4"
 export LDFLAGS="-static-libstdc++ -static-libgcc" CFLAGS="-O2" CXXFLAGS="-O2"
 export CFLAGS_FOR_TARGET="$tflags" CXXFLAGS_FOR_TARGET="$tflags"
 T=aarch64-unknown-solaris2.11
@@ -40,7 +40,7 @@ T=aarch64-unknown-solaris2.11
   --with-pkgversion="solnix $version" >&2
 # target-lib configure probes run xgcc-linked programs that NEED the new libgcc_s.
 export LD_LIBRARY_PATH="$W/b/gcc" LD_LIBRARY_PATH_64="$W/b/gcc"
-gmake -j"$(psrinfo | wc -l)" >&2
+gmake -j"$(/usr/sbin/psrinfo | wc -l)" >&2
 gmake install >&2
 unset LD_LIBRARY_PATH LD_LIBRARY_PATH_64
 # install-tools (fixincl + mkheaders) bakes configure's sed, the host /usr/gnu/bin/sed: a host path in the out
@@ -56,7 +56,7 @@ for f in "$lib"/lib/*; do
   [ -f "$f" ] && [ ! -L "$f" ] || continue
   # elfedit BEFORE gstrip: GNU strip 2.43.1 zeroes .SUNW_ldynsym sh_link on aarch64 and illumos
   # elfedit then segfaults (measured on libstdc++.so.6.0.33).
-  chmod u+w "$f"; /usr/bin/elfedit -e "dyn:runpath $lib/lib:$libcDir" "$f"; gstrip --strip-debug "$f"
+  chmod u+w "$f"; /usr/bin/elfedit -e "dyn:runpath $lib/lib:$libcDir" "$f"; /usr/bin/gstrip --strip-debug "$f"
   if grep -q "$gate" "$f"; then echo "FATAL: $f still names the gate proto" >&2; exit 1; fi
 done
 [ -e "$lib/lib/libstdc++.so.6" ] && [ -e "$lib/lib/libgcc_s.so.1" ] || { echo "FATAL: runtime libs missing" >&2; exit 1; }
@@ -93,7 +93,7 @@ for f in "$out"/libexec/gcc/*/*/cc1 "$out"/libexec/gcc/*/*/cc1plus; do
   [ "$(dd if="$f" bs=1 skip=$(($1 - sa + so)) count=16 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "$h" ] || { echo "FATAL: $f checksum write" >&2; exit 1; }
 done
 # DT_CHECKSUM -> 0 in both outputs (repro2 fix 4; ./zero-checksum.sh, the aarch64 dd copy)
-: > "$W/zc"; /usr/bin/bash "$zeroChecksum" "$out" "$W/zc"; /usr/bin/bash "$zeroChecksum" "$lib" "$W/zc"
+: > "$W/zc"; "$bash/bin/bash" "$zeroChecksum" "$out" "$W/zc"; "$bash/bin/bash" "$zeroChecksum" "$lib" "$W/zc"
 [ ! -s "$W/zc" ] || { cat "$W/zc" >&2; exit 1; }
 bad=$(for f in "$lib"/lib/libstdc++.so.6 "$lib"/lib/libgcc_s.so.1; do
   /usr/bin/ldd "$f" 2>&1 | awk -v f="$f" '/not found/ || (/=>/ && $NF !~ /^\/nix\/store\//) {print f": "$0}'
