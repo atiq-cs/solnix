@@ -1,4 +1,4 @@
-# haskell/hs-tools2.nix -- nixfmt and nix-diff for the maintainer's floki home (lane tools2, 2026-12-02), as ./hs-dd1.nix: the Hackage
+# haskell/hs-tools2.nix -- nixfmt, nix-diff and nix-tree for the maintainer's floki home (lane tools2, 2026-12-02), as ./hs-dd1.nix: the Hackage
 # libraries it needs beyond hs-dd1's set, on ../haskell/haskell-pkg-dd1.nix. Versions, sha256s and metadata revisions are
 # nixpkgs 7f81d69's hackage-packages.nix; hsDeps are each package's library + executable Haskell deps there. Each library's
 # check is that its package conf registered. A new file, so no served drv moves.
@@ -8,7 +8,12 @@ let
   conf = n: ''ls "$out"/lib/ghc-*/lib/package.conf.d/${n}-[0-9]*.conf > /dev/null'';
   inherit (dd1) hashable scientific prettyprinter prettyprinter-ansi-terminal optparse-applicative aeson vector data-fix
     integer-logarithms primitive splitmix strict tagged text-short these time-compat unordered-containers uuid-types;
-  inherit (dd1) "QuickCheck" "OneTuple";
+  inherit (dd1) "QuickCheck" "OneTuple" ansi-terminal th-abstraction transformers-compat;
+  # termiosInclude <file>, for nix-tree's terminal-size and vty-unix: they read the window size with TIOCGWINSZ after including only
+  # <sys/ioctl.h>; on illumos TIOCGWINSZ and struct winsize are in <termios.h> (measured: "'TIOCGWINSZ' undeclared"), so
+  # their prep adds that include.
+  termiosInclude = f: ''[ "$(grep -c '^#include <sys/ioctl.h>$' ${f})" = 1 ] || { echo "FATAL: ${f} ioctl.h anchor" >&2; exit 1; }
+    sed -i 's|^#include <sys/ioctl.h>$|&\n#include <termios.h>|' ${f}'';
   hs = rec {
   parser-combinators = hsPkg { pname = "parser-combinators"; version = "1.3.1"; sha256 = "1gs0yz7qw5j4w06pfpaiaingr6873znkkrs2m4izrw4xiz1nql4w";
     check = conf "parser-combinators"; };
@@ -68,6 +73,83 @@ let
     revision = { r = 1; sha256 = "1rvvzmi43gbrww0f17dzchm3g61zvm97arrfa5raljqb1mbibdy8"; };
     hsDeps = [ hashable syb unordered-containers ];
     check = conf "uniplate"; };
+  # nix-tree's libraries (termiosInclude: see the let)
+  clock = hsPkg { pname = "clock"; version = "0.8.4"; sha256 = "0bnzcx3qmcyvaywzgah9z9cqwbiwib8xbynm9hrmx2kqzs58ksba";
+    check = conf "clock"; };
+  dot = hsPkg { pname = "dot"; version = "0.3"; sha256 = "10w45ssasprag42d59lln733swr7s7a15v64ys6qzzl6ina4s55n";
+    check = conf "dot"; };
+  hrfsize = hsPkg { pname = "hrfsize"; version = "0.0.2"; sha256 = "1vffw7r3lx80ny2v19ykfj76xswqpsijp1mri4kmd4jnlv5z2nin";
+    check = conf "hrfsize"; };
+  microlens = hsPkg { pname = "microlens"; version = "0.4.14.0"; sha256 = "0blj96kbgf0vivc8pv0gpvlaljxcffvxqm6zvr5n7c2g7rhjlyan";
+    check = conf "microlens"; };
+  unliftio-core = hsPkg { pname = "unliftio-core"; version = "0.2.1.0"; sha256 = "1qz3gxcq1x8fjgq6fqsnws5vgkgbjcx332p3hldxdnaninx4qf4r";
+    revision = { r = 4; sha256 = "0ah7x2k1p5d43iwr2xr12z5fk5jdxb9l7jjd73cr0lwbhmpp78pn"; };
+    check = conf "unliftio-core"; };
+  blaze-builder = hsPkg { pname = "blaze-builder"; version = "0.4.4.1"; sha256 = "04six8rkyrhfa96ykmp51kfcxxj96v1g5r2m9sdaz5xc5023c7cp";
+    check = conf "blaze-builder"; };
+  utf8-string = hsPkg { pname = "utf8-string"; version = "1.0.2"; sha256 = "16mh36ffva9rh6k37bi1046pgpj14h0cnmj1iir700v0lynxwj7f";
+    check = conf "utf8-string"; };
+  bimap = hsPkg { pname = "bimap"; version = "0.5.0"; sha256 = "158cdwk9jwklcfgbn62dqq255i40w13ifggsdps87sxc5q7lpd5h";
+    check = conf "bimap"; };
+  data-clist = hsPkg { pname = "data-clist"; version = "0.2"; sha256 = "04mj0d1yp0l27v2my51w9q5zpdrdhp29fdyvmwqgxxp8f6yiwfhw";
+    revision = { r = 1; sha256 = "09922p8ydfgqsy29p9qfiss70bks85bzz6g9s3gzrd93lpzhiba7"; };
+    check = conf "data-clist"; };
+  unix-compat = hsPkg { pname = "unix-compat"; version = "0.7.4.1"; sha256 = "0m20wi8z3bzdc9b61rilb9hrbrd0wwzyc06rfbk7a30h99i135iz";
+    check = conf "unix-compat"; };
+  word-wrap = hsPkg { pname = "word-wrap"; version = "0.5"; sha256 = "0i57233g4p9p8c0jf9mp3pvknwgv1lsrxm4mxjay38rw0372jpzq";
+    check = conf "word-wrap"; };
+  terminal-size = hsPkg { pname = "terminal-size"; version = "0.3.4"; sha256 = "0jbznrlf95lc6ajhh26h1qgcmbr3bj753i8jlkrsrnkcjbb71w5h";
+    revision = { r = 1; sha256 = "0w2pjmravr1fnvmrcnj13dxrf43miqypmh0fhrz1g1pb1qrg3mr1"; };
+    prep = termiosInclude "src/System/Console/Terminal/Posix.hsc";
+    check = conf "terminal-size"; };
+  terminal-progress-bar = hsPkg { pname = "terminal-progress-bar"; version = "0.4.2"; sha256 = "0li0w2wlbmq7mrg57ddnd33vqwndlxyl501bp0wkwyy9k14xmjgy";
+    hsDeps = [ terminal-size ];
+    check = conf "terminal-progress-bar"; };
+  relude = hsPkg { pname = "relude"; version = "1.2.2.2"; sha256 = "1865bladis4czglyvkcj05qh3fr2bvrm1w5dm5gz3wjs2cnsivci";
+    revision = { r = 2; sha256 = "0mv37443g7ipz9ndkcsq4ad0jlimxffjzrwprhlpiijj3jkb48dk"; };
+    hsDeps = [ hashable unordered-containers ];
+    check = conf "relude"; };
+  async = hsPkg { pname = "async"; version = "2.2.6"; sha256 = "06cnb6a9cbpg9nl87llfm1ilwch73l9ljv6s849100w032y7318l";
+    hsDeps = [ hashable unordered-containers ];
+    check = conf "async"; };
+  microlens-mtl = hsPkg { pname = "microlens-mtl"; version = "0.2.1.0"; sha256 = "13w4fx1kslm8yy5liwrw59y47nq773bxmv3nwg7k79gjw5r9rmzv";
+    hsDeps = [ microlens transformers-compat ];
+    check = conf "microlens-mtl"; };
+  config-ini = hsPkg { pname = "config-ini"; version = "0.2.7.0"; sha256 = "00b9b590566hrxrjn31jkq70768dnrzzsjrasrnhdvd6p92iq5rs";
+    revision = { r = 1; sha256 = "1cjpz7q0lsxac1r011ik34fcsi4lsy634ayxyblzyszigvks7r9a"; };
+    hsDeps = [ megaparsec unordered-containers ];
+    check = conf "config-ini"; };
+  microlens-th = hsPkg { pname = "microlens-th"; version = "0.4.3.17"; sha256 = "150a9kgab4l6324dkf9vpvgbwarw89xfhcdhdj8awcm3gh12qxhx";
+    revision = { r = 1; sha256 = "17qwxaxsnrzb443szfgk2359swkxnjbymjmpmig8lrcbyfj9rc2p"; };
+    hsDeps = [ microlens th-abstraction ];
+    check = conf "microlens-th"; };
+  text-zipper = hsPkg { pname = "text-zipper"; version = "0.13"; sha256 = "1acq583wmgb53viqslbkgl454300fawg5lryxddfiy1mqk3iqlh6";
+    hsDeps = [ vector ];
+    check = conf "text-zipper"; };
+  typed-process = hsPkg { pname = "typed-process"; version = "0.2.13.0"; sha256 = "1823mbibn4wgx5y7d1xywayjiz3hlv1mg3dcahpdyhdm2dh9c04l";
+    hsDeps = [ async unliftio-core ];
+    check = conf "typed-process"; };
+  vty = hsPkg { pname = "vty"; version = "6.4"; sha256 = "0iha15inmig2j2f4kljwb2jhbqa8vsh2aa8l7y5fsanjiciscrbi";
+    revision = { r = 2; sha256 = "1dcnkfghflgn3qv72pdpa6npfdrrjqhil3wnxd75rbd4mf7812hf"; };
+    hsDeps = [ blaze-builder microlens microlens-mtl utf8-string vector ];
+    check = conf "vty"; };
+  vty-unix = hsPkg { pname = "vty-unix"; version = "0.2.0.0"; sha256 = "1hfxc7qw884vlq8qshhyndl3zs10jc2xr6i69vhasjywkvh6gay2";
+    hsDeps = [ ansi-terminal blaze-builder microlens microlens-mtl microlens-th utf8-string vector vty ];
+    prep = termiosInclude "cbits/gwinsz.c";
+    check = conf "vty-unix"; };
+  vty-crossplatform = hsPkg { pname = "vty-crossplatform"; version = "0.4.0.0"; sha256 = "06iwxgqrqzz05hmic7z5hxd48x0i49sk935vm0xfi0xq28sl7r9m";
+    hsDeps = [ vty vty-unix ];
+    check = conf "vty-crossplatform"; };
+  brick = hsPkg { pname = "brick"; version = "2.9"; sha256 = "1jdhagw5ihp9g5pinmbb1mf3fjcbh4aim9qg9i4b1na9zn07s0f1";
+    revision = { r = 1; sha256 = "09zn3n52dgp795idrxp6wrq8clyknwsgsqhfdvsc5jv70sx54b9x"; };
+    hsDeps = [ bimap config-ini data-clist hashable microlens microlens-mtl microlens-th text-zipper unix-compat unordered-containers vector vty vty-crossplatform word-wrap ];
+    check = conf "brick"; };
+  # nix-tree 0.8.0 (BSD-3-Clause): browse a store path's closure in the terminal (brick on vty). Check: --version (it
+  # parses `nix --version` only when browsing).
+  nix-tree = hsPkg { pname = "nix-tree"; version = "0.8.0"; sha256 = "03afl69w88gp0q30cfg8n5h6nhslwc2vcj52bjlxc2zxgwyb8plz";
+    hsDeps = [ aeson async brick clock dot hrfsize microlens optparse-applicative relude terminal-progress-bar typed-process
+      unordered-containers vty ];
+    check = ''"$out/bin/nix-tree" --version | grep -q "^nix-tree 0\.8\.0$"''; };
   # nix-diff 1.0.21 (BSD-3-Clause): explain why two Nix derivations differ. nixpkgs' postPatch (its PR 74): the orphan
   # instances module gets -fconstraint-solver-iterations=0, without which GHC gives up on its Generic instances.
   # Check: two hand-written .drv files (ATerm) that differ in one env var and one input, compared by `nix-diff`.
@@ -116,4 +198,11 @@ let
       h=$(basename $lib | cut -c1-32); LC_ALL=C sed -i "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" $out/bin/nix-diff
       ! grep -q "$h" $out/bin/nix-diff || { echo "FATAL: nix-diff library reference left" >&2; exit 1; }
       W=$PWD; ${nixDiffCheck "$out/bin/nix-diff"}'' ]; };
-in hs // { inherit nixfmt nix-diff; }
+  # nix-tree: nixpkgs' top-level attr, justStaticExecutables haskellPackages.nix-tree, the same static copy
+  nix-tree = derivation { name = "nix-tree-0.8.0"; pname = "nix-tree"; version = "0.8.0"; system = "x86_64-solaris";
+    builder = "/usr/bin/bash"; PATH = "${tools}/bin"; lib = hs.nix-tree;
+    args = [ "-c" ''set -eu; mkdir -p $out/bin; cp $lib/bin/nix-tree $out/bin/nix-tree; chmod u+w $out/bin/nix-tree
+      h=$(basename $lib | cut -c1-32); LC_ALL=C sed -i "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" $out/bin/nix-tree
+      ! grep -q "$h" $out/bin/nix-tree || { echo "FATAL: nix-tree library reference left" >&2; exit 1; }
+      "$out/bin/nix-tree" --version | grep -q "^nix-tree 0.8.0$"'' ]; };
+in hs // { inherit nixfmt nix-diff nix-tree; }

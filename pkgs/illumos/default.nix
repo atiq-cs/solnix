@@ -2064,9 +2064,9 @@ in
     hsPkg = import ./haskell/haskell-pkg-dd1.nix { inherit ghc world; inherit (srcPkgs) gccWrapper binutils; tools = hostfixTools;
       storeGate = ./store-gate.sh; tsErrnoGate = ./ts-errno-gate.sh; zeroChecksum = ./zero-checksum.sh; pathGate = ./path-gate.sh;
       illumosBin = ./illumos-bin.sh; outHostRefs = ./out-host-refs.sh; }; }) shellcheck;
-  # tools2: nixfmt, nix-diff and the Hackage libraries they add to hs-dd1's (./haskell/hs-tools2.nix, a new file)
+  # tools2: nixfmt, nix-diff, nix-tree and the Hackage libraries they add to hs-dd1's (./haskell/hs-tools2.nix, a new file)
   inherit (import ./haskell/hs-tools2.nix { tools = hostfixTools; inherit (srcPkgs) diffutils bash; inherit (haskellLeaves) happy;
-    dd1 = import ./haskell/hs-dd1.nix { tools = hostfixTools; hsPkg = hsPkgDd1; }; hsPkg = hsPkgDd1; }) nixfmt nix-diff;
+    dd1 = import ./haskell/hs-dd1.nix { tools = hostfixTools; hsPkg = hsPkgDd1; }; hsPkg = hsPkgDd1; }) nixfmt nix-diff nix-tree;
   inherit bsdfetch bhyve bhyve-firmware;
   inherit (torrent) libtorrent-rasterbar solnix-torrent;
   xz = srcPkgs.nixChain.xz;
