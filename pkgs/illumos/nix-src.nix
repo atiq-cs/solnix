@@ -201,9 +201,9 @@ rec {
   };
 
   libarchive = mkSrcPkg {
-    pname = "libarchive"; version = "3.8.7";   # queue target (CVE-2026-5121/4424 fixed_in); same soname libarchive.so.13; .asc: Martin Matuska C040B508D63D2B36
-    src = { url = "https://github.com/libarchive/libarchive/releases/download/v3.8.7/libarchive-3.8.7.tar.xz";
-            sha256 = "d3a8ba457ae25c27c84fd2830a2efdcc5b1d40bf585d4eb0d35f47e99e5d4774"; };
+    pname = "libarchive"; version = "3.8.11";   # CVE-2026-14164 (High) + 4 more fixed in 3.8.8-3.8.11; same soname libarchive.so.13; .asc: Martin Matuska C040B508D63D2B36
+    src = { url = "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz";
+            sha256 = "a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2"; };
     deps = [ zlib xz zstd bzip2 ];
     build = ''
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-bsdtar \
