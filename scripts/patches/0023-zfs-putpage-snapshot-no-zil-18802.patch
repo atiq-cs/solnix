@@ -14,7 +14,9 @@ SOURCE: https://code.illumos.org/c/illumos-gate/+/5347 (commit 3feb05719f4f), by
 upstream review (5298) to wait for. Its zfs_vnops.c hunk is unchanged. Its test-list hunks (the zfstest manifest,
 .gitignore, commands.cfg, common.run) are rebased onto 0009's, which add mmap_seek to the same lists; its tests
 (mmap_read_sync.c, mmap_snapshot_sync.ksh) are unchanged. 5347 sits on 5346 (18803, zfs_open skips
-zil_async_to_sync for a snapshot), which this does not carry: 5347's hunk does not depend on it.
+zil_async_to_sync for a snapshot), which this patch does not carry: 5347's hunk does not depend on it. 0045 carries
+18803 (upstream 1d90b1599e): without it mmap_snapshot_sync's O_SYNC half (`mmap_read_sync -s`) panics in
+zil_async_to_sync.
 
 diff --git a/usr/src/pkg/manifests/system-test-zfstest.p5m b/usr/src/pkg/manifests/system-test-zfstest.p5m
 --- a/usr/src/pkg/manifests/system-test-zfstest.p5m
