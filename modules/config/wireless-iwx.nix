@@ -75,7 +75,7 @@ let
   # master there. card* and i915's text-0 (the firmware framebuffer, gfxp_fb) stay 0600 root: card's first opener
   # becomes DRM master, and the seat (seatd, as root) hands the compositor its fd.
   drmPerms = { perm = "0600 root sys"; minorPerms = [ "renderD* 0666 root sys" ]; };
-  gpuDrivers = [ ({ name = "i915"; aliases = if i915Bound then s.i915Aliases else [ ]; } // drmPerms) ]
+  gpuDrivers = [ ({ name = "i915"; aliases = if i915Bound then gfx.i915.aliases else [ ]; } // drmPerms) ]
     ++ lib.optionals nvMedia nvDrivers;
   nvDrivers = [
       { name = "nvidia"; perm = "0666 root sys"; aliases = if nvBound then gfx.nvidia.aliases else [ ]; }

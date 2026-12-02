@@ -9,7 +9,7 @@
 #       NVIDIA's GSP firmware (unfree) is laid in only with
 #       hardware.graphics.nvidia.acceptFirmwareLicense.
 #   hardware.graphics.i915.attachAtBoot  installed system: also lay the i915
-#       module and bind it at boot to pkgs.solnix.i915Aliases (Alder Lake-P
+#       module and bind it at boot to i915.aliases (default: Alder Lake-P
 #       8086:46a6, Coffee Lake-H 8086:3e9b), as hardware.wirelessIwm.
 #       attachAtBoot does for iwm. This is stage 1 of
 #       src/drm-port/i915/STAGED-ATTACH-PLAN.md: the driver takes the console
@@ -51,11 +51,23 @@ in
       default = false;
       description = ''
         Bind the i915 driver at boot: render name_to_major / minor_perm and a
-        driver_aliases line for each of pkgs.solnix.i915Aliases, and lay
+        driver_aliases line for each of i915.aliases, and lay
         kernel/drv/amd64/i915 (pkgs.solnix.i915-driver) into the BE kernel
         tree. Defaults to false: the driver has not attached on hardware yet.
         Enable it only in a boot-once BE (beadm activate -t), with the deadman
         and a dump device armed, per docs/x1e-gpu-runtime-bind.md stage B.
+      '';
+    };
+    i915.aliases = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = pkgs.solnix.i915Aliases;
+      defaultText = lib.literalExpression "pkgs.solnix.i915Aliases";
+      example = [ "pciex8086,3e9b" ];
+      description = ''
+        The driver_aliases i915.attachAtBoot binds i915 to. The default is
+        every iGPU solnix has tested (pkgs.solnix.i915Aliases); a test BE for
+        one machine names that machine's iGPU only, e.g. arnold's Coffee
+        Lake-H UHD 630 (pciex8086,3e9b).
       '';
     };
     i915.acceptFirmwareLicense = lib.mkOption {
