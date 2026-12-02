@@ -97,6 +97,12 @@
 # 0045-zfs-open-snapshot-osync-18803.patch is illumos 18803 (upstream 1d90b1599e, after our pin): zfs_open() and
 # zfs_close() skip zil_async_to_sync() on a snapshot, whose z_log is NULL, so an O_SYNC open of a snapshot file no
 # longer panics.  Drop it at the first pin bump that includes 1d90b1599e.
+# 0043-nvme-suspend-resume.patch gives nvme DDI_SUSPEND and DDI_RESUME, so cpr can suspend to RAM with an NVMe disk.
+# cpr on x86 does not sync file systems and stops kernel threads only after the devices, so ZFS I/O can arrive during
+# the suspend: nvme holds it on a per-queue list and sends it after resume, instead of failing it into the pool.
+# Suspend drains (30 s), deletes the I/O queues, shuts the drive down normally and disables the MSI-X vectors (their
+# table is in BAR space); resume resets and re-enables the controller with the same queues and features.  It touches
+# no shipped header, so gate.nix (the proto) does not take it.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -136,7 +142,8 @@
               ../../scripts/patches/0038-usbvc-v4l2-simplify-intervals.patch
               ../../scripts/patches/0039-ksensor-user-read.patch
               ../../scripts/patches/0041-lx-nvidia-devices.patch
-              ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch ]
+              ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch
+              ../../scripts/patches/0043-nvme-suspend-resume.patch ]
 , tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , onbld ? "/opt/onbld"
@@ -283,6 +290,9 @@ derivation {
     grep -q '^lx_ioctl_is_nvidia(file_t \*fp)' usr/src/uts/common/brand/lx/syscall/lx_ioctl.c \
       && grep -q 'lxd_nvidia_devt_translator },' usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c \
       || { echo "FATAL: lx NVIDIA devices patch (0041) not applied" >&2; exit 1; }
+    grep -q '^nvme_suspend(nvme_t \*nvme)$' usr/src/uts/common/io/nvme/nvme.c \
+      && grep -q 'list_insert_tail(&qp->nq_held, cmd);' usr/src/uts/common/io/nvme/nvme.c \
+      || { echo "FATAL: nvme suspend/resume patch (0043) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }
