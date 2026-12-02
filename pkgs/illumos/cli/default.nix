@@ -142,12 +142,12 @@ let
       inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; apps = [ "trash-cli" "ranger" ]; in
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
     // ctools2p;
-  # tools2: sqlfluff and its libraries (./py-tools2.nix, a new file)
+  # tools2: sqlfluff, pgcli and their libraries (./py-tools2.nix, a new file)
   ctools2p = let p = import ./py-tools2.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools flit-core wheel; inherit chk;
-      inherit (c5) python3;
+      inherit (c5) python3; inherit world; inherit (cport1) postgresql;
       dd1 = pdd1; port1 = import ./py-port1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools packaging wheel;
         inherit chk world; inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; }; in
-    builtins.listToAttrs (map (n: { name = if n == "sqlfluff" then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
+    builtins.listToAttrs (map (n: { name = if builtins.elem n [ "sqlfluff" "pgcli" ] then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # tg1: tinygrad (a new file, so no served drv moves); x86 only, as cpy
   ctg1 = if tinymesa == null then { } else import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk tinymesa; };
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11

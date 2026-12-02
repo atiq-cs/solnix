@@ -1,10 +1,12 @@
-# cli/py-tools2.nix -- sqlfluff for the maintainer's floki home (lane tools2, 2026-12-02) and the Python libraries it needs
+# cli/py-tools2.nix -- sqlfluff and pgcli for the maintainer's floki home (lane tools2, 2026-12-02) and the Python libraries it needs
 # beyond ./py-dd1.nix's and ./py-port1.nix's, on ../python.nix's buildPythonPackage, as ./py-port1.nix: versions, sources
 # (pinned by sha256, each equal to nixpkgs 7f81d69's flat or NAR hash, measured), build-systems and dependencies are
 # nixpkgs'; libraries carry nixpkgs' drv name (python3.13-<pname>), applications their pname. A new file: no served drv moves.
-{ buildPythonPackage, buildPythonApplication, setuptools, flit-core, wheel, chk, dd1, port1, python3 }:
+{ buildPythonPackage, buildPythonApplication, setuptools, flit-core, wheel, chk, dd1, port1, python3, postgresql, world }:
+# postgresql: the store PostgreSQL (its libpq.so.5 is what psycopg loads, and pgcli's check runs a throwaway server); world:
+# the libc psycopg's ctypes layer loads by path
 let
-  inherit (dd1) setuptools-scm pluggy pygments click colorama pathspec platformdirs typing-extensions six poetry-core;
+  inherit (dd1) setuptools-scm pluggy pygments click colorama pathspec platformdirs typing-extensions six poetry-core hatchling wcwidth;
   inherit (port1) chardet pytest;
   gh = repo: ref: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/${ref}"; inherit sha256; };
   pypi = n: v: sha256: { url = "https://files.pythonhosted.org/packages/source/${builtins.substring 0 1 n}/${n}/${n}-${v}.tar.gz"; inherit sha256; };
@@ -57,6 +59,62 @@ in rec {
   diff-cover = lib { pname = "diff-cover"; version = "10.2.0"; src = pypi "diff_cover" "10.2.0" "61bf83025f10510c76ef6a5820680cf61b9b974e8f81de70c57ac926fa63872a";
     build-system = [ poetry-core ]; dependencies = [ chardet jinja2 jinja2-pluralize pluggy pygments tomli ];
     pythonImportsCheck = [ "diff_cover" ]; };
+
+  # pgcli's libraries
+  prompt-toolkit = lib { pname = "prompt-toolkit"; version = "3.0.52"; src = gh "prompt-toolkit/python-prompt-toolkit" "refs/tags/3.0.52" "50f74f474df47f2f8eaa0ef7b62ef5fc6f35bdccf0c4635ec7d4c42b719bf149";
+    build-system = [ setuptools ]; dependencies = [ wcwidth ]; pythonImportsCheck = [ "prompt_toolkit" ]; };
+  sqlparse = lib { pname = "sqlparse"; version = "0.5.5"; src = pypi "sqlparse" "0.5.5" "e20d4a9b0b8585fdf63b10d30066c7c94c5d7a7ec47c889a2d83a3caa93ff28e";
+    build-system = [ hatchling ]; pythonImportsCheck = [ "sqlparse" ]; };
+  configobj = lib { pname = "configobj"; version = "5.0.9"; src = gh "DiffSK/configobj" "refs/tags/v5.0.9" "2bd70f9ce7912679c4ba9c80da289877906db0ca6bd02c3ab545d660e9b60d4f";
+    build-system = [ setuptools ]; dependencies = [ six ]; pythonImportsCheck = [ "configobj" ]; };
+  tabulate = lib { pname = "tabulate"; version = "0.10.0"; src = gh "astanin/python-tabulate" "refs/tags/v0.10.0" "40ee6fb376080e889632de3bad736528a07203f738648efed41fa327ef7c28e9";
+    prep = scm "0.10.0"; build-system = [ setuptools setuptools-scm ]; pythonImportsCheck = [ "tabulate" ]; };
+  cli-helpers = lib { pname = "cli-helpers"; version = "2.14.0"; src = pypi "cli_helpers" "2.14.0" "798e0731f2f4d425767cb12a3ad966bf28b5de77a5651662061bb4a66bee8f35";
+    build-system = [ setuptools ]; dependencies = [ configobj tabulate wcwidth pygments ]; pythonImportsCheck = [ "cli_helpers" ]; };
+  # setproctitle: its C extension (pgcli hides the password from ps with it)
+  setproctitle = lib { pname = "setproctitle"; version = "1.3.7"; src = gh "dvarrazzo/py-setproctitle" "refs/tags/version-1.3.7" "e34ad337c3be087da1052e8846c6576a5816e0fcbf0a8ba9dd170e205166e533";
+    build-system = [ setuptools ]; pythonImportsCheck = [ "setproctitle" ]; };
+  tzlocal = lib { pname = "tzlocal"; version = "5.4.4"; src = gh "regebro/tzlocal" "refs/tags/5.4.4" "a8c505448b1095ba78d59e2182b3feb55322d9289f993b67f8c459b39e1d1502";
+    build-system = [ setuptools ]; pythonImportsCheck = [ "tzlocal" ]; };
+  # psycopg 3 (LGPL-3.0-only), its pure-Python implementation over libpq through ctypes, as nixpkgs: nixpkgs' ctypes.patch
+  # loads the store libpq and libc by path instead of searching for them. nixpkgs also builds psycopg-c (Cython, which
+  # solnix does not package), the optional speedup; without it psycopg picks the python implementation. Its "linux" libc
+  # branch (fdopen for the notice/trace FILE) runs on Linux only, so libc is named for that line alone. The libraries are
+  # the world's and the store PostgreSQL's (postgresql 18.6, served). Check: psycopg.pq names the python impl and libpq 18.
+  psycopg = lib { pname = "psycopg"; version = "3.3.4"; src = gh "psycopg/psycopg" "refs/tags/3.3.4" "714f0e916a0d239f42dc0554bab31cd2b79d9d11b7a96cd397116dba7c658abf";
+    prep = ''f=psycopg/psycopg/pq/_pq_ctypes.py
+      [ "$(grep -c '^if not (libname := find_libpq_full_path()):$' $f)" = 1 ] && [ "$(grep -c '^pq = ctypes.cdll.LoadLibrary(libname)$' $f)" = 1 ] &&
+        [ "$(grep -c '^from .misc import find_libpq_full_path, version_pretty$' $f)" = 1 ] || { echo "FATAL: psycopg ctypes anchors" >&2; exit 1; }
+      sed -i -e 's|^from .misc import find_libpq_full_path, version_pretty$|from .misc import version_pretty|' \
+        -e '/^if not (libname := find_libpq_full_path()):$/,+1d' \
+        -e 's|^pq = ctypes.cdll.LoadLibrary(libname)$|pq = ctypes.cdll.LoadLibrary("${postgresql}/lib/amd64/libpq.so.5")|' $f
+      cd psycopg'';
+    build-system = [ setuptools wheel ]; dependencies = [ typing-extensions ]; pythonImportsCheck = [ "psycopg" ];
+    check = run ''PYTHONPATH="$out/lib/python3.13/site-packages:${typing-extensions}/lib/python3.13/site-packages" ${py} -c "import psycopg; print(psycopg.pq.__impl__, psycopg.pq.version() // 10000)"'' "^python 18$"; };
+  pgspecial = lib { pname = "pgspecial"; version = "2.2.1"; src = pypi "pgspecial" "2.2.1" "da6c7fcc7bef7bb0132dc2046f74ec6513b1fe6f0c80e5528d630d14b7c4849d";
+    build-system = [ setuptools setuptools-scm ]; dependencies = [ click sqlparse psycopg ]; pythonImportsCheck = [ "pgspecial" ]; };
+
+  # pgcli (BSD-3-Clause): the PostgreSQL CLI with completion and syntax highlighting, as nixpkgs' python3Packages.pgcli:
+  # its dependencies less the two optional extras nixpkgs adds (keyring and sshtunnel: their closures need cryptography, a
+  # Rust extension solnix does not package; pgcli imports both only when asked to use them). pendulum is not a pgcli
+  # dependency at 4.5.0. Check (nixpkgs' pytest suite needs pytest-mock and a running server it does not start):
+  # --version, then a throwaway PostgreSQL in the build dir (initdb + pg_ctl on a unix socket), and `pgcli --ping`
+  # (SELECT 1 through psycopg's libpq, prints PONG) and `pgcli --list` (the database table, formatted by cli_helpers).
+  pgcli = buildPythonApplication { pname = "pgcli"; version = "4.5.0";
+    src = pypi "pgcli" "4.5.0" "9dce07f5b628068156256cb818e5191a773afe6eeb7054f210fa892813625e3e";
+    build-system = [ setuptools setuptools-scm ];
+    dependencies = [ pgspecial click pygments prompt-toolkit psycopg sqlparse configobj cli-helpers setproctitle tzlocal ];
+    pythonImportsCheck = [ "pgcli" ];
+    check = ''
+      ${run ''"$out/bin/pgcli" --version'' "^Version: 4\\.5\\.0$"}
+      export HOME="$W/h" PGDATA="$W/pgdata" PGHOST="$W/sock"; mkdir -p "$HOME" "$PGHOST"
+      "${postgresql}/bin/initdb" -A trust -U pgt "$PGDATA" > "$W/initdb.log" 2>&1 || { tail -5 "$W/initdb.log" >&2; exit 1; }
+      "${postgresql}/bin/pg_ctl" -w -o "-k $PGHOST -c listen_addresses=" -l "$W/pg.log" start > /dev/null || { tail -5 "$W/pg.log" >&2; exit 1; }
+      trap '"${postgresql}/bin/pg_ctl" -m immediate stop > /dev/null 2>&1 || :' EXIT
+      ${run ''"$out/bin/pgcli" --ping -h "$PGHOST" -U pgt postgres'' "^PONG$"}
+      ${run ''PAGER=cat "$out/bin/pgcli" --list -h "$PGHOST" -U pgt'' "template1"}
+      "${postgresql}/bin/pg_ctl" -m fast stop > /dev/null; trap - EXIT
+    ''; };
 
   # sqlfluff (MIT): the SQL linter and formatter, as nixpkgs' pkgs/by-name/sq/sqlfluff: its dependencies, and its
   # pythonRelaxDeps on click (sqlfluff pins click<8.4.0; the set's click is 8.4.2). nixpkgs' pytest suite needs hypothesis,
