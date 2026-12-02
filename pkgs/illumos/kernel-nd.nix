@@ -106,6 +106,11 @@
 # Suspend drains (30 s), deletes the I/O queues, shuts the drive down normally and disables the MSI-X vectors (their
 # table is in BAR space); resume resets and re-enables the controller with the same queues and features.  It touches
 # no shipped header, so gate.nix (the proto) does not take it.
+# 0044-xhci-suspend-resume.patch gives xhci DDI_SUSPEND and DDI_RESUME, so cpr can suspend to RAM with an xHCI
+# controller.  Suspend lets hubd suspend the root hub (it closes every pipe below it), halts the controller and
+# disables its interrupts.  Resume resets and rebuilds the controller as attach does, gives each known device a fresh
+# slot, and lets hubd's resume reset the ports and address the devices again.  It changes xhci.h, a driver-private
+# header the proto doesn't ship, so gate.nix (the proto) does not take it.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -146,7 +151,8 @@
               ../../scripts/patches/0039-ksensor-user-read.patch
               ../../scripts/patches/0041-lx-nvidia-devices.patch
               ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch
-              ../../scripts/patches/0043-nvme-suspend-resume.patch ]
+              ../../scripts/patches/0043-nvme-suspend-resume.patch
+              ../../scripts/patches/0044-xhci-suspend-resume.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
@@ -301,6 +307,9 @@ derivation {
     grep -q '^nvme_suspend(nvme_t \*nvme)$' usr/src/uts/common/io/nvme/nvme.c \
       && grep -q 'list_insert_tail(&qp->nq_held, cmd);' usr/src/uts/common/io/nvme/nvme.c \
       || { echo "FATAL: nvme suspend/resume patch (0043) not applied" >&2; exit 1; }
+    grep -q '^xhci_suspend(xhci_t \*xhcip)$' usr/src/uts/common/io/usb/hcd/xhci/xhci.c \
+      && grep -q '^xhci_hcd_reslot(xhci_t \*xhcip)$' usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c \
+      || { echo "FATAL: xhci suspend/resume patch (0044) not applied" >&2; exit 1; }
     grep -q 'wrmsr(opd.opd_pesf(0), 0x1300c0ULL);' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       && grep -q '^#include <sys/ontrap.h>' usr/src/uts/intel/pcbe/opteron_pcbe.c \
       || { echo "FATAL: opteron_pcbe PerfEvtSel0 probe patch not applied" >&2; exit 1; }

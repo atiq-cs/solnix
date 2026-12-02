@@ -1,0 +1,289 @@
+solnix: xhci -- DDI_SUSPEND and DDI_RESUME, so the system can suspend to RAM with an xHCI controller.
+
+PROBLEM: xhci_detach() returns DDI_FAILURE for anything but DDI_DETACH, and xhci_attach() for anything but
+DDI_ATTACH, so cpr's device suspend stops at the first xhci instance, and every current PC has one (lixi's
+keyboard, touchpad and camera hang off it).  Across S3 the controller loses its power: on resume its registers are
+at their reset values, the device context array, command ring and event ring are unknown to it, every slot is gone,
+and every USB device on its ports has lost its address.  The MSI-X table lives in BAR space, which the nexus's config
+save and restore do not cover.
+
+FIX: suspend calls usba_hubdi_detach(DDI_SUSPEND) on the root hub, as ehci does (hubd stops polling and closes every
+pipe of every device below it; cpr has already suspended their drivers), checks that no pipe is left open (else it
+resumes the hub again and fails), halts the controller and disables its interrupts.  Resume takes the controller
+back from the firmware, enables the interrupts (which rewrites the MSI-X table), then stops, resets, configures and
+starts it as attach does, gives every known device a fresh slot (xhci_hcd_reslot(): non-default endpoints freed, the
+input context back to the slot and default endpoint, the output context zeroed, Enable Slot, the DCBAA entry,
+unaddressed, the TT hub slot id recomputed), and calls usba_hubdi_attach(DDI_RESUME).  hubd then resets every root
+port and re-addresses each device, which xhci_hcdi_device_address() does in the new slot.  The controller's own save
+and restore (CSS/CRS) is not used, since hubd's resume throws away the slot state it would restore; FreeBSD's xhci
+makes the same choice.  A controller that fails to come back is marked XHCI_S_ERROR (its pipes fail, hubd drops the
+devices) and the resume still returns DDI_SUCCESS, since cpr panics on a failed DDI_RESUME; a later detach refuses.
+xhci_command_ring_init() now creates the ring's lock, cv and list only when it allocates the ring, so resume can call
+it again, and it resets the ring state to idle.
+
+diff -u a/usr/src/uts/common/io/usb/hcd/xhci/xhci.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci.c
+@@ -2046,12 +2046,110 @@
+ 	return (DDI_SUCCESS);
+ }
+ 
++/*
++ * DDI_SUSPEND and DDI_RESUME.
++ *
++ * Suspend lets hubd suspend the root hub first, as ehci does: that stops port
++ * polling and closes every pipe of every device below us (cpr has already
++ * suspended their drivers).  Then the controller is halted and its interrupts
++ * disabled.  The MSI-X table lives in BAR space, which the nexus's config
++ * restore does not cover, so resume enables the interrupts again, which
++ * rewrites it.
++ *
++ * Resume does not use the controller's save and restore (CSS/CRS).  On resume
++ * hubd resets every root port and addresses each device again in any case
++ * (hubd_restore_device_state()), and that throws away all the slot state a
++ * restore would bring back.  So resume always resets the controller and
++ * builds it up as attach does, gives each known device a fresh slot, and lets
++ * hubd do the rest.  FreeBSD's xhci does the same.  A controller that won't
++ * come back is marked failed, so its pipes fail and hubd drops the devices,
++ * and the resume still succeeds: cpr panics on a failed DDI_RESUME.
++ */
++static int
++xhci_suspend(xhci_t *xhcip)
++{
++	boolean_t busy;
++	int ret;
++
++	if (usba_hubdi_detach(xhcip->xhci_dip, DDI_SUSPEND) != DDI_SUCCESS)
++		return (DDI_FAILURE);
++
++	mutex_enter(&xhcip->xhci_lock);
++	busy = list_is_empty(&xhcip->xhci_usba.xa_pipes) == 0;
++	mutex_exit(&xhcip->xhci_lock);
++	if (busy) {
++		xhci_error(xhcip, "!suspend: pipes are still open");
++		(void) usba_hubdi_attach(xhcip->xhci_dip, DDI_RESUME);
++		return (DDI_FAILURE);
++	}
++
++	if ((ret = xhci_controller_stop(xhcip)) != 0) {
++		xhci_error(xhcip, "!suspend: failed to stop the controller: "
++		    "%d", ret);
++	}
++	(void) xhci_ddi_intr_disable(xhcip);
++
++	return (DDI_SUCCESS);
++}
++
++static int
++xhci_resume(xhci_t *xhcip)
++{
++	int ret = 0;
++	int route;
++
++	if (xhci_controller_takeover(xhcip) == B_FALSE ||
++	    xhci_ddi_intr_enable(xhcip) == B_FALSE) {
++		ret = EIO;
++		goto fail;
++	}
++
++	if ((ret = xhci_controller_stop(xhcip)) != 0 ||
++	    (ret = xhci_controller_reset(xhcip)) != 0 ||
++	    (ret = xhci_controller_configure(xhcip)) != 0)
++		goto fail;
++
++	route = ddi_prop_get_int(DDI_DEV_T_ANY, xhcip->xhci_dip,
++	    DDI_PROP_DONTPASS, "xhci-reroute", XHCI_PROP_REROUTE_DEFAULT);
++	if (route != XHCI_PROP_REROUTE_DISABLE &&
++	    (xhcip->xhci_quirks & XHCI_QUIRK_INTC_EHCI))
++		(void) xhci_reroute_intel(xhcip);
++
++	if ((ret = xhci_controller_start(xhcip)) != 0 ||
++	    (ret = xhci_hcd_reslot(xhcip)) != USB_SUCCESS)
++		goto fail;
++
++	/* A resume that failed before this one left the flag set. */
++	mutex_enter(&xhcip->xhci_lock);
++	xhcip->xhci_state &= ~XHCI_S_ERROR;
++	mutex_exit(&xhcip->xhci_lock);
++
++	(void) usba_hubdi_attach(xhcip->xhci_dip, DDI_RESUME);
++	return (DDI_SUCCESS);
++
++fail:
++	xhci_error(xhcip, "controller did not come back from suspend: %d",
++	    ret);
++	mutex_enter(&xhcip->xhci_lock);
++	xhcip->xhci_state |= XHCI_S_ERROR;
++	mutex_exit(&xhcip->xhci_lock);
++	ddi_fm_service_impact(xhcip->xhci_dip, DDI_SERVICE_LOST);
++	(void) usba_hubdi_attach(xhcip->xhci_dip, DDI_RESUME);
++	return (DDI_SUCCESS);
++}
++
+ static int
+ xhci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
+ {
+ 	int ret, inst, route;
+ 	xhci_t *xhcip;
+ 
++	if (cmd == DDI_RESUME) {
++		xhcip = ddi_get_soft_state(xhci_soft_state,
++		    ddi_get_instance(dip));
++		return (xhcip == NULL ? DDI_FAILURE : xhci_resume(xhcip));
++	}
++
+ 	if (cmd != DDI_ATTACH)
+ 		return (DDI_FAILURE);
+ 
+@@ -2187,7 +2285,7 @@
+ {
+ 	xhci_t *xhcip;
+ 
+-	if (cmd != DDI_DETACH)
++	if (cmd != DDI_DETACH && cmd != DDI_SUSPEND)
+ 		return (DDI_FAILURE);
+ 
+ 	xhcip = ddi_get_soft_state(xhci_soft_state, ddi_get_instance(dip));
+@@ -2196,6 +2294,20 @@
+ 		return (DDI_FAILURE);
+ 	}
+ 
++	if (cmd == DDI_SUSPEND)
++		return (xhci_suspend(xhcip));
++
++	/*
++	 * xhci_cleanup() waits for XHCI_S_ERROR to clear, which a controller
++	 * that failed to resume never does.
++	 */
++	mutex_enter(&xhcip->xhci_lock);
++	if (xhcip->xhci_state & XHCI_S_ERROR) {
++		mutex_exit(&xhcip->xhci_lock);
++		return (DDI_FAILURE);
++	}
++	mutex_exit(&xhcip->xhci_lock);
++
+ 	return (xhci_cleanup(xhcip));
+ }
+ 
+diff -u a/usr/src/uts/common/io/usb/hcd/xhci/xhci_command.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci_command.c
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_command.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_command.c
+@@ -164,13 +164,23 @@
+ 	uint64_t addr;
+ 	xhci_command_ring_t *xcr = &xhcip->xhci_command;
+ 
++	/*
++	 * The lock, cv and list live as long as the ring's memory: resume
++	 * calls this again on a ring that is already set up.
++	 */
+ 	if (xcr->xcr_ring.xr_trb == NULL) {
+ 		if ((ret = xhci_ring_alloc(xhcip, &xcr->xcr_ring)) != 0)
+ 			return (ret);
++		mutex_init(&xcr->xcr_lock, NULL, MUTEX_DRIVER,
++		    DDI_INTR_PRI(xhcip->xhci_intr_pri));
++		cv_init(&xcr->xcr_cv, NULL, CV_DRIVER, NULL);
++		list_create(&xcr->xcr_commands, sizeof (xhci_command_t),
++		    offsetof(xhci_command_t, xco_link));
+ 	}
+ 
+ 	if ((ret = xhci_ring_reset(xhcip, &xcr->xcr_ring)) != 0)
+ 		return (ret);
++	xcr->xcr_state = XHCI_COMMAND_RING_IDLE;
+ 
+ #ifdef	DEBUG
+ 	addr = xhci_get64(xhcip, XHCI_R_OPER, XHCI_CRCR);
+@@ -181,11 +191,6 @@
+ 	if (xhci_check_regs_acc(xhcip) != DDI_FM_OK)
+ 		return (EIO);
+ 
+-	mutex_init(&xcr->xcr_lock, NULL, MUTEX_DRIVER,
+-	    DDI_INTR_PRI(xhcip->xhci_intr_pri));
+-	cv_init(&xcr->xcr_cv, NULL, CV_DRIVER, NULL);
+-	list_create(&xcr->xcr_commands, sizeof (xhci_command_t),
+-	    offsetof(xhci_command_t, xco_link));
+ 	return (0);
+ }
+ 
+diff -u a/usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_usba.c
+@@ -1953,6 +1953,68 @@
+ }
+ 
+ /*
++ * After a resume reset the controller, every slot it had is gone: the device
++ * context array is empty, and the devices themselves lost their addresses when
++ * the system slept.  Give each device we know a new slot with the same input
++ * context it got at device_init(), and mark it unaddressed.  hubd's resume
++ * then resets each port and calls xhci_hcdi_device_address(), which addresses
++ * the device in its new slot; a device that is gone fails there, and hubd
++ * removes it.  Every pipe is closed (hubd closed them at suspend), so only the
++ * default endpoint remains of what the old slot had; the rest is freed and
++ * configured again when a driver opens a pipe.
++ *
++ * The input slot context keeps what xhci_hcdi_hub_update() put there for a
++ * hub (hubd does not call it again on resume), and Address Device copies it
++ * to the new slot.  But the TT fields of a device behind a high-speed hub name
++ * that hub's slot id, which may change, so devices get their slots in list
++ * order (a hub before what hangs off it) and the TT fields are recomputed.
++ */
++int
++xhci_hcd_reslot(xhci_t *xhcip)
++{
++	xhci_device_t *xd;
++	int ret;
++
++	for (xd = list_head(&xhcip->xhci_usba.xa_devices); xd != NULL;
++	    xd = list_next(&xhcip->xhci_usba.xa_devices, xd)) {
++		uint32_t tt;
++
++		for (uint_t n = 1; n < XHCI_NUM_ENDPOINTS; n++) {
++			if (xd->xd_endpoints[n] != NULL)
++				xhci_endpoint_fini(xd, n);
++		}
++
++		mutex_enter(&xd->xd_imtx);
++		xd->xd_input->xic_drop_flags = LE_32(0);
++		xd->xd_input->xic_add_flags = LE_32(XHCI_INCTX_MASK_DCI(0) |
++		    XHCI_INCTX_MASK_DCI(1));
++		xd->xd_slotin->xsc_info = LE_32((LE_32(
++		    xd->xd_slotin->xsc_info) & ~XHCI_SCTX_DCI_MASK) |
++		    XHCI_SCTX_SET_DCI(1));
++		tt = LE_32(xd->xd_slotin->xsc_tt) & ~(XHCI_SCTX_SET_TT_HUB_SID(
++		    0xff) | XHCI_SCTX_SET_TT_PORT_NUM(0xff));
++		xd->xd_slotin->xsc_tt = LE_32(tt |
++		    xhci_hcdi_device_tt(xd->xd_usbdev));
++		mutex_exit(&xd->xd_imtx);
++
++		bzero(xd->xd_octx.xdb_va, xd->xd_octx.xdb_len);
++		XHCI_DMA_SYNC(xd->xd_octx, DDI_DMA_SYNC_FORDEV);
++		xd->xd_addressed = B_FALSE;
++
++		if ((ret = xhci_command_enable_slot(xhcip, &xd->xd_slot)) !=
++		    USB_SUCCESS) {
++			xhci_error(xhcip, "failed to re-enable a slot for the "
++			    "device on port %d: %d", xd->xd_port, ret);
++			return (ret);
++		}
++		if (xhci_context_slot_output_init(xhcip, xd) != B_TRUE)
++			return (USB_HC_HARDWARE_ERROR);
++	}
++
++	return (USB_SUCCESS);
++}
++
++/*
+  * This is called relatively early on in a hub's life time. At this point, it's
+  * descriptors have all been pulled and the default control pipe is still open.
+  * What we need to do is go through and update the slot context to indicate that
+diff -u a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
+--- a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
++++ b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
+@@ -888,6 +888,7 @@
+  * USB Framework related functions
+  */
+ extern int xhci_hcd_init(xhci_t *);
++extern int xhci_hcd_reslot(xhci_t *);
+ extern void xhci_hcd_fini(xhci_t *);
+ 
+ /*
