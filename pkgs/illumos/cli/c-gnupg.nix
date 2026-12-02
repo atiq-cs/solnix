@@ -89,8 +89,8 @@ in rec {
   # gnupg: gpg, gpg-agent, dirmngr (no LDAP, no GnuTLS: dirmngr fetches keys over plain HKP),
   # no pinentry in this set (pinentry-curses is a follow-up; loopback pinentry works).
   gnupg = mkSrcPkg {
-    pname = "gnupg"; version = "2.4.8";
-    src = gpgSrc "gnupg" "2.4.8" "b58c80d79b04d3243ff49c1c3fc6b5f83138eb3784689563bcdd060595318616";
+    pname = "gnupg"; version = "2.4.9";   # CVE-2025-68973 (armor parser memory corruption); .sig: Werner Koch 6DAA6E64...26403ADA
+    src = gpgSrc "gnupg" "2.4.9" "dd17ab2e9a04fd79d39d853f599cbc852062ddb9ab52a4ddeb4176fd8b302964";
     deps = [ world zlib readline ncurses libgpg-error libgcrypt libassuan libksba npth ]; nativeTools = tools;
     # Makefile.am:207's maintainer target `stowinstall` (install prefix=/usr/local/stow/gnupg), as the libraries': never run, nothing ships it
     hostPathAllow = "^[0-9]+:[[:space:]]+[$][(]MAKE[)] [$][(]AM_MAKEFLAGS[)] install prefix=/usr/local/stow/gnupg$";
@@ -115,7 +115,7 @@ in rec {
       g10/t-rmd160 || { echo "FATAL: g10/t-rmd160 failed (rmd160.c byte order)" >&2; exit 1; }; echo "CHECK-OK: g10/t-rmd160" >&2
       gmake install
       ${dropDocs}
-      ${chk ''"$out/bin/gpg" --version'' "^gpg \\(GnuPG\\) 2\\.4\\.8"}
+      ${chk ''"$out/bin/gpg" --version'' "^gpg \\(GnuPG\\) 2\\.4\\.9"}
       # functional: symmetric encrypt + decrypt round trip in a throwaway homedir
       G=$(mktemp -d /var/tmp/gpgh.XXXXXX); chmod 700 "$G"
       echo hlcli-gpg > "$G/m"
