@@ -10,7 +10,10 @@
 # Outputs as x86: out = the compiler (build-time only), lib = libstdc++/libgcc_s/libatomic.
 # ld: the store link-editor slice (default.nix ld). collect2 runs it, so every store build links with the
 # gate ld of THIS proto, not the build host's /usr/bin/ld (an older host ld left GD TLS code on an IE slot).
-{ gate, libcSlice, ld, stage0, system ? "aarch64-solaris" }:
+# tools: store bin dirs, the whole PATH (no /usr/gnu, /usr/bin or /usr/sbin, as x86 gcc15-src.nix); bash: CONFIG_SHELL; m4: M4.
+# The host tools left are absolute fixed paths, as mk-src-pkg uses them: gas (no aarch64-solaris binutils), GNU ar/ranlib/strip
+# for the deterministic-archive wrappers, and the illumos elfedit/elfdump/nm/ldd/digest/psrinfo.
+{ gate, libcSlice, ld, stage0, tools, bash, m4, system ? "aarch64-solaris" }:
 
 let
   version = "14.3.0";
@@ -27,14 +30,15 @@ let
   tflags = "-g -O2 -mno-outline-atomics -mtls-dialect=trad";
   drvAttrs = {
   name = "gcc-${version}";
-  inherit system gate stage0 gccSrc gmpSrc mpfrSrc mpcSrc version rev tflags;
+  inherit system gate stage0 gccSrc gmpSrc mpfrSrc mpcSrc version rev tflags tools bash m4;
+  pathGate = ../path-gate.sh;
   libcDir = "${libcSlice}/lib";
   ldBin = "${ld}/usr/bin/ld";
   SOURCE_DATE_EPOCH = "315532800";  # as NixOS stdenv (repro2 fix 2)
   zeroChecksum = ./zero-checksum.sh; # DT_CHECKSUM -> 0 (repro2 fix 4; this copy works on GNU-stripped aarch64 ELF)
   outputs = [ "out" "lib" ];
   builder = "/usr/bin/bash";
-  PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin";
+  PATH = tools;
   args = [ ./gcc-src-build.sh ];
   };
 # buildKey: 1:1 with the drv, the same on every host and under --check (../mk-src-pkg.nix explains why).

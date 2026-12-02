@@ -151,7 +151,13 @@ let
   # store paths with the runtime /usr,/lib,/sbin,/kernel,/platform layout.
   # aarch64 sanity paths (armv8 unix + aarch64 genunix, no amd64).
   # gcc FROM SOURCE on aarch64 (./gcc-src.nix): gcc.lib is the C++/unwind runtime.  The seed gcc builds it (NixOS stage chain).
-  gcc = import ./gcc-src.nix { gate = gate'; libcSlice = libc; inherit ld system; stage0 = seed.gccWrapper; };
+  # Store tools only (drv-gate A1, as x86 gcc15-src.nix): the seed's served tools and the proto's awk/nm (a64.illumosTools);
+  # No perl: the seed perl does not evaluate from here (its patch path is relative to seed-main), and whether libatomic needs
+  # make_sunver.pl on aarch64 is unchecked until this gcc is built (before, PATH reached the build host's devroot perl).
+  gcc = import ./gcc-src.nix { gate = gate'; libcSlice = libc; inherit ld system; stage0 = seed.gccWrapper;
+    tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seed.bash seed.gnumake seed.gnutar seed.gnugrep seed.gnused seed.gzip
+      seed.xz seed.coreutils seed.findutils seed.diffutils seed.gnum4 a64.illumosTools ]);
+    bash = seed.bash; m4 = "${seed.gnum4}/bin/m4"; };
 
   # nix 2.24.15 and its chain, from source with that gcc (./src.nix).
   # the seed is main's SERVED aarch64 seed, frozen (./seed-main/README.md; orchestrator decision (A), wave6x): wave6's recipe text does not
