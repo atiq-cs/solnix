@@ -85,11 +85,12 @@ int main(void){ blake3_hasher h; uint8_t o[32]; blake3_hasher_init(&h); blake3_h
     '';
   } // withTools [ cmake ]);
 
-  # libgit2 1.9.4 (Nix 2.34 needs >= 1.9): nix-src.nix's 1.8.6 flags.
+  # libgit2 1.9.7 (Nix 2.34 needs >= 1.9): nix-src.nix's 1.8.6 flags. 1.9.5 fixed CVE-2026-53587 (High), 53584-53586 and the bundled
+  # PCRE overflow this REGEX_BACKEND=builtin build uses; 1.9.7 adds CVE-2026-5917 (libssh2 only: USE_SSH=OFF here).
   libgit2_19 = mkSrcPkg ({
-    pname = "libgit2"; version = "1.9.4";
-    src = { url = "https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.4.tar.gz";
-            sha256 = "824b73bd13647800fe4b566a1008ae77fea0e3e3424edab632fcfd8c0b14ba8b"; };
+    pname = "libgit2"; version = "1.9.7";
+    src = { url = "https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz";
+            sha256 = "1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7"; };
     deps = [ zlib openssl ];
     build = ''
       ${cmakeB ''-DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DUSE_SSH=OFF -DUSE_HTTPS=OpenSSL \
@@ -98,7 +99,7 @@ int main(void){ blake3_hasher h; uint8_t o[32]; blake3_hasher_init(&h); blake3_h
         -DOPENSSL_USE_STATIC_LIBS=OFF -DUSE_BUNDLED_ZLIB=OFF -DREGEX_BACKEND=builtin -DUSE_HTTP_PARSER=builtin \
         -DUSE_NTLMCLIENT=OFF''}
       ${selfCheck { ext = "c"; cc = ''"$CC"''; flags = "-lgit2";
-        want = "^libgit2 1\\.9\\.4 https=1$"; src = ''
+        want = "^libgit2 1\\.9\\.7 https=1$"; src = ''
 #include <git2.h>
 #include <stdio.h>
 int main(void){ int a, b, c; git_libgit2_init(); git_libgit2_version(&a, &b, &c);
