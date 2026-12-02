@@ -212,6 +212,14 @@
           modules = [ ./configurations/fprintd-test.nix ];
         };
 
+        # arnold's M4 test BE (i915 bound to its UHD 630 only, the deadman and a dump armed). Test-only: no image
+        # builds it; it boots from a separate USB drive, never arnold's internal disk.  See the file's header.
+        arnold-m4-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/arnold-m4-test.nix ];
+        };
+
         # The PostgreSQL build-farm animal + dev host role (base + pgfarm).
         # This is what an installer selects for that machine.
         pgfarm = solnixSystem {
