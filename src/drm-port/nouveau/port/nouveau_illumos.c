@@ -51,6 +51,7 @@
 #include <sys/modctl.h>
 #include <sys/conf.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <sys/id_space.h>
 #include <sys/kstat.h>
 #include <sys/gfx_private.h>
@@ -82,6 +83,10 @@ extern void nouveau_glue_dmabuf_register(dev_info_t *, major_t, int);
 extern int nouveau_glue_dmabuf_open(uint32_t);
 extern void nouveau_glue_dmabuf_close(uint32_t);
 extern int64_t nouveau_glue_dmabuf_size(uint32_t);
+extern int nouveau_glue_dmabuf_chpoll(uint32_t, short, int, short *,
+    struct pollhead **);
+extern int nouveau_glue_dmabuf_export_sync(uint32_t, uint32_t, int *);
+extern int nouveau_glue_dmabuf_import_sync(uint32_t, uint32_t, int);
 extern int nouveau_glue_dmabuf_map(uint32_t, void **, uint64_t *, size_t *,
     int *, void **);
 
@@ -1011,12 +1016,9 @@ nouveau_il_chpoll(dev_t dev, short events, int anyyet, short *reventsp,
 	struct nouveau_il *il;
 	int err;
 
-	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
-		/* MAP, as i915's: implicit fences are not waited for (yet) */
-		(void) anyyet; (void) phpp;
-		*reventsp = events & (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
-		return (0);
-	}
+	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF)
+		return (nouveau_glue_dmabuf_chpoll(I915_IL_CLONE(getminor(dev)),
+		    events, anyyet, reventsp, phpp));
 	if ((err = nouveau_il_live(dev, &il)) != 0)
 		return (err);
 	return (nouveau_glue_chpoll(nouveau_il_odev(il, dev), events, anyyet,
@@ -1067,6 +1069,39 @@ nouveau_il_pciinfo(dev_t dev, void *arg, int mode, int *errp)
 }
 
 /*
+ * Linux's dma-buf ioctls (include/uapi/linux/dma-buf.h, in the Linux _IOC
+ * encoding solnix userland uses).  DMA_BUF_IOCTL_SYNC is a no-op, as
+ * i915's and as Linux's for a GEM export (no begin_cpu_access).  The two
+ * sync_file ioctls take struct { uint32_t flags; int32_t fd; }.
+ */
+#define	NOUVEAU_IL_DMA_BUF_SYNC		0x40086200u
+#define	NOUVEAU_IL_DMA_BUF_EXPORT_SYNC	0xc0086202u
+#define	NOUVEAU_IL_DMA_BUF_IMPORT_SYNC	0x40086203u
+
+static int
+nouveau_il_dmabuf_ioctl(uint32_t slot, int cmd, intptr_t arg, int mode)
+{
+	struct { uint32_t flags; int32_t fd; } a;
+	int err;
+
+	if ((uint32_t)cmd == NOUVEAU_IL_DMA_BUF_SYNC)
+		return (0);
+	if ((uint32_t)cmd != NOUVEAU_IL_DMA_BUF_EXPORT_SYNC &&
+	    (uint32_t)cmd != NOUVEAU_IL_DMA_BUF_IMPORT_SYNC)
+		return (ENOTTY);
+	if (ddi_copyin((void *)arg, &a, sizeof (a), mode) != 0)
+		return (EFAULT);
+	if ((uint32_t)cmd == NOUVEAU_IL_DMA_BUF_IMPORT_SYNC)
+		return (nouveau_glue_dmabuf_import_sync(slot, a.flags, a.fd));
+	if ((err = nouveau_glue_dmabuf_export_sync(slot, a.flags, &a.fd)) == 0 &&
+	    ddi_copyout(&a, (void *)arg, sizeof (a), mode) != 0) {
+		(void) closeandsetf(a.fd, NULL);	/* the caller never saw it */
+		err = EFAULT;
+	}
+	return (err);
+}
+
+/*
  * ioctl: as i915_il_ioctl.  A Linux-encoded DRM command (solnix userland
  * uses Linux's _IOC layout) becomes the OpenBSD command and the copy
  * directions; the argument goes through a zeroed kernel buffer of the
@@ -1082,6 +1117,11 @@ nouveau_il_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	int err;
 
 	(void) cr;
+	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
+		*rval = 0;
+		return (nouveau_il_dmabuf_ioctl(I915_IL_CLONE(getminor(dev)),
+		    cmd, arg, mode));
+	}
 	if (i915_ioc_xlate((uint32_t)cmd, &x) != 0)
 		return (ENOTTY);
 	*rval = 0;
