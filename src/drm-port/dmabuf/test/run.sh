@@ -21,3 +21,12 @@ for s in 1 2 3; do
   if "$W/neg$s" > "$W/neg$s.out" 2>&1; then echo "FATAL: NEGATIVE CONTROL test_dmabuf_il $s DID NOT FAIL" >&2; exit 1; fi
   echo "negative control (test_dmabuf_il $s) FAILS as required: $(grep -c '^FAIL' "$W/neg$s.out")"
 done
+# dmabuf_sg.h, the scatterlist an importer builds from the pinned pfns (i915's import), and its negative controls
+${CC:-gcc} -m64 -O2 -Wall -Werror -o "$W/test_dmabuf_sg" "$T/test_dmabuf_sg.c"
+"$W/test_dmabuf_sg" > "$W/test_dmabuf_sg.out" 2>&1 || { cat "$W/test_dmabuf_sg.out" >&2; echo "FATAL: test_dmabuf_sg" >&2; exit 1; }
+tail -1 "$W/test_dmabuf_sg.out"
+for s in 1 2 3; do
+  ${CC:-gcc} -m64 -O2 -Wall -Werror -DDMABUF_SG_SABOTAGE="$s" -o "$W/sgneg$s" "$T/test_dmabuf_sg.c"
+  if "$W/sgneg$s" > "$W/sgneg$s.out" 2>&1; then echo "FATAL: NEGATIVE CONTROL test_dmabuf_sg $s DID NOT FAIL" >&2; exit 1; fi
+  echo "negative control (test_dmabuf_sg $s) FAILS as required: $(grep -c '^FAIL' "$W/sgneg$s.out")"
+done
