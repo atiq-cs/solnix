@@ -789,15 +789,17 @@ let
   # is needed for `wget <url>`. gnulibFix for the getlocalename_l clash,
   # illumosExt for strcasecmp/_XOPEN_SOURCE. Installs share/man/man1/wget.1, so
   # `man wget` works through the system MANPATH.
-  # wget's man page is pod2man output, and pod2man is perl's: perl is a cli package (after this set), so the recipe takes it as an
-  # argument (wgetWith); default.nix exports wgetWith cli.perl. The plain `wget` here (no perl) is what other base packages could use.
-  wget = wgetWith null;
-  wgetWith = perl: mkSrcPkg ({
+  # wget's man page is pod2man output, and pod2man is perl's; ./patches/wget (upstream's fixes for CVE-2026-58469..58472,
+  # which no release carries yet, as nixpkgs) needs GNU patch. Both are cli packages (after this set), so the recipe takes them as
+  # arguments: default.nix exports wgetWith cli.perl cli.gnupatch.
+  wgetWith = perl: gnupatch: mkSrcPkg {
     pname = "wget"; version = "1.25.0";
     src = { url = "https://mirrors.kernel.org/gnu/wget/wget-1.25.0.tar.gz";
             sha256 = "766e48423e79359ea31e41db9e5c289675947a7fcf2efdcedb726ac9d0da3784"; };   # .sig: Darshit Shah (gnu-keyring.gpg)
     deps = [ needWorld zlib openssl ];
+    nativeTools = [ perl gnupatch ] ++ hostTools;   # store-only PATH + config.site; perl: pod2man (wave4)
     build = ''
+      for p in ${./patches/wget}/0*.patch; do patch -p1 < "$p"; done
       for f in $(find . \( -name 'localename*.[ch]' -o -name 'getlocalename_l*.[ch]' -o -name 'setlocale_null*.c' \)); do
         sed -i 's/extern char \* *getlocalename_l/extern const char *getlocalename_l/;s/^char \* *getlocalename_l/const char *getlocalename_l/' "$f"
       done
@@ -813,7 +815,7 @@ let
       [ -f "$out/share/man/man1/wget.1" ] || { echo "FATAL: wget ships no man page" >&2; exit 1; }
       /usr/bin/elfdump -d "$out/bin/wget" | grep -q 'NEEDED.*libssl' || { echo "FATAL: wget not linked to openssl" >&2; /usr/bin/elfdump -d "$out/bin/wget" | grep NEEDED >&2; exit 1; }
     '';
-  } // (if perl == null then { } else { nativeTools = [ perl ] ++ hostTools; }));   # store-only PATH + config.site; perl: pod2man (wave4)
+  };
 
   # GNU libiconv, for gettext. The world's iconv(3) modules are the gate proto's
   # usr/lib/iconv, which has no amd64/ directory and no UTF-8%UTF-16 or

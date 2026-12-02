@@ -1922,7 +1922,7 @@ in
   inherit (srcPkgs) ncurses less htop top libevent tmux coreutils gnugrep gnused gnutar diffutils jq gettext home-manager xorgproto lndir hostname libiconv;
   findutils = srcPkgs.findutilsFinal;   # the user-facing one (final tools); srcPkgs.findutils is the builders' (base-src.nix)
   inherit (srcPkgs) gzip nano rsync smartmontools tree db1 nvi;
-  wget = srcPkgs.wgetWith cli.perl;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
+  wget = srcPkgs.wgetWith cli.perl cli.gnupatch;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
   inherit libdrm-tests;
   inherit (graphics) meson samurai expat libffi wayland wayland-protocols libdrm mesa
     pixman xkeyboard-config libxkbcommon libdisplay-info seatd dbus hwdata;
