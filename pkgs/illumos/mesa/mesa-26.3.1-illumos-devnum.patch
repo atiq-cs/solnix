@@ -1,0 +1,99 @@
+diff -ruN a/src/gallium/drivers/iris/iris_utrace.c b/src/gallium/drivers/iris/iris_utrace.c
+--- a/src/gallium/drivers/iris/iris_utrace.c
++++ b/src/gallium/drivers/iris/iris_utrace.c
+@@ -17,6 +17,7 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#include "util/illumos_devnum.h"
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+diff -ruN a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -60,6 +60,7 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#include "util/illumos_devnum.h"
+ #endif
+ 
+ static int num_screens = 0;
+diff -ruN a/src/intel/perf/intel_perf.c b/src/intel/perf/intel_perf.c
+--- a/src/intel/perf/intel_perf.c
++++ b/src/intel/perf/intel_perf.c
+@@ -32,6 +32,7 @@
+ #elif defined(MAJOR_IN_MKDEV)
+ #include <sys/mkdev.h>
+ #endif
++#include "util/illumos_devnum.h"
+ 
+ #include <fcntl.h>
+ #include <unistd.h>
+diff -ruN a/src/intel/vulkan/anv_physical_device.c b/src/intel/vulkan/anv_physical_device.c
+--- a/src/intel/vulkan/anv_physical_device.c
++++ b/src/intel/vulkan/anv_physical_device.c
+@@ -30,6 +30,7 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#include "util/illumos_devnum.h"
+ 
+ #include "vk_android.h"
+ 
+diff -ruN a/src/nouveau/vulkan/nvk_physical_device.c b/src/nouveau/vulkan/nvk_physical_device.c
+--- a/src/nouveau/vulkan/nvk_physical_device.c
++++ b/src/nouveau/vulkan/nvk_physical_device.c
+@@ -32,6 +32,7 @@
+ #include "vulkan/wsi/wsi_common.h"
+ 
+ #include <sys/sysmacros.h>
++#include "util/illumos_devnum.h"
+ 
+ #include "nv_push.h"
+ #include "cl90c0.h"
+diff -ruN a/src/util/illumos_devnum.h b/src/util/illumos_devnum.h
+--- a/src/util/illumos_devnum.h
++++ b/src/util/illumos_devnum.h
+@@ -0,0 +1,29 @@
++/*
++ * illumos_devnum.h (solnix): major() and minor() of a dev_t as illumos's
++ * SVR4 functions, after sys/sysmacros.h has replaced them with SVR3 macros.
++ *
++ * meson defines MAJOR_IN_SYSMACROS on illumos, so Mesa includes
++ * sys/sysmacros.h, whose user-level major() and minor() are the SVR3 macros
++ * of a 16-bit dev_t: major() is bits 14:8 and minor() bits 7:0.  A solnix
++ * DRM node's minor is clone << 16 | instance << 8 | kind
++ * (src/drm-port/i915/i915_drmioc.h), so they read every node's instance
++ * field as its major and lose the major itself (renderD128 of nouveau
++ * instance 0 reads 0:128, instance 1 reads 1:128).  Including both headers
++ * here first means a later include of either is a no-op (both have guards),
++ * so the definitions below stand wherever this header sits.  The same fix
++ * as libdrm's (graphics/patches/libdrm-2.4.120-illumos-device.patch).
++ */
++#ifndef ILLUMOS_DEVNUM_H
++#define	ILLUMOS_DEVNUM_H
++#if defined(__sun)
++#include <sys/types.h>
++#include <sys/mkdev.h>
++#include <sys/sysmacros.h>
++#undef major
++#undef minor
++#undef makedev
++#define	major(d)	__major(NEWDEV, (d))
++#define	minor(d)	__minor(NEWDEV, (d))
++#define	makedev(a, b)	__makedev(NEWDEV, (a), (b))
++#endif
++#endif
+diff -ruN a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -68,6 +68,7 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#include "util/illumos_devnum.h"
+ 
+ struct wsi_wayland;
+ 
