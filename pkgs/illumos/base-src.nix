@@ -715,7 +715,8 @@ let
   db1 = import ./db1.nix { inherit mkSrcPkg; };
   nvi = import ./nvi2.nix { inherit mkSrcPkg ncurses db1 libiconv; };
   # rsync (NixOS installation-cd-base.nix defaultPackages). The bundled popt,
-  # zlib-free (no -z), no optional hash/compression libraries: the media links
+  # zlib-free (no -z), no optional hash/compression libraries and no libidn2 (3.5.1
+  # turned IDN on by default; configure aborts without idn2.h): the media links
   # nothing it does not already carry.
   rsync = mkSrcPkg {
     pname = "rsync"; version = "3.5.2";   # CVE-2026-119741 (High: sender CPU exhaustion)
@@ -725,7 +726,7 @@ let
     nativeTools = hostTools;   # store-only PATH + config.site (wave4: host /usr/gnu, /usr/bin perl/python3/xauth/openssl leaked into configure)
     build = ''
       ./configure --prefix="$out" --with-included-popt --with-included-zlib --disable-openssl \
-        --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man --disable-debug
+        --disable-xxhash --disable-zstd --disable-lz4 --disable-idn --disable-md2man --disable-debug
       gmake -j4
       gmake install
       "$out/bin/rsync" --version | grep -q '^rsync  *version 3.5.2' || { echo "FATAL: rsync --version" >&2; exit 1; }
