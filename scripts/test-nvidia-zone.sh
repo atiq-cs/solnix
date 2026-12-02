@@ -2,7 +2,7 @@
 # test-nvidia-zone.sh <zone> <neg zone> [cu dir] (root in the GZ of a host running configurations/nvidia-zone-test.nix,
 # both zones booted, the GPU bound to nvidia-oss with nvidia_uvm and nvidia_modeset attached).  Checks
 # solnix.zones.<name>.nvidia.enable end to end on the GPU.  [cu dir] (default /root/cu) holds vadd, built in each zone
-# (docs/nvidia-compute-zone.md: a CUDA driver API vector add, PTX JIT), and each zone has Debian's vulkan-tools,
+# (test-nvidia-zone-vadd.c: a CUDA driver API vector add, PTX JIT), and each zone has Debian's vulkan-tools,
 # libx11-6 and libxext6 (NVIDIA's Vulkan driver links libX11 and libXext; without them the loader skips its ICD).
 #   POS (zone): the nodes, nvidia-smi -L names a GPU, vadd PASS with device and managed (UVM) memory, vulkaninfo lists
 #               the GPU on NVIDIA's ICD.
