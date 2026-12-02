@@ -344,7 +344,7 @@ int rc; while ((rc = mpg123_read(m, b, sizeof b, &d)) == MPG123_OK || rc == MPG1
             sha256 = "a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8"; };
     build = ''
       ./configure --prefix="$out" --with-included-popt --with-included-zlib --disable-openssl \
-        --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man --disable-debug --disable-acl-support --disable-xattr-support \
+        --disable-xxhash --disable-zstd --disable-lz4 --disable-idn --disable-md2man --disable-debug --disable-acl-support --disable-xattr-support \
         ac_cv_lib_sec_aclsort=no
       gmake -j2; gmake install
       ${chk ''"$out/bin/rsync" --version'' "^rsync  *version 3\\.5\\.2"}
