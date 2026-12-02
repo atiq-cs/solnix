@@ -52,7 +52,8 @@ in rec {
     '';
   };
 
-  # base-src.nix's wgetWith perl (x86's packages.wget), --without-libuuid as aarch64's (libuuid's NEEDED closure is the world's)
+  # base-src.nix's wgetWith perl gnupatch (x86's packages.wget, with its CVE patches; the farm has gnupatch), --without-libuuid as
+  # aarch64's (libuuid's NEEDED closure is the world's)
   wget = mkSrcPkg {
     pname = "wget"; version = "1.25.0";
     src = { url = "https://mirrors.kernel.org/gnu/wget/wget-1.25.0.tar.gz";
@@ -60,6 +61,7 @@ in rec {
     deps = [ zlib openssl ];
     nativeTools = withTools [ perl ];
     build = ''
+      for p in ${../patches/wget}/0*.patch; do patch -p1 < "$p"; done
       for f in $(find . \( -name 'localename*.[ch]' -o -name 'getlocalename_l*.[ch]' -o -name 'setlocale_null*.c' \)); do
         sed -i 's/extern char \* *getlocalename_l/extern const char *getlocalename_l/;s/^char \* *getlocalename_l/const char *getlocalename_l/' "$f"
       done

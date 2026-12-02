@@ -79,7 +79,8 @@ in {
       (rep "brotli" "-DBROTLI_DISABLE_TESTS=ON" "-DBROTLI_DISABLE_TESTS=OFF" args.build); };
   wget = { version = "1.25.0";
     src = src "https://mirrors.kernel.org/gnu/wget/wget-1.25.0.tar.gz" "766e48423e79359ea31e41db9e5c289675947a7fcf2efdcedb726ac9d0da3784";
-    build = rep "wget" "^GNU Wget 1.24.5" "^GNU Wget 1.25.0" args.build; };
+    build = "for p in ${../patches/wget}/0*.patch; do patch -p1 < \"$p\"; done\n"   # ../base-src.nix's CVE-2026-58469..58472 fixes
+      + rep "wget" "^GNU Wget 1.24.5" "^GNU Wget 1.25.0" args.build; };
   # 1.8.1.3: 1.8.1.2's SOCKS5 fix (CVE-2026-56123) plus its test on non-bash shells. Upstream publishes no checksum or signature.
   socat = { version = "1.8.1.3";
     src = src "http://www.dest-unreach.org/socat/download/socat-1.8.1.3.tar.gz" "06602ffd591e98c75b3dc1d66f0f19136cc666b0b2d95caad987d6ab2cb28097";
