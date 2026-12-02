@@ -8,7 +8,9 @@
 # own.  With --no-sandbox, the renderer must still hold the basic set: that is
 # the negative control.  ppriv -v prints sets by name, so basic expands to its
 # nine privileges.  Prints one line per child and exits non-zero on any
-# mismatch, or if no renderer was found.
+# mismatch, or if no renderer or (with the sandbox on) no GPU process was
+# found: the GPU process gives up file_read only after it has initialized GL,
+# so the check must see a live one.
 set -uo pipefail
 BROWSER=${1:?usage: ppriv-check.sh <browser pid> <mode>}
 MODE=${2:?usage: ppriv-check.sh <browser pid> <mode>}
@@ -17,8 +19,7 @@ MODE=${2:?usage: ppriv-check.sh <browser pid> <mode>}
 # and sorted.  "none" is the empty set.
 expected_set() {
   case "$1" in
-    renderer|utility) echo none ;;
-    gpu) echo file_read ;;
+    renderer|utility|gpu) echo none ;;
     network) echo file_read,file_write,net_access ;;
     audio) echo file_read,file_write ;;
     *) echo unknown ;;
@@ -53,10 +54,12 @@ BASIC=file_link_any,file_read,file_write,net_access,proc_exec,proc_fork,proc_inf
 
 fail=0
 renderers=0
+gpus=0
 for pid in $(pgrep -P "$BROWSER"); do
   type=$(child_type "$pid")
   [ "$type" = other ] && continue
   [ "$type" = renderer ] && renderers=$((renderers + 1))
+  [ "$type" = gpu ] && gpus=$((gpus + 1))
   sets="E=$(priv_set "$pid" E) I=$(priv_set "$pid" I) P=$(priv_set "$pid" P)"
   limit=$(priv_set "$pid" L)
   sid=$(ps -o sid= -p "$pid" | tr -d ' ')
@@ -75,6 +78,10 @@ for pid in $(pgrep -P "$BROWSER"); do
 done
 if [ "$renderers" = 0 ]; then
   echo "no renderer found under browser $BROWSER" >&2
+  fail=1
+fi
+if [ "$MODE" != --no-sandbox ] && [ "$gpus" = 0 ]; then
+  echo "no GPU process found under browser $BROWSER" >&2
   fail=1
 fi
 exit $fail

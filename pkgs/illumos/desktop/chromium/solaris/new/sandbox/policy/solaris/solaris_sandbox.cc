@@ -26,10 +26,13 @@ namespace {
 // net_access proc_exec proc_fork proc_info proc_secflags proc_session, and a
 // type loses every one it doesn't list.
 //
-// Note that a renderer and a utility keep nothing: they reach files only
-// through descriptors the browser sends.  The GPU process keeps file_read
-// for mesa's driver and shader-cache loading (stage S7 moves that behind the
-// broker); the network service keeps the network and its profile files.
+// Note that a renderer, a utility and the GPU process keep nothing: they
+// reach files only through descriptors the browser sends.  The GPU process
+// initializes GL before it engages the sandbox, so Mesa has loaded its
+// drivers, read drirc and opened the DRM node and its shader cache's index by
+// then; after the drop it compiles into Chromium's GPU cache, which
+// EGL_ANDROID_blob_cache routes over IPC (measured: no file opens).  The
+// network service keeps the network and its profile files.
 //
 // The audio service keeps file_read and file_write for PulseAudio (which
 // pipewire-pulse serves): illumos checks read and write access to a Unix
@@ -37,7 +40,6 @@ namespace {
 // both, and libpulse reads its client.conf and cookie.  It needs no
 // net_access, which illumos checks only for TCP, UDP, SCTP and SDP sockets.
 constexpr const char* kNone[] = {nullptr};
-constexpr const char* kGpu[] = {PRIV_FILE_READ, nullptr};
 constexpr const char* kNetwork[] = {PRIV_NET_ACCESS, PRIV_FILE_READ,
                                     PRIV_FILE_WRITE, nullptr};
 constexpr const char* kAudio[] = {PRIV_FILE_READ, PRIV_FILE_WRITE, nullptr};
@@ -49,7 +51,7 @@ constexpr uint64_t kFds = 8192;
 
 constexpr Profile kProfiles[] = {
     {"renderer", kNone, kDataSize, kFds},
-    {"gpu", kGpu, kDataSize, kFds},
+    {"gpu", kNone, kDataSize, kFds},
     {"network", kNetwork, kDataSize, kFds},
     {"audio", kAudio, kDataSize, kFds},
     {"utility", kNone, kDataSize, kFds},

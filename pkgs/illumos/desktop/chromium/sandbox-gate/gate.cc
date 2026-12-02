@@ -8,7 +8,9 @@
 // each operation a compromised child would want, reporting one line per
 // operation on its stdout pipe.  The browser serves the child's fd-broker
 // requests, compares every result with what the profile allows, and exits
-// non-zero on any mismatch.
+// non-zero on any mismatch.  The renderer, GPU and utility children must also
+// be denied every file operation whatever the table says, so a table that
+// gives one of them a file privilege fails the gate.
 //
 // With --no-drop the children skip the session, the security flags and the
 // drop (the negative control): every forbidden operation must then succeed,
@@ -47,6 +49,10 @@ using sandbox::solaris::Profile;
 
 constexpr const char* kTypes[] = {"renderer", "gpu", "network", "audio",
                                    "utility"};
+// The types that must reach no file but through the broker, whatever the
+// policy table says: a table that gives one of them file_read or file_write
+// fails the gate.
+constexpr const char* kFileless[] = {"renderer", "gpu", "utility"};
 constexpr const char* kBrokered = "/etc/release";
 constexpr const char* const kBrokerAllowed[] = {kBrokered, nullptr};
 
@@ -424,6 +430,24 @@ bool ExpectAllowed(const Profile& profile, const char* op_name, bool drop) {
   return false;
 }
 
+// Returns true when `type` is one of kFileless and `op_name` needs file_read
+// or file_write: a sandboxed child of that type must be denied it.
+bool FilelessForbids(const char* type, const char* op_name) {
+  bool fileless = false;
+  for (const char* t : kFileless)
+    fileless |= strcmp(t, type) == 0;
+  if (!fileless)
+    return false;
+  for (const Op& op : kOps) {
+    if (strcmp(op.name, op_name) == 0 && op.needs &&
+        (strcmp(op.needs, PRIV_FILE_READ) == 0 ||
+         strcmp(op.needs, PRIV_FILE_WRITE) == 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Checks one child's report: every probe present once, each as expected.
 int Check(const char* type, bool drop, const std::vector<std::string>& lines) {
   const Profile* profile = sandbox::solaris::FindProfile(type);
@@ -439,7 +463,8 @@ int Check(const char* type, bool drop, const std::vector<std::string>& lines) {
     }
     std::string name = line.substr(0, t1);
     bool allowed = line.compare(t1 + 1, t2 - t1 - 1, "ALLOWED") == 0;
-    bool want = ExpectAllowed(*profile, name.c_str(), drop);
+    bool want = ExpectAllowed(*profile, name.c_str(), drop) &&
+                !(drop && FilelessForbids(type, name.c_str()));
     const char* err = line.c_str() + t2 + 1;
     printf("  %-9s %-28s %-7s errno %-3s %s\n", type, name.c_str(),
            allowed ? "allowed" : "denied", err,

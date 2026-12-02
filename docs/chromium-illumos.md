@@ -118,8 +118,7 @@ break V8's and PartitionAlloc's reservations) and its descriptor limit.  The bas
 
 | type | keeps |
 |---|---|
-| renderer, utility | nothing |
-| gpu | `file_read` (mesa's drivers and shader cache, until stage S7 brokers them) |
+| renderer, utility, gpu | nothing |
 | network | `net_access file_read file_write` |
 | audio | `file_read file_write` (PulseAudio's socket, client.conf and cookie) |
 
@@ -146,8 +145,11 @@ its profile and tries: open, create and list files, dlopen, fork, exec, TCP conn
 socket, open the browser's `/proc/<pid>/as`, signal the browser, regain `proc_fork`, and clear aslr.
 It also checks the operations that must keep working: a socketpair, reading a brokered fd (and the broker refusing
 a path off its list), the V8-style write-then-execute mapping, its own `/proc` stats, and getrandom(2).  The
-expected result of each forbidden operation is derived from the table through the privilege that operation needs.
-With `--no-drop` (the negative control) every forbidden operation must succeed.  The gate builds as a PIE with
+expected result of each forbidden operation is derived from the table through the privilege that operation needs,
+and the renderer, GPU and utility children must be denied every file operation whatever the table says.  With
+`--no-drop` (the negative control) every forbidden operation must succeed.  Measured 2026-12-02, 5 runs: 180 of 180
+checks right with the table, and with the old table, whose GPU row kept `file_read`, the GPU child's open, list and
+dlopen are allowed and the gate fails (3 mismatches).  The gate builds as a PIE with
 clang and lld, as Chromium does (a non-PIE build missed the forbidnullmap problem above).  Measured 2026-11-21:
 72 of 72 checks right in each mode, 5 runs of each.  With the `setsid()` removed, signalling the browser works from every
 type and the types that keep `file_read` can open its `/proc/<pid>/as`, so the session is load-bearing.
@@ -201,9 +203,34 @@ harness): 23 tests pass, 3 runs as nobody.  ThreadHelpers counts threads through
 per LWP, like Linux's `/proc/self/task`); with the Linux path its tests crash (measured).  sandbox_unittests still
 passes in full.
 
-Still to do: audit what the GPU process needs from mesa.  Gaps against Linux, for S7: no syscall filter, no PID
-or network namespace, file_read kept by the GPU process, no forbidnullmap yet, and `RLIMIT_DATA`, which on illumos
-bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it doesn't bound PartitionAlloc.
+Gaps against Linux, for S7: no syscall filter, no PID or network namespace, no forbidnullmap yet, and
+`RLIMIT_DATA`, which on illumos bounds only the brk heap and not anonymous mmap (measured), so unlike Linux it
+doesn't bound PartitionAlloc.
+
+### The GPU process keeps no file privilege
+
+The GPU process holds the empty set, as the renderers do.  It initializes GL before it engages the sandbox (the
+order Linux uses without `--gpu-sandbox-start-early`), so by its drop Mesa has loaded its drivers, read drirc,
+probed the DRM nodes and opened its shader cache's index.  DTrace on every open, stat, access, mkdir, unlink and
+rename after each child's first `setppriv()` (chromium on Mesa 26.3.1's llvmpipe, WebGL2 through ANGLE with
+`--ignore-gpu-blocklist`, and the media probe's VP9, AV1 and Opus cases) found the GPU process opening one file
+after the drop: `/dev/urandom`, which SQLite opens to seed its PRNG on the GPU persistent cache's first write.
+SQLite takes `arc4random_buf()` there on illumos now (cxxarm.py, as FreeBSD's port does for OpenBSD), and without
+it falls back to time and pid.  Its `/proc/self/lwp/<id>/lwpname` reads need no privilege.  With `file_read`
+removed from the live GPU process (the old table's one grant), WebGL still drew and every video case played, and no
+call in it failed with EACCES.  So nothing goes through the fd broker: no file is opened after the drop.
+
+Mesa's shader cache doesn't reach the disk either: ANGLE installs EGL_ANDROID_blob_cache, which Mesa offers for
+every driver with a disk cache (iris, zink, llvmpipe), and Mesa's cache then reads and writes Chromium's GPUCache
+over IPC.  Mesa 26.3.1's other opens on the iris, zink and NVK paths happen at screen or device creation, before
+the drop; the ones that can come later all fail closed: NVK's own disk cache under zink (a read miss), NVK's
+primary node for `VK_KHR_display` (not enabled by zink, and read-write), Intel's perf counters (sysfs, which
+illumos lacks) and the debug dumps behind environment variables.  The build host has no DRM node, so the iris
+path is checked at the machine with [the GPU sandbox sheet](chromium-gpu-sandbox-sheet.md).
+
+Linux's GPU broker (`content/common/gpu_pre_sandbox_hook_linux.cc`) allows drirc, the Vulkan ICD files, the DRM
+nodes and, on ChromeOS, the driver libraries, because seccomp starts the broker before GL on some of those
+platforms (`--gpu-sandbox-start-early`).  Without that flag the illumos order needs none of them.
 
 ### The desktop browser
 
@@ -234,15 +261,15 @@ window, screenshots the output with grim and checks the same five pixels, checks
 scripts' results, and reads every child's privilege sets with ppriv.  Measured 2026-11-24 with the sandbox on: all
 pass, three renderers and the utility process holding the empty set, the GPU process `file_read`, the network
 service `file_read file_write net_access`, each child the leader of its own session; with `--no-sandbox` the page
-still passes and the children keep the basic set.  On the EC2 build host mesa offers only GLES 2 and there is no DRM
-node, so the GPU process exits at init and the browser composites in software, in both modes.  glib's UI pump wakes
+still passes and the children keep the basic set.  On the EC2 build host there is no DRM node, so the GPU process
+runs on llvmpipe; with the 24.0.9 Mesa of that run it offered only GLES 2, and the GPU process exited at init.  glib's UI pump wakes
 itself through a pipe in this tree, and only the browser runs it.
 
 `desktop-gate/neg-grants.sh` removes one granted privilege at a time from the live child and makes it use it.
 Measured on the package's chrome (2026-11-25): without `net_access` the network service serves no page load
 (socket creation fails with EACCES); without `file_read` pages load but the disk cache can't be opened; without
-`file_write` pages load but the cache and the profile's network state can't be written.  The GPU process's
-`file_read` can't be judged on the EC2 host, where that process exits at init; it needs a real GPU.
+`file_write` pages load but the cache and the profile's network state can't be written.  The GPU process keeps
+no privilege, so it has no case here; the sandbox gate's NEG for it is that the old table fails (below).
 
 `desktop-gate/extensions.sh <chrome> <fonts dir> [<crx>...]` runs extensions, which the page checks never do.  It
 loads a probe extension whose service worker calls `chrome.runtime.getPlatformInfo()` and logs the answer, and
@@ -335,4 +362,4 @@ run path (every dependency's lib dir, gtk3's too: ui/gtk dlopens it).
 | S4 | `chrome` on Ozone/Wayland (no X11), the desktop gate | builds; gate passes with the sandbox on as nobody on a nested COSMIC session |
 | S5 | ungoogled-chromium's patches | all 110 apply (with FreeBSD's ungoogled port set on top, 0 rejects) |
 | S6 | Nix package | builds in the wave12 world; publish gate passes; desktop gate passes with the sandbox on |
-| S7 | sandbox parity with Linux | after S6 |
+| S7 | sandbox parity with Linux | in progress: the GPU process keeps no privilege (as the renderers), checked on llvmpipe; to do: the syscall filter, PID and network isolation, forbidnullmap, a heap cap that bounds mmap |

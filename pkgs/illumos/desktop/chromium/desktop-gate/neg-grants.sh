@@ -1,10 +1,10 @@
 #!/bin/bash
 # neg-grants.sh <chrome> <fonts dir> (as an ordinary user): the negative control for each privilege the policy table
-# grants.  For every grant (gpu file_read; network file_read, file_write, net_access), it starts the browser on a nested
+# grants.  For every grant (network file_read, file_write, net_access), it starts the browser on a nested
 # COSMIC session with the sandbox on, removes that one privilege from the live child's effective and permitted sets
 # with ppriv(1) (a process may always shrink another of the same user's sets), then makes the child use it: a new
-# page load for the network service (http:// over loopback, and the cookie/profile writes it does) and a WebGL page
-# for the GPU process.  A grant is load-bearing when the browser's log shows that child failing after the removal.
+# page load for the network service (http:// over loopback, and the cookie/profile writes it does).  A grant is
+# load-bearing when the browser's log shows that child failing after the removal.
 # Each case prints "grant <type> <priv>: <outcome>"; the log lines it matched are in the work dir.
 set -eu
 CHROME=${1:?usage: neg-grants.sh <chrome> <fonts dir>}
@@ -63,7 +63,6 @@ run_case() {  # run_case <type> <priv> <child pattern>
 run_case network net_access network.mojom.NetworkService
 run_case network file_read network.mojom.NetworkService
 run_case network file_write network.mojom.NetworkService
-run_case gpu file_read gpu-process
 # The control: the same steps with nothing removed; the second load must be served.
 run_case network none network.mojom.NetworkService
 echo "work dir: $base"
