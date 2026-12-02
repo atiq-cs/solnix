@@ -50,7 +50,7 @@ R      := $(W)/report
 KF  = -m64 -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -D_KERNEL -ffreestanding -nostdinc -std=gnu11 -O2
 KF += -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $(COMPAT)/obsd_prelude.h -I$(COMPAT) $(XF)
 NF  = $(KF) -include $(HERE)/port/nouveau_prelude.h -I$(NV)/include -I$(NV)/include/nvkm -I$(NV)/nvkm
-NF += -I$(NV)/nvkm/subdev/gsp -I$(NV) -I$(W)/nouveau/include -I$(HERE)/port/include
+NF += -I$(NV)/nvkm/subdev/gsp -I$(NV) -I$(W)/nouveau/include -I$(HERE)/port/include -I$(PORT)/dmabuf
 NF += -I$(OB)/include -I$(OB)/include/uapi -I$(OB) -I$(INC)
 NF += -DCONFIG_NOUVEAU_DEBUG=5 -DCONFIG_NOUVEAU_DEBUG_DEFAULT=3 -DCONFIG_DRM_NOUVEAU_BACKLIGHT=1
 # nvkm's own i2c bit-banger (nvkm/subdev/i2c/bit.c): port/nv_linux.c's i2c_bit_add_bus runs on it.
