@@ -814,6 +814,13 @@ sub("services/network/network_sandbox_hook_linux.h", "#if defined(__OpenBSD__) |
 sub("content/services/isolated_xr_device/xr_sandbox_hook_linux.h", "#if defined(__OpenBSD__) || defined(__FreeBSD__)\n",
     "#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__sun)\n")
 
+# SQLite seeds its PRNG in unixRandomness() by opening /dev/urandom, which a sandboxed child can't do without
+# file_read (the GPU process's persistent shader cache gets there on its first write), and then falls back to time
+# and pid.  FreeBSD's port's sqlite3.c patch takes arc4random_buf() on OpenBSD here; illumos libc has it too.
+# SQLite has no compile-time switch for it, and Chromium's sandboxed VFS only serves renderers.
+sub("third_party/sqlite/src/amalgamation/sqlite3.c", "#if defined(__OpenBSD__)\n  {\n    arc4random_buf(zBuf, nBuf);",
+    "#if defined(__OpenBSD__) || defined(__sun)\n  {\n    arc4random_buf(zBuf, nBuf);")
+
 # headless: no crash reporter on the BSDs or illumos (crashpad_linux.cc isn't built; InitializeCrashpad() is already
 # skipped just above), so no first-chance handler to install either, as chrome_main_delegate.cc does.
 sub("headless/lib/headless_content_main_delegate.cc",
