@@ -60,7 +60,8 @@ let
       maxLwps = lib.mkOption { type = t.nullOr t.ints.positive; default = null; description = "zone.max-lwps (NixOS TasksMax)."; };
       # NixOS containers.<n>.allowedDevices takes { node, modifier } (a cgroup device rule).  A zone is granted a
       # device by path (zonecfg `add device`, match = a /dev glob), and the node's own mode decides read or write,
-      # so there is no modifier.
+      # so there is no modifier.  Each match is quoted: zonecfg's parser rejects a bare `[` ("resource specification
+      # incomplete").
       allowedDevices = lib.mkOption {
         type = t.listOf (t.submodule { options.node = lib.mkOption { type = t.str; description = "A /dev path or glob."; }; });
         default = [ ]; example = [ { node = "/dev/nvidiactl"; } { node = "/dev/nvidia0"; } ];
@@ -171,7 +172,7 @@ let
       add capped-memory
       set swap=${z.memCap}
       end
-      ''}${lib.optionalString (z.maxLwps != null) "set max-lwps=${toString z.maxLwps}\n"}${lib.concatMapStrings (d: "add device\nset match=${d.node}\nend\n") z.allowedDevices}add attr
+      ''}${lib.optionalString (z.maxLwps != null) "set max-lwps=${toString z.maxLwps}\n"}${lib.concatMapStrings (d: "add device\nset match=\"${d.node}\"\nend\n") z.allowedDevices}add attr
       set name=solnix-zone
       set type=string
       set value=managed

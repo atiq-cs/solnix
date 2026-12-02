@@ -49,7 +49,7 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
     'c.solnix.zones.lnx.lxRootfs.outPath' "{ $L; }"
   want "NEG lx zone with services" 'an lx zone runs its own Linux init' 'c.system.assertionsChecked' "{ $L; solnix.zones.lnx.services.x = \"true\"; }"
   want "allowedDevices: one add device per node" \
-    'add device\\nset match=/dev/nvidiactl\\nend\\nadd device\\nset match=/dev/dri/\*\\nend\\nadd attr\\nset name=solnix-zone' \
+    'add device\\nset match=\\"/dev/nvidiactl\\"\\nend\\nadd device\\nset match=\\"/dev/dri/\*\\"\\nend\\nadd attr\\nset name=solnix-zone' \
     'c.system.build.zonecfgs.lnx' "{ $L; solnix.zones.lnx.allowedDevices = [ { node = \"/dev/nvidiactl\"; } { node = \"/dev/dri/*\"; } ]; }"
   want "allowedDevices: none by default" '^false$' 'builtins.match ".*add device.*" c.system.build.zonecfgs.lnx != null' "{ $L; }"
 fi
