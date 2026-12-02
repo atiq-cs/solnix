@@ -339,15 +339,15 @@ int rc; while ((rc = mpg123_read(m, b, sizeof b, &d)) == MPG123_OK || rc == MPG1
   # configure still looks for aclsort in -lsec and links it when found (measured: the closure gate failed on libsec), so that
   # probe is answered no
   rsync = mkSrcPkg {
-    pname = "rsync"; version = "3.5.0";
-    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.5.0.tar.gz";
-            sha256 = "c7ffd1ef653e99540f661e47cb00b7f9cad1ee6b972399b16f93d672656e0d33"; };
+    pname = "rsync"; version = "3.5.2";
+    src = { url = "https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz";
+            sha256 = "a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8"; };
     build = ''
       ./configure --prefix="$out" --with-included-popt --with-included-zlib --disable-openssl \
         --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man --disable-debug --disable-acl-support --disable-xattr-support \
         ac_cv_lib_sec_aclsort=no
       gmake -j2; gmake install
-      ${chk ''"$out/bin/rsync" --version'' "^rsync  *version 3\\.5\\.0"}
+      ${chk ''"$out/bin/rsync" --version'' "^rsync  *version 3\\.5\\.2"}
       mkdir -p "$W/a/d"; echo rsync-ok > "$W/a/d/f"
       ${chk ''"$out/bin/rsync" -a "$W/a/" "$W/b/" && cat "$W/b/d/f"'' "^rsync-ok$"}
     '';
