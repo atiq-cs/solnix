@@ -139,12 +139,12 @@ in rec {
     '';
   };
 
-  # base-src.nix's git 2.54.0 (NO_PERL/PYTHON/TCLTK/GETTEXT/EXPAT, curl + openssl + zlib) and aarch64's watchman-sample fix. The
+  # base-src.nix's git 2.54.1 (NO_PERL/PYTHON/TCLTK/GETTEXT/EXPAT, curl + openssl + zlib) and aarch64's watchman-sample fix. The
   # check makes a repository, commits, and reads the log back.
   git = mkSrcPkg {
-    pname = "git"; version = "2.54.0";
-    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz";
-            sha256 = "f689162364c10de79ef89aa8dbf48731eb057e34edbbd20aca510ce0154681a3"; };
+    pname = "git"; version = "2.54.1";   # CVE-2026-111760 (High) and five more (RelNotes 2.54.1)
+    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz";
+            sha256 = "ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c"; };
     deps = [ zlib openssl curl ];
     build = ''
       cat > config.mak <<EOF
@@ -176,7 +176,7 @@ in rec {
       f=$out/share/git-core/templates/hooks/fsmonitor-watchman.sample; chmod u+w $f
       sed -i '1s|^#!/usr/bin/perl$|#!/usr/bin/env perl|' $f
       head -1 $f | grep -qx '#!/usr/bin/env perl' || { echo 'FATAL: watchman sample #!' >&2; exit 1; }
-      ${chk ''"$out/bin/git" --version'' "^git version 2\\.54\\.0$"}
+      ${chk ''"$out/bin/git" --version'' "^git version 2\\.54\\.1$"}
       export HOME=$W/home GIT_CONFIG_NOSYSTEM=1; mkdir -p "$HOME" "$W/r"
       ( cd "$W/r" && "$out/bin/git" init -q && echo solnix > f && "$out/bin/git" add f \
         && "$out/bin/git" -c user.name=n -c user.email=n@localhost commit -qm sv8 ) || { echo "FATAL: git commit" >&2; exit 1; }
