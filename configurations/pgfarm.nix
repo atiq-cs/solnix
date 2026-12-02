@@ -22,7 +22,9 @@
 {
   imports = [ ./base.nix ];
 
-  networking.hostName = lib.mkDefault "solnix-pgfarm";
+  # A plain value, so it wins over base.nix's lib.mkDefault "solnix" (two mkDefaults conflict), and a
+  # machine importing this role can still set its own name with lib.mkForce.
+  networking.hostName = "solnix-pgfarm";
 
   # The role. Everything else about the animal follows from this module's
   # defaults (see modules/config/pgfarm.nix for the full option surface).
