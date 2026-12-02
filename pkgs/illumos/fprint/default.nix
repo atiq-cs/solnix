@@ -107,6 +107,9 @@ rec {
   # ./libfprint-1.94.10-wakeup-no-port-path.patch: libusb's illumos backend reports no parent device, so the wakeup/persist
   # sysfs path came out empty and its length underflowed: fprintd aborted at startup with any USB reader (lixi, 2026-12-02;
   # upstream issue #900).  Its /driver/configure_wakeup/no_parent test in fpi-device aborts without the fix.
+  # ./libfprint-1.94.10-usb-reset-not-supported.patch: the same backend has no USB device reset, so libusb_reset_device()
+  # returns LIBUSB_ERROR_NOT_SUPPORTED and goodixmoc's probe gave up, dropping lixi's 27c6:6594 (2026-12-02).  Drivers now
+  # reset through fpi_usb_device_reset(), which treats NOT_SUPPORTED as success; its fpi-usb test fails without that case.
   libfprint = mkSrcPkg {
     pname = "libfprint"; version = "1.94.10";
     src = fetch "https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v1.94.10/libfprint-v1.94.10.tar.gz" "8d5b202e836f69076c90ead0a654b0ee275788922359ebc9d7706bb5cde7ca54";
@@ -114,10 +117,12 @@ rec {
     nativeTools = [ glib gobject-introspection cli.gnupatch ] ++ mesonTools;
     build = ''${giSh}
       patch -p1 < ${./libfprint-1.94.10-wakeup-no-port-path.patch}
+      patch -p1 < ${./libfprint-1.94.10-usb-reset-not-supported.patch}
       "$BASH" ${../version-script-mapfile.sh} wrap
       ${mesonBuild "-Ddrivers=all -Dudev_rules=disabled -Dudev_hwdb=disabled -Dgtk-examples=false -Ddoc=false -Dintrospection=true -Dinstalled-tests=false"}
-      ${mesonTests "" "fpi-ssm fpi-device fp-context fp-device udev-hwdb"}
+      ${mesonTests "" "fpi-ssm fpi-device fpi-usb fp-context fp-device udev-hwdb"}
       ${chk ''_b/tests/test-fpi-device -p /driver/configure_wakeup/no_parent'' "^ok [0-9]+ /driver/configure_wakeup/no_parent$"}
+      ${chk ''_b/tests/test-fpi-usb -p /usb/device_reset/not_supported'' "^ok [0-9]+ /usb/device_reset/not_supported$"}
       ${chk ''_b/libfprint/fprint-list-supported-devices | grep -F "27c6:6594"'' "^27c6:6594 \\| Goodix MOC Fingerprint Sensor$"}
     '';
   };
