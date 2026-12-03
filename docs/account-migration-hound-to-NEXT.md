@@ -115,8 +115,11 @@ On werk, with the new account's profile and id:
 
 ```sh
 export FROM_PROFILE=hound TO_PROFILE=<next> TO_ACCOUNT=<12 digits> TO_NAME=<next>
-S=~/ws/solnix/scripts/account-move.sh   # or a checkout of this branch
-bash $S preflight                 # both accounts, the share dry run, base snapshots, subnet, quotas, sg-guard
+# werk's ~/ws/solnix is an old checkout: take the script from main (it still reads sg-guard.sh and the
+# gitignored operator-cidrs.txt from REPO, default ~/ws/solnix).
+S=/scratch/solnix-move-$TO_NAME.sh; git -C /scratch/w9r3/snm2 show origin/main:scripts/account-move.sh > $S
+bash $S preflight                 # both accounts, the share and the new account's writes as dry runs,
+                                  # base snapshots, the subnet, free vCPU, sg-guard
 export SUBNET=<the default subnet in us-west-2d that preflight printed>
 bash $S setup-target              # launch key pair, solnix-ssh-<next>, solnix-quarantine-<next> (no egress)
 bash $S stage x2 && bash $S cut x2
@@ -132,6 +135,9 @@ registers it and launches the clone into quarantine.  Then it turns the clone's 
 checks identity.  `cut` checks that the original is still off, moves the clone to the real security group, flips
 the werk wrapper's IP file (the old one kept as `.pre-<next>`), re-checks identity, enables the builder and
 waits for the first plan line.  Every step records its ids under $MOVE_DIR/<host>/ and resumes from there.
+A rerun of `cut` after it flipped the wrapper reads the original at the address `stage` recorded
+($MOVE_DIR/<host>/orig.ip), since the wrapper then reaches the clone.  A rerun after the enable goes back to
+watching the first tick, and `stage` or `cut` of a host already cut over refuses.
 
 The script never terminates or reboots an original.  The originals stay stopped-builder in hound as the rollback
 until each clone has published; terminating them is a separate step, and hound ends at 13:20Z regardless.
@@ -142,6 +148,7 @@ identity read, the builder's state and idleness, and the pinned-key ssh path the
 original's own address), plus a keyscan.  On 2026-12-02 at 17:38Z it passed for x2, x1, dixa, lx7-oi-host and
 fvote-oi-x86.  The negative checks refuse as they should: x1 before x2's cut, x2 past DECIDE_BY, x1 past
 LAST_DRAIN, a wrong pinned key, and the same account as source and target.
+On 2026-12-03 at 21:03Z it passed again for all five, now also reading each original at its recorded address.
 
 ## hound's inventory at the plan (2026-12-02 12:40Z)
 

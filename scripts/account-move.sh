@@ -20,7 +20,8 @@
 #     NOT terminated here: that is a separate, manual step once the clone has published.
 #
 # Usage (every step is idempotent and resumable: ids are recorded under $MOVE_DIR/<host>/):
-#   account-move.sh preflight                 # both accounts readable, SGs in place, quotas, base snapshots
+#   account-move.sh preflight                 # both accounts; dry runs of the share and the new account's writes;
+#                                             # base snapshots, the default subnet, free vCPU, sg-guard
 #   account-move.sh setup-target              # key pair + solnix-ssh-<to> + solnix-quarantine-<to> in the new account
 #   account-move.sh move|stage <host>         # the stage: drain -> snapshot -> share -> copy -> register ->
 #                                             # quarantine launch -> identity check
@@ -104,6 +105,13 @@ wrapper_key() {
 	fvote-oi-x86) echo "$HOME/.ssh/solnix-fvote2-20261128" ;;
 	esac
 }
+# Run a command as root on the ORIGINAL at the address 'move' recorded ($D/orig.ip), not through the wrapper: once the
+# cut has flipped the wrapper's IP file, the wrapper reaches the clone, and a resumed cut must still see the original.
+orig_at() {
+	timeout -s KILL "${T:-120}" ssh -o ControlMaster=no -o ControlPath=none -i "$(wrapper_key)" -o IdentitiesOnly=yes \
+		-o BatchMode=yes -o UserKnownHostsFile="$KH" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+		"root@$(cat "$D/orig.ip")" "$@"
+}
 # Run a command as root on the CLONE.  known_hosts holds the ORIGINAL's host key at the clone's address, so ssh
 # refuses a clone whose key differs: that is the first identity check, and it happens on every connection.
 clone_sh() {
@@ -162,12 +170,41 @@ cmd_preflight() {
 	log "snapshot share: allowed (dry run)"
 	from ec2 describe-snapshots --owner-ids self --filters Name=tag:Purpose,Values=migration-base \
 		--query 'Snapshots[].[SnapshotId,State,Progress,Tags[?Key==`Name`]|[0].Value]' --output text | sed 's/^/  base /' >&2
-	to ec2 describe-subnets --filters "Name=availability-zone,Values=$AZ" Name=default-for-az,Values=true \
-		--query 'Subnets[].[SubnetId,VpcId,AvailabilityZoneId]' --output text | sed 's/^/  subnet /' >&2
-	for q in L-1216C47A L-DB2E81BA; do
-		to service-quotas get-service-quota --service-code ec2 --quota-code $q --query 'Quota.[QuotaName,Value]' \
-			--output text | sed 's/^/  quota /' >&2
-	done
+	# The new account's side: a default subnet in $AZ, and the writes 'setup-target' and 'move' make there, as dry
+	# runs.  copy-snapshot and register-image take a public Amazon snapshot as a stand-in (the share doesn't exist
+	# yet); run-instances takes AL2023 of each arch through SSM at the largest x86 type and the arm64 type.
+	local sub vpc pub need have
+	read -r sub vpc <<< "$(to ec2 describe-subnets --filters "Name=availability-zone,Values=$AZ" \
+		Name=default-for-az,Values=true --query 'Subnets[0].[SubnetId,VpcId]' --output text)"
+	case $sub in subnet-*) ;; *) die "the new account has no default subnet in $AZ (set AZ, or create the default VPC)" ;; esac
+	log "subnet $sub (vpc $vpc) in $AZ: export SUBNET=$sub"
+	pub=$(to ec2 describe-snapshots --owner-ids amazon --restorable-by-user-ids all --max-items 1 \
+		--query 'Snapshots[0].SnapshotId' --output text | head -1)
+	dry_ok to ec2 copy-snapshot --source-region "$REGION" --source-snapshot-id "$pub" || die "new account: copy-snapshot refused"
+	dry_ok to ec2 register-image --name preflight-dryrun --architecture x86_64 --boot-mode uefi --ena-support \
+		--virtualization-type hvm --imds-support v2.0 --root-device-name /dev/xvda \
+		--block-device-mappings "DeviceName=/dev/xvda,Ebs={SnapshotId=$pub,VolumeType=gp3,DeleteOnTermination=true}" ||
+		die "new account: register-image refused"
+	dry_ok to ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+		--instance-type c5.9xlarge --subnet-id "$sub" --associate-public-ip-address \
+		--metadata-options HttpTokens=required,HttpEndpoint=enabled || die "new account: run-instances c5.9xlarge refused"
+	dry_ok to ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+		--instance-type m6g.4xlarge --subnet-id "$sub" --associate-public-ip-address \
+		--metadata-options HttpTokens=required,HttpEndpoint=enabled || die "new account: run-instances m6g.4xlarge refused"
+	dry_ok to ec2 create-key-pair --key-name preflight-dryrun --key-type ed25519 || die "new account: create-key-pair refused"
+	dry_ok to ec2 create-security-group --group-name preflight-dryrun --description preflight --vpc-id "$vpc" ||
+		die "new account: create-security-group refused"
+	log "new account: copy-snapshot, register-image, run-instances (x86_64, arm64), key pair, SG: allowed (dry run)"
+	# Free standard vCPU in the new account against the whole fleet (x2 16 + x1 32 + dixa 16 + lx7 36 + fvote 8).
+	# Burner accounts are shared with other tenants, so what is running already counts.
+	need=108
+	have=$(to service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query 'Quota.Value' \
+		--output text | cut -d. -f1)
+	have=$((have - $(to ec2 describe-instances --filters Name=instance-state-name,Values=pending,running \
+		--query 'Reservations[].Instances[].[CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' --output text |
+		awk '{ n += $1 * $2 } END { print n + 0 }')))
+	[ "$have" -ge "$need" ] || die "new account: $have standard vCPU free, the fleet needs $need"
+	log "new account: $have standard vCPU free (the fleet needs $need)"
 	[ -s "$CIDRS" ] || die "no $CIDRS (the operator networks for the ssh rule)"
 	AWS_PROFILE=$TO_PROFILE timeout 300 bash "$REPO/scripts/sg-guard.sh" preflight "$REGION" >&2 || die "sg-guard preflight failed"
 	log "preflight OK"
@@ -187,23 +224,36 @@ cmd_setup_target() {
 	fi
 	# 2. solnix-ssh-<to>: tcp/22 from every operator network plus werk's /32, through sg-guard only.
 	#    solnix-quarantine-<to>: the same ingress, the default egress rule revoked (no egress at all).
+	#    A group counts as set up only when sg-<kind>.done exists: a rerun after a failure finds the group by its
+	#    recorded id, adds the rules it lacks, and revokes egress if any is left.
+	local me have
+	me=$(curl -s -m 10 https://checkip.amazonaws.com)
+	case $me in [0-9]*.*.*.*) ;; *) die "werk's public address unknown (checkip answered '$me')" ;; esac
 	for kind in ssh quarantine; do
-		[ -s "$MOVE_DIR/sg-$kind.id" ] && continue
-		sg=$(to ec2 create-security-group --group-name "solnix-$kind-$TO_NAME" \
-			--description "solnix $kind: tcp/22 from the operator networks" \
-			--vpc-id "$(to ec2 describe-subnets --subnet-ids "$SUBNET" --query 'Subnets[0].VpcId' --output text)" \
-			--tag-specifications "ResourceType=security-group,Tags=[$TAGS]" --query GroupId --output text)
-		echo "$sg" > "$MOVE_DIR/sg-$kind.id"
-		{ grep -v -E '^\s*(#|$)' "$CIDRS" | awk '{print $1}'; echo "$(curl -s -m 10 https://checkip.amazonaws.com)/32"; } |
+		[ -e "$MOVE_DIR/sg-$kind.done" ] && continue
+		if [ ! -s "$MOVE_DIR/sg-$kind.id" ]; then
+			to ec2 create-security-group --group-name "solnix-$kind-$TO_NAME" \
+				--description "solnix $kind: tcp/22 from the operator networks" \
+				--vpc-id "$(to ec2 describe-subnets --subnet-ids "$SUBNET" --query 'Subnets[0].VpcId' --output text)" \
+				--tag-specifications "ResourceType=security-group,Tags=[$TAGS]" --query GroupId --output text \
+				> "$MOVE_DIR/sg-$kind.id"
+		fi
+		sg=$(cat "$MOVE_DIR/sg-$kind.id")
+		have=$(to ec2 describe-security-groups --group-ids "$sg" --query \
+			'SecurityGroups[0].IpPermissions[].[IpRanges[].CidrIp,Ipv6Ranges[].CidrIpv6][][]' --output text | tr '\t' '\n')
+		{ grep -v -E '^\s*(#|$)' "$CIDRS" | awk '{print $1}'; echo "$me/32"; } |
 			while read -r cidr; do
+				grep -qxF "$cidr" <<< "$have" && continue
 				AWS_PROFILE=$TO_PROFILE bash "$REPO/scripts/sg-guard.sh" authorize "$REGION" "$sg" tcp 22 "$cidr" >&2
 			done
 		if [ "$kind" = quarantine ]; then
-			to ec2 revoke-security-group-egress --group-id "$sg" --ip-permissions \
+			q=$(to ec2 describe-security-groups --group-ids "$sg" --query 'length(SecurityGroups[0].IpPermissionsEgress)' --output text)
+			[ "$q" = 0 ] || to ec2 revoke-security-group-egress --group-id "$sg" --ip-permissions \
 				'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]' > /dev/null
 			q=$(to ec2 describe-security-groups --group-ids "$sg" --query 'length(SecurityGroups[0].IpPermissionsEgress)' --output text)
 			[ "$q" = 0 ] || die "quarantine $sg still has $q egress rules"
 		fi
+		touch "$MOVE_DIR/sg-$kind.done"
 		log "SG solnix-$kind-$TO_NAME $sg"
 	done
 	AWS_PROFILE=$TO_PROFILE bash "$REPO/scripts/sg-guard.sh" audit "$REGION" >&2 || die "sg-guard audit not CLEAN"
@@ -213,13 +263,20 @@ cmd_setup_target() {
 # Drain the original's builder between ticks, disable it persistently, and check it is off.  <= 40 min.
 drain() {
 	local n
+	# A rerun after a disable whose check failed: the builder is already off, and the idle probe would never see
+	# its one loop again.
+	if [ "$(T=60 orig_sh "$ST_CMD")" = "false disabled 0" ]; then
+		date -u +%FT%TZ > "$D/orig-disabled.at"
+		log "original builder already DISABLED (recorded at $(cat "$D/orig-disabled.at"))"
+		return 0
+	fi
 	for _ in $(seq 1 120); do
 		n=$(T=60 orig_sh "$IDLE_CMD" 2> /dev/null || echo "?")
 		if [ "$n" = "1 0 0" ]; then
 			sleep 20
 			n=$(T=60 orig_sh "$IDLE_CMD" 2> /dev/null || echo "?")
 			if [ "$n" = "1 0 0" ]; then
-				T=60 orig_sh 'svcadm disable site/solnix-builder; sleep 10'
+				T=60 orig_sh 'svcadm disable -s site/solnix-builder; sleep 2'
 				[ "$(T=60 orig_sh "$ST_CMD")" = "false disabled 0" ] || die "original builder not off after disable"
 				date -u +%FT%TZ > "$D/orig-disabled.at"
 				log "original builder drained and DISABLED at $(cat "$D/orig-disabled.at")"
@@ -245,7 +302,11 @@ cmd_move() {
 		[ -z "$prev" ] || [ -e "$MOVE_DIR/$prev/CUT" ] || die "$prev is not cut over yet (builder order: $BUILDERS)"
 	fi
 
-	# 1. The original's identity, read now, through its wrapper (whose known_hosts pins its key).
+	# Once cut, the wrapper reaches the clone: a second 'move' would disable the published clone's builder.
+	[ ! -e "$D/CUT" ] || die "$H is already cut over"
+	# 1. The original's identity, read now, through its wrapper (whose known_hosts pins its key), and its address
+	#    (the cut reads the original there after it has flipped the wrapper to the clone).
+	[ -s "$D/orig.ip" ] || cp "$IPF" "$D/orig.ip"
 	if [ ! -s "$D/orig.id" ]; then
 		[ "$H" = fvote-oi-x86 ] || T=60 orig_sh "$ID_CMD" > "$D/orig.id"
 		[ "$H" != fvote-oi-x86 ] || from ec2 describe-instances --filters Name=tag:Name,Values=fvote-oi-x86 \
@@ -319,7 +380,7 @@ cmd_move() {
 	# 7. Pin the ORIGINAL's host key at the clone's address, then first contact (an OI first boot takes ~11 min).
 	# The wrapper's known_hosts line for the original's current address (fvote's wrapper uses a HostKeyAlias).
 	local cur
-	cur=$(cat "$IPF")
+	cur=$(cat "$D/orig.ip")
 	pin_line "$cur" | awk -v ip="$(cat "$D/new.ip")" '{ $1 = ip; print }' > "$D/known_hosts"
 	[ -s "$D/known_hosts" ] || die "no pinned ed25519 key for $cur in $KH"
 	local ok=""
@@ -349,10 +410,12 @@ cmd_cut() {
 	D=$MOVE_DIR/$H
 	[ -e "$D/MOVED" ] || die "run 'move $H' first"
 	grep -qE "$H: (IDENTITY MATCH|HOST KEY MATCH)" "$MOVE_DIR/move.log" || die "no identity match logged for $H"
+	[ ! -e "$D/CUT" ] || die "$H is already cut over"
 	if [ "$BLD" = yes ]; then
 		[ -s "$D/orig-disabled.at" ] || die "the original's builder was not recorded as disabled"
-		[ "$(T=60 orig_sh "$ST_CMD")" = "false disabled 0" ] || die "the ORIGINAL's builder is running again"
-		[ "$(T=60 clone_sh "$ST_CMD")" = "false disabled 0" ] || die "the clone's builder is not off"
+		[ "$(T=60 orig_at "$ST_CMD")" = "false disabled 0" ] || die "the ORIGINAL's builder is running again"
+		# A rerun after the enable (no plan line in time) goes straight back to watching the tick.
+		[ -s "$D/enabled.at" ] || [ "$(T=60 clone_sh "$ST_CMD")" = "false disabled 0" ] || die "the clone's builder is not off"
 	fi
 	# Real SG, then flip the werk wrapper (old IP file kept as .pre-$TO_NAME; the scanned key must be the original's).
 	to ec2 modify-instance-attribute --instance-id "$(cat "$D/new.id")" --groups "$(cat "$MOVE_DIR/sg-ssh.id")"
@@ -377,12 +440,16 @@ cmd_cut() {
 	# answers 400 with `seen`, the retry gets 200; then eval and plan.  <= 30 min.  The identity is read once more
 	# now, on the real SG, so the enable follows a check of the very host it enables.
 	local e
-	T=60 clone_sh "$ID_CMD" > "$D/clone.id.cut"
-	cmp -s "$D/orig.id" "$D/clone.id.cut" || die "IDENTITY DIFFERS at the cut: clone $(cat "$D/clone.id.cut")"
-	log "IDENTITY MATCH at the cut (nodename, uname -v, hostid, ed25519 fingerprint)"
-	e=$(date -u +%FT%TZ)
-	T=60 clone_sh 'svcadm enable site/solnix-builder; sleep 5; svcs -H site/solnix-builder' | tee -a "$D/cut.log"
-	log "builder ENABLED on the clone at $e"
+	if [ ! -s "$D/enabled.at" ]; then
+		T=60 clone_sh "$ID_CMD" > "$D/clone.id.cut"
+		cmp -s "$D/orig.id" "$D/clone.id.cut" || die "IDENTITY DIFFERS at the cut: clone $(cat "$D/clone.id.cut")"
+		log "IDENTITY MATCH at the cut (nodename, uname -v, hostid, ed25519 fingerprint)"
+		e=$(date -u +%FT%TZ)
+		T=60 clone_sh 'svcadm enable site/solnix-builder; sleep 5; svcs -H site/solnix-builder' | tee -a "$D/cut.log"
+		echo "$e" > "$D/enabled.at"
+		log "builder ENABLED on the clone at $e"
+	fi
+	e=$(cat "$D/enabled.at")
 	for _ in $(seq 1 60); do
 		sleep 30
 		T=60 clone_sh "nawk '\$1 >= \"$e\"' /var/svc/log/site-solnix-builder:default.log | cut -c1-260" > "$D/tick.txt" || :
@@ -486,6 +553,8 @@ cmd_dryrun() {
 	# 4. The clone path: the pin built from the wrapper's known_hosts, used against the original's own address.
 	cur=$(cat "$IPF")
 	echo "$cur" > "$D/new.ip"
+	echo "$cur" > "$D/orig.ip"
+	[ "$(T=60 orig_at "$ID_CMD")" = "$(cat "$D/orig.id")" ] || fail "identity read at the recorded address (orig_at)"
 	pin_line "$cur" > "$D/known_hosts"
 	[ -s "$D/known_hosts" ] || fail "no pinned ed25519 key for $cur in $KH"
 	T=60 clone_sh "$ID_CMD" > "$D/clone.id" || fail "pinned-key ssh (clone path)"
@@ -511,5 +580,5 @@ cut) cmd_cut "${2:?host}" ;;
 ips) cmd_ips | tee "$MOVE_DIR/ips-for-infra.tsv" ;;
 status) cmd_status ;;
 dryrun) cmd_dryrun "${2:?host}" ;;
-*) sed -n '2,38p' "$0" >&2; exit 2 ;;
+*) sed -n '2,44p' "$0" >&2; exit 2 ;;
 esac
