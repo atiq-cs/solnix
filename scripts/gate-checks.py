@@ -1117,7 +1117,8 @@ def check_nar(out, src=None):
 #     name the store libc's loader through /native/nix/store (LX_INTERP), in its two lx_brand.so.1 files only
 #  S3 build-host strings in any file or symlink target, case-insensitive: *.compute.internal, *.ec2.internal,
 #     solnix-builder-build
-#  S4 host names, case-sensitive, not inside a longer word: dixi dixa dixr lixi floki, in a host context only (gl1 2026-11-13: goLorem's
+#  S4 host names, case-sensitive, not inside a longer word: dixi dixa dixr lixi floki lixu lixr (the publisher's list, infra
+#     20261203T191908), in a host context only (gl1 2026-11-13: goLorem's
 #     Latin word list holds `\ndixi\n`, gotemplate's bin/gotemplate; wiki-go's UTF-8 `dixi\xc3\xa8me`): after . @ / = : NUL or a quote,
 #     `= `/`: ` (key = value), a banner word and a space (on at from by host hostname node sunos linux: `built on dixi`, uname -a),
 #     a digit and a blank (a hosts line); or before .label :port NUL -x or a quote; or the whole text (`dixi\n`). A bare word in
@@ -1139,7 +1140,7 @@ def interp_ok(out, rel, interp):
 # DNS label boundaries: no letter, digit or - on either side of the domain, so `rec2.internalFuncName`, a JavaScript
 # property access in V8's tick processor (inside node's bin/node), is not a host (node6 2026-11-12).
 BUILDHOST_RE = re.compile(rb"(?<![A-Za-z0-9-])(?:compute|ec2)\.internal(?![A-Za-z0-9-])|solnix-builder-build", re.I)
-_S4W, _S4N = rb"A-Za-z0-9_\x80-\xff", rb"(?:dixi|dixa|dixr|lixi|floki)"
+_S4W, _S4N = rb"A-Za-z0-9_\x80-\xff", rb"(?:dixi|dixa|dixr|lixi|floki|lixu|lixr)"
 _S4L = b"|".join([rb"(?<=[.@/=:\x00\x22\x27])", rb"(?<=[=:] )", rb"(?<=[0-9] )", rb"(?<=[0-9]\t)"] +
                  [rb"(?<=(?<![" + _S4W + rb"])(?i:" + w + rb") )" for w in (b"on", b"at", b"from", b"by", b"host", b"hostname", b"node", b"sunos", b"linux")])
 HOSTNAME_RE = re.compile(rb"(?<![" + _S4W + rb"])(?:(?:" + _S4L + rb")" + _S4N + rb"|" + _S4N + rb"(?=\.[A-Za-z0-9]|:|\x00|-[A-Za-z0-9]|[\x22\x27])|\A"
@@ -2325,6 +2326,8 @@ def selftest_out():
         ("B16 a compressed section that is not valid zlib: FAIL (never skipped)", mut("lib/debug/c.debug", R(mk_elf_zsec(b"x").replace(__import__("zlib").compress(b"x"), b"\x78\x9c" + b"\xff" * 7))), False, "FAIL B16-compressed"),
         ("S4 not hit: dixi inside a longer word (dixie)", mut("etc/conf2", R(b"dixieland floki_x lixir")), True, None),
         ("S4 case-sensitive: DIXI is not a host name", mut("etc/conf3", R(b"DIXI FLOKI")), True, None),
+        ("S4 lixu in a DTrace provider's build-host string", mut("lib/s4dof", R(b"\0lixu\0")), False, "FAIL S4-hostname"),
+        ("S4 lixr as a host", mut("etc/s4lixr", R(b"built on lixr at 2026-12-03")), False, "FAIL S4-hostname"),
         # S4 host contexts (gl1 2026-11-13): a host name where a build bakes one in FAILs; the same word in running text does not
         *[(f"S4 host context: {b!r}", mut(f"etc/s4h{i}", R(b)), False, "FAIL S4-hostname") for i, b in enumerate((
             b"\0dixi\0", b"floki\0", b"dixi.ts.example.net", b"/home/gburd@dixi", b"HOSTNAME=dixi", b"Host: dixi\n", b"node = lixi\n",
