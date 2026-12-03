@@ -43,6 +43,7 @@
 , libcSlice        # the existing pkgs.illumos.libc slice (C runtime, both ABIs)
 , rtldSlice        # the existing pkgs.illumos.rtld slice (ld.so.1 + its libs)
 , externalLibs     # LIST of from-source libs (zlib, libxml2) for the SMF stack's non-proto edges
+, kernelTools ? { }  # the kernel slice's store tools: { path; elfdump; elfedit; } (mk-proto-slice args); { } = the host's
 }:
 
 let
@@ -290,7 +291,7 @@ rec {
   # The trees come from kernelTree (the non-DEBUG kernel derivation), not the gate
   # proto, whose kernel is DEBUG. All three module trees switch together
   # (docs/design-make-be.md gotcha #5: one DEBUG-ness for every module tree).
-  kernel = mkSlice {
+  kernel = mkSlice (kernelTools // {
     gate = kernelTree;
     name = "illumos-kernel";
     bins = [ ];
@@ -301,5 +302,5 @@ rec {
       "boot"                    # loader.efi / gptzfsboot / forth files
       "usr/kernel"              # the /usr/kernel module tree (modpath's third entry)
     ];
-  };
+  });
 }
