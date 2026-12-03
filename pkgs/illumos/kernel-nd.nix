@@ -111,6 +111,11 @@
 # disables its interrupts.  Resume resets and rebuilds the controller as attach does, gives each known device a fresh
 # slot, and lets hubd's resume reset the ports and address the devices again.  It changes xhci.h, a driver-private
 # header the proto doesn't ship, so gate.nix (the proto) does not take it.
+# 0046-xhci-zero-length-short-transfer.patch completes a bulk, interrupt or control IN transfer that the device
+# ends with a zero-length packet with 0 bytes: xhci kept "short" as "bytes moved != 0", so a ZLP copied out the
+# whole request buffer (lixi's Goodix fingerprint reader got 2048 bytes it never sent).  0047-ugen-bulk-in-zero-
+# byte-resid.patch makes ugen's read(2) report such a completion as 0 bytes.  xhci_transfer_t is private to xhci,
+# so gate.nix (the proto) does not take them.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -152,7 +157,9 @@
               ../../scripts/patches/0041-lx-nvidia-devices.patch
               ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch
               ../../scripts/patches/0043-nvme-suspend-resume.patch
-              ../../scripts/patches/0044-xhci-suspend-resume.patch ]
+              ../../scripts/patches/0044-xhci-suspend-resume.patch
+              ../../scripts/patches/0046-xhci-zero-length-short-transfer.patch
+              ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
@@ -277,6 +284,12 @@ derivation {
       || { echo "FATAL: zfs_putpage snapshot ZIL patch (0023) not applied" >&2; exit 1; }
     [ "$(grep -c '!zfsvfs->z_issnap && (flag & (FSYNC | FDSYNC))' usr/src/uts/common/fs/zfs/zfs_vnops.c)" = 2 ] \
       || { echo "FATAL: zfs_open snapshot O_SYNC patch (0045) not applied" >&2; exit 1; }
+    [ "$(grep -c 'xt->xt_is_short = B_TRUE;' usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c)" = 2 ] \
+      && grep -q 'if (xt->xt_is_short)' usr/src/uts/common/io/usb/hcd/xhci/xhci_polled.c \
+      || { echo "FATAL: xhci zero-length short transfer patch (0046) not applied" >&2; exit 1; }
+    awk '/epp->ep_bp->b_un.b_addr, len\);/ { getline; if ($0 ~ /^[ \t]*}$/) ok++ } END { exit !ok }' \
+      usr/src/uts/common/io/usb/usba/usba_ugen.c \
+      || { echo "FATAL: ugen bulk IN 0-byte b_resid patch (0047) not applied" >&2; exit 1; }
     grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
       || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
