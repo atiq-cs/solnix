@@ -137,7 +137,8 @@ the werk wrapper's IP file (the old one kept as `.pre-<next>`), re-checks identi
 waits for the first plan line.  Every step records its ids under $MOVE_DIR/<host>/ and resumes from there.
 A rerun of `cut` after it flipped the wrapper reads the original at the address `stage` recorded
 ($MOVE_DIR/<host>/orig.ip), since the wrapper then reaches the clone.  A rerun after the enable goes back to
-watching the first tick, and `stage` or `cut` of a host already cut over refuses.
+watching the first tick.  A rerun of a finished `stage` does nothing (it would otherwise turn the clone's builder
+off again), and `stage` or `cut` of a host already cut over refuses.
 
 The script never terminates or reboots an original.  The originals stay stopped-builder in hound as the rollback
 until each clone has published; terminating them is a separate step, and hound ends at 13:20Z regardless.

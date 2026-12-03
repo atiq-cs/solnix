@@ -304,6 +304,11 @@ cmd_move() {
 
 	# Once cut, the wrapper reaches the clone: a second 'move' would disable the published clone's builder.
 	[ ! -e "$D/CUT" ] || die "$H is already cut over"
+	# Staged already: a rerun would turn the clone's builder off again (step 8), after 'cut' may have enabled it.
+	if [ -e "$D/MOVED" ]; then
+		log "already staged (identity checked): run 'cut $H'"
+		return 0
+	fi
 	# 1. The original's identity, read now, through its wrapper (whose known_hosts pins its key), and its address
 	#    (the cut reads the original there after it has flipped the wrapper to the clone).
 	[ -s "$D/orig.ip" ] || cp "$IPF" "$D/orig.ip"
