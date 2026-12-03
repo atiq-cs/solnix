@@ -151,13 +151,35 @@ let
   # store paths with the runtime /usr,/lib,/sbin,/kernel,/platform layout.
   # aarch64 sanity paths (armv8 unix + aarch64 genunix, no amd64).
   # gcc FROM SOURCE on aarch64 (./gcc-src.nix): gcc.lib is the C++/unwind runtime.  The seed gcc builds it (NixOS stage chain).
-  # Store tools only (drv-gate A1, as x86 gcc15-src.nix): the seed's served tools and the proto's awk/nm (a64.illumosTools);
-  # No perl: the seed perl does not evaluate from here (its patch path is relative to seed-main), and whether libatomic needs
-  # make_sunver.pl on aarch64 is unchecked until this gcc is built (before, PATH reached the build host's devroot perl).
-  gcc = import ./gcc-src.nix { gate = gate'; libcSlice = libc; inherit ld system; stage0 = seed.gccWrapper;
+  # Store tools only (drv-gate A1, as x86 gcc15-src.nix): the seed's served tools, the proto's awk/nm (a64.illumosTools), and
+  # the build tools gcc's own build runs that the seed lacks, from the boot instance below: perl and GNU c++filt (libstdc++'s
+  # and libatomic's Sun symbol versioning, contrib/make_sunver.pl) and flex (gcc/gengtype-lex.cc).  Before, PATH reached the
+  # build host's devroot perl, gc++filt and flex.  sh: libgcc's t-slibgcc-sld runs `sh move-if-change` by name (a64.shAlias,
+  # the seed bash).  No objdump, as before: the plugin probe finds none and gcc builds without plugin support, as the A4 gcc.
+  gcc = if stage == "boot" then seed.gcc else import ./gcc-src.nix { gate = gate'; libcSlice = libc; inherit ld system;
+    stage0 = seed.gccWrapper; seedLib = seed.gcc.lib;
     tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seed.bash seed.gnumake seed.gnutar seed.gnugrep seed.gnused seed.gzip
-      seed.xz seed.coreutils seed.findutils seed.diffutils seed.gnum4 a64.illumosTools ]);
-    bash = seed.bash; m4 = "${seed.gnum4}/bin/m4"; };
+      seed.xz seed.coreutils seed.findutils seed.diffutils seed.gnum4 a64.illumosTools a64.shAlias boot.homePkgs.perl ]);
+    bash = seed.bash; m4 = "${seed.gnum4}/bin/m4"; flex = bootFlex; cxxfilt = "${boot.homePkgs.baseSet.binutils}/bin/gc++filt"; };
+  # boot: this set with the frozen seed gcc as its compiler, for the build tools of the world gcc (NixOS's stdenv stages; x86's
+  # gcc 15 takes its perl and binutils from the gcc 14 instance the same way).  Its recipes are this set's, store-only, so the
+  # world gcc needs nothing from the build host but the fixed paths gcc-src.nix lists.  Only the world gcc uses it.
+  boot = import ./. { gate = gate'; inherit system; stage = "boot"; };
+  # flex 2.6.4, the version gcc_release generated gcc 14.3.0's gengtype-lex.cc with (its "flex 2.6.4" header; the same .l run
+  # through nixpkgs' flex 2.6.4 gives the release file byte for byte, but for the #line path).  The tarball ships its own
+  # generated scan.c and parse.c, so neither flex nor bison builds it.
+  bootFlex = boot.srcPkgs.mkSrcPkg {
+    pname = "flex"; version = "2.6.4";
+    src = { url = "https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz";
+            sha256 = "e87aae032bf07c26f85ac0ed3250998c37621d95f8bd748b31f15b33c45ee995"; };
+    deps = [ boot.homePkgs.world ]; nativeTools = [ boot.homePkgs.gnum4 ];   # GNU m4 (-P): the gate's m4 is SVR4
+    build = ''
+      MAKEINFO=true HELP2MAN=true ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-nls
+      gmake -j8 MAKEINFO=true HELP2MAN=true; gmake install MAKEINFO=true HELP2MAN=true
+      find "$out/share/doc" "$out/share/info" -delete 2>/dev/null || true
+      "$out/bin/flex" --version | grep -qx 'flex 2\.6\.4' || { echo "FATAL: flex --version" >&2; exit 1; }
+    '';
+  };
 
   # nix 2.24.15 and its chain, from source with that gcc (./src.nix).
   # the seed is main's SERVED aarch64 seed, frozen (./seed-main/README.md; orchestrator decision (A), wave6x): wave6's recipe text does not
