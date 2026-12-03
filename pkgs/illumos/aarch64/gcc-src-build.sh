@@ -22,6 +22,12 @@ EOS
 printf '#!%s\nexec /usr/gnu/bin/ranlib -D "$@"\n' "$bash/bin/bash" > "$W/detbin/ranlib"
 chmod +x "$W/detbin/ar" "$W/detbin/ranlib"; export PATH="$W/detbin:$PATH"
 tar xf "$gccSrc"; cd "gcc-$rev"
+# gengtype-lex.cc, made from this tree's gengtype-lex.l by the boot flex (./default.nix gengtypeLex), then gcc_update --touch
+# dates every generated file after its source, as maintainer-scripts/gcc_release does for a release tarball: make then runs
+# neither flex nor autoconf, automake or autogen (none is on PATH).
+cp "$gengtypeLex" gcc/gengtype-lex.cc; chmod u+w gcc/gengtype-lex.cc
+"$bash/bin/bash" contrib/gcc_update --silent --touch >&2
+[ gcc/gengtype-lex.cc -nt gcc/gengtype-lex.l ] || { echo "FATAL: gengtype-lex.cc not newer than gengtype-lex.l" >&2; exit 1; }
 tar xf "$gmpSrc"; mv gmp-6.3.0 gmp
 tar xf "$mpfrSrc"; mv mpfr-4.2.1 mpfr
 tar xf "$mpcSrc"; mv mpc-1.3.1 mpc
@@ -60,6 +66,19 @@ for f in "$lib"/lib/*; do
   if grep -q "$gate" "$f"; then echo "FATAL: $f still names the gate proto" >&2; exit 1; fi
 done
 [ -e "$lib/lib/libstdc++.so.6" ] && [ -e "$lib/lib/libgcc_s.so.1" ] || { echo "FATAL: runtime libs missing" >&2; exit 1; }
+# Symbol versioning: each runtime library defines at least the versions the served seed gcc's does (GLIBCXX_3.4.*, CXXABI_*,
+# LIBATOMIC_1.*, GCC_*).  libstdc++'s configure turns versioning off when it finds no GNU c++filt, and still succeeds, so a
+# PATH without one would ship a libstdc++.so.6 with no GLIBCXX versions; every C++ binary built against the seed's would then
+# fail to load it.
+verdefs() { /usr/bin/elfdump -v "$1" | awk '/^Version Definition Section/ {d = 1; next} /^Version Needed Section/ {d = 0}
+  d && $1 ~ /^\[[0-9]+\]$/ && $0 !~ /BASE/ {print $2}' | LC_ALL=C sort; }
+for f in libstdc++.so.6 libatomic.so.1 libgcc_s.so.1; do
+  verdefs "$seedLib/lib/$f" > "$W/vd.seed"; verdefs "$lib/lib/$f" > "$W/vd.new"
+  [ -s "$W/vd.seed" ] || { echo "FATAL: no version definitions in the seed's $f" >&2; exit 1; }
+  miss=$(LC_ALL=C comm -23 "$W/vd.seed" "$W/vd.new" | tr '\n' ' ')
+  [ -z "$miss" ] || { echo "FATAL: $f lacks the seed's version definitions: $miss" >&2; exit 1; }
+  echo "=== $f: $(wc -l < "$W/vd.new") version definitions, the seed's $(wc -l < "$W/vd.seed") all present ===" >&2
+done
 # the drivers (bin/gcc, cpp, ...) NEED libkstat.so.1, which the libc slice lacks: a copy in $out/lib, already first on their RUNPATH
 # (x86 uses libc-extra for this; without it ldd took the host /lib/libkstat, publish gate dixa4 2026-10-31). It NEEDs libc only.
 cp "$gate/lib/libkstat.so.1" "$out/lib/"; chmod u+w "$out/lib/libkstat.so.1"
