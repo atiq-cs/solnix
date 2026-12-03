@@ -1,0 +1,164 @@
+From: solnix <solnix@solnix.io>
+Subject: [PATCH] goodixmoc: Add missing return on CRC failure
+
+Backport of upstream 19719bf2da28ef5fda7826e017aa3b0443a3ac1f (Marco
+Trevisan, "goodixmoc: Add missing return on CRC failure", in v1.94.100),
+plus a test.
+
+fp_cmd_receive_cb() fails the command state machine with "Package crc read
+failed" when the header's length runs past the received data, and then
+carries on.  It computes the CRC over that length, reading past the
+transfer buffer, and fails the state machine a second time.  The command
+machine has no cleanup state, so the first failure completed and freed it,
+and the second call reads freed memory.  On lixi's 27c6:6594 that crashed
+fprintd during enrolment (SIGSEGV in fp_device_get_driver() under
+fpi_ssm_mark_failed()): a 2048-byte read came back holding the kernel's
+0xbaddcafe fill, so the header claimed a 0xcafa-byte package.
+
+The test builds the driver into itself to reach the static callback and
+feeds it that read.  Its state machine has a cleanup state, so the extra
+failure shows up as an assertion (the machine completes early with "Package
+crc check failed" in its cleanup state) instead of a use after free, and the
+buffer is large enough that the unfixed CRC stays inside it.  Without the
+return the test fails.
+
+solnix (lane fp5, 2026-12-03): applied by pkgs/illumos/fprint/default.nix to
+libfprint 1.94.10 after the USB reset patch.  The kernel half (an illumos
+xhci zero-length packet read back as a full one) is scripts/patches/0046.
+---
+diff --git a/libfprint/drivers/goodixmoc/goodix.c b/libfprint/drivers/goodixmoc/goodix.c
+index 518aeea..c00e7aa 100644
+--- a/libfprint/drivers/goodixmoc/goodix.c
++++ b/libfprint/drivers/goodixmoc/goodix.c
+@@ -172,6 +172,7 @@ fp_cmd_receive_cb (FpiUsbTransfer *transfer,
+       fpi_ssm_mark_failed (transfer->ssm,
+                            fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
+                                                      "Package crc read failed"));
++      return;
+     }
+ 
+   gx_proto_crc32_calc (transfer->buffer, PACKAGE_HEADER_SIZE + header.len, (uint8_t *) &crc32_calc);
+diff --git a/tests/meson.build b/tests/meson.build
+index d4fc4db..87596b4 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -266,6 +266,10 @@ if 'virtual_image' in drivers
+     ]
+ endif
+ 
++if 'goodixmoc' in drivers
++    unit_tests += [ 'goodixmoc-receive' ]
++endif
++
+ unit_tests_deps = { 'fpi-assembling' : [cairo_dep] }
+ 
+ foreach test_name: unit_tests
+diff --git a/tests/test-goodixmoc-receive.c b/tests/test-goodixmoc-receive.c
+new file mode 100644
+index 0000000..2a6ffa0
+--- /dev/null
++++ b/tests/test-goodixmoc-receive.c
+@@ -0,0 +1,103 @@
++/*
++ * goodixmoc command-receive unit tests
++ * Copyright (C) 2026 solnix
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++/* fp_cmd_receive_cb() is static, so the test builds the driver into itself.
++ * The library's copy stays local to the shared object (libfprint.ver). */
++#include "../libfprint/drivers/goodixmoc/goodix.c"
++#include "../libfprint/drivers/goodixmoc/goodix_proto.c"
++
++#define RECEIVED_LEN 2048
++#define BUFFER_SIZE (64 * 1024)
++
++static guint completed_calls = 0;
++static GError *completed_error = NULL;
++
++static void
++test_ssm_handler (FpiSsm *ssm, FpDevice *dev)
++{
++}
++
++static void
++test_ssm_completed (FpiSsm *ssm, FpDevice *dev, GError *error)
++{
++  completed_calls++;
++  g_clear_error (&completed_error);
++  completed_error = error;
++}
++
++/* A read that reports RECEIVED_LEN bytes of the 0xbaddcafe fill pattern, as
++ * lixi's reader returned once during enrolment.  The header then claims a
++ * 0xcafa-byte package, which does not fit, so the callback must fail the
++ * state machine with "Package crc read failed" and stop there.
++ *
++ * Two choices keep a regression a clean assertion rather than a crash.  The
++ * state machine has a cleanup state, so the first failure leaves it alive
++ * where goodixmoc's own (cleanup-free) command machine would be freed and the
++ * second failure would touch freed memory.  And the buffer is larger than the
++ * reported length, so the CRC over the claimed 8 + 0xcafa bytes that the
++ * unfixed code computes stays inside it. */
++static void
++test_receive_package_too_long (void)
++{
++  g_autoptr(FpDevice) device = g_object_new (fpi_device_goodixmoc_get_type (), NULL);
++  CommandData data = { .cmd = MOC_CMD0_ENROLL, .callback = NULL };
++  FpiUsbTransfer *transfer;
++  guint32 *buffer;
++  FpiSsm *ssm;
++  gsize i;
++
++  buffer = g_malloc (BUFFER_SIZE);
++  for (i = 0; i < BUFFER_SIZE / sizeof (*buffer); i++)
++    buffer[i] = GUINT32_TO_LE (0xbaddcafe);
++
++  ssm = fpi_ssm_new_full (device, test_ssm_handler, 2, 1, "test");
++  fpi_ssm_start (ssm, test_ssm_completed);
++
++  transfer = fpi_usb_transfer_new (device);
++  fpi_usb_transfer_fill_bulk_full (transfer, EP_IN, (guint8 *) buffer,
++                                   BUFFER_SIZE, g_free);
++  transfer->ssm = ssm;
++  transfer->actual_length = RECEIVED_LEN;
++
++  completed_calls = 0;
++  fp_cmd_receive_cb (transfer, device, &data, NULL);
++
++  /* Failed once: in its cleanup state, not yet completed. */
++  g_assert_cmpuint (completed_calls, ==, 0);
++  g_assert_cmpint (fpi_ssm_get_cur_state (ssm), ==, 1);
++
++  fpi_ssm_mark_completed (ssm);
++  g_assert_cmpuint (completed_calls, ==, 1);
++  g_assert_error (completed_error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO);
++  g_assert_cmpstr (completed_error->message, ==, "Package crc read failed");
++
++  g_clear_error (&completed_error);
++  fpi_usb_transfer_unref (transfer);
++}
++
++int
++main (int argc, char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/goodixmoc/receive/package_too_long",
++                   test_receive_package_too_long);
++
++  return g_test_run ();
++}

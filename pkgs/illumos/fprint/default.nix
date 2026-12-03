@@ -110,6 +110,9 @@ rec {
   # ./libfprint-1.94.10-usb-reset-not-supported.patch: the same backend has no USB device reset, so libusb_reset_device()
   # returns LIBUSB_ERROR_NOT_SUPPORTED and goodixmoc's probe gave up, dropping lixi's 27c6:6594 (2026-12-02).  Drivers now
   # reset through fpi_usb_device_reset(), which treats NOT_SUPPORTED as success; its fpi-usb test fails without that case.
+  # ./libfprint-1.94.10-goodixmoc-crc-read-return.patch: upstream 19719bf2.  goodixmoc's receive callback carried on after
+  # "Package crc read failed" and failed its freed command machine again, so fprintd crashed during enrolment on lixi
+  # (2026-12-03).  Its goodixmoc-receive test fails without the return.
   libfprint = mkSrcPkg {
     pname = "libfprint"; version = "1.94.10";
     src = fetch "https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v1.94.10/libfprint-v1.94.10.tar.gz" "8d5b202e836f69076c90ead0a654b0ee275788922359ebc9d7706bb5cde7ca54";
@@ -118,11 +121,13 @@ rec {
     build = ''${giSh}
       patch -p1 < ${./libfprint-1.94.10-wakeup-no-port-path.patch}
       patch -p1 < ${./libfprint-1.94.10-usb-reset-not-supported.patch}
+      patch -p1 < ${./libfprint-1.94.10-goodixmoc-crc-read-return.patch}
       "$BASH" ${../version-script-mapfile.sh} wrap
       ${mesonBuild "-Ddrivers=all -Dudev_rules=disabled -Dudev_hwdb=disabled -Dgtk-examples=false -Ddoc=false -Dintrospection=true -Dinstalled-tests=false"}
-      ${mesonTests "" "fpi-ssm fpi-device fpi-usb fp-context fp-device udev-hwdb"}
+      ${mesonTests "" "fpi-ssm fpi-device fpi-usb goodixmoc-receive fp-context fp-device udev-hwdb"}
       ${chk ''_b/tests/test-fpi-device -p /driver/configure_wakeup/no_parent'' "^ok [0-9]+ /driver/configure_wakeup/no_parent$"}
       ${chk ''_b/tests/test-fpi-usb -p /usb/device_reset/not_supported'' "^ok [0-9]+ /usb/device_reset/not_supported$"}
+      ${chk ''_b/tests/test-goodixmoc-receive -p /goodixmoc/receive/package_too_long'' "^ok [0-9]+ /goodixmoc/receive/package_too_long$"}
       ${chk ''_b/libfprint/fprint-list-supported-devices | grep -F "27c6:6594"'' "^27c6:6594 \\| Goodix MOC Fingerprint Sensor$"}
     '';
   };
