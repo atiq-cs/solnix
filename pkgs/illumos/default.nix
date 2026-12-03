@@ -434,6 +434,13 @@ let
     stage0 = srcPkgs.gccWrapper;   # the gcc 14 stdenv compiler builds the next one (NixOS stage chain)
     # store-only PATH; perl: libssp/libatomic make_sunver.pl. cliBase, not cli: no go/cargo in gcc15's closure.
     tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seedBuildTools srcPkgs.coreutils srcPkgs.findutils cliBase.gnupatch cliBase.perl ]); };
+  # GCC 10.5.0 + OpenIndiana's gcc-10 series (./gcc10-src.nix): the illumos kernel's compiler (illumos-gate's GNUC_ROOT),
+  # built like gcc15 by the same stage0 (the seed instance's gcc 14 wrapper), with this instance's store tools, so every
+  # input is a served out.  kernel-nd.nix's compiler.
+  gcc10 = import ./gcc10-src.nix { gate = gate'; libcSlice = libc; inherit world ld;
+    inherit (srcPkgs) libcExtra binutils bash;
+    stage0 = stdGcc15.stage0;
+    tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seedBuildTools srcPkgs.coreutils srcPkgs.findutils cliBase.gnupatch cliBase.perl ]); };
   # its wrapper: srcPkgs.gccWrapper's recipe (gas via -B, -R to the runtime) on gcc15.
   gcc15Wrapper = if stdenvGcc != "14" then srcPkgs.gccWrapper
     else derivation (srcPkgs.gccWrapper.drvAttrs // { name = "gcc-wrapper-15.3.0"; gcc = gcc15; gccLib = gcc15.lib; });
@@ -2086,7 +2093,7 @@ let
 in
 {
   inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched kernelNdSof worldMan;
-  inherit gcc15 gcc15Wrapper;
+  inherit gcc15 gcc15Wrapper gcc10;
   inherit ldRelocOrder;
   inherit rustSeedStage rust198 rust1990 rust199;
   # seedBuildTools -- the default build-tool set a bare solnix system passes as
