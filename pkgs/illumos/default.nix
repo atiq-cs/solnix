@@ -415,6 +415,8 @@ let
     gate = gate';
     libcSlice = libc;
     rtldSlice = rtld;
+    kernelTools = if kmodPath == null then { } else {
+      path = kmodPath; elfdump = "${world}/usr/bin/elfdump"; elfedit = "${world}/usr/bin/elfedit"; };
   };
 
   # gcc built FROM SOURCE (./gcc-src.nix): the NixOS bootstrap step. The host's
@@ -928,6 +930,7 @@ let
 
   # dgputemp: the X1E's dGPU temperature (EC GPUT) as a kstat, for the nvidia thermal guard.
   dgputemp = import ./dgputemp.nix {
+    inherit kmodPath; pathGate = kmodGate;
     gate = gate';
     inherit kernelNd kernelNdSrcPatched ld;
     solnixDev = buildEnv {
@@ -946,7 +949,7 @@ let
     name = "wpa-pmk"; pname = "wpa-pmk";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
-    PATH = "/usr/bin";
+    PATH = if kmodPath == null then "/usr/bin" else kmodPath;
     driver = iwm-driver;
     args = [ "-c" ''
       set -eu

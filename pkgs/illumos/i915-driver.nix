@@ -62,7 +62,8 @@
     name = "openbsd-drm-37a498de";
     inherit system;
     builder = "/usr/bin/bash";
-    PATH = "/usr/bin:/usr/gnu/bin";
+    # store fetch tools (gate A1/A4): git (https through the store curl's CA bundle), coreutils, findutils, the world's sh
+    PATH = if kmodPath == null then "/usr/bin:/usr/gnu/bin" else kmodPath;
     fetcher = ../../src/drm-port/i915/fetch-obsd-drm.sh;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";

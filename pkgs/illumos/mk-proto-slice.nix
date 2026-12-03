@@ -87,6 +87,9 @@
   # mk-illumos-component.nix + lib/build-env.nix. The slice still builds ON illumos;
   # naming the system as a literal is what lets a flake-native host EVALUATE it.
 , system ? "x86_64-solaris"
+  # The builder's PATH.  The bootstrap slices keep the host dirs (bootstrap-exempt.tsv's pslice marker names this exact
+  # value); the kernel slice passes store tools (default.nix kmodPath), as every drv outside the bootstrap set must.
+, path ? "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin"
 }:
 
 let
@@ -99,7 +102,7 @@ derivation {
   inherit name; pname = name;
   inherit system;                    # arg (literal default), not currentSystem: elfdump/elfedit run ON illumos.
   builder = "/usr/bin/bash";
-  PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";
+  PATH = path;
 
   inherit gate elfedit elfdump;
   binsArg = builtins.concatStringsSep " " bins;
