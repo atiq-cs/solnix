@@ -22,6 +22,7 @@
  */
 
 #include <sys/types.h>
+#include <sys/sysmacros.h>	/* P2ROUNDUP */
 #include <sys/modctl.h>
 #include <sys/conf.h>
 #include <sys/devops.h>
@@ -309,7 +310,7 @@ drm_devmap(dev_t d, devmap_cookie_t dhp, offset_t off, size_t len,
 		    obj_off, len, PROT_ALL, DEVMAP_DEFAULTS, &drm_umem_acc);
 		if (rc != 0)
 			return (rc);
-		*maplen = len;
+		*maplen = P2ROUNDUP(len, PAGESIZE);
 		return (0);
 	}
 
@@ -327,7 +328,8 @@ drm_devmap(dev_t d, devmap_cookie_t dhp, offset_t off, size_t len,
 	if (rc != 0)
 		return (rc);
 
-	*maplen = len;
+	/* devmap_setup() wants whole pages; mmap(2) does not round len */
+	*maplen = P2ROUNDUP(len, PAGESIZE);
 	return (0);
 }
 

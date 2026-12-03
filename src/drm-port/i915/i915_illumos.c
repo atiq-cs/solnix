@@ -732,7 +732,12 @@ i915_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	 * path leaks mp and the pin, NOTE: bounded by failed mmap calls).
 	 */
 	h->dh_pvtp = mp;
-	*maplen = len;
+	/*
+	 * devmap_setup() refuses a map length that is not whole pages, and
+	 * mmap(2) passes the caller's length through unrounded (Linux's
+	 * do_mmap rounds it first).  ANV maps a slab entry with its byte size.
+	 */
+	*maplen = P2ROUNDUP(len, PAGESIZE);
 	return (0);
 }
 
