@@ -1,0 +1,30 @@
+nvidia: hand devmap_setup() whole pages from nv_devmap_sysmem()
+
+illumos passes mmap(2)'s length to devmap(9E) unrounded (Linux's do_mmap page-aligns it before the driver runs), and
+devmap_setup() refuses a map length with PAGEOFFSET bits.  nv_devmap_sysmem() returned the caller's length as
+*maplen, so an mmap of system memory whose length is not a page multiple failed with EINVAL.  Round it up to a page,
+as the gate's sbusmem does; the allocation is whole pages and the length was checked against them, so the extra
+bytes are the rest of its last page.  nv_devmap_devmem() already refuses an unaligned size.  The same fix went into
+solnix's i915 and nouveau devmap entries (lane vkc1: ANV maps a 1216-byte slab entry, and vkcube crashed).
+
+--- a/kernel-illumos/nvidia/nvidia_mmap.c
++++ b/kernel-illumos/nvidia/nvidia_mmap.c
+@@ -260,7 +260,7 @@ nv_devmap_sysmem(nv_illumos_file_private_t *nvifp, devmap_cookie_t dhp,
+          */
+         acc.devacc_attr_dataorder = DDI_STRICTORDER_ACC;
+         gfxp_map_devmem(dhp, at->page_table[0].phys_addr + aoff, len, &acc);
+-        *maplen = len;
++        *maplen = mmu_ptob(mmu_btopr(len));
+         return (0);
+     }
+ 
+@@ -283,7 +283,8 @@ nv_devmap_sysmem(nv_illumos_file_private_t *nvifp, devmap_cookie_t dhp,
+     if (rc != 0)
+         return (rc);
+ 
+-    *maplen = len;
++    /* devmap_setup() wants whole pages; mmap(2) does not round len */
++    *maplen = mmu_ptob(mmu_btopr(len));
+     return (0);
+ }
+ 

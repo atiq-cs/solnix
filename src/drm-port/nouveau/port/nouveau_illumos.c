@@ -1266,7 +1266,7 @@ nouveau_il_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	il->il_maps++;
 	mutex_exit(&il->il_lock);
 	h->dh_pvtp = mp;
-	*maplen = len;
+	*maplen = P2ROUNDUP(len, PAGESIZE);	/* i915_il_devmap says why */
 	return (0);
 }
 
