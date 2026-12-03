@@ -1,0 +1,122 @@
+solnix: xhci: a zero-length packet completes a transfer with 0 bytes.
+
+SYMPTOM: a USB device that answers a bulk or interrupt IN request with a
+zero-length packet (ZLP) gets the request completed with its full length.  On
+the X1 Extreme Gen 5 the Goodix fingerprint reader (27c6:6594) does this
+between replies, and libfprint's goodixmoc driver, which expects to skip such
+packets, instead received the 2048 bytes of the request's buffer that the device
+never wrote (the kmem fill pattern 0xbaddcafe), and failed the enrolment.
+
+MECHANISM: for a SHORT_XFER completion, xhci_endpoint_norm_callback()
+(uts/common/io/usb/hcd/xhci/xhci_endpoint.c) stores the number of bytes moved
+in xt_short (the EDTLA for bulk, buffer length minus the residue for
+interrupt), and the copy-out then decides "was this transfer short?" by
+xt_short != 0.  A ZLP moves 0 bytes, so it reads as not short, and the whole
+buffer is copied out as if the device had filled it.  The control path
+(xhci_endpoint_control_callback()) and the polled-keyboard path
+(xhci_polled.c) make the same test.
+
+THE CHANGE: keep "the transfer was short" in its own field, xt_is_short, set
+wherever xt_short is set from a SHORT_XFER completion and cleared wherever
+xt_short is reset, and test it instead of xt_short != 0.  A short transfer
+of 0 bytes then completes with 0 bytes (or DATA_UNDERRUN when the request did
+not allow short transfers, as for any other short transfer).  Transfers are
+kmem_zalloc()ed, so the new field starts B_FALSE.
+
+The field changes xhci_transfer_t, which is private to xhci (nothing outside
+usr/src/uts/common/io/usb/hcd/xhci/ uses it; mdb's xhci module does not read
+it).  gate.nix (the proto) does not need to take this patch.
+
+SOURCE: illumos-gate master 478432bc6f has the same code in all four files as
+our pin 4a5822399e; written against the pin.
+
+diff --git a/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
+index 800993224b..634a6ef3f0 100644
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
+@@ -1196,6 +1196,7 @@ xhci_endpoint_reschedule_periodic(xhci_t *xhcip, xhci_device_t *xd,
+ 
+ 	ASSERT3U(xpp->xpp_tsize, >, 0);
+ 
++	xt->xt_is_short = B_FALSE;
+ 	xt->xt_short = 0;
+ 	xt->xt_cr = USB_CR_OK;
+ 
+@@ -1292,6 +1293,7 @@ xhci_endpoint_control_callback(xhci_t *xhcip, xhci_device_t *xd,
+ 		 * size.
+ 		 */
+ 		remain = XHCI_TRB_REMAIN(LE_32(trb->trb_status));
++		xt->xt_is_short = B_TRUE;
+ 		xt->xt_short = xt->xt_buffer.xdb_len - remain;
+ 		mutex_exit(&xhcip->xhci_lock);
+ 		return (B_TRUE);
+@@ -1300,11 +1302,12 @@ xhci_endpoint_control_callback(xhci_t *xhcip, xhci_device_t *xd,
+ 	/*
+ 	 * Okay, this is a status stage trb that's in good health. We should
+ 	 * finally go ahead, sync data and try and finally do the callback. If
+-	 * we have short data, then xt->xt_short will be non-zero.
++	 * we have short data, then xt->xt_is_short is set and xt->xt_short
++	 * holds the length, which may be zero.
+ 	 */
+ 	if (xt->xt_data_tohost == B_TRUE) {
+ 		size_t len;
+-		if (xt->xt_short != 0) {
++		if (xt->xt_is_short) {
+ 			len = xt->xt_short;
+ 		} else {
+ 			len = xt->xt_buffer.xdb_len;
+@@ -1426,6 +1429,12 @@ xhci_endpoint_norm_callback(xhci_t *xhcip, xhci_device_t *xd,
+ 		uint_t residue;
+ 		residue = XHCI_TRB_REMAIN(LE_32(trb->trb_status));
+ 
++		/*
++		 * Note that the length of a short transfer may be zero, when
++		 * the device answers with a zero-length packet, so
++		 * xt_is_short and not xt_short says whether it was short.
++		 */
++		xt->xt_is_short = B_TRUE;
+ 		if (xep->xep_type == USB_EP_ATTR_BULK) {
+ 			VERIFY3U(XHCI_TRB_GET_ED(LE_32(trb->trb_flags)), !=, 0);
+ 			xt->xt_short = residue;
+@@ -1472,7 +1481,7 @@ xhci_endpoint_norm_callback(xhci_t *xhcip, xhci_device_t *xd,
+ 
+ 	if (xt->xt_data_tohost == B_TRUE) {
+ 		size_t len;
+-		if (xt->xt_short != 0) {
++		if (xt->xt_is_short) {
+ 			if (!(attrs & USB_ATTRS_SHORT_XFER_OK)) {
+ 				cr = USB_CR_DATA_UNDERRUN;
+ 				goto out;
+diff --git a/usr/src/uts/common/io/usb/hcd/xhci/xhci_polled.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci_polled.c
+index db6a561cbc..258223f4f2 100644
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_polled.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_polled.c
+@@ -150,7 +150,7 @@ xhci_polled_endpoint_transfer(xhci_polled_t *xhci_polledp, xhci_endpoint_t *xep,
+ 	if (!xt->xt_data_tohost)
+ 		return (USB_SUCCESS);
+ 
+-	if (xt->xt_short != 0)
++	if (xt->xt_is_short)
+ 		return (USB_CR_DATA_UNDERRUN);
+ 
+ 	if (xhci_transfer_sync(xhcip, xt, DDI_DMA_SYNC_FORCPU) != DDI_FM_OK) {
+@@ -172,6 +172,7 @@ xhci_polled_endpoint_transfer(xhci_polled_t *xhci_polledp, xhci_endpoint_t *xep,
+ 	rem = list_remove_head(&xep->xep_transfers);
+ 	VERIFY3P(rem, ==, xt);
+ 
++	xt->xt_is_short = B_FALSE;
+ 	xt->xt_short = 0;
+ 	xt->xt_cr = USB_CR_OK;
+ 
+diff --git a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
+index 19964cd03b..9efcb96f2b 100644
+--- a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
++++ b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
+@@ -332,6 +332,7 @@ typedef struct xhci_transfer {
+ 	hrtime_t		xt_sched_time;
+ 	xhci_dma_buffer_t	xt_buffer;
+ 	uint_t			xt_ntrbs;
++	boolean_t		xt_is_short;
+ 	uint_t			xt_short;
+ 	uint_t			xt_timeout;
+ 	usb_cr_t		xt_cr;
