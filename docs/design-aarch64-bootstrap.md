@@ -1705,7 +1705,17 @@ Measured (a64sh1, 2026-11-30): on a fresh aarch64 host with `/opt/gcc-14` rename
 served seed outs alone, and the earlier world gcc, whose stage0 was `/opt/gcc-14`, failed configure there ("C compiler
 cannot create executables").  The seed gcc out carries what a stage0 needs: gcc, g++, cc1plus, collect2, libgcc.a,
 libstdc++.a, and the store ld.  The build still takes the host's GNU as (`/usr/bin/gas`, no aarch64-solaris binutils
-upstream) and the host `/usr/gnu` tools on its PATH, as before; only the compiler moved into the store.
+upstream) by absolute path.
+
+The world gcc's PATH holds store tools only (drv-gate A1).  Three tools that gcc's build runs are not in the seed, and the
+build host's devroot supplied them before: perl and GNU c++filt (libstdc++ and libatomic take Sun symbol versioning on
+solaris2.*, and contrib/make_sunver.pl writes their version scripts with c++filt), and flex (gcc/gengtype-lex.cc, which a
+release tarball ships and the richlowe git archive does not).  They come from a third instance of the set, `stage = "boot"`:
+the same recipes with the frozen seed gcc as the compiler, as x86's gcc 15 takes its perl and binutils from the gcc 14
+instance.  gengtype-lex.cc is its own derivation (boot flex 2.6.4 over gengtype-lex.l, the file gcc_release would ship), and
+the gcc build copies it in and runs `contrib/gcc_update --touch`.  libstdc++'s configure turns symbol versioning off when
+it finds no GNU c++filt and still succeeds, so the build compares the version definitions of libstdc++.so.6,
+libatomic.so.1 and libgcc_s.so.1 with the seed gcc lib's and fails if any is missing.
 
 The seed itself does not move with the world: `seed-main` changes only by replacing the whole directory from a newer
 main (its README), so the seed's outs stay the served ones.  They must stay served: the world gcc's stage0 is the seed
