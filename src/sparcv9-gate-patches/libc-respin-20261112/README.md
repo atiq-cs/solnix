@@ -36,7 +36,10 @@ series plus Fix A gives exactly the 14 files the shipped build used.
 - gcc 4.4.4 as the primary compiler, with upstream's pre-14158 per-version gating of `-fno-ipa-icf`, `-fno-clone-functions` and
   `-fno-aggressive-loop-optimizations`, which gcc 4.4.4 rejects;
 - `-xarch=sparcvis`;
-- the system ld.
+- the system ld;
+- `DTRACE="/usr/sbin/dtrace -xnolibs -xstrip"` (2026-12-04, sv9dof1). `dtrace -G` copies the build machine's uname(2) into the
+  DOF it builds, so the first respin's `.SUNW_dof` named the zone (`lixu`). `-xstrip` drops only the utsname and comments
+  sections, as `pkgs/illumos/gate.nix` does for x86.
 
 Host packages: OI's `developer/build/onbld@0.5.11-2025.0.0.21764` (cw, ctf tools, dmake), `developer/illumos-gcc@4.4.4`, and
 `developer/as` (Sun as, the gate's sparc assembler).
@@ -57,6 +60,10 @@ gate's `install_h` would have put there. Only the 64-bit libc and its six sparcv
     in OI's libc and after `__memset_fill` in ours; `memrchr`'s symbol size is 96 bytes in both.
 - **`___SUNW_dof` is 7616 vs 7560 bytes.** The DOF that `dtrace -G` builds names 18 temporaries `$dtrace<pid>.`; OI's pid had
   8 digits and ours 5 (18 × 3 bytes, 8-byte aligned). The DOF has the same 9 sections and the same probe tables.
+  With `-xstrip` (sv9dof1) it is 6199 bytes: the 7 loadable sections, byte-identical to the unstripped build's but for those
+  temporaries' names, and no utsname or comments section. Outside the DOF only the sizes that follow it move (the text
+  segment's file and memory size, `_etext`, `___SUNW_dof`'s symbol size); the section list, `.dynamic` and every other symbol
+  are unchanged, and `sv9libc-check.sh` passes as before (scanner clean, sodt rc 0; OI's libc rc 139).
 - **Fix A works on the real library:**
   - `../memset_s-20261111/plt-noreloc-scan.py` is clean on the new libc. OI's libc fails it: `__memset_vp` = PLT `_memset`
     with no relocation.
@@ -69,3 +76,7 @@ gate's `install_h` would have put there. Only the 64-bit libc and its six sparcv
 The control repack of the unchanged proto reproduces `b3eb6eeb…796c` byte for byte. Two packs with the new libc are
 byte-identical: `a05663c2e5bd0747379a14d5b3dbdea6d637b8d7956dba1de89a883e25ad26f1`, 13136669 B. Banked with every input and
 the evidence at floki `/scratch/solnix-bank/sv9libc-20261112/` (SHA256SUMS, read back).
+
+With `-xstrip` (sv9dof1, 2026-12-04): the control repack again reproduces `b3eb6eeb…796c`, and two packs with the stripped libc
+(`49fe5216…b610`) are byte-identical: `cba34c766df99302017fa1a40c0c0941b5a7cd8bfec79417838f5e3a067785de`, 13137919 B. Banked
+at werk `/scratch/solnix/solnix-bank-sv9dof1/` and floki `/scratch/solnix-bank/sv9dof1-20261204/`.
