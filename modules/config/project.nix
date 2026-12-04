@@ -25,6 +25,26 @@
     '';
   };
 
-  config.environment.generatedEtc.project = builtins.readFile ./project.stock
+  options.solnix.staffProjectAttributes = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    example = [ "project.max-shm-ids=(privileged,4096,deny)" "project.max-sem-ids=(privileged,4096,deny)" ];
+    description = ''
+      resource_controls(7) attributes for the stock group.staff project, where every staff login runs.  They go
+      on its line in place, joined with ";": a second group.staff line would be shadowed by the first.  With the
+      list empty, /etc/project is the stock file byte for byte.  prctl(1) changes last only until the next boot.
+    '';
+  };
+
+  config.environment.generatedEtc.project =
+    let
+      attrs = lib.concatStringsSep ";" config.solnix.staffProjectAttributes;
+      stock = builtins.readFile ./project.stock;
+      staffLine = "group.staff:10::::\n";
+    in
+    # The replace is a no-op if the stock line ever changes, so fail loudly instead of dropping the settings.
+    assert attrs == "" || lib.hasInfix staffLine stock
+      || throw "solnix.staffProjectAttributes: project.stock has no '${lib.removeSuffix "\n" staffLine}' line";
+    (if attrs == "" then stock else builtins.replaceStrings [ staffLine ] [ "group.staff:10::::${attrs}\n" ] stock)
     + lib.concatMapStrings (l: l + "\n") config.solnix.projects;
 }
