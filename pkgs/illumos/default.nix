@@ -393,7 +393,12 @@ let
   # every image failure this campaign.
   # The NON-DEBUG kernel, built from illumos-gate source (./kernel-nd.nix). The
   # gate proto's own kernel is DEBUG (nightly -F) and panics in DEBUG-only checks.
-  kernelNd = import ./kernel-nd.nix { gate = gate'; tools = kmodPath; };
+  kernelNd = import ./kernel-nd.nix kernelNdArgs;
+  # kernel-nd.nix's build tools, all store paths (kstore2): the illumos make, ksh93 and commands of the world, gcc 10,
+  # perl, python3, and the native tools' libraries (the tools proto links zlib, sqlite and libxml2; illumos-gate takes
+  # them from the host's usr, its NATIVE_ADJUNCT).
+  kernelNdArgs = { gate = gate'; tools = kmodPath; inherit world gcc10; inherit (srcPkgs) bash; inherit (cliBase) perl python3;
+    nativeAdjunct = [ srcPkgs.zlib cliBase.sqlite srcPkgs.libxml2 ]; };
   # kernelNd's source with kernelNd's patches applied (./kernel-src-patched.nix): the headers every out-of-tree
   # module compiles against.  kernelNd.src alone is the bare tarball, whose structs (vnode_t, proc_t, ...) are not
   # the running kernel's.
@@ -402,10 +407,9 @@ let
   # The same kernel plus scripts/patches/0018-audiohd-sof-dmic.patch (audiohd's DSP
   # microphone path, off unless audiohd.conf sets sof-enable=1). Opt-in until it has
   # recorded on the test laptop, so kernelNd's drv, and every BE, stays as it is.
-  kernelNdSof = import ./kernel-nd.nix {
-    gate = gate'; tools = kmodPath;
+  kernelNdSof = import ./kernel-nd.nix (kernelNdArgs // {
     extraPatches = [ ../../scripts/patches/0018-audiohd-sof-dmic.patch ];
-  };
+  });
 
   slices = import ./slices.nix {
     kernelTree = kernelNd;

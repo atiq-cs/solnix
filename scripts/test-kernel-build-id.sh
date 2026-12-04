@@ -9,7 +9,8 @@
 set -u
 F=$(cd "$(dirname "$0")/.." && pwd); bad=0
 ev() { nix eval --raw --impure --expr "let f = builtins.getFlake \"git+file://$F\"; p = f.packages.x86_64-solaris;
-  k = args: import $F/pkgs/illumos/kernel-nd.nix ({ gate = p.kernelNd.gate; } // args); in $1" 2>&1 | tail -1; }
+  k = args: import $F/pkgs/illumos/kernel-nd.nix ({ inherit (p.kernelNd) gate world bash perl python3; gcc10 = p.kernelNd.gcc;
+    tools = p.kernelNd.PATH; nativeAdjunct = [ ]; } // args); in $1" 2>&1 | tail -1; }
 ok() { echo "ok: $1"; }
 no() { echo "FAIL: $1"; bad=1; }
 nd=$(ev 'p.kernelNd.kernelVersion')

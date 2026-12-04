@@ -12,7 +12,10 @@
 # `bldenv +d` (non-DEBUG) environment -- nightly -t's order without the userland.
 # Then kmdb from usr/src/cmd/mdb (misc/kmdbmod and the kernel/kmdb dmods), so a
 # boot with -k (loader boot_kmdb=YES) loads the debugger; nothing loads it otherwise.
-# Host /opt/onbld (dmake, bldenv) and gcc 10 are BUILD tools only. Userland stays the gate proto's; the kernel does not link it.
+# Every build tool is a store path: gcc 10 (./gcc10-src.nix), the world's illumos make (dmake), ksh93 and the
+# illumos commands Makefile.master names, the tree's own bldenv, perl and python3 (onbld's py_compile), and a
+# NATIVE_ADJUNCT prefix (the gate proto's headers plus zlib, sqlite and libxml2) for the tools the build compiles
+# for itself.  Userland stays the gate proto's; the kernel does not link it.
 # The few uts modules that include $(ROOT)/usr/include get the gate proto's
 # headers (same source rev; headers do not depend on DEBUG).
 # Applied on top of the pinned source: scripts/patches/0001-tscc_pit-default-
@@ -137,10 +140,14 @@
               ../../scripts/patches/0039-ksensor-user-read.patch
               ../../scripts/patches/0041-lx-nvidia-devices.patch
               ../../scripts/patches/0045-zfs-open-snapshot-osync-18803.patch ]
-, tools ? null          # store bin dirs for the source fetch (fetch-tarball.nix)
+, tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
-, onbld ? "/opt/onbld"
-, gcc ? "/usr/gcc/10"
+, gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
+, world                 # the gate userland: dmake, ksh93, and the illumos commands Makefile.master names
+, bash                  # the builder, and the shell bldenv runs uts.sh with
+, perl                  # Makefile.master's PERL (the crypto .pl -> .S steps) and the tree's perl scripts
+, python3               # Makefile.master's PYTHON3: onbld's py_compile step
+, nativeAdjunct         # zlib + sqlite + libxml2 (include/, lib/ 32-bit, lib/amd64): the native tools' libraries
 , perlVersion ? "5.42"
 , perlVariant ? "-thread-multi"
 , buildRoot ? "/var/tmp"
@@ -165,13 +172,14 @@ in
 derivation {
   name = "illumos-kernel-nd"; pname = "illumos-kernel-nd";
   system = "x86_64-solaris";
-  builder = "/usr/bin/bash";
-  PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";
+  builder = "${bash}/bin/bash";
+  PATH = tools;
   src = import ./fetch-tarball.nix {
     url = "https://github.com/illumos/illumos-gate/archive/${rev}.tar.gz";
     sha256 = tarHash; narHash = srcHash; inherit tools;
   };
-  inherit gate rev onbld gcc perlVersion perlVariant buildRoot kernelVersion;
+  inherit gate rev world bash perl python3 nativeAdjunct perlVersion perlVariant buildRoot kernelVersion;
+  gcc = gcc10;
   # The build's clock, from the source pin as nixpkgs does it (SOURCE_DATE_EPOCH = the newest mtime in the source,
   # and every entry of GitHub's tarball carries the commit's committer time).  bldenv fills RELEASE_DATE, which the
   # .comment of every module names ("@(#)illumos <VERSION> <RELEASE_DATE>"), from `date +"%B %Y"` when the env file
@@ -185,9 +193,8 @@ derivation {
 
   args = [ "-c" ''
     set -eu
-    export LOGNAME=root USER=root SHELL=/usr/bin/bash
-    for t in $onbld/bin/bldenv $onbld/bin/i386/dmake $onbld/bin/i386/cw \
-             $onbld/bin/i386/ctfconvert $onbld/bin/i386/ctfmerge $gcc/bin/gcc; do
+    export LOGNAME=root USER=root SHELL=$bash/bin/bash PYTHONDONTWRITEBYTECODE=1
+    for t in $world/usr/bin/dmake $world/usr/bin/ksh93 $gcc/bin/gcc $gcc/bin/cpp $perl/bin/perl $python3/bin/python3; do
       [ -x "$t" ] || { echo "FATAL: missing build tool $t" >&2; exit 1; }
     done
 
@@ -334,9 +341,101 @@ derivation {
       echo "export VERSION=$kernelVersion"
       echo "export RELEASE_DATE='$RELEASE_DATE'"
       echo "export GNUC_ROOT=$gcc"
+      # illumos.sh expanded these from its own GNUC_ROOT (/usr/gcc/10) above this line
+      echo "export PRIMARY_CC=gcc10,$gcc/bin/gcc,gnu PRIMARY_CCC=gcc10,$gcc/bin/g++,gnu"
       # no -k: the first error fails the build instead of scrolling past
       echo 'export MAKEFLAGS=e'
+      echo "export DMAKE_MAX_JOBS=''${NIX_BUILD_CORES:-4}"
+      echo "export NATIVE_ADJUNCT=$WORK/adjunct"
+      echo "export PERL=$perl/bin/perl PYTHON3=$python3/bin/python3 TOOLS_PYTHON=$python3/bin/python3"
+      echo "export PYTHON3_VERSION=$(echo $python3/lib/python3.* | sed 's,.*/python,,')"
+      echo "export PYTHON3_PKGVERS=-$(echo $python3/lib/python3.* | sed 's,.*/python,,; s,[.],,')"
+      # Makefile.master runs Solaris cpp as a traditional preprocessor (audioemu10k's DSP code, kmdb's mapfile); gcc 10's
+      # traditional mode gives the same output for both (kstore2 cpptest2.sh).
+      echo "export CPP='$gcc/bin/cpp -traditional-cpp -x c' BUILD_CPP='$gcc/bin/cpp -traditional-cpp -x c'"
+      echo "export NATIVEBUILD_CPP='$gcc/bin/cpp -traditional-cpp -x c'"
+      # rpcgen runs <dir>/cpp, by default Solaris cpp (cmd/rpcgen/rpc_main.c SUNOS_CPP)
+      echo "export RPCGEN='$GATE/usr/src/tools/proto/root_i386-nd/opt/onbld/bin/i386/rpcgen -Y $WORK/cppbin'"
+      # every other host program Makefile.master names (NAME= <host usr/bin or usr/sbin>/<p> <args>) is the world's copy
+      sed -nE 's,^([A-Z0-9_]+)=[[:space:]]+[/]usr[/](s?bin)[/]([a-z0-9]+)(.*)$,\1 \2 \3\4,p' usr/src/Makefile.master |
+        while read -r n d p a; do
+          [ -x "$world/usr/$d/$p" ] && echo "export $n='$world/usr/$d/$p$(echo "''${a:+ $a}" | sed 's/[[:space:]]*$//')'"
+        done
     } >> solnix.sh
+    # illumos.sh asks the host's prtconf for the memory size (for DMAKE_MAX_JOBS, which is set above instead)
+    sed -i "s,[/]usr[/]sbin[/]prtconf,$world/usr/sbin/prtconf," solnix.sh
+    # bldenv, from the tree, with the world's dirs where it names the host's (its build PATH: onbld, then usr/ccs/bin,
+    # usr/bin, usr/sbin; the tools proto goes in front later), the world's newtask, and no host nightly.conf.  perl and
+    # python3 follow: a few recipes run them by name (libconv's report_bufsize.h runs perl), as a host's usr/bin has them.
+    BP="$world/usr/ccs/bin:$world/usr/bin:$world/usr/sbin:$world/bin:$world/sbin:$perl/bin:$python3/bin"
+    # (nawk: no slash inside a bracket expression, so the host paths are matched as split strings)
+    awk -v bp="$BP" -v nt="$world/usr/bin/newtask" -v h=/usr -v o=/opt -v e=/etc '
+      index($0, "PA" "TH=\"" o "/onbld/bin:") == 1 { print "PATH" "=\"" bp "\""; n++; next }
+      index($0, h "/bin/newtask ") == 1 { sub(/^[^ ]*/, nt); n++ }
+      $0 == "if [[ -f " e "/nightly.conf ]]; then" { print "if false; then"; n++; next }
+      { print } END { exit n != 3 }' usr/src/tools/scripts/bldenv > "$WORK/bldenv" \
+      || { echo "FATAL: bldenv's PATH, newtask or nightly.conf line not replaced" >&2; exit 1; }
+    # the two Makefiles that run their recipes with ksh93, and kmdb's terminal-table generator, which sets its own PATH
+    # (tput and nawk; tput reads the terminfo the build copies in below through TERMINFO)
+    sed -i "s,^SHELL=[[:space:]]*[/]usr[/]bin[/]ksh93\$,SHELL= $world/usr/bin/ksh93," \
+      usr/src/tools/scripts/Makefile usr/src/cmd/mdb/Makefile.module
+    T=usr/src/cmd/mdb/tools/scripts/tigen.sh
+    awk -v d="$world/usr/bin" -v h=/usr '$0 == "PA" "TH=" h "/bin; export PATH" { print "PATH" "=" d "; export PATH"; n++; next }
+      { print } END { exit n != 1 }' $T > "$WORK/tigen" || { echo "FATAL: $T's PATH line not replaced" >&2; exit 1; }
+    cat "$WORK/tigen" > $T
+    # The tools the build compiles for itself see the native compiler's sysroot (the gate proto) and NATIVE_ADJUNCT
+    # (illumos-gate's default: the host's usr).  The ctf tools name the host's include dir outright; the tools' libdwarf
+    # and libctf include zlib.h, and libdwarf links -lz, from the compiler's default dirs (the host's usr there, the gate
+    # proto here, which has no zlib).  They now use the adjunct.
+    # ctfstabs links the compiler's default libctf (the gate proto's), whose libdwarf NEEDs libz
+    sed -i -e 's,^	-I[/]usr[/]include \\$,	-I$(NATIVE_ADJUNCT)/include \\,' \
+      -e 's,^CPPFLAGS += $(HDRDIRS)$,&\nLDFLAGS += -L$(NATIVE_ADJUNCT)/lib -R$(NATIVE_ADJUNCT)/lib,' usr/src/tools/ctf/Makefile.ctf
+    sed -i -e 's,^LDLIBS = -lelf -lc -lz$,LDLIBS = -lelf -lc -L$(NATIVE_ADJUNCT)/lib -R$(NATIVE_ADJUNCT)/lib -lz,' \
+      -e 's,^CPPFLAGS +=	-I$(SRCDIR) -DELF_TARGET_ALL=1$,& -I$(NATIVE_ADJUNCT)/include,' usr/src/tools/ctf/dwarf/Makefile.com
+    sed -i 's,^		-DCTF_TOOLS_BUILD$,& -I$(NATIVE_ADJUNCT)/include,' usr/src/tools/ctf/libctf/Makefile.com
+    [ "$(grep -c '[/]usr[/]include' usr/src/tools/ctf/Makefile.ctf)" = 0 ] \
+      && grep -qx 'LDFLAGS += -L$(NATIVE_ADJUNCT)/lib -R$(NATIVE_ADJUNCT)/lib' usr/src/tools/ctf/Makefile.ctf \
+      && grep -q -- '-R$(NATIVE_ADJUNCT)/lib -lz$' usr/src/tools/ctf/dwarf/Makefile.com \
+      && grep -q -- '-DELF_TARGET_ALL=1 -I$(NATIVE_ADJUNCT)/include$' usr/src/tools/ctf/dwarf/Makefile.com \
+      && grep -q -- '-DCTF_TOOLS_BUILD -I$(NATIVE_ADJUNCT)/include$' usr/src/tools/ctf/libctf/Makefile.com \
+      && [ "$(grep -c "^SHELL= $world/usr/bin/ksh93\$" usr/src/tools/scripts/Makefile usr/src/cmd/mdb/Makefile.module \
+             | grep -c ':1$')" = 2 ] || { echo "FATAL: a tools Makefile edit did not apply" >&2; exit 1; }
+    # NATIVE_ADJUNCT: a /usr-like prefix.  smatch and mandoc compile with -nostdinc -I<adjunct>/include, so include/
+    # holds the gate proto's headers as well as zlib's, sqlite's and libxml2's.  lib/ is 32-bit (the native tools are
+    # -m32, smatch aside), lib/amd64 64-bit; smatch is -m64 but searches lib/ only, so its sqlite goes in both (ld skips
+    # the wrong class).
+    A="$WORK/adjunct"; mkdir -p "$A/include" "$A/lib/amd64" "$WORK/cppbin"
+    for d in "$gate/usr/include" $nativeAdjunct; do
+      [ "$d" = "$gate/usr/include" ] || d="$d/include"
+      for f in "$d"/*; do [ -e "$A/include/''${f##*/}" ] || ln -s "$f" "$A/include/"; done
+    done
+    for l in $nativeAdjunct; do
+      for f in "$l"/lib/lib*.so*; do [ -e "$f" ] && ln -sf "$f" "$A/lib/"; done
+      for f in "$l"/lib/amd64/lib*.so*; do [ -e "$f" ] && ln -sf "$f" "$A/lib/amd64/"; done
+    done
+    for f in "$A"/lib/amd64/libsqlite3.so*; do [ -e "$A/lib/''${f##*/}" ] || ln -s "$f" "$A/lib/"; done
+    for f in include/zlib.h include/sqlite3.h include/libxml2 lib/libz.so lib/libxml2.so lib/libsqlite3.so; do
+      [ -e "$A/$f" ] || { echo "FATAL: NATIVE_ADJUNCT has no $f" >&2; exit 1; }
+    done
+    printf '#!%s\nexec %s -traditional-cpp "$@"\n' "$world/usr/bin/sh" "$gcc/bin/cpp" > "$WORK/cppbin/cpp"
+    chmod +x "$WORK/cppbin/cpp"
+    # dmake hands every ld it runs a support library (SGS_SUPPORT = <dmake's dir>/../lib[/64]/libmakestate.so.1), which
+    # reports the files ld read to .KEEP_STATE.  Its NEEDED libc resolves through its own RUNPATH or the host's lib
+    # dirs, and this build runs two lds on two libcs (gcc's, on the libc slice, for native links; the tools proto's, on
+    # the host's, for the kernel), so one of them always got a second libc and crashed at exit (SIGSEGV in
+    # __cxa_finalize, lx7, with the world's and the tools proto's libmakestate both).  dmake runs from a copy beside
+    # an empty support library instead (no NEEDED, no hooks: ld loads it and calls nothing).  That reporting only
+    # feeds a later incremental make; this build runs once in a fresh tree.
+    D="$WORK/dmk"; mkdir -p "$D/bin" "$D/lib/64" "$D/share/lib"
+    cp "$world/usr/bin/make" "$D/bin/make"; ln -s make "$D/bin/dmake"; ln -s "$world/usr/share/lib/make" "$D/share/lib/make"
+    echo 'int solnix_no_makestate;' > "$WORK/nomakestate.c"
+    $gcc/bin/gcc -m32 -shared -nostdlib -o "$D/lib/libmakestate.so.1" "$WORK/nomakestate.c"
+    $gcc/bin/gcc -m64 -shared -nostdlib -o "$D/lib/64/libmakestate.so.1" "$WORK/nomakestate.c"
+    for f in "$D/lib/libmakestate.so.1" "$D/lib/64/libmakestate.so.1"; do
+      [ -z "$(elfdump -d "$f" | awk '$2 == "NEEDED"')" ] || { echo "FATAL: $f NEEDs a library" >&2; exit 1; }
+    done
+    # libctf (ctfconvert, ctfmerge) dlopen()s zlib for compressed CTF, from the host's lib dir unless this names one
+    export LIBCTF_DECOMPRESSOR="$A/lib/libz.so.1"
 
     ROOT="$GATE/proto/root_i386"
     mkdir -p "$ROOT/usr/share/lib"
@@ -357,7 +456,8 @@ derivation {
     export TMPDIR="$CODEMGR_WS/../tmp"; mkdir -p "$TMPDIR"
     echo "RELEASE_BUILD=[''${RELEASE_BUILD-unset}] ONBLD_TOOLS=$ONBLD_TOOLS ROOT=$ROOT"
     [ "''${RELEASE_BUILD+set}" = set ] || { echo "FATAL: bldenv did not select non-DEBUG" >&2; exit 1; }
-    M=/opt/onbld/bin/i386/dmake
+    # bldenv's PATH: the tools proto, the world's make dir, then the world's dirs (see the bldenv edit above)
+    M=$MAKE
     echo "=== tools: bootstrap"; cd "$SRC/tools" && $M -e TARGET=install bootstrap
     echo "=== tools: install";   $M TOOLS_PROTO="$TOOLS_PROTO" -e install
     [ -x "$ONBLD_TOOLS/bin/amd64/ld" ] || { echo "FATAL: tools build left no $ONBLD_TOOLS/bin/amd64/ld" >&2; exit 1; }
@@ -393,7 +493,7 @@ derivation {
       ( cd "$(dirname "$f")" && $M "$d/$m" )
     done
     EOS
-    $onbld/bin/bldenv +d solnix.sh "bash $WORK/uts.sh"
+    MAKE=$D/bin/dmake SHELL=$bash/bin/bash $world/usr/bin/ksh93 "$WORK/bldenv" +d solnix.sh "$bash/bin/bash $WORK/uts.sh"
 
     # --- assertions on the result -------------------------------------------
     U=$ROOT/platform/i86pc/kernel/amd64/unix; G=$ROOT/kernel/amd64/genunix
