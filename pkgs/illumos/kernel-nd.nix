@@ -148,6 +148,7 @@
 , perl                  # Makefile.master's PERL (the crypto .pl -> .S steps) and the tree's perl scripts
 , python3               # Makefile.master's PYTHON3: onbld's py_compile step
 , nativeAdjunct         # zlib + sqlite + libxml2 (include/, lib/ 32-bit, lib/amd64): the native tools' libraries
+, trousersSrc           # TrouSerS 0.3.15's source: the tss/ headers tpm(4D) includes (illumos-gate's ADJUNCT_PROTO)
 , perlVersion ? "5.42"
 , perlVariant ? "-thread-multi"
 , buildRoot ? "/var/tmp"
@@ -178,7 +179,7 @@ derivation {
     url = "https://github.com/illumos/illumos-gate/archive/${rev}.tar.gz";
     sha256 = tarHash; narHash = srcHash; inherit tools;
   };
-  inherit gate rev world bash perl python3 nativeAdjunct perlVersion perlVariant buildRoot kernelVersion;
+  inherit gate rev world bash perl python3 nativeAdjunct trousersSrc perlVersion perlVariant buildRoot kernelVersion;
   gcc = gcc10;
   # The build's clock, from the source pin as nixpkgs does it (SOURCE_DATE_EPOCH = the newest mtime in the source,
   # and every entry of GitHub's tarball carries the commit's committer time).  bldenv fills RELEASE_DATE, which the
@@ -346,7 +347,7 @@ derivation {
       # no -k: the first error fails the build instead of scrolling past
       echo 'export MAKEFLAGS=e'
       echo "export DMAKE_MAX_JOBS=''${NIX_BUILD_CORES:-4}"
-      echo "export NATIVE_ADJUNCT=$WORK/adjunct"
+      echo "export NATIVE_ADJUNCT=$WORK/adjunct ADJUNCT_PROTO=$WORK/adjunct-proto"
       echo "export PERL=$perl/bin/perl PYTHON3=$python3/bin/python3 TOOLS_PYTHON=$python3/bin/python3"
       echo "export PYTHON3_VERSION=$(echo $python3/lib/python3.* | sed 's,.*/python,,')"
       echo "export PYTHON3_PKGVERS=-$(echo $python3/lib/python3.* | sed 's,.*/python,,; s,[.],,')"
@@ -375,6 +376,13 @@ derivation {
       $0 == "if [[ -f " e "/nightly.conf ]]; then" { print "if false; then"; n++; next }
       { print } END { exit n != 3 }' usr/src/tools/scripts/bldenv > "$WORK/bldenv" \
       || { echo "FATAL: bldenv's PATH, newtask or nightly.conf line not replaced" >&2; exit 1; }
+    # The tree's perl scripts that the build runs directly (genoffsets, ao_gendisp, sbdgenerr) name a host perl in
+    # their #! line; they get the store's, as nixpkgs' patchShebangs does.
+    for f in $(grep -rlE '^#! *[/](usr[/])?(perl5[/])?bin[/]perl( |$)' usr/src/tools usr/src/uts usr/src/cmd/sgs); do
+      sed -i -E "1s,^#! *[/](usr[/])?(perl5[/])?bin[/]perl,#!$perl/bin/perl," "$f"
+    done
+    head -1 usr/src/tools/scripts/genoffsets.pl | grep -qx "#!$perl/bin/perl" \
+      || { echo "FATAL: genoffsets.pl's #! line not replaced" >&2; exit 1; }
     # the two Makefiles that run their recipes with ksh93, and kmdb's terminal-table generator, which sets its own PATH
     # (tput and nawk; tput reads the terminfo the build copies in below through TERMINFO)
     sed -i "s,^SHELL=[[:space:]]*[/]usr[/]bin[/]ksh93\$,SHELL= $world/usr/bin/ksh93," \
@@ -417,6 +425,11 @@ derivation {
     for f in include/zlib.h include/sqlite3.h include/libxml2 lib/libz.so lib/libxml2.so lib/libsqlite3.so; do
       [ -e "$A/$f" ] || { echo "FATAL: NATIVE_ADJUNCT has no $f" >&2; exit 1; }
     done
+    # ADJUNCT_PROTO: headers from outside the gate.  Only tpm(4D) uses it, for TrouSerS' tss/ headers (OI's
+    # library/security/trousers installs them with the CRs of the upstream tarball stripped).
+    mkdir -p "$WORK/adjunct-proto/usr/include/tss"
+    for f in "$trousersSrc"/src/include/tss/*.h; do tr -d '\r' < "$f" > "$WORK/adjunct-proto/usr/include/tss/''${f##*/}"; done
+    [ -f "$WORK/adjunct-proto/usr/include/tss/platform.h" ] || { echo "FATAL: no TrouSerS tss/platform.h" >&2; exit 1; }
     printf '#!%s\nexec %s -traditional-cpp "$@"\n' "$world/usr/bin/sh" "$gcc/bin/cpp" > "$WORK/cppbin/cpp"
     chmod +x "$WORK/cppbin/cpp"
     # dmake hands every ld it runs a support library (SGS_SUPPORT = <dmake's dir>/../lib[/64]/libmakestate.so.1), which

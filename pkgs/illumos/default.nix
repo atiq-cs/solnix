@@ -398,7 +398,11 @@ let
   # perl, python3, and the native tools' libraries (the tools proto links zlib, sqlite and libxml2; illumos-gate takes
   # them from the host's usr, its NATIVE_ADJUNCT).
   kernelNdArgs = { gate = gate'; tools = kmodPath; inherit world gcc10; inherit (srcPkgs) bash; inherit (cliBase) perl python3;
-    nativeAdjunct = [ srcPkgs.zlib cliBase.sqlite srcPkgs.libxml2 ]; };
+    nativeAdjunct = [ srcPkgs.zlib cliBase.sqlite srcPkgs.libxml2 ];
+    trousersSrc = import ./fetch-tarball.nix { name = "trousers-0.3.15-source"; tools = kmodPath;
+      url = "https://sourceforge.net/projects/trousers/files/trousers/0.3.15/trousers-0.3.15.tar.gz/download";
+      sha256 = "1e5be93e518372acf1d92d2f567d01a46fdb0b730487e544e6fb896c59cac77f";
+      narHash = "1ipzg3gi6gmx9nr4sqnzvy3fl5bzdn4pkbiym0sa78402gyffkxp"; }; };
   # kernelNd's source with kernelNd's patches applied (./kernel-src-patched.nix): the headers every out-of-tree
   # module compiles against.  kernelNd.src alone is the bare tarball, whose structs (vnode_t, proc_t, ...) are not
   # the running kernel's.
