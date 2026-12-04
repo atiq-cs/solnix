@@ -61,7 +61,8 @@ gate's `install_h` would have put there. Only the 64-bit libc and its six sparcv
 - **`___SUNW_dof` is 7616 vs 7560 bytes.** The DOF that `dtrace -G` builds names 18 temporaries `$dtrace<pid>.`; OI's pid had
   8 digits and ours 5 (18 × 3 bytes, 8-byte aligned). The DOF has the same 9 sections and the same probe tables.
   With `-xstrip` (sv9dof1) it is 6199 bytes: the 7 loadable sections, byte-identical to the unstripped build's but for those
-  temporaries' names, and no utsname or comments section. Outside the DOF only the sizes that follow it move (the text
+  temporaries' names, and no utsname or comments section.  The number in a name isn't a pid: libdtrace's dt_link.c uses
+  `ftok(object)`, the object file's device and inode bits, so it differs per build tree; it names no host. Outside the DOF only the sizes that follow it move (the text
   segment's file and memory size, `_etext`, `___SUNW_dof`'s symbol size); the section list, `.dynamic` and every other symbol
   are unchanged, and `sv9libc-check.sh` passes as before (scanner clean, sodt rc 0; OI's libc rc 139).
 - **Fix A works on the real library:**
