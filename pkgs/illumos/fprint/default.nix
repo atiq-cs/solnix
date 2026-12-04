@@ -113,6 +113,9 @@ rec {
   # ./libfprint-1.94.10-goodixmoc-crc-read-return.patch: upstream 19719bf2.  goodixmoc's receive callback carried on after
   # "Package crc read failed" and failed its freed command machine again, so fprintd crashed during enrolment on lixi
   # (2026-12-03).  Its goodixmoc-receive test fails without the return.
+  # ./libfprint-1.94.10-close-usb-on-failed-open.patch: upstream MR !691 (issue #905, unmerged).  A driver open that failed
+  # left the GUsbDevice open, so after one bad read in goodixmoc's open every later Claim failed "Device 27c6:6594 is already
+  # open" until fprintd restarted (lixi, 2026-12-04).  Its /goodixmoc/open/after_failed_open test fails without the close.
   libfprint = mkSrcPkg {
     pname = "libfprint"; version = "1.94.10";
     src = fetch "https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v1.94.10/libfprint-v1.94.10.tar.gz" "8d5b202e836f69076c90ead0a654b0ee275788922359ebc9d7706bb5cde7ca54";
@@ -122,12 +125,14 @@ rec {
       patch -p1 < ${./libfprint-1.94.10-wakeup-no-port-path.patch}
       patch -p1 < ${./libfprint-1.94.10-usb-reset-not-supported.patch}
       patch -p1 < ${./libfprint-1.94.10-goodixmoc-crc-read-return.patch}
+      patch -p1 < ${./libfprint-1.94.10-close-usb-on-failed-open.patch}
       "$BASH" ${../version-script-mapfile.sh} wrap
       ${mesonBuild "-Ddrivers=all -Dudev_rules=disabled -Dudev_hwdb=disabled -Dgtk-examples=false -Ddoc=false -Dintrospection=true -Dinstalled-tests=false"}
       ${mesonTests "" "fpi-ssm fpi-device fpi-usb goodixmoc-receive fp-context fp-device udev-hwdb"}
       ${chk ''_b/tests/test-fpi-device -p /driver/configure_wakeup/no_parent'' "^ok [0-9]+ /driver/configure_wakeup/no_parent$"}
       ${chk ''_b/tests/test-fpi-usb -p /usb/device_reset/not_supported'' "^ok [0-9]+ /usb/device_reset/not_supported$"}
       ${chk ''_b/tests/test-goodixmoc-receive -p /goodixmoc/receive/package_too_long'' "^ok [0-9]+ /goodixmoc/receive/package_too_long$"}
+      ${chk ''_b/tests/test-goodixmoc-receive -p /goodixmoc/open/after_failed_open'' "^ok [0-9]+ /goodixmoc/open/after_failed_open$"}
       ${chk ''_b/libfprint/fprint-list-supported-devices | grep -F "27c6:6594"'' "^27c6:6594 \\| Goodix MOC Fingerprint Sensor$"}
     '';
   };
