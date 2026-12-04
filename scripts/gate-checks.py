@@ -1438,6 +1438,7 @@ _GCC_SYSROOT = (r"bin/[^/]+|libexec/gcc/[^/]+/[0-9.]+/[^/]+|lib/((amd64|sparcv9)
 _CLANG_WRAPPER = r"bin/clang(\+\+|-cpp)?"
 TOOLCHAIN_FILES = {
     # gcc's driver, cc1, specs and target libraries name --with-sysroot (x86_64, aarch64 and sparcv9 builds alike)
+    ("gcc-10.5.0", "proto"): _GCC_SYSROOT,   # the kernel's compiler (gcc10, kernel-nd)
     ("gcc-14.3.0", "proto"): _GCC_SYSROOT,
     ("gcc-15.3.0", "proto"): _GCC_SYSROOT,
     # the wrapper scripts exec clang --sysroot=<proto> --gcc-toolchain=<gcc-15.3.0>
@@ -2417,6 +2418,8 @@ def selftest_out():
                    Dd(bin=Dd(gcc=R(b"\x7fELF\0" + PX + b"/usr/include\0", True)), lib=Dd(gcc=Dd(**{"x86_64-pc-solaris2.11": Dd(**{"15.3.0": Dd(**{"include-fixed": Dd(**{"stdio.h": R(b"/* " + PX + b"/usr/include/stdio.h */\n")})})})}))), True),
                   ("NEG B20 gcc-15.3.0: the proto in a file outside its reviewed set (share/doc)", "gcc-15.3.0",
                    Dd(share=Dd(doc=Dd(build=R(b"configured --with-sysroot=" + PX + b"\n")))), False),
+                  ("B20 gcc-10.5.0 (the kernel's gcc10): its driver names the sysroot", "gcc-10.5.0",
+                   Dd(bin=Dd(gcc=R(b"\x7fELF\0" + PX + b"/usr/include\0", True))), True),
                   ("NEG B20 gcc-16.1.0: the same driver bytes, a compiler not on the list", "gcc-16.1.0",
                    Dd(bin=Dd(gcc=R(b"\x7fELF\0" + PX + b"/usr/include\0", True))), False),
                   ("B20 clang-wrapper-21.1.8: bin/clang names the proto and gcc (6v5dfsrp)", "clang-wrapper-21.1.8", Dd(bin=Dd(clang=R(wrap(), True))), True),
