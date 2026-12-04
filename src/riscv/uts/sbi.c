@@ -39,6 +39,7 @@
 #define	SBI_EXT_HSM		0x48534DUL	/* "HSM" hart state mgmt */
 #define	SBI_EXT_IPI		0x735049UL	/* "sPI" inter-processor IPI */
 #define	SBI_EXT_DBCN		0x4442434EUL	/* "DBCN" debug console */
+#define	SBI_EXT_RFENCE		0x52464E43UL	/* "RFNC" remote fences */
 
 /* SBI Base (0x10) function IDs. */
 #define	SBI_BASE_PROBE_EXTENSION	3UL
@@ -52,6 +53,9 @@
 
 /* SBI IPI (0x735049) function IDs. */
 #define	SBI_IPI_SEND_IPI		0UL
+
+/* RFENCE (0x52464E43) function IDs. */
+#define	SBI_RFENCE_REMOTE_FENCE_I	0UL
 
 /* DBCN (0x4442434E) function IDs. */
 #define	SBI_DBCN_CONSOLE_WRITE		0UL
@@ -290,6 +294,23 @@ sbi_send_ipi(unsigned long hart_mask, unsigned long hart_mask_base)
 
 	ret = sbi_ecall(SBI_EXT_IPI, SBI_IPI_SEND_IPI, hart_mask,
 	    hart_mask_base, 0);
+	return (ret.error);
+}
+
+/*
+ * sbi_remote_fence_i_all() issues SBI RFENCE (EID 0x52464E43, FID 0) with
+ * hart_mask_base = -1, which the SBI spec defines as "every available hart",
+ * the calling hart included. The firmware runs fence.i on each of them before
+ * the call returns. The caller must already have ordered its stores with a
+ * data fence; the ISA manual asks for that before remote harts fence.i.
+ * Returns the SBI error (0 == success).
+ */
+long
+sbi_remote_fence_i_all(void)
+{
+	sbiret_t ret;
+
+	ret = sbi_ecall(SBI_EXT_RFENCE, SBI_RFENCE_REMOTE_FENCE_I, 0, -1UL, 0);
 	return (ret.error);
 }
 

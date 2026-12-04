@@ -39,13 +39,13 @@
  * property of the booted hardware, not of the build. cmo_init reads it from the
  * DT once at startup; every cmo_* call then dispatches on the result.
  *
- * Cross-hart instruction-cache sync uses a local `fence.i`; a full SMP kernel
- * broadcasts an icache fence to the other harts (SBI remote-fence-i or an
- * IPI). Single-hart bring-up and the selftest are correct with the local
- * fence; the SMP broadcast is added when the K1 runs multi-hart.
+ * Instruction-cache sync (sync_icache) runs a local `fence.i` and then asks
+ * the SBI to run one on every other hart, because a stale line can sit in any
+ * hart's I-cache, not only the one that wrote the code.
  */
 
 #include "cmo.h"
+#include "sbi.h"
 
 extern void sbi_console_puts(const char *s);
 extern void kputhex(unsigned long v);
@@ -159,12 +159,26 @@ sync_data_memory(void *addr, unsigned long len)
 	cmo_dcache_clean((unsigned long)addr, len);
 }
 
+/*
+ * sync_icache: make the instructions just stored at [addr, addr+len) (a kernel
+ * VA, which for a user page is its identity-mapped PA) fetchable on every hart.
+ * RISC-V lets any hart keep an I-cache that does not snoop stores, so a page
+ * whose old contents were once executed, then freed and reused, can still hit
+ * stale lines on any hart that ran them.
+ *
+ * Every cmo_dcache_clean backend ends with a data fence, which is the fence
+ * the ISA manual asks for before remote harts run fence.i. A failed SBI call
+ * leaves the remote harts stale, and nothing here can recover from that, so it
+ * is reported and not retried.
+ */
 void
 sync_icache(void *addr, unsigned long len)
 {
 	cmo_dcache_clean((unsigned long)addr, len);
 	cmo_icache_invalidate((unsigned long)addr, len);
 	__asm__ __volatile__("fence.i" ::: "memory");
+	if (sbi_remote_fence_i_all() != 0)
+		sbi_console_puts("[cmo] sync_icache: SBI remote fence.i failed\n");
 }
 
 /*

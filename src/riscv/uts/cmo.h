@@ -285,8 +285,8 @@ cmo_dcache_flush(unsigned long addr, unsigned long size)
 
 /*
  * Zicbom has no instruction-cache-invalidate op, so the portable icache sync is
- * `fence.i'; only the T-Head backend has a range op. (Cross-hart broadcast via
- * SBI remote-fence-i is added for SMP -- see cmo.c.)
+ * `fence.i'; only the T-Head backend has a range op. This is the local half;
+ * sync_icache() in cmo.c adds the other harts.
  */
 static inline void
 cmo_icache_invalidate(unsigned long addr, unsigned long size)
