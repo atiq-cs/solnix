@@ -105,6 +105,9 @@ echo "== link (riscv.ld @ 0x80200000) =="
 	k3rtc.o k3misc.o k3ufs.o k3dev.o \
 	virtio_gpu.o fb.o
 
+echo "== device accessors: no AMO or LR/SC (mmio-noamo-check.sh) =="
+./mmio-noamo-check.sh "$OBJDUMP" "$OUT"
+
 echo "== image info =="
 file "$OUT" || true
 "$OBJDUMP" -h "$OUT" 2>/dev/null | sed -n '1,20p' || true
