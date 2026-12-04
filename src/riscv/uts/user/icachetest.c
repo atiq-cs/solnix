@@ -21,9 +21,9 @@
  *   3. sleep until we're back on X and call it: anything but V+1 is stale.
  * A round counts only if getcpuid() confirms both moves and still reads X
  * after the call. The kernel has one shared run queue and a yield with nothing
- * else runnable returns at once, so a lone process never changes harts; two
- * spinning children keep three threads runnable on two harts, and the clock
- * tick then moves this one between them.
+ * else runnable returns at once, so a lone process never changes harts; one
+ * spinning child per online hart keeps more threads runnable than there are
+ * harts, and the clock tick then moves this one between them.
  *
  * The test runs three sync modes. "syscall" is sync_instruction_memory() and
  * must never see a stale value. "local" (a user-mode fence.i on Y only) and
@@ -37,6 +37,7 @@
 
 #define	ROUNDS		8
 #define	MOVE_TRIES	4000	/* 1 ms sleeps while waiting for a migration */
+#define	MAXKIDS		64	/* the kernel's MAXCPU */
 
 #define	MODE_SYSCALL	0
 #define	MODE_LOCAL	1
@@ -158,14 +159,26 @@ spinner(void)
 int
 main(int argc, char **argv)
 {
-	int m, done, stale, harts_seen = 0, first, i, st;
-	int kids[2];
+	int m, done, stale, harts_seen = 0, first, i, st, nkids, forked = 0;
+	int kids[MAXKIDS];
+	unsigned int ncpu = 0;
 
 	(void) argc; (void) argv;
 	printf("[icachetest] start: pid %d on hart %d\n", getpid(), getcpuid());
-	for (i = 0; i < 2; i++)
+	/* SYS_pset(207), PSET_INFO=3: a3 = &numcpus, as porttest reads it. */
+	if (__sys6(207, 3, 0, 0, (long)&ncpu, 0, 0) != 0 || ncpu < 2) {
+		printf("ICACHETEST SKIP: needs 2 or more online harts (%u)\n",
+		    ncpu);
+		return (0);
+	}
+	nkids = ncpu < MAXKIDS ? (int)ncpu : MAXKIDS;
+	for (i = 0; i < nkids; i++) {
 		kids[i] = spinner();
-	check(kids[0] > 0 && kids[1] > 0, "fork two spinners to force migration");
+		if (kids[i] > 0)
+			forked++;
+	}
+	printf("  %u harts online, %d spinners\n", ncpu, forked);
+	check(forked == nkids, "fork one spinner per hart to force migration");
 
 	/* Same hart: write, sync, run; rewrite, sync, run. */
 	emit(42, MODE_SYSCALL);
@@ -195,7 +208,7 @@ main(int argc, char **argv)
 		}
 	}
 
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < nkids; i++) {
 		if (kids[i] > 0) {
 			kill(kids[i], SIGKILL);
 			waitpid(kids[i], &st, 0);

@@ -81,8 +81,9 @@ and fence.i every hart even with no TLB entries to flush.
 
 The boot gate `/bin/icachetest` writes `addi a0, zero, V; ret`, syncs, runs it,
 and then for 8 rounds runs the code on one hart, rewrites and syncs it on
-another, and runs it again on the first. Under QEMU virt `-smp 2` all 8 rounds
-cross harts and none sees stale code. Its two negative controls (a user
+another, and runs it again on the first; one spinning child per online hart
+keeps the scheduler moving it. Under QEMU virt `-smp 2` and `-smp 4` all 8
+rounds cross harts and none sees stale code; with one hart it reports SKIP. Its two negative controls (a user
 `fence.i` on the writing hart only, and no sync at all) also see no stale code
 under QEMU, because QEMU's TCG has no I-cache to go stale: a store to a page
 that holds translated code drops those translations. The test only shows a
