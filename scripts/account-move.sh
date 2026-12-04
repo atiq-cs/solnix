@@ -25,6 +25,8 @@
 #   account-move.sh setup-target              # key pair + solnix-ssh-<to> + solnix-quarantine-<to> in the new account
 #   account-move.sh move|stage <host>         # the stage: drain -> snapshot -> share -> copy -> register ->
 #                                             # quarantine launch -> identity check
+#   account-move.sh stage-from-copy <host>    # the old account is gone: steps register -> identity check from the
+#                                             # new account's own copy ($MOVE_DIR/<host>/snap.id, orig.id on record)
 #   account-move.sh cut <host>                # identity gate -> real SG -> wrapper IP flip -> enable -> first tick
 #   account-move.sh ips                       # the new public IPs, as a table to send infra
 #   account-move.sh status                    # per-host stage, and the case (A ids kept / B fallback) for infra
@@ -289,14 +291,16 @@ drain() {
 	die "drain timeout (40 min): the original is still building; it was NOT disabled"
 }
 
-cmd_move() {
+# The start of every stage: the host's row, its state directory, the builder order and the stage markers.  Sets H,
+# AR, RD, TY, IPF, KH, BLD, D and prev for the caller; returns 1 when the host is already staged.
+stage_prep() {
 	H=$1
 	host_row "$H" > /dev/null || die "unknown host $H"
 	read -r _ AR RD TY IPF KH BLD <<< "$(host_row "$H")"
 	D=$MOVE_DIR/$H
 	mkdir -p "$D"
 	# Builders one at a time, in the promised order x2 -> x1 -> dixa.
-	local prev=""
+	prev=""
 	if [ "$BLD" = yes ]; then
 		for h in $BUILDERS; do [ "$h" = "$H" ] && break; prev=$h; done
 		[ -z "$prev" ] || [ -e "$MOVE_DIR/$prev/CUT" ] || die "$prev is not cut over yet (builder order: $BUILDERS)"
@@ -307,8 +311,12 @@ cmd_move() {
 	# Staged already: a rerun would turn the clone's builder off again (step 8), after 'cut' may have enabled it.
 	if [ -e "$D/MOVED" ]; then
 		log "already staged (identity checked): run 'cut $H'"
-		return 0
+		return 1
 	fi
+}
+
+cmd_move() {
+	stage_prep "$1" || return 0
 	# 1. The original's identity, read now, through its wrapper (whose known_hosts pins its key), and its address
 	#    (the cut reads the original there after it has flipped the wrapper to the clone).
 	[ -s "$D/orig.ip" ] || cp "$IPF" "$D/orig.ip"
@@ -360,6 +368,12 @@ cmd_move() {
 	done
 	[ -s "$D/snap.id" ] || die "no completed copy after 3 tries"
 	S=$(cat "$D/snap.id")
+	stage_clone
+}
+
+# Steps 6-9 of a stage, all in the new account: register the copy S, launch it into quarantine, turn its builder
+# off at first login and check its identity against $D/orig.id.  Uses the caller's H, AR, RD, TY, KH, BLD, D and S.
+stage_clone() {
 	# 6. Register (uefi, ena, IMDSv2 only) and launch into quarantine (ssh in, no egress).
 	if [ ! -s "$D/ami.id" ]; then
 		to ec2 register-image --name "$H-$TO_NAME-$(date -u +%Y%m%dT%H%MZ)" --architecture "$AR" --boot-mode uefi \
@@ -408,6 +422,31 @@ cmd_move() {
 	touch "$D/MOVED"
 }
 
+# The stage when the old account is gone (its credentials ended before the final snapshots completed): from a
+# snapshot the NEW account already owns ($D/snap.id), checked against the identity on record ($D/orig.id, written by
+# the operator from the record of the original; fvote has none and gets the host-key check only).  Neither the old
+# account nor the original may still answer: one key, one claimant.
+cmd_stage_from_copy() {
+	stage_prep "$1" || return 0
+	[ -s "$D/snap.id" ] || die "no $D/snap.id: write the new account's copy of the snapshot there"
+	[ "$H" = fvote-oi-x86 ] || [ -s "$D/orig.id" ] || die "no $D/orig.id: write the identity on record there"
+	S=$(cat "$D/snap.id")
+	local own st
+	read -r own st <<< "$(to ec2 describe-snapshots --snapshot-ids "$S" --query 'Snapshots[0].[OwnerId,State]' --output text)"
+	[ "$own $st" = "$TO_ACCOUNT completed" ] || die "$S is '$own $st', not a completed snapshot of $TO_ACCOUNT"
+	# The original's address and its pinned key come from its wrapper, which still names the old account's host.
+	[ -s "$D/orig.ip" ] || cp "$IPF" "$D/orig.ip"
+	if [ ! -s "$D/orig-gone.at" ]; then
+		if AWS_PROFILE=$FROM_PROFILE timeout 60 aws sts get-caller-identity > /dev/null 2>&1; then
+			die "the old account $FROM_PROFILE still answers: use 'stage $H'"
+		fi
+		if T=30 orig_sh true 2> /dev/null; then die "the original still answers at $(cat "$D/orig.ip")"; fi
+		date -u +%FT%TZ > "$D/orig-gone.at"
+		log "old account and original ($(cat "$D/orig.ip")) unreachable at $(cat "$D/orig-gone.at"); staging from $S"
+	fi
+	stage_clone
+}
+
 cmd_cut() {
 	H=$1
 	host_row "$H" > /dev/null || die "unknown host $H"
@@ -417,8 +456,12 @@ cmd_cut() {
 	grep -qE "$H: (IDENTITY MATCH|HOST KEY MATCH)" "$MOVE_DIR/move.log" || die "no identity match logged for $H"
 	[ ! -e "$D/CUT" ] || die "$H is already cut over"
 	if [ "$BLD" = yes ]; then
-		[ -s "$D/orig-disabled.at" ] || die "the original's builder was not recorded as disabled"
-		[ "$(T=60 orig_at "$ST_CMD")" = "false disabled 0" ] || die "the ORIGINAL's builder is running again"
+		if [ -s "$D/orig-gone.at" ]; then
+			if T=30 orig_at true 2> /dev/null; then die "the ORIGINAL answers at $(cat "$D/orig.ip") again"; fi
+		else
+			[ -s "$D/orig-disabled.at" ] || die "the original's builder was not recorded as disabled"
+			[ "$(T=60 orig_at "$ST_CMD")" = "false disabled 0" ] || die "the ORIGINAL's builder is running again"
+		fi
 		# A rerun after the enable (no plan line in time) goes straight back to watching the tick.
 		[ -s "$D/enabled.at" ] || [ "$(T=60 clone_sh "$ST_CMD")" = "false disabled 0" ] || die "the clone's builder is not off"
 	fi
@@ -463,7 +506,9 @@ cmd_cut() {
 	grep -E 'builder: (egress|eval|plan)' "$D/tick.txt" | head -8 | sed 's/^/    /' | tee -a "$D/cut.log" >&2
 	grep -q 'builder: plan:' "$D/tick.txt" || die "no plan line in 30 min after the enable ($D/tick.txt)"
 	touch "$D/CUT"
-	log "cut over: first tick done; dark $(( ($(date -u +%s) - $(date -u -d "$(cat "$D/orig-disabled.at")" +%s)) / 60 )) min"
+	local since=$D/orig-disabled.at
+	[ -s "$since" ] || since=$D/orig-gone.at
+	log "cut over: first tick done; dark $(( ($(date -u +%s) - $(date -u -d "$(cat "$since")" +%s)) / 60 )) min (since ${since##*/})"
 }
 
 cmd_ips() {
@@ -501,6 +546,8 @@ cmd_status() {
 	local x2at=$MOVE_DIR/x2/orig-disabled.at
 	if [ "$n" = 3 ]; then
 		echo "CASE A: ids kept (x2, x1, dixa cut over in the new account with their own host keys)"
+	elif [ -s "$MOVE_DIR/x2/orig-gone.at" ]; then
+		echo "CASE A in progress, from copies: $n of 3 builders cut over"
 	elif [ -s "$x2at" ] && [ "$(date -u -d "$(cat "$x2at")" +%s)" -lt "$(date -u -d "$DECIDE_BY" +%s)" ]; then
 		echo "CASE A in progress: $n of 3 builders cut over (x2 drained before $DECIDE_BY)"
 	elif [ "$(date -u +%s)" -lt "$(date -u -d "$DECIDE_BY" +%s)" ]; then
@@ -581,9 +628,10 @@ case ${1:-} in
 preflight) cmd_preflight ;;
 setup-target) : "${SUBNET:?set SUBNET (preflight prints it)}"; cmd_setup_target ;;
 move | stage) : "${SUBNET:?set SUBNET}"; cmd_move "${2:?host}" ;;
+stage-from-copy) : "${SUBNET:?set SUBNET}"; cmd_stage_from_copy "${2:?host}" ;;
 cut) cmd_cut "${2:?host}" ;;
 ips) cmd_ips | tee "$MOVE_DIR/ips-for-infra.tsv" ;;
 status) cmd_status ;;
 dryrun) cmd_dryrun "${2:?host}" ;;
-*) sed -n '2,44p' "$0" >&2; exit 2 ;;
+*) sed -n '2,46p' "$0" >&2; exit 2 ;;
 esac
