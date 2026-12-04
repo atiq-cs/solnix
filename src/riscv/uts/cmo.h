@@ -317,6 +317,16 @@ cmo_dma_inv(unsigned long addr, unsigned long size)
 	cmo_dcache_invalidate(addr, size);
 }
 
+/*
+ * cmo_dma_sync(kva, len, whom): the cache half of ddi_dma_sync(9F) for a DMA
+ * buffer at kernel VA `kva', with illumos's `whom' values. Returns 0, or -1
+ * for an unknown `whom'.
+ */
+#define	DDI_DMA_SYNC_FORDEV	0x0	/* CPU wrote it; the device reads next */
+#define	DDI_DMA_SYNC_FORCPU	0x1	/* the device wrote it; the CPU reads */
+#define	DDI_DMA_SYNC_FORKERNEL	0x2	/* as FORCPU, for a kernel reader */
+int cmo_dma_sync(unsigned long kva, unsigned long len, unsigned int whom);
+
 void sync_data_memory(void *addr, unsigned long len);
 void sync_icache(void *addr, unsigned long len);
 int cmo_selftest(void);

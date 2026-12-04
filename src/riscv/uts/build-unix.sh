@@ -108,6 +108,22 @@ echo "== link (riscv.ld @ 0x80200000) =="
 echo "== device accessors: no AMO or LR/SC (mmio-noamo-check.sh) =="
 ./mmio-noamo-check.sh "$OBJDUMP" "$OUT"
 
+# cmo.h writes the Zicbom ops as .insn words so the kernel's -march needs no
+# _zicbom. Assemble a caller of each with _zicbom on: objdump then names the
+# words, and each must decode as the cbo.* op its helper claims to be.
+echo "== Zicbom encodings in cmo.h decode as cbo.clean/inval/flush =="
+CBO_DIS="$(printf '#include "cmo.h"\nint cmo_backend;\n%s\n%s\n%s\n' \
+	'void c(unsigned long a) { zicbom_dcache_clean(a, 1); }' \
+	'void i(unsigned long a) { zicbom_dcache_invalidate(a, 1); }' \
+	'void f(unsigned long a) { zicbom_dcache_flush(a, 1); }' |
+	"$CC" ${CFLAGS/rv64gc_zifencei/rv64gc_zifencei_zicbom} -x c -c -o cbo-check.o - &&
+	"$OBJDUMP" -d cbo-check.o)"
+for fn in c:cbo.clean i:cbo.inval f:cbo.flush; do
+	printf '%s\n' "$CBO_DIS" | sed -n "/<${fn%%:*}>:/,/ret/p" | grep -q "${fn#*:}" || {
+		echo "FAIL: zicbom helper ${fn%%:*} does not emit ${fn#*:}" >&2; exit 1; }
+done
+echo "  OK: zicbom_dcache_{clean,invalidate,flush} emit cbo.{clean,inval,flush}"
+
 echo "== image info =="
 file "$OUT" || true
 "$OBJDUMP" -h "$OUT" 2>/dev/null | sed -n '1,20p' || true

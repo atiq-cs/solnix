@@ -66,6 +66,11 @@ int cmo_backend = CMO_NONE;
 extern long fdt_find_compatible(unsigned long dtb, const char *pfx);
 extern int fdt_node_prop_str(unsigned long dtb, long node_off,
     const char *name, const char **out);
+extern long fdt_find_node_named(unsigned long dtb, const char *pfx);
+extern int fdt_node_prop_u32(unsigned long dtb, long node_off,
+    const char *name, int def);
+extern int fdt_node_prop_has_str(unsigned long dtb, long node_off,
+    const char *name, const char *str);
 
 const char *
 cmo_backend_name(void)
@@ -104,10 +109,11 @@ str_has(const char *hay, const char *needle)
  *
  * The decision procedure, in priority order, and why:
  *
- *   1. `riscv,isa` on cpu@0 lists `zicbom` -> Zicbom. It is the ratified
- *      extension, so prefer it whenever the hardware advertises it. QEMU's
- *      default rv64 CPU lands here (its DT lists zicbom/zicboz), which is what
- *      makes the DMA paths work under emulation.
+ *   1. cpu@0 lists `zicbom` in `riscv,isa-extensions` or in the `riscv,isa`
+ *      string -> Zicbom. It is the ratified extension, so prefer it whenever
+ *      the hardware advertises it. The K3's vendor DT lists it only in
+ *      isa-extensions (its riscv,isa is "rv64imafdcvh"); QEMU's lists it in
+ *      both.
  *   2. The CPU compatible names a T-Head core (`thead,...`) -> the custom ops.
  *      T-Head parts predate Zicbom and do not advertise it.
  *   3. Otherwise CMO_NONE: assume coherent DMA and issue only the fence.
@@ -128,11 +134,23 @@ cmo_init(unsigned long dtb)
 	cmo_backend = CMO_NONE;
 
 	if (dtb != 0) {
-		cpu = fdt_find_compatible(dtb, "riscv");
+		/*
+		 * By node name: a compatible search for "riscv" would match
+		 * the root's "riscv-virtio" on QEMU and read no ISA at all.
+		 */
+		cpu = fdt_find_node_named(dtb, "cpu@");
+		if (cpu >= 0 && fdt_node_prop_has_str(dtb, cpu,
+		    "riscv,isa-extensions", "zicbom"))
+			cmo_backend = CMO_BACKEND_ZICBOM;
 		if (cpu >= 0 && fdt_node_prop_str(dtb, cpu, "riscv,isa", &isa)) {
 			if (str_has(isa, "zicbom"))
 				cmo_backend = CMO_BACKEND_ZICBOM;
 		}
+		/* The range loops step DCACHE_LINE: a smaller block is missed. */
+		if (cmo_backend == CMO_BACKEND_ZICBOM && fdt_node_prop_u32(dtb,
+		    cpu, "riscv,cbom-block-size", DCACHE_LINE) < DCACHE_LINE)
+			sbi_console_puts("[cmo] WARNING: riscv,cbom-block-size "
+			    "is below 64; cache maintenance skips blocks\n");
 		if (cmo_backend == CMO_NONE && cpu >= 0) {
 			const char *compat = 0;
 
@@ -151,6 +169,36 @@ cmo_init(unsigned long dtb)
 	}
 	sbi_console_puts("\n");
 	return (cmo_backend);
+}
+
+/*
+ * cmo_dma_sync: what ddi_dma_sync(9F) does to the caches on this kernel. On a
+ * Zicbom hart, FORDEV runs cbo.clean over every 64-byte block of the buffer
+ * (dirty lines reach memory, where the device reads), and FORCPU/FORKERNEL run
+ * cbo.inval (the CPU's next load comes from memory, where the device wrote).
+ * A hart with no CMO backend gets only the data fence, which is all a coherent
+ * platform needs.
+ *
+ * This kernel has no DMA handle type yet; when one lands, ddi_dma_sync(h, off,
+ * len, whom) is this call on the handle's KVA + off.
+ *
+ * NB: cbo.inval drops dirty bytes that share a block with the buffer, so a
+ * buffer synced FORCPU must start and end on 64-byte boundaries.
+ */
+int
+cmo_dma_sync(unsigned long kva, unsigned long len, unsigned int whom)
+{
+	switch (whom) {
+	case DDI_DMA_SYNC_FORDEV:
+		cmo_dcache_clean(kva, len);
+		return (0);
+	case DDI_DMA_SYNC_FORCPU:
+	case DDI_DMA_SYNC_FORKERNEL:
+		cmo_dcache_invalidate(kva, len);
+		return (0);
+	default:
+		return (-1);
+	}
 }
 
 void
@@ -193,7 +241,7 @@ sync_icache(void *addr, unsigned long len)
 int
 cmo_selftest(void)
 {
-	static volatile unsigned long buf[16];
+	static volatile unsigned long buf[16] __attribute__((aligned(64)));
 	int i, ok = 1;
 
 	for (i = 0; i < 16; i++)
@@ -203,6 +251,16 @@ cmo_selftest(void)
 	cmo_dma_wb((unsigned long)buf, sizeof (buf));
 	/* invalidate (CPU would re-read what a device wrote) */
 	cmo_dma_inv((unsigned long)buf, sizeof (buf));
+
+	/* The ddi_dma_sync(9F) path: each `whom', and a refusal for a bad one. */
+	if (cmo_dma_sync((unsigned long)buf, sizeof (buf),
+	    DDI_DMA_SYNC_FORDEV) != 0 ||
+	    cmo_dma_sync((unsigned long)buf, sizeof (buf),
+	    DDI_DMA_SYNC_FORCPU) != 0 ||
+	    cmo_dma_sync((unsigned long)buf, sizeof (buf),
+	    DDI_DMA_SYNC_FORKERNEL) != 0 ||
+	    cmo_dma_sync((unsigned long)buf, sizeof (buf), 3) != -1)
+		ok = 0;
 
 	for (i = 0; i < 16; i++)
 		if (buf[i] != (0x5041474544554d50UL ^ (unsigned long)i))
