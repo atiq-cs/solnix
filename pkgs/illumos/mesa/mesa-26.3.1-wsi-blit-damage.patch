@@ -1,0 +1,572 @@
+diff --git a/src/nouveau/vulkan/nvk_drirc_gen.py b/src/nouveau/vulkan/nvk_drirc_gen.py
+index f6dc8a6..b369a4c 100644
+--- a/src/nouveau/vulkan/nvk_drirc_gen.py
++++ b/src/nouveau/vulkan/nvk_drirc_gen.py
+@@ -45,7 +45,8 @@ def declare_options():
+     drirc_gen.add_common_vk_options(debug_options, features_options, misc_options,
+                                     valid_options=VALID_COMMON_VK_OPTIONS,
+                                     defaults={"heap_memory_percent": 0.75})
+-    drirc_gen.add_common_vk_wsi_options(debug_options, performance_options)
++    drirc_gen.add_common_vk_wsi_options(debug_options, performance_options,
++                                        defaults={"vk_wsi_blit_damage_only": True})
+ 
+     return [
+         drirc_gen.DrircSection("Debugging", debug_options, c_name="debug"),
+diff --git a/src/util/drirc_gen.py b/src/util/drirc_gen.py
+index b1d79fc..81b208f 100644
+--- a/src/util/drirc_gen.py
++++ b/src/util/drirc_gen.py
+@@ -410,6 +410,8 @@ def add_common_vk_wsi_options(debug_options, performance_options, defaults=None)
+           "Force the X11 WSI to create at least the number of image specified by the driver in VkSurfaceCapabilitiesKHR::minImageCount"),
+         B("vk_google_display_timing", defaults.get("vk_google_display_timing", False),
+           "Expose VK_GOOGLE_display_timing even if fully conformant support can't be guaranteed on all enabled surface types, e.g., (X)Wayland"),
++        B("vk_wsi_blit_damage_only", defaults.get("vk_wsi_blit_damage_only", False),
++          "When the WSI copies a swapchain image to its presentation buffer, copy only the parts that changed since the image was last presented, as reported with VK_KHR_incremental_present"),
+     ])
+ 
+     debug_options.extend([
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index f40f078..57db3c7 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -129,11 +129,19 @@ wsi_device_init(struct wsi_device *wsi,
+    wsi->timestamp_period = properties.limits.timestampPeriod;
+    wsi->timestamp_bits = 64;
+ 
++   /* Damage-only blits copy rectangles at any pixel offset. */
++   bool unit_transfer_granularity = true;
++
+    for (unsigned i = 0; i < wsi->queue_family_count; i++) {
+       VkFlags req_flags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+-      if (queue_properties[i].queueFlags & req_flags)
++      if (queue_properties[i].queueFlags & req_flags) {
+          wsi->queue_supports_blit |= BITFIELD64_BIT(i);
+ 
++         const VkExtent3D *g = &queue_properties[i].minImageTransferGranularity;
++         if (g->width != 1 || g->height != 1 || g->depth != 1)
++            unit_transfer_granularity = false;
++      }
++
+       if (queue_properties[i].timestampValidBits >= 32) {
+          wsi->queue_supports_timestamps |= BITFIELD64_BIT(i);
+          wsi->timestamp_bits = MIN2(wsi->timestamp_bits, queue_properties[i].timestampValidBits);
+@@ -313,6 +321,11 @@ wsi_device_init(struct wsi_device *wsi,
+             driQueryOptionb(dri_options, "vk_wsi_disable_unordered_submits");
+       }
+ 
++      if (driCheckOption(dri_options, "vk_wsi_blit_damage_only", DRI_BOOL)) {
++         wsi->blit_damage_only = unit_transfer_granularity &&
++            driQueryOptionb(dri_options, "vk_wsi_blit_damage_only");
++      }
++
+    }
+ 
+    /* can_present_on_device is a function pointer used to determine if images
+@@ -529,9 +542,12 @@ wsi_swapchain_init(const struct wsi_device *wsi,
+       if (!chain->cmd_pools)
+          return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+-      const VkCommandPoolCreateFlags cmd_pool_flags =
++      VkCommandPoolCreateFlags cmd_pool_flags =
+          (pCreateInfo->flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR) ?
+          VK_COMMAND_POOL_CREATE_PROTECTED_BIT : 0;
++      /* Damage-only blits re-record an image's blit at present time. */
++      if (wsi->blit_damage_only)
++         cmd_pool_flags |= VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+       for (uint32_t i = 0; i < cmd_pools_count; i++) {
+          int queue_family_index = i;
+ 
+@@ -2406,6 +2422,197 @@ wsi_queue_submit2_unordered(const struct wsi_device *wsi,
+    return VK_SUCCESS;
+ }
+ 
++static void
++wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
++                             const struct wsi_device *wsi,
++                             const struct wsi_image_info *info,
++                             struct wsi_image *image,
++                             uint32_t qfi,
++                             const struct wsi_damage *damage);
++
++static uint64_t
++wsi_rect_area(const VkRect2D *rect)
++{
++   return (uint64_t)rect->extent.width * rect->extent.height;
++}
++
++static bool
++wsi_rects_intersect(const VkRect2D *a, const VkRect2D *b)
++{
++   return (int64_t)a->offset.x < (int64_t)b->offset.x + b->extent.width &&
++          (int64_t)b->offset.x < (int64_t)a->offset.x + a->extent.width &&
++          (int64_t)a->offset.y < (int64_t)b->offset.y + b->extent.height &&
++          (int64_t)b->offset.y < (int64_t)a->offset.y + a->extent.height;
++}
++
++static VkRect2D
++wsi_rect_bounds(const VkRect2D *a, const VkRect2D *b)
++{
++   const int64_t x0 = MIN2(a->offset.x, b->offset.x);
++   const int64_t y0 = MIN2(a->offset.y, b->offset.y);
++   const int64_t x1 = MAX2((int64_t)a->offset.x + a->extent.width,
++                           (int64_t)b->offset.x + b->extent.width);
++   const int64_t y1 = MAX2((int64_t)a->offset.y + a->extent.height,
++                           (int64_t)b->offset.y + b->extent.height);
++   return (VkRect2D) {
++      .offset = { (int32_t)x0, (int32_t)y0 },
++      .extent = { (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) },
++   };
++}
++
++/* Adds an application damage rectangle to damage, clamped to the image.
++ * Rectangles that intersect are merged into their bounding box, so the copy
++ * regions never overlap.  Once there are too many rectangles, or they cover
++ * more than half of the image, a copy of the whole image costs about as
++ * much, so the damage becomes the whole image.
++ */
++static void
++wsi_damage_add_rect(struct wsi_damage *damage, const VkRectLayerKHR *app_rect,
++                    VkExtent2D extent)
++{
++   if (!damage->partial)
++      return;
++
++   if (app_rect->layer != 0) {
++      damage->partial = false;
++      return;
++   }
++
++   const int64_t x0 = MAX2(app_rect->offset.x, 0);
++   const int64_t y0 = MAX2(app_rect->offset.y, 0);
++   const int64_t x1 = MIN2((int64_t)app_rect->offset.x + app_rect->extent.width,
++                           (int64_t)extent.width);
++   const int64_t y1 = MIN2((int64_t)app_rect->offset.y + app_rect->extent.height,
++                           (int64_t)extent.height);
++   if (x1 <= x0 || y1 <= y0)
++      return;
++
++   VkRect2D rect = {
++      .offset = { (int32_t)x0, (int32_t)y0 },
++      .extent = { (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) },
++   };
++
++   /* A merged rectangle can intersect rectangles the first pass kept, so
++    * start over after every merge.
++    */
++   uint32_t i = 0;
++   while (i < damage->rect_count) {
++      if (wsi_rects_intersect(&rect, &damage->rects[i])) {
++         rect = wsi_rect_bounds(&rect, &damage->rects[i]);
++         damage->area -= wsi_rect_area(&damage->rects[i]);
++         damage->rects[i] = damage->rects[--damage->rect_count];
++         i = 0;
++      } else {
++         i++;
++      }
++   }
++
++   if (damage->rect_count == WSI_DAMAGE_MAX_RECTS) {
++      damage->partial = false;
++      return;
++   }
++
++   damage->rects[damage->rect_count++] = rect;
++   damage->area += wsi_rect_area(&rect);
++
++   if (damage->area * 2 > (uint64_t)extent.width * extent.height)
++      damage->partial = false;
++}
++
++/* Adds what one present changes to damage.  No region, or a region with no
++ * rectangles, means the whole image changed.
++ */
++static void
++wsi_damage_add_region(struct wsi_damage *damage,
++                      const VkPresentRegionKHR *region, VkExtent2D extent)
++{
++   if (!region || region->rectangleCount == 0 || !region->pRectangles) {
++      damage->partial = false;
++      return;
++   }
++
++   for (uint32_t i = 0; i < region->rectangleCount; i++)
++      wsi_damage_add_rect(damage, &region->pRectangles[i], extent);
++}
++
++/* Works out what the present of an image has to copy to its presentation
++ * buffers.  They still hold the image as it was last presented, so the copy
++ * covers this present's damage and the damage of every present of the
++ * swapchain since then (the image's buffer age).  An image that was never
++ * presented starts out as the whole image.
++ */
++static void
++wsi_swapchain_update_damage(struct wsi_swapchain *chain, uint32_t image_index,
++                            const VkPresentRegionKHR *region)
++{
++   const VkExtent2D extent = {
++      .width = chain->image_info.create.extent.width,
++      .height = chain->image_info.create.extent.height,
++   };
++   struct wsi_image *image = chain->get_wsi_image(chain, image_index);
++
++   image->present_damage = image->stale_damage;
++   wsi_damage_add_region(&image->present_damage, region, extent);
++
++   /* A queue without graphics or compute needs a copy's bufferOffset to be
++    * a multiple of 4, so other formats are always copied whole.
++    */
++   if (vk_format_get_blocksize(chain->image_info.create.format) % 4 != 0)
++      image->present_damage.partial = false;
++
++   for (uint32_t i = 0; i < chain->image_count; i++) {
++      if (i != image_index) {
++         wsi_damage_add_region(&chain->get_wsi_image(chain, i)->stale_damage,
++                               region, extent);
++      }
++   }
++
++   image->stale_damage = (struct wsi_damage) { .partial = true };
++}
++
++/* Re-records an image's blit command buffer to copy its present_damage.  The
++ * caller has waited for the image's previous present, so the command buffer
++ * is not in use.  A command buffer that copies the whole image is left alone
++ * while the damage stays the whole image.
++ */
++static VkResult
++wsi_record_damage_blit(struct wsi_swapchain *chain, struct wsi_image *image,
++                       uint32_t cmd_index, uint32_t qfi)
++{
++   const struct wsi_device *wsi = chain->wsi;
++   const struct wsi_damage *damage =
++      image->present_damage.partial ? &image->present_damage : NULL;
++
++   const uint64_t cmd_bit = BITFIELD64_BIT(cmd_index);
++   if (!damage && !(image->blit.partial_cmd_buffers & cmd_bit))
++      return VK_SUCCESS;
++
++   /* The command pool allows vkBeginCommandBuffer to reset it. */
++   VkCommandBuffer cmd_buffer = image->blit.cmd_buffers[cmd_index];
++   if (cmd_buffer == VK_NULL_HANDLE)
++      return VK_SUCCESS;
++   const VkCommandBufferBeginInfo begin_info = {
++      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++   };
++   VkResult result = wsi->BeginCommandBuffer(cmd_buffer, &begin_info);
++   if (result != VK_SUCCESS)
++      return result;
++
++   wsi_cmd_blit_image_to_buffer(cmd_buffer, wsi, &chain->image_info, image,
++                                qfi, damage);
++
++   result = wsi->EndCommandBuffer(cmd_buffer);
++   if (result != VK_SUCCESS)
++      return result;
++
++   if (damage)
++      image->blit.partial_cmd_buffers |= cmd_bit;
++   else
++      image->blit.partial_cmd_buffers &= ~cmd_bit;
++
++   return VK_SUCCESS;
++}
++
+ struct wsi_image_signal_info {
+    uint64_t present_id;
+    uint32_t semaphore_count;
+@@ -2479,6 +2686,42 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+       }
+    }
+ 
++   const VkPresentRegionsKHR *regions =
++      vk_find_struct_const(pPresentInfo->pNext, PRESENT_REGIONS_KHR);
++
++   /* With damage-only blits, work out what each image has to copy now that
++    * its previous present has finished, and record its blit to match.
++    */
++   if (wsi->blit_damage_only) {
++      for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
++         VK_FROM_HANDLE(wsi_swapchain, swapchain, pPresentInfo->pSwapchains[i]);
++         uint32_t image_index = pPresentInfo->pImageIndices[i];
++
++         if (results[i] != VK_SUCCESS)
++            continue;
++
++         const VkPresentRegionKHR *region = NULL;
++         if (regions && regions->pRegions)
++            region = &regions->pRegions[i];
++
++         wsi_swapchain_update_damage(swapchain, image_index, region);
++
++         if (swapchain->blit.type != WSI_SWAPCHAIN_BUFFER_BLIT)
++            continue;
++
++         struct wsi_image *image =
++            swapchain->get_wsi_image(swapchain, image_index);
++         if (swapchain->blit.queue != NULL) {
++            results[i] = wsi_record_damage_blit(
++               swapchain, image, 0, swapchain->blit.queue->queue_family_index);
++         } else {
++            results[i] = wsi_record_damage_blit(
++               swapchain, image, queue->queue_family_index,
++               queue->queue_family_index);
++         }
++      }
++   }
++
+    /* Gather up all the semaphores we need to wait on */
+    STACK_ARRAY(VkSemaphoreSubmitInfo, semaphore_wait_infos,
+                pPresentInfo->waitSemaphoreCount);
+@@ -2843,8 +3086,6 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+    }
+ 
+    /* Finally, we can present */
+-   const VkPresentRegionsKHR *regions =
+-      vk_find_struct_const(pPresentInfo->pNext, PRESENT_REGIONS_KHR);
+    const VkSwapchainPresentModeInfoKHR *present_mode_info =
+       vk_find_struct_const(pPresentInfo->pNext, SWAPCHAIN_PRESENT_MODE_INFO_KHR);
+ 
+@@ -2908,6 +3149,16 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+    }
+ 
+    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
++      /* After a failed present, it is not known which presentation buffers
++       * were updated, so every image is copied whole next time.
++       */
++      if (wsi->blit_damage_only &&
++          results[i] != VK_SUCCESS && results[i] != VK_SUBOPTIMAL_KHR) {
++         VK_FROM_HANDLE(wsi_swapchain, swapchain, pPresentInfo->pSwapchains[i]);
++         for (uint32_t j = 0; j < swapchain->image_count; j++)
++            swapchain->get_wsi_image(swapchain, j)->stale_damage.partial = false;
++      }
++
+       if (pPresentInfo->pResults != NULL)
+          pPresentInfo->pResults[i] = results[i];
+ 
+@@ -3222,12 +3473,16 @@ wsi_label_cmd_buffer(const struct wsi_device *wsi, VkDevice device, VkCommandBuf
+    wsi->SetDebugUtilsObjectNameEXT(device, &name_info);
+ }
+ 
++/* Records the copy of an image to its blit buffer: the whole image if
++ * damage is NULL, otherwise only the damage rectangles.
++ */
+ static void
+ wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
+                              const struct wsi_device *wsi,
+                              const struct wsi_image_info *info,
+                              struct wsi_image *image,
+-                             uint32_t qfi)
++                             uint32_t qfi,
++                             const struct wsi_damage *damage)
+ {
+    assert(info->image_type == WSI_IMAGE_TYPE_CPU ||
+           info->image_type == WSI_IMAGE_TYPE_DRM);
+@@ -3250,33 +3505,74 @@ wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
+          .layerCount = 1,
+       },
+    };
++   /* A partial copy keeps what the buffer already holds, so it has to take
++    * the buffer back from the foreign queue first.
++    */
++   const VkBufferMemoryBarrier buf_acquire_barrier = {
++      .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++      .srcAccessMask = 0,
++      .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
++      .dstQueueFamilyIndex = qfi,
++      .buffer = image->blit.buffer,
++      .offset = 0,
++      .size = VK_WHOLE_SIZE,
++   };
++   const bool acquire_buffer = damage && image->blit.to_foreign_queue;
+    wsi->CmdPipelineBarrier(cmd_buffer,
+                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            0,
+                            0, NULL,
+-                           0, NULL,
++                           acquire_buffer ? 1 : 0,
++                           acquire_buffer ? &buf_acquire_barrier : NULL,
+                            1, &img_mem_barrier);
+ 
+-   struct VkBufferImageCopy buffer_image_copy = {
+-      .bufferOffset = 0,
+-      .bufferRowLength = info->linear_stride /
+-                         vk_format_get_blocksize(info->create.format),
+-      .bufferImageHeight = 0,
+-      .imageSubresource = {
+-         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+-         .mipLevel = 0,
+-         .baseArrayLayer = 0,
+-         .layerCount = 1,
+-      },
+-      .imageOffset = { .x = 0, .y = 0, .z = 0 },
+-      .imageExtent = info->create.extent,
+-   };
+-   wsi->CmdCopyImageToBuffer(cmd_buffer,
+-                             image->image,
+-                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+-                             image->blit.buffer,
+-                             1, &buffer_image_copy);
++   const uint32_t cpp = vk_format_get_blocksize(info->create.format);
++   VkBufferImageCopy regions[WSI_DAMAGE_MAX_RECTS];
++   uint32_t region_count = 0;
++
++   if (damage) {
++      for (uint32_t i = 0; i < damage->rect_count; i++) {
++         const VkRect2D *r = &damage->rects[i];
++         regions[region_count++] = (VkBufferImageCopy) {
++            .bufferOffset = (VkDeviceSize)r->offset.y * info->linear_stride +
++                            (VkDeviceSize)r->offset.x * cpp,
++            .bufferRowLength = info->linear_stride / cpp,
++            .imageSubresource = {
++               .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++               .layerCount = 1,
++            },
++            .imageOffset = { .x = r->offset.x, .y = r->offset.y, .z = 0 },
++            .imageExtent = { r->extent.width, r->extent.height, 1 },
++         };
++      }
++   } else {
++      regions[region_count++] = (VkBufferImageCopy) {
++         .bufferOffset = 0,
++         .bufferRowLength = info->linear_stride / cpp,
++         .bufferImageHeight = 0,
++         .imageSubresource = {
++            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++            .mipLevel = 0,
++            .baseArrayLayer = 0,
++            .layerCount = 1,
++         },
++         .imageOffset = { .x = 0, .y = 0, .z = 0 },
++         .imageExtent = info->create.extent,
++      };
++   }
++
++   /* Nothing changed since the image was last presented: only the layout
++    * transitions are left to do.
++    */
++   if (region_count > 0) {
++      wsi->CmdCopyImageToBuffer(cmd_buffer,
++                                image->image,
++                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                image->blit.buffer,
++                                region_count, regions);
++   }
+ 
+    img_mem_barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    img_mem_barrier.dstAccessMask = 0;
+@@ -3450,7 +3746,8 @@ wsi_finish_create_blit_context(const struct wsi_swapchain *chain,
+       case WSI_SWAPCHAIN_BUFFER_BLIT: {
+          wsi_cmd_blit_image_to_buffer(
+             cmd_buffer, wsi, info, image,
+-            chain->blit.queue ? chain->blit.queue->queue_family_index : i);
++            chain->blit.queue ? chain->blit.queue->queue_family_index : i,
++            NULL);
+          break;
+       }
+       case WSI_SWAPCHAIN_IMAGE_BLIT:
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index cfb921d..d5bb42b 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -115,6 +115,17 @@ struct wsi_device {
+ 
+    bool disable_unordered_submits;
+ 
++   /* Copy only what changed since an image was last presented, as the
++    * application reports it with VK_KHR_incremental_present, when the WSI
++    * copies a swapchain image to its presentation buffer (the buffer blit,
++    * and the CPU copy into a wl_shm buffer).  Off unless the driver turns on
++    * the vk_wsi_blit_damage_only driconf option, and only if every queue
++    * family that can blit has a minImageTransferGranularity of (1, 1, 1).
++    * A driver with a get_blit_queue() queue that turns it on must give that
++    * queue the same granularity.
++    */
++   bool blit_damage_only;
++
+    struct {
+       /* Override the minimum number of images on the swapchain.
+        * 0 = no override */
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 3d2cd7d..3336eb1 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -158,15 +158,37 @@ enum wsi_swapchain_blit_type {
+    WSI_SWAPCHAIN_IMAGE_BLIT,
+ };
+ 
++#define WSI_DAMAGE_MAX_RECTS 16
++
++/* The part of an image's presentation buffer that is out of date: what
++ * changed in the swapchain since the image was last presented.  The zero
++ * value means the whole image.
++ */
++struct wsi_damage {
++   bool partial;
++   uint32_t rect_count;
++   uint64_t area;
++   VkRect2D rects[WSI_DAMAGE_MAX_RECTS];
++};
++
+ struct wsi_image {
+    VkImage image;
+    VkDeviceMemory memory;
+ 
++   /* Only tracked with wsi_device::blit_damage_only: what changed in the
++    * swapchain since this image was last presented, and what the present
++    * of this image in flight copies to its presentation buffers.
++    */
++   struct wsi_damage stale_damage;
++   struct wsi_damage present_damage;
++
+    struct {
+       VkBuffer buffer;
+       VkImage image;
+       VkDeviceMemory memory;
+       VkCommandBuffer *cmd_buffers;
++      /* Bit i is set if cmd_buffers[i] copies less than the whole image. */
++      uint64_t partial_cmd_buffers;
+       /* Whether the backing memory of the blit dst buffer is shared directly
+        * with the compositor instead of being mapped via vkMapMemory locally.
+        */
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index 8a1e86f..f5c1dbb 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -39,6 +39,7 @@
+ #include "vk_instance.h"
+ #include "vk_device.h"
+ #include "vk_physical_device.h"
++#include "vk_format.h"
+ #include "vk_util.h"
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
+@@ -3380,8 +3381,25 @@ wsi_wl_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    if (chain->buffer_type == WSI_WL_BUFFER_SHM_MEMCPY) {
+       struct wsi_wl_image *image = &chain->images[image_index];
+-      memcpy(image->shm_ptr, image->base.cpu_map,
+-             image->base.row_pitches[0] * chain->extent.height);
++      const struct wsi_damage *damage = &image->base.present_damage;
++      if (chain->base.wsi->blit_damage_only &&
++          damage->partial) {
++         /* The wl_shm buffer holds the image as it was last presented. */
++         const uint32_t pitch = image->base.row_pitches[0];
++         const uint32_t cpp = vk_format_get_blocksize(chain->vk_format);
++         for (uint32_t i = 0; i < damage->rect_count; i++) {
++            const VkRect2D *r = &damage->rects[i];
++            for (uint32_t y = r->offset.y; y < r->offset.y + r->extent.height; y++) {
++               const size_t offset = (size_t)y * pitch + (size_t)r->offset.x * cpp;
++               memcpy((uint8_t *)image->shm_ptr + offset,
++                      (uint8_t *)image->base.cpu_map + offset,
++                      (size_t)r->extent.width * cpp);
++            }
++         }
++      } else {
++         memcpy(image->shm_ptr, image->base.cpu_map,
++                image->base.row_pitches[0] * chain->extent.height);
++      }
+    }
+ 
+    VkResult ret = wsi_wl_swapchain_update_colorspace(chain);
