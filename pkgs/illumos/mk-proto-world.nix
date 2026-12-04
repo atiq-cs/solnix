@@ -215,6 +215,20 @@ derivation {
     if [ -s .world/relocfail ]; then
       echo "FATAL: elfedit failed on $(wc -l < .world/relocfail) objects:" >&2; head .world/relocfail >&2; exit 1
     fi
+    # libmakestate.so.1 is the ld support library dmake hands every ld it runs (SGS_SUPPORT_32/64), so it must use the
+    # libc of whichever ld loads it: OI's ld, a store ld on another libc slice.  With its own NEEDED libc.so.1 and this
+    # world's RUNPATH it mapped a second libc there, and ld SIGSEGVed at exit (kstore2, lx7, OI's /usr/bin/ld: rc 139).
+    # So it loses NEEDED, SYMINFO (whose direct bindings name that NEEDED by index) and RUNPATH/RPATH, and its libc
+    # references bind through the global scope to the libc ld already has.  ld dlopen()s it (libld support.c), and a
+    # dlopen()ed object sees every RTLD_GLOBAL object (rtld util.c callable()).  Keeping NEEDED and adding NODEFLIB
+    # would also bind to ld's libc, but ldd (lddstub loads no libc) would report it not found and fail the gate below.
+    # Tested by scripts/test-world-libmakestate.sh.
+    for f in usr/lib/libmakestate.so.1 usr/lib/amd64/libmakestate.so.1; do
+      /usr/bin/elfedit -e 'dyn:delete NEEDED' -e 'dyn:delete SYMINFO' -e 'dyn:delete SYMINSZ' -e 'dyn:delete SYMINENT' \
+        -e 'dyn:delete RUNPATH' -e 'dyn:delete RPATH' "$f" || { echo "FATAL: elfedit libmakestate $f" >&2; exit 1; }
+      [ -z "$(/usr/bin/elfdump -d "$f" | /usr/bin/nawk '$2 ~ /^(NEEDED|SYMINFO|RUNPATH|RPATH)$/')" ] \
+        || { echo "FATAL: $f still NEEDs a library or names a search path" >&2; exit 1; }
+    done
 
     # bin/: per-entry links to usr/bin, so a buildEnv profile gets sw/bin/<tool>.
     mkdir -p bin
