@@ -33,6 +33,7 @@
 
 #include "riscv_regs.h"
 #include "sbi.h"	/* kcons_quiet */
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -93,16 +94,16 @@ static inline unsigned int
 uart_rd(int idx)
 {
 	if (uart_io32)
-		return (*(volatile unsigned int *)uart_off(idx) & 0xff);
-	return (*(volatile unsigned char *)uart_off(idx));
+		return (mmio_read32(uart_off(idx)) & 0xff);
+	return (mmio_read8(uart_off(idx)));
 }
 static inline void
 uart_wr(int idx, unsigned int v)
 {
 	if (uart_io32)
-		*(volatile unsigned int *)uart_off(idx) = v & 0xff;
+		mmio_write32(uart_off(idx), v & 0xff);
 	else
-		*(volatile unsigned char *)uart_off(idx) = (unsigned char)v;
+		mmio_write8(uart_off(idx), (unsigned char)v);
 }
 
 /*

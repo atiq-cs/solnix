@@ -7,6 +7,7 @@
  */
 
 #include "sbi.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 
@@ -36,8 +37,7 @@ k3rtc_probe(unsigned long dtb, int live)
 	sbi_console_puts("[k3rtc] mmp-rtc @");
 	kputhex(base);
 	if (live) {
-		unsigned int rcnr = *(volatile unsigned int *)(base +
-		    MMP_RTC_RCNR);
+		unsigned int rcnr = mmio_read32(base + MMP_RTC_RCNR);
 		sbi_console_puts(" RCNR=");
 		kputhex(rcnr);
 	}

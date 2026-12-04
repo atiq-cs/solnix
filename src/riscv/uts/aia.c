@@ -43,6 +43,7 @@
 
 #include "sbi.h"
 #include "riscv_regs.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -51,12 +52,12 @@ extern void kputdec(unsigned long v);
 static inline unsigned int
 mmio_rd32(unsigned long a)
 {
-	return (*(volatile unsigned int *)a);
+	return (mmio_read32(a));
 }
 static inline void
 mmio_wr32(unsigned long a, unsigned int v)
 {
-	*(volatile unsigned int *)a = v;
+	mmio_write32(a, v);
 }
 
 /*
@@ -346,16 +347,16 @@ static inline unsigned int
 uart_rd8(int idx)
 {
 	if (aia_uart_io32)
-		return (*(volatile unsigned int *)uart_off(idx) & 0xff);
-	return (*(volatile unsigned char *)uart_off(idx));
+		return (mmio_read32(uart_off(idx)) & 0xff);
+	return (mmio_read8(uart_off(idx)));
 }
 static inline void
 uart_wr8(int idx, unsigned int v)
 {
 	if (aia_uart_io32)
-		*(volatile unsigned int *)uart_off(idx) = v & 0xff;
+		mmio_write32(uart_off(idx), v & 0xff);
 	else
-		*(volatile unsigned char *)uart_off(idx) = (unsigned char)v;
+		mmio_write8(uart_off(idx), (unsigned char)v);
 }
 
 /* The MSI identity we assign the UART wired line for the S IMSIC. */

@@ -26,6 +26,7 @@
 #include "sbi.h"
 #include "riscv_regs.h"
 #include "virtio.h"
+#include "mmio.h"
 
 extern void kputdec(unsigned long v);
 extern void kputhex(unsigned long v);
@@ -163,7 +164,7 @@ vionet_attach(void)
 	/* Read the device MAC from config space. */
 	for (i = 0; i < 6; i++)
 		vionet_mac[i] =
-		    *(volatile unsigned char *)(vd->vd_base + VIRTIO_NET_CFG_MAC + i);
+		    mmio_read8(vd->vd_base + VIRTIO_NET_CFG_MAC + i);
 
 	/* RX = queue 0, TX = queue 1. */
 	if (!virtq_setup(vd, 0, &vionet_rxq) ||

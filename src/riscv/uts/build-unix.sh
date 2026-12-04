@@ -49,6 +49,7 @@ echo "== compile (freestanding, $TC) =="
 "$CC" $CFLAGS -c plic.c      -o plic.o
 "$CC" $CFLAGS -c aia.c       -o aia.o
 "$CC" $CFLAGS -c cmo.c       -o cmo.o
+"$CC" $CFLAGS -c mmio.c      -o mmio.o
 "$CC" $CFLAGS -c fp.c        -o fp.o
 "$CC" $CFLAGS -c port.c      -o port.o
 "$CC" $CFLAGS -c unixsock.c  -o unixsock.o
@@ -96,7 +97,7 @@ RP64="$(cd "$(dirname "$0")/../../riscv-port/rp64/kernel" && pwd)"
 
 echo "== link (riscv.ld @ 0x80200000) =="
 "$LD" -T riscv.ld -o "$OUT" image_header.o locore.o trap_asm.o swtch.o fpsave.o \
-	sbi.o trap.o hat_riscv.o timer.o plic.o aia.o cmo.o fp.o port.o unixsock.o pty.o \
+	sbi.o trap.o hat_riscv.o timer.o plic.o aia.o cmo.o mmio.o fp.o port.o unixsock.o pty.o \
 	fdt.o vm_page.o kmem.o proc.o \
 	as.o elf.o syscall.o uart.o sdhci.o uproc.o copy.o \
 	virtio.o vioblk.o blkfs.o vionet.o viornd.o $LWIPOBJS rootfs.o startup.o main.o \

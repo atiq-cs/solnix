@@ -93,7 +93,7 @@ CFLAGS="-march=rv64gc_zifencei -mabi=lp64d -mcmodel=medany -ffreestanding \
 # also silently picks up any future staged file, so the list is explicit and
 # matches uts/build-scanout.sh -- the build that is actually gated. Keep the two
 # in step: if a source is added to one, add it to the other.
-KSRCS="sbi trap hat_riscv timer plic aia fdt cmo vm_page kmem proc as elf
+KSRCS="sbi trap hat_riscv timer plic aia fdt cmo mmio vm_page kmem proc as elf
 	syscall uart sdhci uproc unixsock virtio vioblk blkfs vionet rootfs
 	fp port startup main"
 KASM="image_header fpsave locore trap swtch copy"

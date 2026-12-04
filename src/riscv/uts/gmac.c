@@ -33,6 +33,7 @@
  */
 
 #include "sbi.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -53,7 +54,7 @@ extern int fdt_node_clock(unsigned long dtb, fdt_node_t n, int i,
 static inline unsigned int
 mmio_rd32(unsigned long a)
 {
-	return (*(volatile unsigned int *)a);
+	return (mmio_read32(a));
 }
 
 /* DesignWare DWMAC register offsets (gmac4/5 "snps,dwmac-5.x" layout). */

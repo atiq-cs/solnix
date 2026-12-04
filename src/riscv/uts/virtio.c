@@ -30,6 +30,7 @@
 #include "sbi.h"
 #include "riscv_regs.h"
 #include "virtio.h"
+#include "mmio.h"
 
 /* Shared console helpers (startup.c). */
 extern void kputdec(unsigned long v);
@@ -47,12 +48,12 @@ extern unsigned long page_alloc(void);
 static inline unsigned int
 vmmio_rd(unsigned long base, unsigned long reg)
 {
-	return (*(volatile unsigned int *)(base + reg));
+	return (mmio_read32(base + reg));
 }
 static inline void
 vmmio_wr(unsigned long base, unsigned long reg, unsigned int v)
 {
-	*(volatile unsigned int *)(base + reg) = v;
+	mmio_write32(base + reg, v);
 }
 
 /*
