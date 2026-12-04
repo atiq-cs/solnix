@@ -315,6 +315,7 @@ static const struct vfile vfiles[] = {
 	 * shipped libc.a is medlow code and cannot reach slot 3.
 	 */
 	{ "/bin/newlibtest", newlibtest_elf, 0 },
+	{ "/bin/icachetest", icachetest_elf, 0 },	/* cross-hart I-cache gate */
 };
 #define NVFILES (int)(sizeof (vfiles) / sizeof (vfiles[0]))
 
@@ -341,6 +342,7 @@ vfiles_init(void)
 	vfile_len[10] = porttest_elf_len;
 	vfile_len[11] = miniwl_elf_len;
 	vfile_len[12] = newlibtest_elf_len;
+	vfile_len[13] = icachetest_elf_len;
 	vfiles_ready = 1;
 }
 

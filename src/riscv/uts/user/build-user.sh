@@ -26,7 +26,7 @@ CFLAGS="-march=rv64imac_zicsr -mabi=lp64 -mcmodel=medany \
 	-ffile-prefix-map=$(cd ../../../.. && pwd)=. \
 	-Wall -Wextra -Os -g"
 
-PROGS="init sh hello echo cat fbtest socktest polltest porttest miniwl"
+PROGS="init sh hello echo cat fbtest socktest polltest porttest miniwl icachetest"
 
 # fptest is the ONE userland program built HARD-FLOAT (lp64d). Everything else is
 # soft-float, which is exactly why the missing FP context-switch stayed hidden --
@@ -116,6 +116,7 @@ cp polltest.elf "$STAGE/bin/polltest"
 cp porttest.elf "$STAGE/bin/porttest"
 cp miniwl.elf   "$STAGE/bin/miniwl"
 cp fptest.elf   "$STAGE/bin/fptest"
+cp icachetest.elf "$STAGE/bin/icachetest"
 printf 'solnix riscv64 - the first illumos on RISC-V. R-P11: signals, writable FS, passwd login, concurrent shells.\n' \
 	> "$STAGE/etc/motd"
 # /etc/passwd: R-P11 login reads uid/gid/shell from here.
@@ -133,7 +134,8 @@ wait:/bin/hello
 EOF
 ( cd "$STAGE" && tar --format=ustar -cf rootfs.tar \
     sbin/init bin/sh bin/hello bin/echo bin/cat bin/fbtest bin/socktest \
-    bin/polltest bin/porttest bin/miniwl bin/fptest etc/motd etc/inittab etc/passwd )
+    bin/polltest bin/porttest bin/miniwl bin/fptest bin/icachetest \
+    etc/motd etc/inittab etc/passwd )
 cp "$STAGE/rootfs.tar" ../rootfs.img
 sz=$(wc -c < ../rootfs.img)
 pad=$(( (512 - (sz % 512)) % 512 ))

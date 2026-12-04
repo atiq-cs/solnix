@@ -664,6 +664,22 @@ fp_gate(void)
 }
 
 /*
+ * icache_gate -- run /bin/icachetest, the proof that sync_instruction_memory(3C)
+ * reaches every hart's I-cache: code written on one hart and run on another
+ * after the sync must be the new code. Forked and exec'd like the other gates.
+ */
+static void
+icache_gate(void)
+{
+	char *av[2];
+
+	puts("\n--- gate: I-cache sync across harts (JIT write, sync, run) ---\n");
+	av[0] = "icachetest";
+	av[1] = 0;
+	(void) run_wait("/bin/icachetest", av);
+}
+
+/*
  * newlib_gate -- the REAL-LIBC gate. Every other program init runs was built
  * against user/libc.c, a hand-written slice whose printf understands only
  * %d/%u/%x/%s. /bin/newlibtest links newlib 4.5.0's libc.a instead -- genuine
@@ -842,6 +858,7 @@ main(int argc, char **argv)
 	 * fbtest says so, and init carries on to the console. */
 	scanout_gate();
 	miniwl_gate();
+	icache_gate();
 	/*
 	 * The real-libc gate runs LAST, after every pre-existing gate has already
 	 * reported. Two reasons: newlibtest is hard-float, so a plain FP

@@ -161,6 +161,26 @@ signal(int sig, void (*handler)(int)))(int)
 	return ((void (*)(int))prev);
 }
 
+/*
+ * Only S-mode can reach the other harts' I-caches (fence.i is local), so this
+ * is a syscall rather than illumos's no-op (x86) or `flush` loop (SPARC). The
+ * kernel can't fail it for a valid range, and the illumos signature returns
+ * nothing, so the result is dropped.
+ */
+void sync_instruction_memory(char *addr, int len)
+{
+	(void) __sys(SYS_riscv_flush_icache, (long)addr, (long)(addr + len), 0, 0);
+}
+
+int getcpuid(void)
+{
+	unsigned int cpu = 0;
+
+	if (__sys(SYS_getcpu, (long)&cpu, 0, 0, 0) != 0)
+		return (-1);
+	return ((int)cpu);
+}
+
 void cowreport(void)     { __sys(SYS_cowreport, 0, 0, 0, 0); }
 long preemptreport(void) { return __sys(SYS_preemptreport, 0, 0, 0, 0); }
 void spin(unsigned long n)
