@@ -2,15 +2,14 @@
 
 This note covers what the riscv64 uts kernel (src/riscv/uts) does about
 instruction-cache coherency, device ordering and DMA cache maintenance, and why,
-measured against the board it has to run on: the Milk-V K3 (SpaceMiT K3, the
-host called lixr). It ends with a plan for growing k3pcie.c from its scaffold
-into a driver.
+measured against the board it has to run on: the Milk-V K3 (SpaceMiT K3). It
+ends with a plan for growing k3pcie.c from its scaffold into a driver.
 
 ## What the K3 says about itself
 
-Read on 2026-12-04 from lixr's running vendor Linux 6.18.3
+Read on 2026-12-04 from a K3 board running its vendor Linux 6.18.3
 (`/proc/device-tree`, `/proc/cpuinfo` and the installed kernel headers). Nothing
-on lixr was changed.
+on the board was changed.
 
 - 16 harts: cpu@0 to cpu@7 are `spacemit,x100` cores and cpu@8 to cpu@15 are
   `spacemit,a100` cores. All of them list zicbom, zicboz, zicbop, zifencei,
@@ -42,8 +41,8 @@ on lixr was changed.
   `__io_bw()` is `fence w,o` and `__io_ar()` is `fence i,ir`. The kernel also
   exports `riscv_flush_icache`, syscall 259.
 
-The full vendor DT dump from that session is werk
-/scratch/solnix/rvicache2/k3-vendor.dts (9261 lines). Note that gen-k3-dts.py
+The full vendor DT dump from that session (9261 lines) is kept by the build
+team, not in the tree. Note that gen-k3-dts.py
 refuses it today ("no clint@ node": 6.18's DT describes the timer as
 `riscv,timer` and has no CLINT node), so the committed k3.dts still comes from
 the older dump.
