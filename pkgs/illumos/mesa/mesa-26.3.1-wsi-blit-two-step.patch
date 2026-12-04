@@ -1,0 +1,465 @@
+diff --git a/src/nouveau/vulkan/nvk_drirc_gen.py b/src/nouveau/vulkan/nvk_drirc_gen.py
+index b369a4c..e28cd44 100644
+--- a/src/nouveau/vulkan/nvk_drirc_gen.py
++++ b/src/nouveau/vulkan/nvk_drirc_gen.py
+@@ -46,7 +46,8 @@ def declare_options():
+                                     valid_options=VALID_COMMON_VK_OPTIONS,
+                                     defaults={"heap_memory_percent": 0.75})
+     drirc_gen.add_common_vk_wsi_options(debug_options, performance_options,
+-                                        defaults={"vk_wsi_blit_damage_only": True})
++                                        defaults={"vk_wsi_blit_damage_only": True,
++                                                  "vk_wsi_blit_two_step": True})
+ 
+     return [
+         drirc_gen.DrircSection("Debugging", debug_options, c_name="debug"),
+diff --git a/src/util/drirc_gen.py b/src/util/drirc_gen.py
+index 81b208f..199dd90 100644
+--- a/src/util/drirc_gen.py
++++ b/src/util/drirc_gen.py
+@@ -412,6 +412,8 @@ def add_common_vk_wsi_options(debug_options, performance_options, defaults=None)
+           "Expose VK_GOOGLE_display_timing even if fully conformant support can't be guaranteed on all enabled surface types, e.g., (X)Wayland"),
+         B("vk_wsi_blit_damage_only", defaults.get("vk_wsi_blit_damage_only", False),
+           "When the WSI copies a swapchain image to its presentation buffer, copy only the parts that changed since the image was last presented, as reported with VK_KHR_incremental_present"),
++        B("vk_wsi_blit_two_step", defaults.get("vk_wsi_blit_two_step", False),
++          "When the WSI copies a swapchain image to a presentation buffer in host memory, copy it into a linear device-local image first, then from there to the buffer"),
+     ])
+ 
+     debug_options.extend([
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 57db3c7..da9d800 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -23,6 +23,7 @@
+ 
+ #include "wsi_common_private.h"
+ #include "wsi_common_entrypoints.h"
++#include "util/log.h"
+ #include "util/u_debug.h"
+ #include "util/macros.h"
+ #include "util/os_file.h"
+@@ -326,6 +327,11 @@ wsi_device_init(struct wsi_device *wsi,
+             driQueryOptionb(dri_options, "vk_wsi_blit_damage_only");
+       }
+ 
++      if (driCheckOption(dri_options, "vk_wsi_blit_two_step", DRI_BOOL)) {
++         wsi->blit_two_step =
++            driQueryOptionb(dri_options, "vk_wsi_blit_two_step");
++      }
++
+    }
+ 
+    /* can_present_on_device is a function pointer used to determine if images
+@@ -588,6 +594,21 @@ wsi_swapchain_init(const struct wsi_device *wsi,
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
++   /* The staging image itself is made with the first image whose blit
++    * writes to host memory (wsi_create_buffer_blit_context).
++    */
++   if (wsi->blit_two_step &&
++       chain->blit.type == WSI_SWAPCHAIN_BUFFER_BLIT &&
++       !(pCreateInfo->flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR)) {
++      chain->blit.staging =
++         vk_zalloc(pAllocator, sizeof(*chain->blit.staging), 8,
++                   VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++      if (!chain->blit.staging) {
++         result = VK_ERROR_OUT_OF_HOST_MEMORY;
++         goto fail;
++      }
++   }
++
+ #ifdef HAVE_LIBDRM
+    result = wsi_drm_init_swapchain_implicit_sync(chain);
+    if (result != VK_SUCCESS)
+@@ -707,6 +728,14 @@ wsi_swapchain_finish(struct wsi_swapchain *chain)
+       vk_free(&chain->alloc, chain->cmd_pools);
+    }
+ 
++   if (chain->blit.staging) {
++      chain->wsi->DestroyImage(chain->device, chain->blit.staging->image,
++                               &chain->alloc);
++      chain->wsi->FreeMemory(chain->device, chain->blit.staging->memory,
++                             &chain->alloc);
++      vk_free(&chain->alloc, chain->blit.staging);
++   }
++
+    if (chain->present_timing.active) {
+       mtx_destroy(&chain->present_timing.lock);
+       if (chain->present_timing.timings)
+@@ -2422,11 +2451,25 @@ wsi_queue_submit2_unordered(const struct wsi_device *wsi,
+    return VK_SUCCESS;
+ }
+ 
++/* Returns the staging image an image's buffer blit detiles into, or
++ * VK_NULL_HANDLE if it copies in one step.
++ */
++static VkImage
++wsi_blit_staging_image(const struct wsi_swapchain *chain,
++                       const struct wsi_image *image)
++{
++   if (chain->blit.staging == NULL || !image->blit.host_dst)
++      return VK_NULL_HANDLE;
++
++   return chain->blit.staging->image;
++}
++
+ static void
+ wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
+                              const struct wsi_device *wsi,
+                              const struct wsi_image_info *info,
+                              struct wsi_image *image,
++                             VkImage staging,
+                              uint32_t qfi,
+                              const struct wsi_damage *damage);
+ 
+@@ -2599,6 +2642,7 @@ wsi_record_damage_blit(struct wsi_swapchain *chain, struct wsi_image *image,
+       return result;
+ 
+    wsi_cmd_blit_image_to_buffer(cmd_buffer, wsi, &chain->image_info, image,
++                                wsi_blit_staging_image(chain, image),
+                                 qfi, damage);
+ 
+    result = wsi->EndCommandBuffer(cmd_buffer);
+@@ -2722,6 +2766,36 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+       }
+    }
+ 
++   /* A swapchain's two-step blits share its staging image.  Blits on one
++    * queue are ordered by the barriers they record, but one on another queue
++    * has to wait for the last blit that used the staging image to finish.
++    * That blit signals the fence of the image it presented, which is not
++    * reset until that image is presented again, and then it is waited for
++    * first.
++    */
++   for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
++      VK_FROM_HANDLE(wsi_swapchain, swapchain, pPresentInfo->pSwapchains[i]);
++      uint32_t image_index = pPresentInfo->pImageIndices[i];
++      struct wsi_blit_staging *staging = swapchain->blit.staging;
++
++      if (results[i] != VK_SUCCESS || staging == NULL ||
++          wsi_blit_staging_image(swapchain,
++             swapchain->get_wsi_image(swapchain, image_index)) == VK_NULL_HANDLE)
++         continue;
++
++      /* The throttle wait above retired this image's own previous blit. */
++      if (staging->image_index == image_index)
++         staging->queue = NULL;
++
++      struct vk_queue *blit_queue =
++         swapchain->blit.queue != NULL ? swapchain->blit.queue : queue;
++      if (staging->queue != NULL && staging->queue != blit_queue) {
++         results[i] = wsi->WaitForFences(vk_device_to_handle(dev), 1,
++                                         &swapchain->fences[staging->image_index],
++                                         true, ~0ull);
++      }
++   }
++
+    /* Gather up all the semaphores we need to wait on */
+    STACK_ARRAY(VkSemaphoreSubmitInfo, semaphore_wait_infos,
+                pPresentInfo->waitSemaphoreCount);
+@@ -3098,6 +3172,13 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+       if (results[i] != VK_SUCCESS)
+          continue;
+ 
++      /* This image's blit has been submitted. */
++      if (wsi_blit_staging_image(swapchain, image) != VK_NULL_HANDLE) {
++         swapchain->blit.staging->queue =
++            swapchain->blit.queue != NULL ? swapchain->blit.queue : queue;
++         swapchain->blit.staging->image_index = image_index;
++      }
++
+       /* Update the present mode for this present and any subsequent present.
+        * Only update the present mode when MESA_VK_WSI_PRESENT_MODE is not used.
+        * We should also turn any VkSwapchainPresentModesCreateInfoEXT into a nop,
+@@ -3340,6 +3421,105 @@ wsi_select_host_memory_type(const struct wsi_device *wsi,
+    return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
+ }
+ 
++/* Makes the swapchain's staging image for two-step blits: linear, the size
++ * of the whole image, in device-local memory.  If the format can't be
++ * copied to and from a linear image of that size, or no device-local memory
++ * is left for it, the blits copy in one step instead.
++ */
++static VkResult
++wsi_create_blit_staging(const struct wsi_swapchain *chain,
++                        const struct wsi_image_info *info)
++{
++   const struct wsi_device *wsi = chain->wsi;
++   struct wsi_blit_staging *staging = chain->blit.staging;
++   const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
++                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++   VkResult result;
++
++   const VkPhysicalDeviceImageFormatInfo2 format_info = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
++      .format = info->create.format,
++      .type = VK_IMAGE_TYPE_2D,
++      .tiling = VK_IMAGE_TILING_LINEAR,
++      .usage = usage,
++   };
++   VkImageFormatProperties2 format_props = {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
++   };
++   result = wsi->GetPhysicalDeviceImageFormatProperties2(wsi->pdevice,
++                                                         &format_info,
++                                                         &format_props);
++   if (result == VK_ERROR_FORMAT_NOT_SUPPORTED ||
++       (result == VK_SUCCESS &&
++        (format_props.imageFormatProperties.maxExtent.width <
++            info->create.extent.width ||
++         format_props.imageFormatProperties.maxExtent.height <
++            info->create.extent.height))) {
++      staging->disabled = true;
++      return VK_SUCCESS;
++   }
++   if (result != VK_SUCCESS)
++      return result;
++
++   const VkImageCreateInfo image_info = {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++      .imageType = VK_IMAGE_TYPE_2D,
++      .format = info->create.format,
++      .extent = info->create.extent,
++      .mipLevels = 1,
++      .arrayLayers = 1,
++      .samples = VK_SAMPLE_COUNT_1_BIT,
++      .tiling = VK_IMAGE_TILING_LINEAR,
++      .usage = usage,
++      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++   };
++   result = wsi->CreateImage(chain->device, &image_info, &chain->alloc,
++                             &staging->image);
++   if (result != VK_SUCCESS)
++      return result;
++
++   VkMemoryRequirements reqs;
++   wsi->GetImageMemoryRequirements(chain->device, staging->image, &reqs);
++
++   uint32_t memory_type = UINT32_MAX;
++   u_foreach_bit(t, reqs.memoryTypeBits) {
++      if (wsi->memory_props.memoryTypes[t].propertyFlags &
++          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
++         memory_type = t;
++         break;
++      }
++   }
++
++   if (memory_type != UINT32_MAX) {
++      const VkMemoryDedicatedAllocateInfo dedicated_info = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++         .image = staging->image,
++      };
++      const VkMemoryAllocateInfo memory_info = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++         .pNext = &dedicated_info,
++         .allocationSize = reqs.size,
++         .memoryTypeIndex = memory_type,
++      };
++      result = wsi->AllocateMemory(chain->device, &memory_info, &chain->alloc,
++                                   &staging->memory);
++      if (result == VK_SUCCESS) {
++         return wsi->BindImageMemory(chain->device, staging->image,
++                                     staging->memory, 0);
++      }
++      if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY)
++         return result;
++   }
++
++   mesa_logw("wsi: no device-local memory for the two-step blit's staging "
++             "image, copying in one step");
++   wsi->DestroyImage(chain->device, staging->image, &chain->alloc);
++   staging->image = VK_NULL_HANDLE;
++   staging->disabled = true;
++   return VK_SUCCESS;
++}
++
+ VkResult
+ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+                                const struct wsi_image_info *info,
+@@ -3389,18 +3569,30 @@ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+       .image = VK_NULL_HANDLE,
+       .buffer = image->blit.buffer,
+    };
++   const uint32_t dst_memory_type =
++      info->select_blit_dst_memory_type(wsi, reqs.memoryTypeBits);
+    VkMemoryAllocateInfo buf_mem_info = {
+       .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+       .pNext = &buf_mem_dedicated_info,
+       .allocationSize = reqs.size,
+-      .memoryTypeIndex =
+-         info->select_blit_dst_memory_type(wsi, reqs.memoryTypeBits),
++      .memoryTypeIndex = dst_memory_type,
+    };
+ 
+    void *sw_host_ptr = NULL;
+    if (info->alloc_shm)
+       sw_host_ptr = info->alloc_shm(image, reqs.size);
+ 
++   image->blit.host_dst = sw_host_ptr != NULL ||
++      !(wsi->memory_props.memoryTypes[dst_memory_type].propertyFlags &
++        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++   if (image->blit.host_dst && chain->blit.staging != NULL &&
++       chain->blit.staging->image == VK_NULL_HANDLE &&
++       !chain->blit.staging->disabled) {
++      result = wsi_create_blit_staging(chain, info);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++
+    VkExportMemoryAllocateInfo memory_export_info;
+    VkImportMemoryHostPointerInfoEXT host_ptr_info;
+    if (sw_host_ptr != NULL) {
+@@ -3474,13 +3666,16 @@ wsi_label_cmd_buffer(const struct wsi_device *wsi, VkDevice device, VkCommandBuf
+ }
+ 
+ /* Records the copy of an image to its blit buffer: the whole image if
+- * damage is NULL, otherwise only the damage rectangles.
++ * damage is NULL, otherwise only the damage rectangles.  With a staging
++ * image, the rectangles are first copied into it, which detiles them, and
++ * then from it into the buffer.
+  */
+ static void
+ wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
+                              const struct wsi_device *wsi,
+                              const struct wsi_image_info *info,
+                              struct wsi_image *image,
++                             VkImage staging,
+                              uint32_t qfi,
+                              const struct wsi_damage *damage)
+ {
+@@ -3566,7 +3761,57 @@ wsi_cmd_blit_image_to_buffer(VkCommandBuffer cmd_buffer,
+    /* Nothing changed since the image was last presented: only the layout
+     * transitions are left to do.
+     */
+-   if (region_count > 0) {
++   if (region_count > 0 && staging != VK_NULL_HANDLE) {
++      /* The previous blit through the staging image may still be reading
++       * it.  Its contents are not needed, since every rectangle is written
++       * before it is read.
++       */
++      VkImageMemoryBarrier staging_barrier = {
++         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++         .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++         .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .image = staging,
++         .subresourceRange = img_mem_barrier.subresourceRange,
++      };
++      wsi->CmdPipelineBarrier(cmd_buffer,
++                              VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              0, 0, NULL, 0, NULL, 1, &staging_barrier);
++
++      VkImageCopy image_regions[WSI_DAMAGE_MAX_RECTS];
++      for (uint32_t i = 0; i < region_count; i++) {
++         image_regions[i] = (VkImageCopy) {
++            .srcSubresource = regions[i].imageSubresource,
++            .srcOffset = regions[i].imageOffset,
++            .dstSubresource = regions[i].imageSubresource,
++            .dstOffset = regions[i].imageOffset,
++            .extent = regions[i].imageExtent,
++         };
++      }
++      wsi->CmdCopyImage(cmd_buffer,
++                        image->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                        staging, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                        region_count, image_regions);
++
++      staging_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++      staging_barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
++      staging_barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++      staging_barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++      wsi->CmdPipelineBarrier(cmd_buffer,
++                              VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              0, 0, NULL, 0, NULL, 1, &staging_barrier);
++
++      wsi->CmdCopyImageToBuffer(cmd_buffer,
++                                staging,
++                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                image->blit.buffer,
++                                region_count, regions);
++   } else if (region_count > 0) {
+       wsi->CmdCopyImageToBuffer(cmd_buffer,
+                                 image->image,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+@@ -3745,7 +3990,7 @@ wsi_finish_create_blit_context(const struct wsi_swapchain *chain,
+       switch (chain->blit.type) {
+       case WSI_SWAPCHAIN_BUFFER_BLIT: {
+          wsi_cmd_blit_image_to_buffer(
+-            cmd_buffer, wsi, info, image,
++            cmd_buffer, wsi, info, image, wsi_blit_staging_image(chain, image),
+             chain->blit.queue ? chain->blit.queue->queue_family_index : i,
+             NULL);
+          break;
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index d5bb42b..b0542a4 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -126,6 +126,14 @@ struct wsi_device {
+     */
+    bool blit_damage_only;
+ 
++   /* When the buffer blit writes to host memory, detile into a linear
++    * device-local staging image first and copy that to the buffer.  A copy
++    * from a tiled image into host memory runs at about half the bus rate on
++    * NVK, and the two copies together come close to the full rate.  Off
++    * unless the driver turns on the vk_wsi_blit_two_step driconf option.
++    */
++   bool blit_two_step;
++
+    struct {
+       /* Override the minimum number of images on the swapchain.
+        * 0 = no override */
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 3336eb1..716fbc4 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -171,6 +171,22 @@ struct wsi_damage {
+    VkRect2D rects[WSI_DAMAGE_MAX_RECTS];
+ };
+ 
++/* The linear device-local image that two-step blits detile into before the
++ * copy to host memory (wsi_device::blit_two_step).  One per swapchain, sized
++ * to the whole image and shared by its images, so their blits must not
++ * overlap: blits on one queue are ordered by barriers, and a present on
++ * another queue first waits for the last blit that used it.
++ */
++struct wsi_blit_staging {
++   VkImage image;
++   VkDeviceMemory memory;
++   /* Set if the staging image could not be made: blits copy in one step. */
++   bool disabled;
++   /* The queue and image of the last submitted blit that used it. */
++   struct vk_queue *queue;
++   uint32_t image_index;
++};
++
+ struct wsi_image {
+    VkImage image;
+    VkDeviceMemory memory;
+@@ -189,6 +205,10 @@ struct wsi_image {
+       VkCommandBuffer *cmd_buffers;
+       /* Bit i is set if cmd_buffers[i] copies less than the whole image. */
+       uint64_t partial_cmd_buffers;
++      /* Whether the blit dst buffer lives in host memory, where the copy
++       * goes through the swapchain's staging image if it has one.
++       */
++      bool host_dst;
+       /* Whether the backing memory of the blit dst buffer is shared directly
+        * with the compositor instead of being mapped via vkMapMemory locally.
+        */
+@@ -288,6 +308,9 @@ struct wsi_swapchain {
+        * buffer blit instead of using the present queue.
+        */
+       struct vk_queue *queue;
++
++      /* Only with wsi_device::blit_two_step, for buffer blits. */
++      struct wsi_blit_staging *staging;
+    } blit;
+ 
+    struct {

@@ -28,10 +28,13 @@
 # configure time), mesa-26.3.1-egl-zink-swrast.patch (EGL keeps zink when it falls back to the software platform, the
 # wl_shm path docs/gpu-offload-g2.md needs for GL), mesa-26.3.1-nvk-vram-only.patch (NVK_VRAM_ONLY=1 places big
 # device-local buffers in VRAM only, 2 MiB aligned, so nouveau >= 1.4.1 maps them with 2 MiB pages; off by default:
-# nouveau can still evict them to GART, where their VM_BIND ranges are unmapped, not remapped), and
+# nouveau can still evict them to GART, where their VM_BIND ranges are unmapped, not remapped),
 # mesa-26.3.1-wsi-blit-damage.patch (the WSI copies only the VK_KHR_incremental_present damage, unioned over the
 # presents an image missed, to its PRIME or wl_shm buffer: 13.06 to 1.31 ms per 4K present at 10% damage on an A10G,
-# werk /scratch/solnix-fanout1/damage1/RESULT.md; on for NVK, vk_wsi_blit_damage_only=false turns it off).  Two build
+# werk /scratch/solnix-fanout1/damage1/RESULT.md; on for NVK, vk_wsi_blit_damage_only=false turns it off), and
+# mesa-26.3.1-wsi-blit-two-step.patch (a blit into host memory detiles into a linear VRAM image first, then copies
+# that linear image to the host: 13.06 to 7.00 ms for a whole 4K frame on an A10G, because the single tiled-to-host
+# copy runs at half the link rate; on for NVK, vk_wsi_blit_two_step=false turns it off).  Two build
 # settings differ from nixpkgs because our LLVM does: the store LLVM has no RTTI (-Dcpp_rtti=false), and clang lives
 # in its own store path (llvmPackages split), so mesa-clc is pointed at clang's lib/ and bundles the OpenCL C headers.
 # Its own directory, not graphics/: COSMIC's recipes take graphics/ whole as a source path (fixups), so a new file there
@@ -222,6 +225,7 @@ in
       patch -p1 < ${./mesa-26.3.1-egl-zink-swrast.patch}
       patch -p1 < ${./mesa-26.3.1-nvk-vram-only.patch}
       patch -p1 < ${./mesa-26.3.1-wsi-blit-damage.patch}
+      patch -p1 < ${./mesa-26.3.1-wsi-blit-two-step.patch}
     '' + mesaConfigure mesaFlags + ''
       ninja -C _b -j''${NIX_BUILD_CORES:-16}
       ninja -C _b install
