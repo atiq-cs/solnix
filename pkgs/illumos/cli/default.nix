@@ -101,7 +101,8 @@ let
     // import ./rust-nc1.nix { inherit cargoPkg chk; inherit (h) openssl; }   # nc1: Rust tools the maintainer's nix-config uses (a new file)
     // import ./rust-dd1.nix { inherit cargoPkg chk; }   # dd1: more Rust tools the maintainer's nix-config uses (a new file)
     // import ./rust-port1.nix { inherit cargoPkg chk; inherit (base.nixChain) nix; }   # port1: Rust tools of the maintainer's workstation (a new file)
-    // import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; });   # rshy1: rshyve + its libtpms (a new file)
+    // import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; })   # rshy1: rshyve + its libtpms (a new file)
+    // import ./rust-rq1.nix { inherit cargoPkg chk; };   # rq1: Rust tools the queue has user-request jobs for (a new file)
   gotools = import ./go-tools.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; } // import ./go-c1.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }
     // import ./go-recipes2.nix { inherit (goChain) goPkg; inherit chk; }
     // import ./go-recipes3.nix { inherit (goChain) goPkg; inherit chk; }   # recipes3 (a new file: no served drv moves)
@@ -112,7 +113,8 @@ let
     // import ./go-zones2.nix { inherit (goChain) goPkg; inherit chk; }   # zones2: the docker CLI + solnix-dockerd (a new file)
     // import ./go-dd1.nix { inherit (goChain) goPkg go_1_27; inherit chk; }   # dd1: Go tools the maintainer's nix-config uses (a new file)
     // import ./go-lsp1.nix { inherit (goChain) goPkg go_1_27; inherit chk; }   # lsp1: sqls for the maintainer's neovim (a new file)
-    // import ./go-tools2.nix { inherit (goChain) goPkg go_1_27; inherit chk; };   # tools2: floki home tools lixi lacked (a new file)
+    // import ./go-tools2.nix { inherit (goChain) goPkg go_1_27; inherit chk; }   # tools2: floki home tools lixi lacked (a new file)
+    // import ./go-rq1.nix { inherit (goChain) goPkg go_1_27; inherit chk; };   # rq1: Go tools the queue has user-request jobs for (a new file)
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
@@ -122,7 +124,9 @@ let
     inherit (capp2) icu4c; inherit (ca6) lz4; inherit (import ./data.nix h) tzdata; inherit (cqd) lua5_4 libwebp libtiff; inherit (c10) unzip;
     inherit (c3) bzip2-bin; inherit gtkMeson; });
   # port3: OCaml and unison of the maintainer's workstation (a new file, so no served drv moves); x86 only, as c11
-  cport3 = if gtkMeson == null then { } else import ./c-port3.nix (h // { inherit (c5) gnupatch; });
+  cport3 = if gtkMeson == null then { } else import ./c-port3.nix (h // { inherit (c5) gnupatch; }) // crq1;   # crq1: on this line, so the lines other lanes edit stay main's
+  # rq1: C and Perl tools the queue has user-request jobs for (a new file, so no served drv moves); x86 only, as c11
+  crq1 = if gtkMeson == null then { } else import ./c-rq1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c9) libidn2; inherit (c3) bzip2-bin; });
   # a6: small C leaves both the x86 and aarch64 queues have jobs for (a new file, so no served drv moves); x86 here, aarch64 through
   # its cliQ (non-null gtkMeson, for c10's lzip)
   ca6 = if gtkMeson == null then { } else import ./c-a6.nix (h // { inherit (c5) cmake gnupatch; inherit (c4) perl automake; inherit (c10) lzip;
