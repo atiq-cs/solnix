@@ -225,14 +225,25 @@ TOOL_VARS = ("MAKE", "SHELL", "CONFIG_SHELL", "M4", "INSTALL")
 COMPILERS = re.compile(r"(^|/)(gcc|g\+\+|cc|c\+\+|clang|rustc|go|ld|as|gas|cpp)$")
 
 def expand(s, env, depth=0):
-    """Expand $x / ${x} / ${x:+word} from the drv env (what the builder starts with); unknown vars stay literal."""
-    def rep(m):
-        name, alt = m.group(1) or m.group(3), m.group(2)
+    """Expand $x / ${x} / ${x:+word} / @x@ from the drv env (what the builder starts with); unknown vars stay literal.
+    ${x:+word} with x unknown becomes word, the part that can reach PATH (nixpkgs setup.sh's PATH=$PATH${PATH:+:}$i/bin:
+    left literal, its ':' split the entry and a lone '+' read as a relative host entry); nested ones reduce from the
+    inside out.  @x@ is substituteAll's placeholder, which the builder replaces with env x (cc-wrapper.sh's
+    PATH="@coreutils_bin@/bin:@gnugrep_bin@/bin"); an @x@ with no env x stays literal, so it still fails as relative."""
+    def alt(m):   # ${name:+word}
+        name, word = m.group(1), m.group(2)
+        if name not in env: return word
+        return expand(word, env, depth + 1) if env[name] else ""
+    def var(m):   # $name / ${name}
+        name = m.group(1)
         if name not in env: return m.group(0)
-        v = env[name]
-        if alt is not None: return expand(alt, env, depth + 1) if v else ""
-        return expand(v, env, depth + 1) if depth < 4 else v
-    return re.sub(r"\$\{(\w+):\+([^{}]*)\}|\$\{?(\w+)\}?", rep, s)
+        return expand(env[name], env, depth + 1) if depth < 4 else env[name]
+    s = re.sub(r"@(\w+)@", lambda m: env.get(m.group(1), m.group(0)), s)
+    while True:
+        t = re.sub(r"\$\{(\w+):\+([^{}]*)\}", alt, s)
+        if t == s: break
+        s = t
+    return re.sub(r"\$\{?(\w+)\}?", var, s)
 
 def _open_quote(code, i):
     """The quote (' or ") still open at code[i], reading the shell line code from its start unquoted, or ""."""
@@ -1729,6 +1740,16 @@ def selftest():
         ("A1 stock's grep line, then export PATH=/usr/bin", D("a1grep2", args=["-c", STOCK_GREP + "; export PATH=/usr/bin"]), False, "A1-path"),
         ("A1 PATH=/usr/bin inside a quoted sh -c", D("a1q", args=["-c", "sh -c 'PATH=/usr/bin:$PATH make'"]), False, "A1-path"),
         ("A1 grep '^PATH='/usr/bin (the word goes on after the quote)", D("a1q2", args=["-c", "grep '^PATH='/usr/bin f"]), False, "A1-path"),
+        # nixpkgs' generic setup.sh and cc-wrapper.sh (the stdenv-solnix and solnix-cc drvs, nixpkgs1 2026-12-05)
+        ("good: setup.sh PATH=$PATH${PATH:+:}$i/bin", D("a1nx1", args=["-c", "PATH=$PATH${PATH:+:}$i/bin"]), True, None),
+        ("good: setup.sh PATH=\"${_PATH-}${_PATH:+${PATH:+:}}$PATH\"", D("a1nx2", args=["-c", 'PATH="${_PATH-}${_PATH:+${PATH:+:}}$PATH"']),
+         True, None),
+        ("good: cc-wrapper.sh PATH=\"@coreutils_bin@/bin:@gnugrep_bin@/bin\", env store paths",
+         D("a1nx3", args=["-c", 'PATH="@coreutils_bin@/bin:@gnugrep_bin@/bin"'], env={"coreutils_bin": T, "gnugrep_bin": T}), True, None),
+        ("A1 PATH=$PATH${PATH:+:/usr/bin} (the :+ word is checked)", D("a1nx4", args=["-c", "PATH=$PATH${PATH:+:/usr/bin}"]), False, "A1-path"),
+        ("A1 nested ${a:+${b:+/usr/bin}}", D("a1nx5", args=["-c", 'PATH="${a:+${b:+/usr/bin}}$PATH"']), False, "A1-path"),
+        ("A1 PATH=@tp@/bin, env tp=/usr", D("a1nx6", args=["-c", "PATH=@tp@/bin"], env={"tp": "/usr"}), False, "A1-path"),
+        ("A1 PATH=@nope@/bin, no env nope (relative)", D("a1nx7", args=["-c", "PATH=@nope@/bin"]), False, "A1-path"),
         ("A1-tool MAKE=/usr/gnu/bin/make (jq 1.8.2 class)", D("a1mk", args=["-c", "./configure MAKE=/usr/gnu/bin/make"]), False, "A1-tool"),
         ("A1-tool env CONFIG_SHELL=/usr/bin/bash", D("a1cs", env={"CONFIG_SHELL": "/usr/bin/bash"}), False, "A1-tool"),
         ("A2 env LD_LIBRARY_PATH", D("a2ld", env={"LD_LIBRARY_PATH": "/usr/lib"}), False, "A2-env"),
