@@ -5,6 +5,7 @@
 { cargoPkg, chk }:
 let
   gh = repo: ref: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/${ref}"; inherit sha256; };
+  crate = n: v: sha256: { url = "https://static.crates.io/crates/${n}/${v}/download"; inherit sha256; };
   fake = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
   pkg = a: cargoPkg ({ vendorHash = fake; } // a);
 in {
@@ -38,4 +39,11 @@ in {
   # cargo-deb (MIT): build Debian packages from Cargo projects. Check: --version (packaging needs a built crate and dpkg's tools).
   cargo-deb = pkg { vendorHash = "sha256-SCZZQJH6ptsowl5IKdL+w5FcUVtn/Ypz/I0cMCNAmBE="; pname = "cargo-deb"; version = "3.8.0"; src = gh "kornelski/cargo-deb" "refs/tags/v3.8.0" "30e73f94b32fe6ba06fe5338e6095f0dfc22d7bb9daa16aea9c8af6fdca8b618";
     bins = "cargo-deb"; check = chk ''"$out/bin/cargo-deb" --version'' "3\\.8\\.0"; };
+  # cargo-hack (Apache-2.0 OR MIT): cargo subcommand for feature-powerset and multi-version testing. The crates.io tarball, as
+  # nixpkgs. Check: its feature powerset of a two-feature crate, printed without building it (--print-command-list).
+  cargo-hack = pkg { vendorHash = "sha256-dUKg1pfTim4Gcvh5K+LoudVp7/jyNG6+EMlPGNUd+4Q="; pname = "cargo-hack"; version = "0.6.45"; src = crate "cargo-hack" "0.6.45" "3570c04182c76b68872933e4b8d72d72d664b177c9b76a40e8808f840ba82996";
+    bins = "cargo-hack";
+    check = ''
+      ${chk ''"$out/bin/cargo-hack" hack --version'' "^cargo-hack 0\\.6\\.45"}
+    ''; };
 }

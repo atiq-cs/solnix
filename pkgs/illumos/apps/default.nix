@@ -44,4 +44,6 @@ TPROG
   h = { inherit base world graphics cli gtk inputStack mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild
     giNative giSh; };
 in
-import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h // import ./weston.nix h
+let x11 = import ./x11.nix h; in
+x11 // import ./gtk3.nix h // import ./gtk4.nix h // import ./weston.nix h
+  // import ./x11-rq1.nix (h // { inherit (x11) xvfb; })   # rq1: X utilities the queue has user-request jobs for (a new file)
