@@ -44,4 +44,16 @@ in {
   overmind = pkg { pname = "overmind"; version = "2.5.1"; src = gh "DarthSim/overmind" "refs/tags/v2.5.1" "d616b89465d488878ed2e1f79e66f8af5b5c2f1d3cf75c2b08e04fb04752d187";
     vendorHash = "sha256-yxPvL55+oalcdktdyUupOqCkq2unHssQ9d9DsB1J8Lk="; subPkgs = ".";
     check = chk ''"$out/bin/overmind" --version'' "2\\.5\\.1"; };
+  # golangci-lint (GPL-3.0-or-later): a fast linters runner for Go. The check lints a one-file module with go vet's printf check,
+  # on the store go (GOCACHE/GOPATH under $W, no network: the module has no dependency).
+  golangci-lint = pkg { pname = "golangci-lint"; version = "2.15.0"; src = gh "golangci/golangci-lint" "refs/tags/v2.15.0" "5411598703f014f1128b209f3d46da6f9f2c99a68783c90f846b4db1c8c08742";
+    vendorHash = "sha256-SfcKCLinE04jaz1P0O0if81sD8I6qCQs1iLSPZH5dQ4="; subPkgs = "./cmd/golangci-lint";
+    ldflags = "-s -w -X main.version=2.15.0 -X main.commit=v2.15.0 -X main.date=1970-01-01T00:00:00Z";
+    check = ''
+      ${chk ''"$out/bin/golangci-lint" version'' "version 2\\.15\\.0"}
+      mkdir -p "$W/gl"; printf 'module gl\n\ngo 1.22\n' > "$W/gl/go.mod"
+      printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Printf("%%d\\n", "x") }\n' > "$W/gl/m.go"
+      export PATH="$go/bin:$PATH" GOFLAGS=-mod=mod GOPROXY=off GOCACHE="$W/gc" GOLANGCI_LINT_CACHE="$W/glc"
+      ${chk ''cd "$W/gl" && "$out/bin/golangci-lint" run --default=none --enable=govet ./...'' "printf: fmt.Printf format %d has arg"}
+    ''; };
 }

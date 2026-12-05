@@ -126,7 +126,8 @@ let
   # port3: OCaml and unison of the maintainer's workstation (a new file, so no served drv moves); x86 only, as c11
   cport3 = if gtkMeson == null then { } else import ./c-port3.nix (h // { inherit (c5) gnupatch; }) // crq1;   # crq1: on this line, so the lines other lanes edit stay main's
   # rq1: C and Perl tools the queue has user-request jobs for (a new file, so no served drv moves); x86 only, as c11
-  crq1 = if gtkMeson == null then { } else import ./c-rq1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c9) libidn2; inherit (c3) bzip2-bin; });
+  crq1 = if gtkMeson == null then { } else import ./c-rq1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c9) libidn2; inherit (c3) bzip2-bin; }) // crq2;
+  crq2 = if gtkMeson == null then { } else import ./c-rq2.nix (h // { inherit (c5) gnupatch cmake; inherit (c7) gmp6; inherit (c9) popt cmocka; inherit (c1) readline; });
   # a6: small C leaves both the x86 and aarch64 queues have jobs for (a new file, so no served drv moves); x86 here, aarch64 through
   # its cliQ (non-null gtkMeson, for c10's lzip)
   ca6 = if gtkMeson == null then { } else import ./c-a6.nix (h // { inherit (c5) cmake gnupatch; inherit (c4) perl automake; inherit (c10) lzip;
@@ -151,7 +152,9 @@ let
       inherit (c5) python3; inherit world; inherit (cport1) postgresql;
       dd1 = pdd1; port1 = import ./py-port1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools packaging wheel;
         inherit chk world; inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; }; in
-    builtins.listToAttrs (map (n: { name = if builtins.elem n [ "sqlfluff" "pgcli" ] then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
+    builtins.listToAttrs (map (n: { name = if builtins.elem n [ "sqlfluff" "pgcli" ] then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p)) // crq1p;
+  # rq1: Python tools the queue has user-request jobs for (./py-rq1.nix, a new file)
+  crq1p = import ./py-rq1.nix { inherit (python) buildPythonApplication setuptools; inherit chk; dd1 = pdd1; };
   # tg1: tinygrad (a new file, so no served drv moves); x86 only, as cpy
   ctg1 = if tinymesa == null then { } else import ./py-tg1.nix { inherit (python) buildPythonPackage setuptools; inherit (c5) python3; inherit chk tinymesa; };
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
