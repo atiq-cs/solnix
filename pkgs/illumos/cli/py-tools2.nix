@@ -110,10 +110,11 @@ in rec {
       export HOME="$W/h" PGDATA="$W/pgdata" PGHOST="$W/sock"; mkdir -p "$HOME" "$PGHOST"
       "${postgresql}/bin/initdb" -A trust -U pgt "$PGDATA" > "$W/initdb.log" 2>&1 || { tail -5 "$W/initdb.log" >&2; exit 1; }
       "${postgresql}/bin/pg_ctl" -w -o "-k $PGHOST -c listen_addresses=" -l "$W/pg.log" start > /dev/null || { tail -5 "$W/pg.log" >&2; exit 1; }
-      trap '"${postgresql}/bin/pg_ctl" -m immediate stop > /dev/null 2>&1 || :' EXIT
+      # This trap replaces mk-src-pkg's EXIT trap, so it removes $W too (as apps/x11.nix's xvfbStart does).
+      trap '"${postgresql}/bin/pg_ctl" -m immediate stop > /dev/null 2>&1 || :; cd /; rm -rf "$W"' EXIT
       ${run ''"$out/bin/pgcli" --ping -h "$PGHOST" -U pgt postgres'' "^PONG$"}
       ${run ''PAGER=cat "$out/bin/pgcli" --list -h "$PGHOST" -U pgt'' "template1"}
-      "${postgresql}/bin/pg_ctl" -m fast stop > /dev/null; trap - EXIT
+      "${postgresql}/bin/pg_ctl" -m fast stop > /dev/null
     ''; };
 
   # sqlfluff (MIT): the SQL linter and formatter, as nixpkgs' pkgs/by-name/sq/sqlfluff: its dependencies, and its
