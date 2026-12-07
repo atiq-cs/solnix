@@ -48,6 +48,53 @@ boots, self-hosts, and pulls from the solnix.io cache.
   Produce a prioritized catalog (desktop vs server tracks) and feed it into the
   package-build pipeline once the base distro is stable.
 
+## [PS-18] OpenZFS on illumos (maintainer, 2026-12-07)
+
+Adopt OpenZFS in place of illumos's in-gate ZFS, tracking the SmartOS/Triton
+effort.  Source: the SmartOS team's own post (reddit.com/r/smartos, "We've been
+working on OpenZFS for SmartOS for some time").
+
+Status as of the 2026-12-07 review (docs/research/upstream-arm64-gpu-openzfs-
+review.md): there is no single takeable "OpenZFS is the default" branch to
+pull.  openzfs/zfs carries no illumos platform (Linux, FreeBSD, a
+work-in-progress NetBSD), and neither illumos-gate, illumos-joyent nor
+smartos-live holds a graft that replaces zfs_vnops.c with OpenZFS.  The real
+work today is one-commit-at-a-time reconciliation in both directions, which
+docs/upstream-policy.md already follows.
+
+So PS-18 has two phases.  Now: finish reconciling the three ZFS fixes solnix
+carries (0009 zfs_holey mmap flush, 0023 zfs_putpage snapshot no-ZIL / illumos
+18802, 0045 zfs_open snapshot O_SYNC / illumos 18803) with upstream OpenZFS,
+and keep watching the SmartOS tree.  Later: when the SmartOS/Triton team
+publishes an illumos OpenZFS platform layer (a real `module/os/illumos`
+equivalent, or a gate graft), evaluate adopting it wholesale.  Collaborate: a
+draft coordination note for the TritonDataCenter/illumos-joyent team is held at
+the build team's outbox for the maintainer to send.  This is the better
+long-term path than carrying in-gate ZFS forever, and it matches "stay close to
+upstream".
+
+## [PS-19] Live kernel patching (maintainer, 2026-12-07)
+
+Adopt live kernel patching so a running solnix host takes a kernel fix without
+a reboot.  Sources: the Triton team's "Live kernel patching for SmartOS"
+(tritoncloud.io/blog) and their published work-in-progress branch,
+github.com/nwilkens/illumos-joyent, branch `hotpatch`.  High value for solnix's
+server and daily-driver roles alike: the X1E must not reboot for every kernel
+security fix, and a cache that serves kernel-nd today forces a boot-environment
+switch per kernel change.
+
+Scope to assess when scheduled, reading the nwilkens/illumos-joyent hotpatch
+branch first: how Triton implements it (a kpatch-style .o-replacement against
+live text, an ftrace/trap-based detour, or a full module hot-swap), whether the
+mechanism is in illumos-gate or SmartOS-only, what it needs from the kernel
+build (per-function sections, a build-id, an unwinder), and how it fits our
+Nix-managed model (a live patch is a new derivation applied to the running
+toplevel without a BE switch, the analog of switch-to-configuration without a
+reboot).  Pairs with the kernel-nd patch pipeline (scripts/patches,
+kernel-nd.nix): a patch we already carry as 00NN could ship as a live patch to
+hosts already on that kernel.  Track the nwilkens/illumos-joyent hotpatch
+branch and reuse their work as it matures.
+
 ## Platform qualification
 
 - **[PS-7] Qualify solnix on ALL EC2 instance types.** Not a priority now, but a
