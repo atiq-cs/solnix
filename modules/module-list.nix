@@ -75,5 +75,6 @@
   ./config/community/builder-zone.nix
   ./config/community/seed.nix
   ./system/boot/init/smf.nix
+  ./config/home-services.nix
   ./system/activation
 ]
