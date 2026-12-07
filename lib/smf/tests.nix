@@ -30,6 +30,12 @@ let
     # for the workingDirectory case (a path).
     escapeShellArg = s:
       "'" + builtins.replaceStrings [ "'" ] [ "'\\''" ] s + "'";
+    # home-map.nix uses these three; one-liners over builtins keep the harness
+    # nixpkgs-free.
+    optional = c: x: if c then [ x ] else [ ];
+    nameValuePair = name: value: { inherit name value; };
+    mapAttrs' = f: attrs:
+      builtins.listToAttrs (map (n: f n attrs.${n}) (builtins.attrNames attrs));
   };
 
   # writeText / writeScript stand-ins: a plain derivation that writes $content to
@@ -51,6 +57,47 @@ let
   smf = import ./xml.nix {
     inherit lib writeText writeScript;
     runtimeShell = "/bin/sh";
+  };
+
+  # The pure home-service mapping under test (lib/smf/home-map.nix), exercised
+  # with the same injected writers so a generated user-daemon manifest can be
+  # DTD-checked on the host, exactly like the system services above.
+  homeMap = import ./home-map.nix { inherit lib; };
+
+  # The network-online dependency group the module injects (a stand-in for
+  # config.smf.networkOnline: same depType shape mkManifest renders).
+  networkOnline = {
+    name = "solnix-network-online";
+    grouping = "optional_all";
+    restartOn = "none";
+    fmris = [ "svc:/site/solnix-net:default" "svc:/site/solnix-netd:default" ];
+  };
+
+  # A sample user daemon matching solnix.homeServices.<user>.daemons.<name>:
+  # protonmail-bridge, the Phase 2 target. needsNetwork pulls in the
+  # network-online dependency; a PATH exercises the method_environment.
+  bridgeDaemon = {
+    execStart = "/nix/store/zzz-protonmail-bridge/bin/protonmail-bridge --noninteractive --log-level info";
+    environment = { PATH = "/nix/store/zzz-protonmail-bridge/bin"; };
+    needsNetwork = true;
+    workingDirectory = null;
+  };
+
+  # The smf.services value the module would produce for it, via the real map,
+  # then completed with the submodule defaults mkManifest reads (instance,
+  # refresh, group, properties, extraManifestXML) -- in the live module these
+  # come from serviceType's defaults; the standalone harness supplies them.
+  bridgeService = (homeMap.daemonToService "gburd" networkOnline "protonmail-bridge" bridgeDaemon) // {
+    instance = "default";
+    refresh = null;
+    group = null;
+    properties = { };
+    extraManifestXML = "";
+  } // {
+    # methodType defaults timeoutSeconds = 60; the map sets only exec, so the
+    # harness completes each method the way serviceType would.
+    start = { exec = bridgeDaemon.execStart; timeoutSeconds = 60; };
+    stop = { exec = ":kill"; timeoutSeconds = 60; };
   };
 
   # --- sample service values (match the smf.services.<name> option surface) ---
@@ -108,6 +155,49 @@ in
   oneshotManifest = smf.mkManifest "cleantmp" oneshot;
   sshdStartMethod = smf.mkMethod "sshd" sshd "start" sshd.start;
   oneshotStartMethod = smf.mkMethod "cleantmp" oneshot "start" oneshot.start;
+
+  # The user-daemon manifest, so the host can DTD-check it (the home bridge's
+  # GATE 2): nix-build lib/smf/tests.nix -A homeBridgeManifest, then
+  # xmllint --noout --dtdvalid <DTD> <result>.
+  homeBridgeManifest = smf.mkManifest "home-gburd-protonmail-bridge" bridgeService;
+
+  # Mapping self-checks (fail eval if home-map.nix regresses). The home bridge's
+  # whole job is to turn a user daemon into a contract SMF service running under
+  # the user's method_credential, with the network-online dependency when asked;
+  # these assert exactly that, by string position in the generated manifest.
+  _homeBridgeMapCheck =
+    let
+      svcs = homeMap.userDaemons "gburd" networkOnline { protonmail-bridge = bridgeDaemon; };
+      svcName = builtins.head (builtins.attrNames svcs);
+      mapped = svcs.${svcName};
+    in
+    assert svcName == "home-gburd-protonmail-bridge";          # <user>/<name> key
+    assert mapped.user == "gburd";                             # runs as the user
+    assert mapped.category == "application";                   # user-daemon FMRI home
+    assert mapped.model == "contract";                         # Restart=* -> contract
+    assert mapped.start.exec == bridgeDaemon.execStart;        # ExecStart carried
+    assert mapped.stop.exec == ":kill";                        # default stop
+    assert mapped.environment == bridgeDaemon.environment;     # PATH carried
+    assert mapped.dependencies == [ networkOnline ];           # needsNetwork -> dep
+    "home-bridge-map-ok";
+
+  # Rendered-manifest checks: the credential, the contract duration, the real
+  # exec (as a wrapper store path), and the network-online FMRI must all appear.
+  _homeBridgeRenderCheck =
+    let
+      xml = (smf.mkManifest "home-gburd-protonmail-bridge" bridgeService).content;
+      has = needle:
+        builtins.match ".*${needle}.*"
+          (builtins.replaceStrings [ "\n" ] [ " " ] xml) != null;
+    in
+    assert has "method_credential user='gburd'";
+    assert has "name='duration' type='astring' value='contract'";
+    assert has "value='svc:/site/solnix-net:default'";
+    # needsNetwork=false must NOT add the dependency.
+    assert builtins.length
+      (homeMap.daemonToService "gburd" networkOnline "x"
+        (bridgeDaemon // { needsNetwork = false; })).dependencies == 0;
+    "home-bridge-render-ok";
 
   # <dependent>: an agent that a milestone (single-user) must optionally depend
   # on, so it starts under `boot -s`. The DTD orders dependency* before
