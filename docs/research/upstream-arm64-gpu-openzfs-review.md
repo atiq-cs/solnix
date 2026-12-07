@@ -51,13 +51,17 @@ is the live, canonical illumos aarch64 effort (IPD 24), not a separate tree.
 
 The important finding: upstream has moved well past what our port documents
 assume. Our in-tree assessment says the port is GICv2 + devicetree only, with
-no ACPI, so Graviton (GICv3 + ACPI) is blocked at the port. That is no longer
-true upstream. `illumos-gate@arm64-gate` now carries a full GICv3 driver
-(~3,500 lines) and a GICv3 ITS driver, alongside GICv2; a complete ACPI stack
-(acpica, acpidev, acpinex, acpiged, dboot dual FDT+ACPI config) added very
-recently; PSCI with secondary-CPU bringup; and a generic PCIe layer
-(pcie_armv8, pci_prd_armv8, ACPI _OSC). The QEMU harness ships a GICv3 run
-script.
+no device-enumeration framework for ACPI, so Graviton (GICv3 + ACPI) is blocked
+at the port. The GIC and dboot pieces turned out to pre-date our pin; the new
+thing is the ACPI device framework. Corrected after the detailed rebase scoping
+(docs/research/arm64-gate-rebase-plan.md): `illumos-gate@arm64-gate` already had
+GICv3 (`gicthree.c`), GICv3 ITS and GICv2, and dboot's dual FDT+ACPI config
+(`dboot_conf_acpi.c`, `dboot_conf_fdt.c`), at our pin 73466454. What landed
+2026-12-01..04 and we lack is the ACPI device framework (acpidev, acpinex,
+acpiged, ~8k lines), plus SMCCC/PSCI/FF-A rework, CPU power management, a GICv3
+parent-ops refactor, and PCIe `_OSC`/MSI. So the GIC re-port is small (our
+`gicthree.c` fork is one commit behind upstream); the real work is re-expressing
+our solnix-only `dboot_synth_fdt.c` onto the new acpidev framework.
 
 Our port is a modified copy on a stale base. Our aarch64 proto is pinned at an
 old arm64-gate revision, and we carry a large set of out-of-tree patches. Our
