@@ -1,4 +1,4 @@
-# cli/go-tools2.nix -- Go tools of the maintainer's floki home that lixi lacked (lane tools2, 2026-12-02), as ./go-lsp1.nix:
+# cli/go-tools2.nix -- Go tools of the maintainer's home that the laptop lacked (lane tools2, 2026-12-02), as ./go-lsp1.nix:
 # nixpkgs 7f81d69 attrs that miss only buildGoModule, on goPkg storeOnly. version, ldflags and the completions are nixpkgs'.
 # The source is pinned by sha256 (its unpacked tree's NAR hash = nixpkgs' src hash, measured), the vendor dir by the NAR hash
 # of our go mod vendor FOD (measured). Statically linked (CGO=0). A new file: no served drv moves.

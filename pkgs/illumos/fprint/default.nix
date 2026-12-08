@@ -105,17 +105,17 @@ rec {
   # every USB driver: goodixmoc lists 27c6:6594), no udev rules or hwdb, no gtk-doc.  The check is libfprint's C test suite
   # (fpi-ssm, fpi-device, fp-context, fp-device, the hwdb listing) and the supported-devices list naming 27c6:6594 as goodixmoc's.
   # ./libfprint-1.94.10-wakeup-no-port-path.patch: libusb's illumos backend reports no parent device, so the wakeup/persist
-  # sysfs path came out empty and its length underflowed: fprintd aborted at startup with any USB reader (lixi, 2026-12-02;
+  # sysfs path came out empty and its length underflowed: fprintd aborted at startup with any USB reader (2026-12-02;
   # upstream issue #900).  Its /driver/configure_wakeup/no_parent test in fpi-device aborts without the fix.
   # ./libfprint-1.94.10-usb-reset-not-supported.patch: the same backend has no USB device reset, so libusb_reset_device()
-  # returns LIBUSB_ERROR_NOT_SUPPORTED and goodixmoc's probe gave up, dropping lixi's 27c6:6594 (2026-12-02).  Drivers now
+  # returns LIBUSB_ERROR_NOT_SUPPORTED and goodixmoc's probe gave up, dropping the 27c6:6594 (2026-12-02).  Drivers now
   # reset through fpi_usb_device_reset(), which treats NOT_SUPPORTED as success; its fpi-usb test fails without that case.
   # ./libfprint-1.94.10-goodixmoc-crc-read-return.patch: upstream 19719bf2.  goodixmoc's receive callback carried on after
-  # "Package crc read failed" and failed its freed command machine again, so fprintd crashed during enrolment on lixi
+  # "Package crc read failed" and failed its freed command machine again, so fprintd crashed during enrolment
   # (2026-12-03).  Its goodixmoc-receive test fails without the return.
   # ./libfprint-1.94.10-close-usb-on-failed-open.patch: upstream MR !691 (issue #905, unmerged).  A driver open that failed
   # left the GUsbDevice open, so after one bad read in goodixmoc's open every later Claim failed "Device 27c6:6594 is already
-  # open" until fprintd restarted (lixi, 2026-12-04).  Its /goodixmoc/open/after_failed_open test fails without the close.
+  # open" until fprintd restarted (2026-12-04).  Its /goodixmoc/open/after_failed_open test fails without the close.
   libfprint = mkSrcPkg {
     pname = "libfprint"; version = "1.94.10";
     src = fetch "https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v1.94.10/libfprint-v1.94.10.tar.gz" "8d5b202e836f69076c90ead0a654b0ee275788922359ebc9d7706bb5cde7ca54";

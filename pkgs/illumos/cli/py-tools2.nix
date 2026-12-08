@@ -1,4 +1,4 @@
-# cli/py-tools2.nix -- sqlfluff and pgcli for the maintainer's floki home (lane tools2, 2026-12-02) and the Python libraries it needs
+# cli/py-tools2.nix -- sqlfluff and pgcli for the maintainer's home (lane tools2, 2026-12-02) and the Python libraries it needs
 # beyond ./py-dd1.nix's and ./py-port1.nix's, on ../python.nix's buildPythonPackage, as ./py-port1.nix: versions, sources
 # (pinned by sha256, each equal to nixpkgs 7f81d69's flat or NAR hash, measured), build-systems and dependencies are
 # nixpkgs'; libraries carry nixpkgs' drv name (python3.13-<pname>), applications their pname. A new file: no served drv moves.
