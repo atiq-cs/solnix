@@ -2021,3 +2021,19 @@ Each driver declares `devo_quiesce = ddi_quiesce_not_supported`:
   controller's interrupts and abort any transfer. Upstream illumos. lixi steering: don't change pchsmbus's behaviour without the
   maintainer's OK; quiesce runs only at reboot, so ask before shipping it.
 Each with a check: `reboot -f` on lixi (fast reboot) completes instead of falling back, and the warning is gone for that driver.
+
+## PS-AMI-KEYPAIR (2026-12-08): public AMI locks out a customer's own EC2 keypair
+The solnix build-host AMIs bake the fleet's authorized_keys and do NOT honour EC2
+keypair injection (illumos has no cloud-init key agent reading the instance
+metadata public-keys).  A fresh launch under a new keypair boots fine (console
+shows ZFS import, hostname set) but ssh never opens: only the baked fleet key gets
+in, and it rotates with the account.  Found by prime-rb1 (2026-12-08) when a
+lane-launched builder could not be reached.
+IMPACT: a release-blocker for PUBLIC AMIs.  A customer who launches the published
+solnix AMI with their own EC2 keypair is locked out exactly the same way.
+FIX: the public AMI needs a first-boot step that reads the EC2 instance metadata
+public-keys (http://169.254.169.254/latest/meta-data/public-keys/) and installs
+them into the default account's authorized_keys, the cloud-init behaviour every
+Linux AMI has.  The metadata-shim (scripts/metadata-shim.sh) is the natural home;
+it already runs at first boot for the network bring-up.  Until then, document that
+the AMI is fleet-key-only and not for third-party launch.
