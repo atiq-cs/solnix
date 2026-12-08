@@ -46,7 +46,7 @@ let
   # from /opt/onbld with a host PATH (kernel-nd.nix), so drv-gate --closure FAILs A1-path on it and on every module whose
   # closure holds it. A served row does not help either: the drivers' build inputs illumos-src-patched and solnix-kmod-dev
   # are build-only and never rowed, so no builder can ever substitute them. A builder that plans these jobs declines all of
-  # them on every tick (lxb1, 2026-11-30: nvidia-oss-modules, nvidia-oss-cuda-modules and nvidia-drm-driver, on lixi, x1
+  # them on every tick (lxb1, 2026-11-30: nvidia-oss-modules, nvidia-oss-cuda-modules and nvidia-drm-driver, on the laptop, x1
   # and x2). i915, nouveau and iwx need only kernel-nd, so a builder can vote on them once kernel-nd is served: not here.
   kernelBatch = [ "illumos-kernel" "illumos-kernel-nd" "illumos-src-patched" "nvidia-oss-modules" "nvidia-oss-cuda-modules"
     "nvidia-drm-driver" "dgputemp" "touchpad-driver" "tphkey-driver" ];

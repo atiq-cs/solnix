@@ -1,4 +1,4 @@
-# haskell/hs-tools2.nix -- nixfmt, nix-diff and nix-tree for the maintainer's floki home (lane tools2, 2026-12-02), as ./hs-dd1.nix: the Hackage
+# haskell/hs-tools2.nix -- nixfmt, nix-diff and nix-tree for the maintainer's home (lane tools2, 2026-12-02), as ./hs-dd1.nix: the Hackage
 # libraries it needs beyond hs-dd1's set, on ../haskell/haskell-pkg-dd1.nix. Versions, sha256s and metadata revisions are
 # nixpkgs 7f81d69's hackage-packages.nix; hsDeps are each package's library + executable Haskell deps there. Each library's
 # check is that its package conf registered. A new file, so no served drv moves.

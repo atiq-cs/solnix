@@ -80,7 +80,7 @@
 # consumer saw a frame), and 0033-usbvc-v4l2-frame-enum.patch adds VIDIOC_ENUM_FRAMESIZES/_FRAMEINTERVALS/TRY_FMT,
 # device_caps and frame timestamps to usbvc, with the types in sys/videodev2.h that userland V4L2 software needs
 # (PipeWire's spa-v4l2 skips a format whose sizes it cannot enumerate).  scripts/test-usbvc-v4l2.sh.
-# 0035-audiohd-alc287-thinkpad-i2s-spk.patch gives audiohd the Realtek ALC287 (lixi's codec) Linux's init for it:
+# 0035-audiohd-alc287-thinkpad-i2s-spk.patch gives audiohd the Realtek ALC287 (the ThinkPad's codec) Linux's init for it:
 # no GPIO writes, the EAPD coefficients and EAPD pins, and for ThinkPads whose only speaker pin is 0x17 (Linux's
 # ALC287_FIXUP_THINKPAD_I2S_SPK pin quirk) pin 0x14 off and headphone auto-mute through the speaker amp.
 # 0036-cpr-s3-resume-x86.patch makes suspend to RAM resume: the wake code calls through the function pointers instead
@@ -113,7 +113,7 @@
 # header the proto doesn't ship, so gate.nix (the proto) does not take it.
 # 0046-xhci-zero-length-short-transfer.patch completes a bulk, interrupt or control IN transfer that the device
 # ends with a zero-length packet with 0 bytes: xhci kept "short" as "bytes moved != 0", so a ZLP copied out the
-# whole request buffer (lixi's Goodix fingerprint reader got 2048 bytes it never sent).  0047-ugen-bulk-in-zero-
+# whole request buffer (a Goodix fingerprint reader got 2048 bytes it never sent).  0047-ugen-bulk-in-zero-
 # byte-resid.patch makes ugen's read(2) report such a completion as 0 bytes.  xhci_transfer_t is private to xhci,
 # so gate.nix (the proto) does not take them.
 #
