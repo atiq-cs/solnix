@@ -101,6 +101,8 @@
 let
   # aarch64Text: [ x86 text, aarch64 text ] pairs applied to the builder, one per x86-only step:
   #   the iconv check: one ABI, so one module directory and no usr/lib/iconv/amd64;
+  #   libmakestate: one ABI, so only usr/lib/libmakestate.so.1 exists (the elfedit loop names explicit files and
+  #   fails hard on a missing one, unlike the lib/amd64 directory loops that just find nothing);
   #   the lx brand: the aarch64 kernel has none, so there is no lx_brand.so.1 to move or re-interpret (lx stays empty).
   # The lib/amd64 loops need no rewrite: they find nothing in an LP64-only proto.
   aarch64Text = [
@@ -108,6 +110,8 @@ let
       "for m in usr/lib/iconv/UTF-8%UTF-16.so usr/lib/iconv/UTF-16%UTF-8.so; do" ]
     [ "n64=$(ls usr/lib/iconv/amd64 | grep -c '\\.so$')"
       "n64=$n32" ]
+    [ "for f in usr/lib/libmakestate.so.1 usr/lib/amd64/libmakestate.so.1; do"
+      "for f in usr/lib/libmakestate.so.1; do" ]
     [ "mkdir -p \"$lx/usr/lib/amd64\"" "mkdir -p \"$lx\"" ]
     [ "for f in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do" "for f in; do" ]
     [ "lxinterp usr/lib/lx_brand.so.1 lib/ld.so.1" ": no lx brand on aarch64" ]
