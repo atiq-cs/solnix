@@ -104,6 +104,16 @@ let
       # libmd: libnsl/libresolv NEED it, so it belongs in the libc slice to keep
       # the slice self-contained ($ORIGIN-resolvable, no host /lib fallback).
       "lib/amd64/libmd.so.1"
+      # ACL/xattr (libsec) and nvlist (libnvpair) belong in the libc slice: any
+      # program that links the illumos ACL library (ls, cp, chmod, tar, cpio,
+      # find) or reads nvlists resolves these NEEDED entries, and without them
+      # in the slice the runtime falls through to the host /lib, which the
+      # publish closure gate refuses.  libsec NEEDs libavl and libidmap; both go
+      # beside it so the four additions close themselves (no further host libs).
+      "lib/amd64/libsec.so.1"
+      "lib/amd64/libnvpair.so.1"
+      "lib/amd64/libavl.so.1"
+      "lib/amd64/libidmap.so.1"
       # --- 32-bit runtime libc + siblings (SMF and the 32-bit coreutils) ---
       "lib/libc.so.1"
       "lib/libm.so.1"
@@ -116,6 +126,10 @@ let
       "lib/librt.so.1"
       "lib/libdl.so.1"
       "lib/libmd.so.1"
+      "lib/libsec.so.1"
+      "lib/libnvpair.so.1"
+      "lib/libavl.so.1"
+      "lib/libidmap.so.1"
       # extra 32-bit libc-adjacent siblings the coreutils pull (libmp/libcustr/
       # libofmt live beside libc; they are part of the core C runtime surface).
       "lib/libmp.so.2"
