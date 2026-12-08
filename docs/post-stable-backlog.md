@@ -541,6 +541,7 @@ ena has a DHCP lease; sentinel /var/lib/solnix/net-ok), re-cut, re-measure (targ
 lift reliability toward the ~100% first-boot-DHCP rate -- this is likely the LAST real AMI blocker (the
 determinism was already fixed; this is the reboot amplifier). Residual after this = pure per-boot ena
 driver flake (small, upstream, needs newer ena driver).
+RESOLVED 2026-08-08 by 6f740ee2 (conditional reboot) and ea5a2179 (ena MTU 1500); see PS-EC2-ENA-DRIVER RESOLVED below.  30/30 cold launches m5/t3/c5.
 
 ## PS-EC2-ENA-DRIVER (2026-08-08): DEFINITIVE — reliable EC2 cold-launch needs a newer illumos ena driver
 FINAL diagnosis of the AMI cold-launch reliability. Two shim bugs FIXED (committed):
