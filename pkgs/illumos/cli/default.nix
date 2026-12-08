@@ -73,10 +73,12 @@ let
   cqd = if gtkMeson == null then { } else import ./c-qdeps.nix (h // { inherit (c5) cmake gnupatch; inherit (c9) libdeflate;
     inherit (c10) lerc; inherit (c7) giflib; inherit gtkMeson; });
   # recipes3: libraries the x86 queue has jobs for (a new file, so no served drv moves)
-  c9 = import ./c-recipes3.nix (h // { inherit (c5) cmake; inherit (c4) perl; }) // cpy // c16;   # cpy, c16: on this line, so the lines other lanes edit stay main's
+  c9 = import ./c-recipes3.nix (h // { inherit (c5) cmake; inherit (c4) perl; }) // cpy // c16 // c17;   # cpy, c16, c17: on this line, so the lines other lanes edit stay main's
   # gpuc1: llama.cpp's Vulkan backend and its shader compiler (a new file, so no served drv moves); x86 only, as c11
   c16 = if gtkMeson == null then { } else import ./c-gpuc1.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c9) vulkan-headers;
     inherit (c10) spirv-headers vulkan-loader; inherit gtkMeson; });
+  # llm1: davros, the maintainer's C LLM engine (a new file, so no served drv moves); x86 only, as c11
+  c17 = if gtkMeson == null then { } else import ./c-llm1.nix (h // { inherit gtkMeson; });
   # py1: nixpkgs' Python packaging (../python.nix: the PyPA bootstrap set + buildPythonPackage) and the queue's Python leaves
   # (./py-leaves.nix). New files, so no served drv moves; x86 only, as c11.
   python = import ../python.nix { inherit (base) mkSrcPkg hostTools; inherit (c5) python3 gnupatch; inherit chk; };
