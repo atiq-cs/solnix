@@ -16,6 +16,7 @@
   ./config/release.nix
   ./config/nix-channel.nix
   ./config/sudo.nix
+  ./config/openssh.nix
   ./config/dumpadm.nix
   ./config/zfs.nix
   ./config/swap.nix

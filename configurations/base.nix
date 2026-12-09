@@ -204,15 +204,18 @@ in
   # PrintMotd no: /etc/profile prints /etc/motd for every login shell, so sshd
   # printing it too showed it twice per ssh login (NixOS's sshd defaults
   # PrintMotd to false for the same reason; pam_motd/the shell owns it).
-  environment.generatedEtc."ssh/sshd_config" = ''
-    UsePAM yes
-    KbdInteractiveAuthentication yes
-    PasswordAuthentication yes
-    PrintMotd no
-    PermitRootLogin prohibit-password
-    AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/authorized_keys.d/%u
-    Subsystem sftp ${pkgs.solnix.openssh}/libexec/sftp-server
-  '';
+  # The defaults land in services.openssh.settings (modules/config/openssh.nix), each
+  # mkDefault, so a config overrides one key (PasswordAuthentication = false) without
+  # restating the file.  The module renders /etc/ssh/sshd_config from them.
+  services.openssh.settings = {
+    UsePAM = lib.mkDefault true;
+    KbdInteractiveAuthentication = lib.mkDefault true;
+    PasswordAuthentication = lib.mkDefault true;
+    PrintMotd = lib.mkDefault false;
+    PermitRootLogin = lib.mkDefault "prohibit-password";
+    AuthorizedKeysFile = lib.mkDefault [ ".ssh/authorized_keys" "/etc/ssh/authorized_keys.d/%u" ];
+    Subsystem = lib.mkDefault "sftp ${pkgs.solnix.openssh}/libexec/sftp-server";
+  };
 
   # A transient oneshot (design-smf-init §1.4): the smallest ENABLED
   # config-generated service that actually runs on-target and reaches online
