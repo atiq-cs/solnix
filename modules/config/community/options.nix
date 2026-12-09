@@ -80,7 +80,16 @@ in
       # in their own zone (builder-zone.nix): on illumos (sandbox = false) build code runs as the daemon's nixbld users
       # in the daemon's zone, so only a zone with its own daemon and store keeps a recipe from the host. "none" = the
       # global-zone service (builder.nix), root in a capped project.
-      isolation = mkOption { type = types.enum [ "none" "zone" ]; default = "none";
+      #
+      # Default to "zone" for a host that drains the PUBLIC queue (cache.build.enable) and is not an enrolled identity
+      # builder. illumos has no Linux build sandbox (nix.conf sandbox = false), so an untrusted recipe from the queue
+      # otherwise runs as root-adjacent nixbld in the host's global zone with the whole filesystem and network in view;
+      # a zone with its own daemon and store is the illumos sandbox (SOLNIX-TEAM-REPORT F5). An enrolled builder
+      # (builder.enable) must stay "none": its service reads the host identity key to sign queue requests, which the
+      # zone's untrusted user cannot (see builder.nix idk and queueAuth). A trusted private build host sets none by hand.
+      isolation = mkOption { type = types.enum [ "none" "zone" ];
+        default = if cfg.community.active.build && !cfg.community.active.builder then "zone" else "none";
+        defaultText = lib.literalExpression ''if solnix.community.active.build && !solnix.community.active.builder then "zone" else "none"'';
         description = "Where the queue builder runs: none (global zone, root) or zone (its own zone, an untrusted user)."; };
       shortId = mkOption { type = types.nullOr (types.strMatching "[a-z0-9]{4,12}"); default = null;
         description = "The builder's short id (infra assigns one per enrolled builder key); the zone user is solnix-builder-<shortId>."; };
