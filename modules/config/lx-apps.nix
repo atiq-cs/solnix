@@ -156,7 +156,11 @@ in
       category = "site";
       description = "solnix lx apps: the host directories the lx apps zone mounts (/var/run/user, shared home dirs)";
       model = "transient";
-      requires = [ "svc:/system/filesystem/local:default" ] ++ lib.optional (zcfg.users != [ ]) "svc:/site/solnix-create-homes:default";
+      # solnix-create-homes exists only when some user has createHome = true (users.nix guards it with mkIf); depending
+      # on it for every zone user left this service offline with the dependency absent on a host whose users' homes
+      # already exist (lixi's gburd, createHome = false).  Depend on it only when a zone user actually drives it.
+      requires = [ "svc:/system/filesystem/local:default" ]
+        ++ lib.optional (lib.any (u: config.users.users.${u}.createHome) zcfg.users) "svc:/site/solnix-create-homes:default";
       dependents = [ "svc:/site/solnix-zones:default" ];
       start.exec = "/usr/bin/ksh93 -c ${lib.escapeShellArg (''
         /usr/bin/mkdir -p -m 0755 /var/run/user
