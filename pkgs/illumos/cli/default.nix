@@ -118,7 +118,7 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cdd1n // cdd1b // ca6 // cport1 // cport3;   # c11, c12, cdd1, cdd1e, cdd1p, cdd1n, cdd1b, ca6, cport1, cport3: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cddf1p // cdd1n // cdd1b // ca6 // cport1 // cport3;   # c11, c12, cdd1, cdd1e, cdd1p, cddf1p, cdd1n, cdd1b, ca6, cport1, cport3: on this line, so the `in` line other lanes edit stays main's
   # port1: C tools of the maintainer's workstation (a new file, so no served drv moves); x86 only, as c11
   cport1 = if gtkMeson == null then { } else import ./c-port1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline bison gnum4;
     inherit (capp2) icu4c; inherit (ca6) lz4; inherit (import ./data.nix h) tzdata; inherit (cqd) lua5_4 libwebp libtiff; inherit (c10) unzip;
@@ -139,6 +139,16 @@ let
   cdd1p = if gtkMeson == null then { } else let p = pdd1; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" "pipx" "urlscan" ]; in
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
     // ctg1 // cport1p;
+  # ddf1: huggingface-hub (the `hf` CLI) + the pure-Python library tree it needs (httpx/typer/fsspec stacks; a new
+  # file, so no served drv moves); x86 only, as cdd1p.  tqdm/pyyaml come from the py-tools2 library set, the rest from pdd1.
+  cddf1p = if gtkMeson == null then { } else let
+      ptools2 = import ./py-tools2.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools flit-core wheel; inherit chk;
+        inherit (c5) python3; inherit world; inherit (cport1) postgresql;
+        dd1 = pdd1; port1 = import ./py-port1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools packaging wheel;
+          inherit chk world; inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; };
+      p = import ./py-ddf1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools flit-core wheel packaging; inherit chk;
+        inherit (pdd1) filelock typing-extensions hatchling hatch-vcs setuptools-scm click rich certifi idna; inherit (ptools2) tqdm pyyaml; };
+    in builtins.listToAttrs (map (n: { name = if n == "huggingface-hub" then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # port1: Python tools of the maintainer's workstation and their libraries (a new file, so no served drv moves); x86 only, as cdd1p
   cport1p = let p = import ./py-port1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools packaging wheel; inherit chk world;
       inherit (c5) python3; dd1 = pdd1; inherit (c1) file; inherit (base) less; }; apps = [ "trash-cli" "ranger" ]; in
