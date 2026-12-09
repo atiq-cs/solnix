@@ -3,9 +3,10 @@
 # 2026.1, llama-cpp-vulkan 0.7.0); glslang 16.6.0 is the one shaderc and nixpkgs f4a03c0 build on (Mesa keeps its own 14.3.0 build
 # tool). A new file, so no served drv moves; x86 only (null gtkMeson on aarch64 drops it), as c-qnew8.nix. Store-only builds, each
 # with an in-build check that runs it on real input. Sources pinned by sha256; where a recipe departs from nixpkgs, the comment says why.
-{ base, mkSrcPkg, world, chk, hostTools, cmake, python3, gnupatch, spirv-headers, vulkan-headers, vulkan-loader, gtkMeson, ... }:
+{ base, mkSrcPkg, world, chk, hostTools, cmake, python3, gnupatch, spirv-headers, vulkan-headers, vulkan-loader, graphics, gtkMeson, ... }:
 let
-  inherit (base) openssl;
+  inherit (base) openssl bash coreutils;
+  inherit (graphics) mesa;
   fetch = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };
   gh = repo: tag: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/refs/tags/${tag}"; inherit sha256; };
   # a file of nixpkgs f4a03c0's pkgs/by-name (a package's own patch), by its sha256
@@ -106,11 +107,20 @@ in {
   #   sockets in -lsocket -lnsl, host dirs out of cmake's program search (no host git).
   # Tests off (nixpkgs runs ctest; several need the network or a GPU). The in-build check runs a real model on the CPU backend and the
   # Vulkan backend's device scan, which a build host without a GPU answers with no device.
+  #
+  # Env-independent GPU: ggml-vulkan is linked into llama-cli (a NEEDED libggml-vulkan.so, not a dlopen plugin), so the only thing that
+  # gates the iGPU is whether the Vulkan loader can find an ICD.  Outside a desktop session nothing exports VK_DRIVER_FILES, so the loader
+  # finds no driver and llama runs on the CPU.  The user-facing binaries are therefore wrapped to name mesa's Intel (anv) and lavapipe ICDs
+  # by default, so `llama-cli -m M -ngl 99` reaches the Iris Xe over a plain ssh shell or an SMF service, not only in COSMIC.  The wrapper
+  # only sets VK_DRIVER_FILES when the caller has not: a desktop session's value wins, and VK_DRIVER_FILES=/nonexistent forces the CPU.
+  # lavapipe (lvp) rides along so a host with no usable GPU still has a Vulkan software device; nouveau is left out (the dGPU is the
+  # separate supervised NVK path).  The ggml "failed to enumerate" line is harmless: ggml also probes for a dynamic backend directory
+  # (GGML_BACKEND_DL is off here), finds none, and proceeds with the linked-in backends.
   llama-cpp-vulkan = mkSrcPkg {
     pname = "llama-cpp-vulkan"; version = "0.7.0";
     hostPathAllow = "^[0-9]+:CMAKE_SYSTEM_IGNORE_PATH:UNINITIALIZED=/bin;/usr/bin;/sbin;/usr/sbin;/usr/gnu/bin$";
     src = gh "ggml-org/llama.cpp" "v0.7.0" "55d67acf3ad2ad747a9bbeb75f9f0e173dbcc0d1753a471038a90c819421c5e1";
-    deps = [ world vulkan-loader openssl ]; linkDeps = [ vulkan-headers spirv-headers ];
+    deps = [ world vulkan-loader openssl mesa ]; linkDeps = [ vulkan-headers spirv-headers ];
     nativeTools = [ cmake python3 shaderc ] ++ hostTools;
     build = let
       # stories260K (MIT, Andrej Karpathy's tinyllamas, ggml-org/models at a fixed revision): a 1.2 MB story model for the check
@@ -157,6 +167,54 @@ in {
       grep -Eq "^ *Once upon a time, there was a little girl named Lily" "$W/run.out" || { echo "FATAL: llama-completion: no story on stdout" >&2; head -c 300 "$W/run.out" >&2; exit 1; }
       grep -Eq " eval time = .* / +15 runs .* tokens per second" "$W/run.err" || { echo "FATAL: llama-completion: no eval timing" >&2; tail -8 "$W/run.err" >&2; exit 1; }
       echo "CHECK-OK: llama-completion ran stories260K on the CPU backend: $(head -c 80 "$W/run.out" | tr '\n' ' ')" >&2
+
+      # Wrap the user-facing binaries so the iGPU is reachable without a desktop session.  Move each real binary to libexec and put a
+      # wrapper of the same name on bin.  The wrapper sets VK_DRIVER_FILES to mesa's Intel (anv) and lavapipe ICDs only when the caller
+      # has not set it, then execs the real binary with the original arguments.  No store path is hardcoded in a moving location: it is
+      # mesa's own (a build dep), baked once at build time.
+      icdIntel=${mesa}/share/vulkan/icd.d/intel_icd.x86_64.json
+      icdLvp=${mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
+      [ -f "$icdIntel" ] || { echo "FATAL: no mesa Intel ICD at $icdIntel" >&2; exit 1; }
+      [ -f "$icdLvp" ] || { echo "FATAL: no mesa lavapipe ICD at $icdLvp" >&2; exit 1; }
+      install -d "$out/libexec"
+      for b in llama-cli llama-completion llama-server llama-bench llama-quantize; do
+        ${coreutils}/bin/mv "$out/bin/$b" "$out/libexec/$b"
+        ${coreutils}/bin/cat > "$out/bin/$b" <<WRAPPER
+#!${bash}/bin/bash
+# Default the Vulkan ICD to mesa's anv (Iris Xe) plus lavapipe, unless the caller already chose one.
+if [ -z "\''${VK_DRIVER_FILES:-}" ] && [ -z "\''${VK_ICD_FILENAMES:-}" ]; then
+  export VK_DRIVER_FILES="$icdIntel:$icdLvp"
+fi
+exec "$out/libexec/$b" "\$@"
+WRAPPER
+        chmod 0555 "$out/bin/$b"
+      done
+      # The wrapper must set VK_DRIVER_FILES when the caller set neither VK var, and must leave a caller's choice alone.  Prove the guard
+      # on a throwaway wrapper whose target just prints the variable, so the check does not depend on llama-cli's own startup.
+      cat > "$W/echovk" <<ECHO
+#!${bash}/bin/bash
+echo "\''${VK_DRIVER_FILES:-UNSET}"
+ECHO
+      chmod 0555 "$W/echovk"
+      cat > "$W/wrap" <<WRAP
+#!${bash}/bin/bash
+if [ -z "\''${VK_DRIVER_FILES:-}" ] && [ -z "\''${VK_ICD_FILENAMES:-}" ]; then
+  export VK_DRIVER_FILES="$icdIntel:$icdLvp"
+fi
+exec "$W/echovk" "\$@"
+WRAP
+      chmod 0555 "$W/wrap"
+      v=$(${bash}/bin/bash -c 'unset VK_DRIVER_FILES VK_ICD_FILENAMES; exec "$1"' _ "$W/wrap")
+      [ "$v" = "$icdIntel:$icdLvp" ] || { echo "FATAL: wrapper did not default VK_DRIVER_FILES (got [$v])" >&2; exit 1; }
+      keep=$(VK_DRIVER_FILES=/keep/this.json "$W/wrap")
+      [ "$keep" = /keep/this.json ] || { echo "FATAL: wrapper overrode a caller's VK_DRIVER_FILES (got [$keep])" >&2; exit 1; }
+      # The installed wrappers name the real binary in libexec and the mesa ICDs.
+      for b in llama-cli llama-completion llama-server llama-bench llama-quantize; do
+        [ -x "$out/libexec/$b" ] || { echo "FATAL: real $b not in libexec" >&2; exit 1; }
+        grep -q "exec .$out/libexec/$b" "$out/bin/$b" || { echo "FATAL: $b wrapper does not exec the real binary" >&2; exit 1; }
+        grep -q "$icdIntel:$icdLvp" "$out/bin/$b" || { echo "FATAL: $b wrapper lacks the mesa ICD default" >&2; exit 1; }
+      done
+      echo "CHECK-OK: llama-* wrapped to default VK_DRIVER_FILES to mesa anv+lvp" >&2
     '';
   };
 }
