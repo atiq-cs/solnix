@@ -1113,8 +1113,12 @@ let
       mkdir -p "$out/bin"
       I="-I$rm/kernel-open/common/inc -I$rm/src/common/sdk/nvidia/inc -I$rm/src/nvidia/arch/nvalloc/unix/include -I$rm/src/common/inc"
       cp "$src" nvprobe.c; gcc -O2 -Wall -Werror $I -Wl,-R,${libc}/lib/amd64 -o "$out/bin/nvidia-probe" nvprobe.c
-      # no GPU at build time: it must fail at the first step, not succeed
-      "$out/bin/nvidia-probe" > /dev/null 2>&1 && { echo "FATAL: nvidia-probe passed without a GPU" >&2; exit 1; } || true
+      # nvidia-probe is a RUNTIME tool; its result depends on the GPU, so the build
+      # must not run it.  illumos nix is unsandboxed (sandbox=false, no mount
+      # namespaces), so on a host with the dGPU and the driver loaded (lixi) the
+      # probe would succeed at build time, and on a GPU-less builder it would fail:
+      # gating the build on either makes the derivation non-hermetic (its output
+      # would depend on the build host's hardware).  Build the binary and stop.
       : > zc; /usr/bin/bash ${./zero-checksum.sh} "$out" zc; [ ! -s zc ] || { cat zc >&2; exit 1; }
     '' ];
   };
