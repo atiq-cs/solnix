@@ -34,14 +34,25 @@ let
   keepDocs = [ "registry" "registry/arch-manifest.tsv" "registry/real-derivations.tsv" ];
   keepScripts = [ "patches" "oi-cc-wrapper.sh" "oi-closure.sh" "oi-gate-slices.sh"
                   "oi-smf-gates.sh" "oi-world-slices.sh" "gate-c-hello.sh" ];
-  # The install-root flake, on the git host, at the SUPPORTED EDITION branch: so
-  # `solnix#tmux` gives the edition's build. It follows solnix.release (26.11, ...)
-  # and falls to the rolling `unstable` branch only for an unstable system.
+  # The install-root flake, on the git host, at the SUPPORTED EDITION branch. This
+  # is the reference a human reads and `nix flake update` advances to, and the
+  # fallback the registry uses when the generation's source copy is not known
+  # (solnix.revision == null, e.g. a tree with no .git and no flake-supplied rev).
   solnixFlake = {
     type = "git";
     url = "https://git.solnix.io/solnix.git";
     ref = if config.solnix.release == "unstable" then "unstable" else config.solnix.release;
   };
+  # The registry target that matches the RUNNING system: a store-path copy of the
+  # tree this generation was built from (channelSrc, below), named exactly as NixOS
+  # names nixpkgs.flake.source. `nix shell nixpkgs#x` and `nix-env -f '<nixpkgs>'`
+  # then resolve to THIS generation's package set with no network fetch, so they
+  # agree with the running system -- NixOS's nix.registry.nixpkgs.to = { type =
+  # "path"; path = cfg.source; } (misc/nixpkgs-flake.nix). The branch head (solnixFlake)
+  # cannot stand in: it advances only when a new image is cut, so it lags the image
+  # by weeks, and the image's own revision is not even reachable from the edition
+  # branch (the image is built from main), so a `rev` pin could not be fetched.
+  solnixSource = { type = "path"; path = channelSrc; };
   channelSrc = builtins.path {
     name = "solnix-channel";
     path = root;
@@ -114,18 +125,21 @@ in
   config = mkIf cfg.enable {
     system.build.solnixChannel = channelSrc;
 
-    # The `solnix` indirect flake ref: `nix ... solnix#<name>` resolves to the
-    # install-root flake (pkgs.solnix.<name>) served from git.solnix.io over
-    # anonymous-read HTTPS. The install root is solnix.git (it composes the full
-    # pkgs.solnix.* world; solnix-pkgs.git is only its bootstrap-overlay input).
-    nix.registry.solnix.to = lib.mkDefault solnixFlake;
+    # The `solnix` and `nixpkgs` indirect flake refs. `nix ... solnix#<name>` and
+    # `nix shell nixpkgs#<name>` resolve to the install-root flake (pkgs.solnix.<name>).
+    # Both point at a store-path copy of the tree THIS generation was built from
+    # (solnixSource), so they agree with the running system and need no network --
+    # NixOS's nix.registry.nixpkgs.to = nixpkgs.flake.source. When the build revision
+    # is unknown (solnix.revision == null: a flake with no rev, or a .git-less tree),
+    # there is no source to pin to, so the entries fall back to the edition branch on
+    # the git host (solnixFlake), anonymous-read HTTPS; that may lag the running system.
+    #
     # `nixpkgs` on solnix is solnix's package set, as NixOS points it at the system's
-    # own nixpkgs (nixos/modules/misc/nixpkgs-flake.nix: nix.registry.nixpkgs.to).
-    # So the NixOS manual's `nix shell nixpkgs#hello` installs solnix's hello. The
-    # solnix flake is a superset of nixpkgs' outputs (lib, legacyPackages for every
-    # system), so a third-party flake whose nixpkgs input resolves here still finds
-    # nixpkgs.lib and, on Linux/macOS, plain nixpkgs packages.
-    nix.registry.nixpkgs.to = lib.mkDefault solnixFlake;
+    # own nixpkgs. The solnix flake is a superset of nixpkgs' outputs (lib,
+    # legacyPackages for every system), so a third-party flake whose nixpkgs input
+    # resolves here still finds nixpkgs.lib and, on Linux/macOS, plain nixpkgs packages.
+    nix.registry.solnix.to = lib.mkDefault (if config.solnix.revision != null then solnixSource else solnixFlake);
+    nix.registry.nixpkgs.to = lib.mkDefault (if config.solnix.revision != null then solnixSource else solnixFlake);
 
     # NixOS: environment.sessionVariables.NIX_PATH = nix.nixPath, plus the
     # per-user channels first when the user has any.
