@@ -118,4 +118,49 @@ mkdir -p "$T/root/old/root/etc" "$T/root/mine"; echo x > "$T/root/old/solnix-sta
 run ""; rc=$?
 [ $rc = 0 ] && [ ! -e "$T/root/old" ] && [ -f "$T/root/mine/f" ] && grep -q "removed the leftover root of zone old" "$T/out" \
   && ok "a leftover stamped root (zone not in this BE) is removed; an unstamped dir is kept" || fail "leftover (rc $rc): $(tr '\n' '|' < $T/out)"
+# the zone gateway + uplink forwarding (FIX: a missing uplink must degrade, not send the service to maintenance).
+# Extra stubs: svcs/ipfstat/ipf satisfy the gateway preconditions; ifconfig records "router" calls and FAILS for a NIC
+# named "absent0" (SIOCGLIFFLAGS: no such interface), as illumos does for an uplink the host does not have.
+cat > "$P/svcs" <<'S'
+#!/bin/sh
+echo online
+S
+cat > "$P/ipfstat" <<'S'
+#!/bin/sh
+echo "0 pass out on zgw0 ..."
+S
+cat > "$P/ipf" <<'S'
+#!/bin/sh
+exit 0
+S
+cat > "$P/ifconfig" <<'S'
+#!/bin/sh
+echo "ifconfig $*" >> "$ZS/../log"
+for a in "$@"; do
+  [ "$a" = absent0 ] && { echo "ifconfig: setifflags: SIOCGLIFFLAGS: absent0: no such interface" >&2; exit 1; }
+done
+exit 0
+S
+chmod +x "$P/svcs" "$P/ipfstat" "$P/ipf" "$P/ifconfig"
+run_gw() { printf '%s' "$1" > "$T/spec"; : > "$T/log"; ZS=$Z ZONES_PATH=$P ZONES_ROOT=$T/root $K "$F/modules/config/zones.sh" "$T/spec" start zgw0 10.231.0.1/24 "$2" > "$T/out" 2>&1; }
+mkcfg a /nix/store/env-a2
+run_gw "a $T/a.cfg /nix/store/env-a2 true
+" "present0,absent0"; rc=$?
+[ $rc = 0 ] && grep -q "ifconfig zgw0 router" "$T/log" && grep -q "ifconfig present0 router" "$T/log" \
+  && grep -q "uplink absent0 absent: skipping forwarding" "$T/out" && ! grep -q "ifconfig absent0 router" "$T/log" \
+  && ok "a missing uplink is skipped (no maintenance); present uplink + gateway get forwarding" \
+  || fail "uplink degrade (rc $rc): $(tr '\n' '|' < $T/out) :: log $(tr '\n' '|' < $T/log)"
+# NEG: the gateway VNIC itself cannot be made a router (we plumbed it, so this is a real failure) -> rc 95, maintenance.
+cat > "$P/ifconfig" <<'S'
+#!/bin/sh
+echo "ifconfig $*" >> "$ZS/../log"
+for a in "$@"; do [ "$a" = router ] && { echo "ifconfig: router fails" >&2; exit 1; }; done
+exit 0
+S
+chmod +x "$P/ifconfig"
+run_gw "a $T/a.cfg /nix/store/env-a2 true
+" "present0"; rc=$?
+[ $rc = 95 ] && grep -q "FATAL: forwarding on zgw0" "$T/out" \
+  && ok "NEG: forwarding on the gateway VNIC fails -> rc 95 (maintenance), as before" \
+  || fail "NEG gateway forwarding (rc $rc): $(tr '\n' '|' < $T/out)"
 exit $bad

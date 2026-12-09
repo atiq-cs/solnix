@@ -46,7 +46,14 @@ if (( ${#want[@]} > 0 )) && [[ $GZV != - ]]; then
 	ifconfig "$GZV" > /dev/null 2>&1 || ifconfig "$GZV" plumb || { log "FATAL: plumb $GZV"; exit 95; }
 	ifconfig "$GZV" "$GZA" up || { log "FATAL: address $GZA on $GZV"; exit 95; }
 	ipf -y	# bind the loaded rules that name the new interface
-	for l in "$GZV" ${UPL//,/ }; do ifconfig "$l" router || { log "FATAL: forwarding on $l"; exit 95; }; done
+	# Forwarding on the gateway VNIC is required (we just plumbed it).  Each uplink only when it is present: a
+	# generation may name an uplink the host does not have (EC2 bakes ena0 into networking.interfaces; a laptop
+	# has iwx0 instead), and a missing uplink must degrade, not send the service to maintenance.
+	ifconfig "$GZV" router || { log "FATAL: forwarding on $GZV"; exit 95; }
+	for l in ${UPL//,/ }; do
+		ifconfig "$l" > /dev/null 2>&1 || { log "uplink $l absent: skipping forwarding on it (NAT rules naming it never match)"; continue; }
+		ifconfig "$l" router || { log "FATAL: forwarding on $l"; exit 95; }
+	done
 fi
 
 # 2. the declared zones
