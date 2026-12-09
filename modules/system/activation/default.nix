@@ -977,6 +977,11 @@ in
       mkdir -p $out/bin; ln -s ${solnixRebuild} $out/bin/solnix-rebuild
       ln -s ${solnixRebuild} $out/bin/nixos-rebuild
     '')
+    # The Python nixos-rebuild-ng port (pkgs.solnix.solnix-rebuild-ng), beside the
+    # Bash solnix-rebuild.  It already ships bin/solnix-rebuild-ng and the
+    # nixos-rebuild-ng alias; this puts both on sw/bin.  The maintainer switches
+    # the default (the plain solnix-rebuild / nixos-rebuild names) when ready.
+    pkgs.solnix.solnix-rebuild-ng
     (pkgs.runCommand "solnix-generate-config-bin" { } ''
       mkdir -p $out/bin; ln -s ${solnixGenerateConfig} $out/bin/solnix-generate-config
       ln -s ${solnixGenerateConfig} $out/bin/nixos-generate-config

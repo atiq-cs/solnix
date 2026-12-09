@@ -906,6 +906,15 @@ let
     };
   };
 
+  # solnix-rebuild-ng: the Python nixos-rebuild-ng ported to solnix (./solnix-rebuild-ng.nix,
+  # src/ports/solnix-rebuild-ng), shipped beside the Bash solnix-rebuild.  Pure stdlib at
+  # runtime, so it runs on the native solnix python3 (cliBase.python3, 3.13); gnupatch
+  # applies its one solnix delta.  modules/system/activation/default.nix puts it on PATH.
+  solnix-rebuild-ng = import ./solnix-rebuild-ng.nix {
+    inherit (cliBase) python3 gnupatch;
+    inherit (srcPkgs) coreutils;
+  };
+
   # wpa-pmk on the system PATH: a bin/-shaped view of iwm-driver's
   # usr/lib/inet/wpa-pmk, so environment.systemPackages puts it at sw/bin ->
   # /usr/bin/wpa-pmk, which the solnix-wifi-join service's PATH finds. (The join
@@ -2048,6 +2057,8 @@ in
   # the unfree opt-in so the blob stays out of any non-opted closure.
   inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp solnix-sandbox
     libfuse-solnix solnix-loudness;
+  # solnix-rebuild-ng: the Python nixos-rebuild-ng port, shipped beside the Bash solnix-rebuild.
+  inherit solnix-rebuild-ng;
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
   inherit ibtFirmware sof-firmware;
   inherit (bluetooth) btintelfw hcitest;
