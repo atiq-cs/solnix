@@ -150,7 +150,25 @@ let
       config.smf.services)}
 
     # 4. Restart the changed services that are running, so they run the new start method and properties.
+    #    A start method that runs `newtask -p <project>` needs <project> in the LIVE /etc/project.  This
+    #    generation's /etc/project is staged into the new BE and applies at the next boot, not now, so a
+    #    service whose method names a project the running /etc/project lacks would fail its restart and land
+    #    in maintenance (measured: solnix-builder, newtask -p solnix-builder, "user root is not a member of
+    #    project solnix-builder").  Leave it running the old method; the new BE starts it correctly at boot.
+    needs_absent_project() {   # $1 = FMRI; true when its method needs a project /etc/project lacks
+      for _m in "$SYS/manifest/solnix"/*.xml; do
+        [ -e "$_m" ] && [ "$(fmri_of "$_m")" = "$1" ] || continue
+        _p=$(sed -n "s/.*newtask[^<]*-p[[:space:]]\{1,\}\([A-Za-z0-9._-]\{1,\}\).*/\1/p" "$_m" | head -1)
+        [ -n "$_p" ] || return 1
+        grep -q "^$_p:" /etc/project 2>/dev/null && return 1 || return 0
+      done
+      return 1
+    }
     for f in $changed; do
+      if needs_absent_project "$f"; then
+        echo "not restarting $f (its method needs a project /etc/project does not have yet; applies at reboot)"
+        continue
+      fi
       case "$(/usr/bin/svcs -H -o state "$f" 2>/dev/null)" in
         online|degraded) echo "restarting $f (manifest changed)"; /usr/sbin/svcadm restart "$f" 2>&1 || true ;;
       esac
@@ -412,13 +430,18 @@ let
         do_activate "$target"
         set_current_system "$target"
         do_boot "$target"
-        echo "== switch complete: generation active now AND set for next boot =="
+        # SMF services and swap reconcile live (do_activate); users, /etc, the
+        # hostname and /etc/project are staged into the new BE and apply at the
+        # next boot, not now.  Say so rather than claim the whole generation is live.
+        echo "== switch complete: SMF services and swap are live now; this generation is the boot default =="
+        echo "==   users, /etc, the hostname and /etc/project apply on the next reboot =="
         ;;
       test)
         # as nixos-rebuild test: no new profile generation (it would have no BE).
         do_activate "$target"
         set_current_system "$target"
-        echo "== test complete: active now; boot default UNCHANGED =="
+        echo "== test complete: SMF services and swap are live now; boot default UNCHANGED =="
+        echo "==   users, /etc, the hostname and /etc/project are NOT applied by test (no new BE) =="
         ;;
       boot)
         do_boot "$target"
