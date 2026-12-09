@@ -255,7 +255,14 @@ in
     hostAddress = lib.mkOption { type = t.str; default = "10.231.0.1/24";
       description = "The GZ's address on the zones etherstub (its VNIC zgw0): the zones' gateway, NATed out of `uplinks`."; };
     uplinks = lib.mkOption { type = t.listOf t.str; default = lib.attrNames config.networking.interfaces;
-      defaultText = "the host's networking.interfaces"; description = "Interfaces the zones are NATed out of (networking.nat.externalInterface)."; };
+      defaultText = "the host's networking.interfaces";
+      description = ''
+        Interfaces the zones are NATed and forwarded out of (networking.nat.externalInterface).  The default is the
+        host's networking.interfaces names (ena0 on EC2).  A host whose real uplink networking.interfaces does not name
+        (a laptop on wifi: iwx0 is brought up by the wireless service, not here) sets this to that NIC, e.g.
+        [ "iwx0" ].  An uplink the host turns out not to have is skipped at bringup (the zones' gateway still comes up,
+        so the service stays online); it does not fail the way a hardcoded ena0 did on non-EC2 hosts.
+      ''; };
   };
 
   config = lib.mkMerge [ { assertions = [ { assertion = config.solnix.enableZones || cfg == { };
