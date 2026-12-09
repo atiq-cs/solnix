@@ -18,10 +18,24 @@ if [ "$state" = Running ]; then
 else
   echo "tailscale state=$state, logging in with $TS_AUTHKEY_FILE"
 fi
-# a tailscale.com tskey- fails against Headscale anyway ("invalid key"); an empty file is a placement mistake
+# a tailscale.com tskey- fails against Headscale anyway ("invalid key"); an empty file is a placement mistake.
+# No usable key is not a fault to fall into maintenance over: a fresh host enables tailscale and places the key
+# later.  DEGRADE instead, as the queue builder does for its missing credential, so `svcs -x` shows the instance and
+# points here while the rest of the host stays clean.  The method must return 0 for svc.startd to bring the instance
+# online first (svcadm marks only an online instance); a short backgrounded waiter then marks it degraded.
 key=$(cat "$TS_AUTHKEY_FILE" 2>/dev/null) || key=
 case "$key" in
-  "" | tskey-*) echo "tailscale-autoconnect: $TS_AUTHKEY_FILE is missing, empty or a tskey- key; refusing to run tailscale up" >&2; exit 1 ;;
+  "" | tskey-*)
+    echo "tailscale-autoconnect: $TS_AUTHKEY_FILE is missing, empty or a tskey- key; not logging in (place a key and" \
+         "run: svcadm restart ${SMF_FMRI:-svc:/site/tailscale-autoconnect:default})" >&2
+    if [ -n "${SMF_FMRI:-}" ]; then
+      ( i=0
+        while [ "$(svcs -H -o state "$SMF_FMRI" 2>/dev/null)" != online ]; do
+          i=$((i + 1)); [ "$i" -lt 60 ] || exit 0; sleep 1
+        done
+        svcadm mark degraded "$SMF_FMRI" 2>/dev/null ) &
+    fi
+    exit 0 ;;
 esac
 unset key
 # --auth-key=file: keeps the key off argv; --reset makes the flags the whole truth, --force-reauth allows a new control URL

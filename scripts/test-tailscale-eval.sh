@@ -56,6 +56,7 @@ grep -q -- '--auth-key=file:'"$T/key"' --login-server=https://hs.example' "$T/up
   || { echo "FAIL: autoconnect: up argv: $(cat "$T/up")"; bad=1; }
 ac "Running on the same control URL: no-op" Running https://hs.example hskey-auth-x 0 no
 ac "Running on another control URL: logs in" Running https://controlplane.tailscale.com hskey-auth-x 0 yes
-ac "NEG tskey- key refused" NeedsLogin "" tskey-auth-x 1 no
-ac "NEG empty key refused" NeedsLogin "" "" 1 no
+# F12: no usable key DEGRADES (rc 0, no `up`), not maintenance; SMF_FMRI is unset here so the waiter is skipped.
+ac "NEG tskey- key: degrade not fail" NeedsLogin "" tskey-auth-x 0 no
+ac "NEG empty key: degrade not fail" NeedsLogin "" "" 0 no
 exit $bad
