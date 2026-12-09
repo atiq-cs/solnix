@@ -87,6 +87,24 @@ in {
       grep -q "fallbackTsserverPath = \"$out/lib/node_modules/typescript/lib/tsserver.js\"" "$out/lib/typescript-language-server/lib/cli.mjs"
       ${chk ''${nodejs}/bin/node "$out/lib/node_modules/typescript/lib/tsc.js" --version'' "^Version 6\\.0\\.3$"}
     ''; };
+  # typescript (Apache-2.0): the TypeScript compiler (tsc) and standalone server (tsserver).  The maintainer's
+  # home runs `tsc` as the project compiler (console/claude-code).  The published npm tarball ships the prebuilt
+  # bin/tsc and bin/tsserver (each `require`s a bundled lib/*.js) and declares no runtime dependency (measured:
+  # `dependencies` is absent in its package.json), so there is no install step, only the tarball unpacked and a
+  # wrapper that runs each entry on the store node -- the pyright/prettier shape above.  This is its own package
+  # (5.9.3), distinct from the 6.0.3 tree node-dd1 unpacks for typescript-language-server's fallback tsserver.
+  typescript = pkg { pname = "typescript"; version = "5.9.3";
+    script = ''
+      ${unpack (npm "typescript" "5.9.3" "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3") "$out/lib/typescript"}
+      ${wrapper "tsc" "$out/lib/typescript/lib/tsc.js"}
+      ${wrapper "tsserver" "$out/lib/typescript/lib/tsserver.js"}
+    '';
+    check = ''
+      ${chk ''"$out/bin/tsc" --version'' "^Version 5\\.9\\.3$"}
+      printf 'const a: number = 1; console.log(a);\n' > "$W/t.ts"
+      ${chk ''cd "$W" && "$out/bin/tsc" --outFile out.js t.ts && cat out.js'' "var a = 1;"}
+      ${chk ''printf 'const a: string = 1;\n' > "$W/bad.ts"; cd "$W" && "$out/bin/tsc" --noEmit bad.ts'' "error TS2322"}
+    ''; };
   # bash-language-server (MIT): the Bash LSP server (its tree-sitter grammar is web-tree-sitter's wasm, no native module).
   bash-language-server = pkg { pname = "bash-language-server"; version = "5.8.1";
     script = ''

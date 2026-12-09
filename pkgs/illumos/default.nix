@@ -2219,7 +2219,7 @@ in
   inherit ghc;
   inherit (haskellLeaves) happy alex hscolour;
   # dd1: Node.js tools from their published npm bundles on the store node (./cli/node-dd1.nix, a new file)
-  inherit (import ./cli/node-dd1.nix { tools = hostfixTools; inherit world; inherit (gtk) nodejs; }) pyright prettier typescript-language-server
+  inherit (import ./cli/node-dd1.nix { tools = hostfixTools; inherit world; inherit (gtk) nodejs; }) pyright prettier typescript typescript-language-server
     bash-language-server yaml-language-server markdownlint-cli;
   # fp1: the fingerprint stack, services.fprintd's packages (./fprint, a new dir: no served drv moves)
   inherit (import ./fprint { base = srcPkgs; inherit world graphics cli gtk media; }) libusb1 basu libgusb libfprint fprintd;
