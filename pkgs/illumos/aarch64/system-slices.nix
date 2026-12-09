@@ -74,5 +74,5 @@ in
     '' ];
   };
 
-  kernel = import ./kernel.nix { inherit gate system; };
+  kernel = import ./kernel.nix { inherit pkgs gate system; };
 }

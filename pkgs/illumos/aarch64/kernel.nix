@@ -19,7 +19,7 @@
 # these nine files.  The tar is banked (werk /scratch/solnix-aa1/in/kmods-v4.tar, floki
 # /scratch/solnix-bank/aimg2/kmods-v4.tar) and not hosted yet: add it to the store with
 # `nix-store --add-fixed sha256 kmods-v4.tar` before building.
-{ gate, system ? "aarch64-solaris" }:
+{ pkgs, gate, system ? "aarch64-solaris" }:
 
 let
   kmodsV4 = import <nix/fetchurl.nix> {
@@ -31,8 +31,8 @@ in
 derivation {
   name = "illumos-aarch64-kernel"; pname = "illumos-aarch64-kernel";
   inherit system gate kmodsV4;
-  builder = "/usr/bin/bash";
-  PATH = "/usr/bin:/usr/sbin";
+  builder = "${pkgs.bash}/bin/bash";
+  PATH = "${pkgs.coreutils}/bin:${pkgs.gnutar}/bin:${pkgs.findutils}/bin:${pkgs.gnused}/bin";
   args = [ "-c" ''
     set -eu
     mkdir -p "$out/usr"
