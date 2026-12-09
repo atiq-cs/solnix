@@ -48,7 +48,15 @@ in {
       # The portable build.  CC and CXX are mk-src-pkg's store-gcc wrappers; davros's Makefile detects SunOS and
       # adds -lrt -lsocket -lnsl and __EXTENSIONS__ itself.  TLS=0 so pkg-config is not consulted and OpenSSL stays
       # out of the closure.  DAVROS_VERSION is pinned (no .git in the tarball).
-      gmake dist -j''${NIX_BUILD_CORES:-4} CC="$CC" CXX="$CXX" TLS=0 DIST_TLS=0 DAVROS_VERSION=${davrosVersion} >&2
+      #
+      # UNAME_M=x86_64: illumos `uname -m` reports i86pc, which the Makefile's x86 gate (ISA flag groups, the
+      # isa_check TU) tests with `$(filter x86_64 i686,$(UNAME_M))`, so on illumos the AVX2/AVX-512 ISA flags come out
+      # empty and the per-ISA kernel TUs (softmax_avx512, vec_dot_avx2, ...) compile to empty objects.  The `dist` build
+      # compiles simd_dispatch.c with -DTN_FORCE_DISPATCH_ALL, which references every kernel, so the link then fails
+      # with undefined symbols.  (A `release`/`test` build hides this: -march=native makes the compiler predefine
+      # __AVX512F__ regardless of the ISA flags.)  Naming the arch x86_64 turns the flags back on.  The override is safe
+      # because the Makefile assigns UNAME_M with := and does not mark it override.
+      gmake dist -j''${NIX_BUILD_CORES:-4} CC="$CC" CXX="$CXX" TLS=0 DIST_TLS=0 UNAME_M=x86_64 DAVROS_VERSION=${davrosVersion} >&2
 
       install -d "$out/bin"
       install -m755 davros "$out/bin/davros"
