@@ -27,8 +27,12 @@ It also unsets VK_ADD_DRIVER_FILES and VK_ICD_FILENAMES, so no other ICD gets in
 needs the compositor's linux-dmabuf, and it doesn't fail cleanly.  On both g5 compositors (neither offers linux-dmabuf)
 vkcube died with SIGSEGV in wsi_GetSwapchainImagesKHR.
 
-This needs a BE with nouveau bound to the GPU.  No such BE exists for lixi yet: hardware.graphics.nvidia.driver =
-"nouveau" still refuses to build (graphics-gpu.nix), and gpu1's PLAN section 4 safety gates come first.  The A10G ran on a
+This needs a BE with nouveau bound to the GPU.  hardware.graphics.nvidia.driver = "nouveau" (graphics-gpu.nix,
+c99aba49) now builds such a BE: it lays nouveau and the GA102/GA103 GSP firmware, binds nouveau to the dGPU under the
+thermal guard (nvidia-guard.sh judges "managed" by kstat nouveau:0:gsp:managed), excludes the proprietary nvidia
+driver, and ships nvrun.  A nouveau toplevel evaluates clean and its closure names nouveau-driver, nouveau-firmware and
+nvrun but none of nvidia-oss-modules, nvidia-drm or nvidia-gsp (nvk1, main b93d5d5f).  lixi has not booted one yet; it
+is a boot-once BE (beadm activate -t) the maintainer runs supervised, per docs/lixi-nvk-first-frame.md.  The A10G ran on a
 hand-made BE (gpu4's `gt.ksh be`).  The app holds the GPU while it runs, and N5 powers it off 5 s after the app exits; the first open after that costs
 about 2 s (the GSP boot).
 
