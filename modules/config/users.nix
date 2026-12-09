@@ -63,12 +63,16 @@ let
         };
         home = mkOption {
           type = types.str;
-          default = "/export/home/${name}";
+          default = "/home/${name}";
           description = ''
-            Home directory. Defaults to /export/home/<name>: on illumos /home is
-            autofs-managed (automountd), so a real on-disk home lives under
-            /export/home (autofs maps /home/<name> -> there). Using /home/<name>
-            directly fails — mkdir /home/<name> is "Operation not applicable".
+            Home directory. Defaults to /home/<name>, matching what solnix-install
+            lays down and what the image ships: a plain <pool>/home dataset mounted
+            at /home (shared by every boot environment), with autofs OFF.  Solaris
+            keeps homes under /export/home because /etc/auto_master maps /home to
+            autofs; solnix disables that service and comments the line (see
+            scripts/solnix-install), so /home/<name> is a real on-disk directory and
+            home-manager's solnix profile finds the home where it expects it.  Pass
+            solnix-install --home-base /export/home for the Solaris layout instead.
           '';
         };
         shell = mkOption {
@@ -81,10 +85,13 @@ let
           default = null;
           example = "$6$rounds=...$...";
           description = ''
-            crypt(3) password hash written to /etc/shadow. null = no password set
-            ("NP": passwordless, account NOT locked — ssh-key login still works,
-            which is the common case for a key-only login user). "" = empty
-            password (console login without one; matches the root default). Use
+            crypt(3) password hash written to /etc/shadow.  null generates "NP"
+            but install-be then KEEPS whatever hash the account already has on the
+            system (set by the installer or passwd); so for EVERY user, not only
+            root, a null hashedPassword preserves the current password across a
+            switch or boot instead of clearing it.  A key-only login user needs no
+            password set, and ssh-key login still works.  "" = empty password
+            (console login without one; matches the installer media's root).  Use
             "*LK*" explicitly to fully lock an account (PAM denies even key login).
           '';
         };
