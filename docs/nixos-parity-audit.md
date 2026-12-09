@@ -17,8 +17,8 @@ relative to this repo. "Measured" means on the X1 (dixi), generation
 |---|---|---|---|---|---|
 | 1 | Managed /etc: `/etc/static` -> the generation's etc store path, each managed file `/etc/X -> /etc/static/X`; `mode` entries are copies; `/etc/.clean` tracks copies | `system/etc/etc.nix`, `system/etc/setup-etc.pl` | **DONE** | Before: install-be COPIED every toplevel etc file into the BE (measured: 19 of 21 regular files `cmp`-identical real files, no `/etc/static`). Now install-be lays `etc/static` and links each managed file; see "Managed /etc" below for the copy set and its reasons. | Per-entry `mode` option if a module ever needs a writable managed file beyond the fixed set. |
 | 2 | Accounts: passwd/shadow/group from `users.users`/`users.groups`, merged with existing entries when `users.mutableUsers` | `config/users-groups.nix`, `config/update-users-groups.pl` | **DONE** | `modules/config/users.nix` generates them; install-be merges them into the stock files (a declared user with no hash keeps the BE's password, the mutableUsers rule). They stay real files: `passwd`, `useradd` and the installer write them (solnix-install refuses a symlinked passwd/shadow/group). | none |
-| 3 | `nix.conf`, `nix-daemon`, `nixbld*` build users, `trusted-users`, sandbox | `config/nix.nix`, `services/system/nix-daemon.nix` | **DONE** (sandbox N/A) | `modules/config/nix.nix`: /etc/nix/nix.conf from `nix.settings`, nixbld group 30000 + 32 users, `svc:/system/nix-daemon` online (measured). `sandbox = false`: illumos has no Linux mount/user namespaces or seccomp. | Zones as a build sandbox is a separate design question. |
-| 4 | NIX_PATH, root channel, flake registry (`nix.nixPath`, `system.defaultChannel`, `/etc/nix/registry.json`, `nixpkgs.flake.setNixPath`) | `config/nix-channel.nix`, `config/nix-flakes.nix`, `misc/nixpkgs-flake.nix`, `installer/cd-dvd/channel.nix` | **DONE (departs: nixpkgs= is solnix's package set)** | `modules/config/nix-channel.nix`. NIX_PATH = `solnix=<this generation's package set>:nixpkgs=<same>:/nix/var/nix/profiles/per-user/root/channels`, exported by `/etc/profile.d/solnix-env.sh`, per-user channels first (NixOS's extraInit, now run for every shell as NixOS does). SMF `solnix-channel-init` (NixOS's nix-channel-init) installs the same expression into root's channels profile at each start until an admin's `nix-channel --update` takes it over, so it follows the generation and `nix-env -iA solnix.<pkg>` works for every user through `~/.nix-defexpr/channels_root`. `/root/.nix-channels` written when absent (tmpfiles `f`), subscribed to the release channel. `/etc/nix/registry.json`: `solnix` -> the codeberg flake. Measured on the X1 (toplevel qbvl6nd7): `nix-env -qaA solnix.htop` = htop-3.4.1 as gburd, root and nobody; control without channels_root: "attribute 'solnix' ... not found"; `<solnix>` and `<nixpkgs>` give the flake's htop drv (v4q0nrlx). | Why nixpkgs= is not nixpkgs: x86_64-solaris nixpkgs' stdenv does not evaluate and its bootstrap is in no cache, so `<nixpkgs>` packages could never build here. `nix-shell -p <pkg>` works through default.nix's minimal runCommand and bashInteractive (no compiler or phases), and default.nix gives each package nixpkgs' default meta.outputsToInstall (out, plus man), so nix-env links no -debug output; nix-env 2.24 still realises every output of what it installs. No `nixpkgs` registry entry for the same reason. |
+| 3 | `nix.conf`, `nix-daemon`, `nixbld*` build users, `trusted-users`, sandbox | `config/nix.nix`, `services/system/nix-daemon.nix` | **DONE** (sandbox N/A; zone isolation for the public queue) | `modules/config/nix.nix`: /etc/nix/nix.conf from `nix.settings`, nixbld group 30000 + 32 users, `svc:/system/nix-daemon` online (measured). `sandbox = false`: illumos has no Linux mount/user namespaces or seccomp, so a recipe's build code runs as the daemon's nixbld users in the daemon's zone, with the host filesystem and network in view (SOLNIX-TEAM-REPORT F5). A single-host build of one's own configuration is the same trust as NixOS with the sandbox off. For a host that drains the PUBLIC queue (`solnix.cache.build`), where the recipes are untrusted, the illumos sandbox is a zone with its own nix-daemon and store (`solnix.builder.isolation = "zone"`, builder-zone.nix): `isolation` now DEFAULTS to `zone` on such a host (unless it is an enrolled identity builder, which must read its key in the global zone). | A zone-less build host (trusted, private) sets `isolation = "none"` explicitly. A host that enables the public queue without the zone's shortId/firewall/uplinks now gets a clear assertion rather than silently building unsandboxed. |
+| 4 | NIX_PATH, root channel, flake registry (`nix.nixPath`, `system.defaultChannel`, `/etc/nix/registry.json`, `nixpkgs.flake.setNixPath`) | `config/nix-channel.nix`, `config/nix-flakes.nix`, `misc/nixpkgs-flake.nix`, `installer/cd-dvd/channel.nix` | **DONE (departs: nixpkgs= is solnix's package set)** | `modules/config/nix-channel.nix`. NIX_PATH = `solnix=<this generation's package set>:nixpkgs=<same>:/nix/var/nix/profiles/per-user/root/channels`, exported by `/etc/profile.d/solnix-env.sh`, per-user channels first (NixOS's extraInit, now run for every shell as NixOS does). SMF `solnix-channel-init` (NixOS's nix-channel-init) installs the same expression into root's channels profile at each start until an admin's `nix-channel --update` takes it over, so it follows the generation and `nix-env -iA solnix.<pkg>` works for every user through `~/.nix-defexpr/channels_root`. `/root/.nix-channels` written when absent (tmpfiles `f`), subscribed to the release channel. `/etc/nix/registry.json`: `nixpkgs` and `solnix` both point at a store-path COPY of the tree this generation was built from (`type = "path"`, as NixOS's `nixpkgs.flake.source`), so `nix shell nixpkgs#x` and `nix-env -f '<nixpkgs>' -iA x` resolve to THIS generation's package set with no network fetch and agree with the running system (SOLNIX-TEAM-REPORT F1). Before this fix the entries pointed at the edition branch head on the git host, which lags the image by weeks, so those commands built from a stale revision -- a different store path than the system's own, and missing fixes made since the branch moved (including the one that made `nix-shell -p` work, so `nix-shell -p` failed with `undefined variable 'pkgs'` on an image whose own default.nix already fixed it: F4). When the build revision is unknown (`solnix.revision == null`) there is no source to pin to, so the entries fall back to the edition git flake, which may lag. Measured on the X1 (toplevel qbvl6nd7): `nix-env -qaA solnix.htop` = htop-3.4.1 as gburd, root and nobody; control without channels_root: "attribute 'solnix' ... not found"; `<solnix>` and `<nixpkgs>` give the generation's htop drv. | Why nixpkgs= is not nixpkgs: x86_64-solaris nixpkgs' stdenv does not evaluate and its bootstrap is in no cache, so `<nixpkgs>` packages could never build here. `nix-shell -p <pkg>` works through default.nix's minimal runCommand and bashInteractive (no compiler or phases), and default.nix gives each package nixpkgs' default meta.outputsToInstall (out, plus man), so nix-env links no -debug output; nix-env 2.24 still realises every output of what it installs. No `nixpkgs` registry entry for the same reason. |
 | 5 | System profile + generations + rollback (`/nix/var/nix/profiles/system-N-link`, boot menu per generation, `nixos-rebuild --rollback`) | `system/activation/top-level.nix`, `installer/tools/nixos-rebuild` | **DONE** (BE per generation) | Measured: `system -> system-2-link`, BEs solnix-1 / solnix-2; `switch-to-configuration boot` makes BE `solnix-N` for generation N; `solnix-rebuild rollback` activates the previous BE. The bootloader-menu-per-generation of NixOS is a ZFS boot environment here (illumos-native, and it also snapshots /etc and /var). | none |
 | 6 | `/run/current-system`, `/run/booted-system` | `system/activation/activation-script.nix`, `system/boot/stage-2-init.sh` | **DONE** | install-be sets both per BE (step 7); measured `/run/current-system -> a9rxaq1r...`. `switch` relinks `/run-current-system` live. | none |
 | 7 | GC roots for current/booted system and profiles | `services/system/nix-daemon.nix`, `activation-script.nix` (tmpfiles `L+`) | **DONE** | install-be step 7: `gcroots/profiles`, `current-system`, `booted-system`, stale staging `auto/` roots dropped. Measured present on dixi. | none |
@@ -133,3 +133,47 @@ solnix does the same with its two repos (docs/design-editions.md has the freeze 
   crypto/pkcs11.conf, driver_*, dumpadm.conf, mnttab, name_to_major, minor_perm,
   path_to_inst, resolv.conf, svc/profile/*.xml, svc/repository*, dhcp/*, devices/*,
   dev/*.
+
+## home-manager module surface (SOLNIX-TEAM-REPORT F7)
+
+NixOS evaluates a home-manager configuration against a full nixpkgs.  The
+x86_64-solaris nixpkgs stdenv does not evaluate here, so `lib/home-manager-pkgs.nix`
+builds the nixpkgs-shaped surface home-manager's own modules call, over
+`lib/host-pkgs.nix` (pkgs.solnix.* and plain-derivation writers).  A module that
+reaches for something the surface does not define fails at eval with
+`attribute ... missing`, which names the gap.
+
+Closed so the surface covers the modules a real configuration exercised:
+
+- `formats` (toml, json, yaml, ini): present from pkgs-lib.  `formats.toml.generate`
+  no longer builds the Rust `json2x` helper (this set has no compiler stdenv, so
+  that build fails and `programs.atuin.settings` / `programs.bottom.settings` could
+  not build even though the attribute evaluated).  A self-contained python3
+  json-to-toml writer replaces it, correct for the scalar / nested-table /
+  array-of-tables shapes settings-style options produce (round-trip verified
+  against a TOML parser).
+- trivial builders: `writeShellApplication` (minus the shellcheck checkPhase, which
+  needs GHC), `emptyDirectory`, `callPackage`, `mkShell`, `runCommandCC` (= the
+  minimal `runCommand`; this set keeps no cc in the shell, as nixpkgs does for
+  `runCommandCC`).  `writeShellScriptBin`, `writeText`, `writeScript`,
+  `writeShellScript`, `linkFarm`, `buildEnv`, `replaceVars` were already present.
+- `texinfoInteractive` (for `programs.info`): an alias for the in-tree texinfo,
+  which builds against ncurses and so ships the interactive `info` reader.
+
+Deferred (named, not done): recipes for `bash-preexec` (a bash hook sourced by
+`programs.atuin.enableBashIntegration`), `nix-direnv` (`programs.direnv.nix-direnv`)
+and `bash-completion` (`programs.bash.enableCompletion`).  These are shell-data
+packages, not eval shims; a module that needs one still fails to BUILD until the
+package exists.  They belong in the package set (pkgs/illumos/cli), not in the
+home-manager surface.
+
+## Registry revision and the release pipeline (F1)
+
+The registry now pins `nixpkgs`/`solnix` to the generation's source copy (row 4),
+so a shipped image is self-consistent whatever the edition branch head is.  The
+report's second half of F1 is a release-pipeline guard, not a config change, and is
+noted here for whoever owns the image CI: refuse to publish an image whose edition
+branch head is OLDER than the image's own revision, so `nix flake update` (which
+moves a user's flake to the branch head) never lands them on a revision behind the
+image they are running.  Not implemented in this repo; it belongs in the release
+workflow.
