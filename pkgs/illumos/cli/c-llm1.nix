@@ -45,6 +45,17 @@ in {
       tar xf ${libxtc} -C third_party/libxtc --strip-components=1
       [ -x third_party/libxtc/dist/configure ] || { echo "FATAL: libxtc dist/configure missing after unpack" >&2; exit 1; }
 
+      # Reproducible object order.  The Makefile builds the source list with `find`, whose order follows the
+      # filesystem, so the objects reach the final link in an unstable order and the binary's symbol and section
+      # layout differs run to run (nix --check fails).  Wrap the two find invocations in make's $(sort ...) so the
+      # link input is deterministic.  The sed matches the single quotes around the glob with . to keep this Nix
+      # string free of nested single quotes.
+      [ "$(grep -cE 'shell find src -name .[*].c. 2>/dev/null' Makefile)" = 1 ] || { echo "FATAL: davros .c find anchor changed" >&2; exit 1; }
+      [ "$(grep -cE 'shell find src -name .[*].cpp. 2>/dev/null' Makefile)" = 1 ] || { echo "FATAL: davros .cpp find anchor changed" >&2; exit 1; }
+      sed -i -E 's|[$][(]shell find src -name (.[*][.]c.) 2>/dev/null[)]|$(sort $(shell find src -name \1 2>/dev/null))|' Makefile
+      sed -i -E 's|[$][(]shell find src -name (.[*][.]cpp.) 2>/dev/null[)]|$(sort $(shell find src -name \1 2>/dev/null))|' Makefile
+      [ "$(grep -cE 'sort [$][(]shell find src -name' Makefile)" = 2 ] || { echo "FATAL: davros find-sort patch did not apply to both lines" >&2; exit 1; }
+
       # The portable build.  CC and CXX are mk-src-pkg's store-gcc wrappers; davros's Makefile detects SunOS and
       # adds -lrt -lsocket -lnsl and __EXTENSIONS__ itself.  TLS=0 so pkg-config is not consulted and OpenSSL stays
       # out of the closure.  DAVROS_VERSION is pinned (no .git in the tarball).
