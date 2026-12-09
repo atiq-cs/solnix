@@ -60,11 +60,12 @@ in
   worldMan = import ../mk-world-man.nix { inherit gate system; dropLinks = [ "man4d/fdc.4d" ]; };
 
   # x86's database with the aarch64 name_to_major and driver_aliases (./data/drivers/README says where they come from).
+  # A store-only data copy: the builder uses pkgs' bash and coreutils, not a host PATH, so it needs no bootstrap exemption.
   drivers = derivation {
     name = "illumos-driver-db"; inherit system;
     x86 = ../data/drivers; a64 = ./data/drivers;
-    builder = "/usr/bin/bash";
-    PATH = "/usr/bin";
+    builder = "${pkgs.bash}/bin/bash";
+    PATH = "${pkgs.coreutils}/bin";
     args = [ "-c" ''
       set -eu
       mkdir -p "$out"

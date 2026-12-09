@@ -81,7 +81,7 @@ def _marker(m, d, clo):
         for i in d["inputDrvs"]:
             if i not in clo: return False
             x = clo[i]
-            if x["env"].get("name") == "illumos-gate-proto" or _marker("slice", x, clo) or _marker("pslice", x, clo): continue
+            if x["env"].get("name") in ("illumos-gate-proto", "illumos-aarch64-gate-proto") or _marker("slice", x, clo) or _marker("pslice", x, clo): continue
             if not any(o["path"] in deps for o in x["outputs"].values()): return False
         return True
     if m == "world": return "gate" in env and "dirsArg" in env and "sharedLibsArg" in env
