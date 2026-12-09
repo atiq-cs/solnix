@@ -54,6 +54,25 @@ let
       || { echo "FATAL: gzip's gunzip/zcat no longer end in 'exec gzip -d'/'exec gzip -cd'" >&2; exit 1; }
     for m in gzip gunzip zcat; do ln -s $gzip/share/man/man1/$m.1 $out/share/man/man1/$m.1; done
   '';
+  # The setuid programs on every user's PATH that DEAD-END when reached as their
+  # non-setuid store copy.  The store keeps no setuid bit, so the world's sw/bin
+  # copy of w(1)/uptime(1) prints "failed to enable privilege bracketing: Error 0"
+  # (it calls __init_suid_priv, which a non-setuid process cannot satisfy).
+  # install-be lays a working setuid copy in /run/wrappers/bin, and the login PATH
+  # puts that dir first -- but a program reached by its absolute sw/bin path, or by
+  # a shell whose PATH does not front /run/wrappers/bin, hits the broken copy.
+  # NixOS keeps setuid programs ONLY in the wrapper dir, never as a usable name on
+  # the normal PATH; here sw/bin's copy must resolve to the wrapper instead.  These
+  # symlinks dangle at build time (the wrapper is per-boot, like run/current-system)
+  # and resolve at runtime.  buildEnv is last-wins (lib/build-env.nix), so mkAfter
+  # below makes them shadow the world's copies in sw/bin.
+  setuidShimNames = [ "uptime" "w" ];
+  setuidShims = pkgs.runCommand "solnix-setuid-shims" { } ''
+    mkdir -p $out/bin
+    for t in ${lib.concatStringsSep " " setuidShimNames}; do
+      ln -s /run/wrappers/bin/$t $out/bin/$t
+    done
+  '';
 in
 {
   # Target platform. Canonical Nix system is x86_64-solaris; "illumos" is
@@ -102,7 +121,8 @@ in
     ] ++ [ gnuOnly ])
     # Last, so its gunzip, zcat and zcat.1 win over every other package's: the installer's live.gzip (GNU's own
     # scripts, which run gzip from PATH) and the world's zcat page (illumos's LZW zcat).
-    (lib.mkAfter [ gzipUsrBin ])
+    # setuidShims is also mkAfter so w/uptime in sw/bin resolve to the working /run/wrappers/bin copy.
+    (lib.mkAfter [ gzipUsrBin setuidShims ])
   ];
 
   # perl on every system's PATH, as in NixOS's environment.defaultPackages.  An installed system with info pages
