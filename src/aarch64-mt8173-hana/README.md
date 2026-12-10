@@ -97,3 +97,22 @@ EFI_LOADER payload path.  That is its own mini-port.
 Neither script boots anything by itself.  They are the packaging half of a path
 whose other half (mt8173 u-boot, and then the illumos driver work) does not
 exist yet.
+
+## Boot-path verdict (resolved by lane mtk100e2)
+
+The crux question the scope left open — does depthcharge boot a FIT directly,
+which would drop the u-boot requirement — is now answered from primary sources
+in BOOT-PATH-VERDICT.md.  Short form: depthcharge DOES boot a FIT payload
+directly, but its "direct" path is the arm64 Linux boot protocol (it checks the
+arm64 Image header magic and jumps with x0 = FDT), which solnix as it stands
+does not satisfy.  The illumos loader needs UEFI, so u-boot stays on the
+critical path purely to supply UEFI; the u-boot payload itself is what
+satisfies depthcharge.  No usable MT8173 u-boot exists in mainline u-boot or the
+ChromeOS u-boot fork (both list only mt8183/8512/8516/8518 for MediaTek), so it
+must be built — but as a LATE depthcharge payload, since coreboot already brings
+up DRAM, clocks and the UART.  See BOOT-PATH-VERDICT.md for the evidence and the
+two routes.
+
+The serial-console + dev-mode rig the maintainer must set up before any of this
+can be tested is in FIRST-BOOT.md.  No solnix image boots on the 100e today; the
+first success criterion is u-boot output on serial, not a solnix login.
