@@ -118,9 +118,11 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cddf1p // cdd1n // cdd1b // ca6 // cport1 // cport3 // crq2;   # c11, c12, cdd1, cdd1e, cdd1p, cddf1p, cdd1n, cdd1b, ca6, cport1, cport3, crq2: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cddf1p // cdd1n // cdd1b // ca6 // cport1 // cport3 // crq2 // crq3;   # c11, c12, cdd1, cdd1e, cdd1p, cddf1p, cdd1n, cdd1b, ca6, cport1, cport3, crq2, crq3: on this line, so the `in` line other lanes edit stays main's
   # rq2: the recipes2 lane's data/install leaves of the x86 queue (a new file, so no served drv moves); x86 only, as c11
   crq2 = if gtkMeson == null then { } else import ./c-rq2.nix (h // { inherit (c5) python3; inherit gtkMeson; });
+  # rq3: the recipes2 lane's C/C++ tool leaves of the x86 queue (a new file, so no served drv moves); x86 only, as c11
+  crq3 = if gtkMeson == null then { } else import ./c-rq3.nix (h // { inherit (c3) bzip2-bin; });
   # port1: C tools of the maintainer's workstation (a new file, so no served drv moves); x86 only, as c11
   cport1 = if gtkMeson == null then { } else import ./c-port1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline bison gnum4;
     inherit (capp2) icu4c; inherit (ca6) lz4; inherit (import ./data.nix h) tzdata; inherit (cqd) lua5_4 libwebp libtiff; inherit (c10) unzip;
