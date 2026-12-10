@@ -151,9 +151,9 @@ let
   # sysconfdir is /etc/ssh (host keys + config are per-machine state, as on NixOS);
   # the binaries and libexec helpers live in the store.
   openssh = mkSrcPkg {
-    pname = "openssh"; version = "10.6p1";
-    src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p1.tar.gz";
-            sha256 = "a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39"; };   # .asc: Damien Miller RELEASE_KEY 7168B983
+    pname = "openssh"; version = "10.6p2";   # p2 fixes a password-auth bypass and a string-comparison-length bug (upstream 10.6p1..p2)
+    src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz";
+            sha256 = "9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b"; };   # .asc: Damien Miller RELEASE_KEY 7168B983
     deps = [ needWorld zlib openssl ];
     nativeTools = hostTools;   # store-only PATH + config.site (wave4: host /usr/gnu, /usr/bin perl/python3/xauth/openssl leaked into configure)
     build = ''
