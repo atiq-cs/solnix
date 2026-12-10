@@ -588,6 +588,16 @@ withSlices (homePkgs // (if stage == "seed" then { } else final // {
   inherit (srcPkgs.nixChain) curl xz;
   vi = srcPkgs.nvi;
   inherit homePkgs;
+  # solnix-rebuild-ng: the Python nixos-rebuild-ng port (../solnix-rebuild-ng.nix),
+  # which modules/system/activation/default.nix puts on every toplevel's PATH.  The
+  # x86 set defines it the same way; the aarch64 module-system toplevel
+  # (solnixConfigurations.cloud-ec2-aarch64) needs it too, wired to this set's
+  # python3, gnupatch and coreutils.  Pure stdlib at runtime, so the native 3.13 runs it.
+  solnix-rebuild-ng = import ../solnix-rebuild-ng.nix {
+    inherit (homePkgs.cliSet) python3;
+    inherit (homePkgs) gnupatch coreutils;
+    inherit system;
+  };
   # minimal /run/current-system for the aarch64 image (./system.nix; not the module toplevel).
   systemToplevel = import ./system.nix { pkgs = { inherit (srcPkgs) nixChain; nix = srcPkgs.nixChain.nix; };
                                          extraPaths = [ srcPkgs.nixChain.curl srcPkgs.git srcPkgs.tree srcPkgs.less srcPkgs.nano srcPkgs.nvi srcPkgs.htop srcPkgs.top srcPkgs.wget srcPkgs.bsdfetch srcPkgs.bash ]; inherit system; };
