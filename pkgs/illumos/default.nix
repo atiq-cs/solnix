@@ -124,6 +124,18 @@ let
       "lib/amd64/libcustr.so.1"
       "lib/libofmt.so.1"
       "lib/amd64/libofmt.so.1"
+      # ACL/xattr (libsec) and nvlist (libnvpair) libraries, with libsec's own
+      # NEEDED libavl.  coreutils (ACL-aware ls/cp/chmod), tar, find and every
+      # ZFS/nvlist-touching tool link these; without them in the slice a
+      # nixpkgs-built coreutils resolves libsec.so.1 to host /lib/64 and fails
+      # the closure gate.  libidmap (libsec's other NEEDED) lives under usr/lib,
+      # added below.  libnvpair NEEDs libnsl (already in the slice).
+      "lib/libsec.so.1"
+      "lib/amd64/libsec.so.1"
+      "lib/libnvpair.so.1"
+      "lib/amd64/libnvpair.so.1"
+      "lib/libavl.so.1"
+      "lib/amd64/libavl.so.1"
       # --- 64-bit crt + values startup objects ---
       "usr/lib/amd64/crt1.o"
       "usr/lib/amd64/crti.o"
@@ -144,6 +156,10 @@ let
       "usr/lib/values-Xt.o"
       "usr/lib/values-xpg4.o"
       "usr/lib/values-xpg6.o"
+      # libidmap: libsec and libidmap both NEED it; it ships under usr/lib on
+      # illumos (not lib), so slice it from there for both ABIs.
+      "usr/lib/libidmap.so.1"
+      "usr/lib/amd64/libidmap.so.1"
       # link-editor symlinks (.so -> ../../../lib/amd64/.so.N and ../../lib/.so.N)
       "usr/lib/amd64/libc.so"
       "usr/lib/amd64/libm.so"
@@ -157,6 +173,16 @@ let
       "usr/lib/libnsl.so"
       "usr/lib/libresolv.so"
       "usr/lib/libelf.so"
+      # link-time .so symlinks for the ACL/nvlist libs added above, both ABIs,
+      # so a nixpkgs build that passes -lsec/-lnvpair resolves the STORE lib.
+      "usr/lib/amd64/libsec.so"
+      "usr/lib/amd64/libnvpair.so"
+      "usr/lib/amd64/libavl.so"
+      "usr/lib/amd64/libidmap.so"
+      "usr/lib/libsec.so"
+      "usr/lib/libnvpair.so"
+      "usr/lib/libavl.so"
+      "usr/lib/libidmap.so"
       # full system header tree
       "usr/include"
       # --- the modules libc itself opens (0019: libc looks for them under its own root first, so a libc that is
