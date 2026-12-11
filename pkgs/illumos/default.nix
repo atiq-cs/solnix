@@ -1275,7 +1275,9 @@ let
   # needs (hardware.graphics.nvidia.driver = "nouveau", graphics-gpu.nix):
   #   kernel/drv/amd64/nouveau  pkgs.solnix.nouveau-driver's module;
   #   kernel/drv/nouveau.conf   rendered here, as nvidia.conf is: drm-card-base
-  #       (1 where i915 is card0: card1 + renderD129), runpm=1 (N5: D3hot from
+  #       (1 where i915 is card0: card1 + renderD129), modeset=2 (headless:
+  #       the render node and accel for NVK, never the display engine, since
+  #       the dGPU drives no panel on these laptops), runpm=1 (N5: D3hot from
   #       the attach to the first open, and 5 s after the last close),
   #       ddi-forceattach=1 (the attach 2 s after the banner, and no
   #       auto-unload that would leave the GPU in D0 with no driver), pr3;
@@ -1298,7 +1300,7 @@ let
     nv = nouveau-driver;
     conf = builtins.concatStringsSep "\n" [
       "# solnix: rendered by mkNouveauBootKernel (hardware.graphics.nvidia.driver = \"nouveau\")"
-      "drm-card-base=${toString cardBase};" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
+      "drm-card-base=${toString cardBase};" "modeset=2;" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
     ];
     args = [ "-c" ''
       set -eu

@@ -8,9 +8,12 @@
  *     the OpenBSD compat layer (obsd_compat_init).
  *   attach (DDI): pci_config_setup, check the node is an NVIDIA display
  *     controller, create the card<N> and renderD<128+N> minors.  No BAR is
- *     mapped and no firmware is read.  With runpm (the default) the GPU is
- *     parked in PCI D3hot until the first open, and nouveau.conf's
- *     ddi-forceattach brings this attach to early boot.
+ *     mapped and no firmware is read.  It also sets nouveau_drm.c's modeset
+ *     parameter from nouveau.conf's "modeset" (default 2, headless: the render
+ *     node and accel but no display engine, since these laptops' dGPU drives
+ *     no panel), before any open runs the drm attach.  With runpm (the
+ *     default) the GPU is parked in PCI D3hot until the first open, and
+ *     nouveau.conf's ddi-forceattach brings this attach to early boot.
  *   first use of an open card or renderD clone (any ioctl but
  *     DRM_IOCTL_GET_PCIINFO, a read, a poll or an mmap; nouveau_il_live): the
  *     nouveau attach (nouveau_obsd_attach in the port patch of nouveau_drm.c:
@@ -66,6 +69,12 @@ struct drm_device;
 extern int nouveau_obsd_attach(struct pci_attach_args *, struct device *,
     struct drm_device **);
 extern void nouveau_obsd_detach(struct drm_device *);
+/*
+ * nouveau_drm.c's modeset module parameter (0 off, 1 full KMS, 2 headless).
+ * The DDI attach sets it from nouveau.conf's "modeset" before the first drm
+ * attach reads it (nouveau_obsd_attach).
+ */
+extern int nouveau_modeset;
 /* nouveau_glue.c */
 extern int nouveau_glue_drm_unit(struct drm_device *);
 extern int nouveau_glue_chpoll(dev_t, short, int, short *, struct pollhead **);
@@ -517,6 +526,19 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		kstat_install(il->il_pm_ks);
 	}
 	/*
+	 * "modeset" in nouveau.conf (default 2, headless) is nouveau_drm.c's
+	 * module parameter: 2 brings up the render node and the acceleration
+	 * engine (NVK's path) but never the display engine (dispnv50: the
+	 * connectors, CRTCs, HPD and the ACPI display notifier).  On the hybrid
+	 * laptops in scope the dGPU drives no panel (i915 owns the eDP), so
+	 * headless is both correct and safe: initialising the GA10x display
+	 * engine for outputs that are not wired is the modeset that hung lixi's
+	 * boot (2026-12-11).  1 is full KMS, for a GPU that does drive a display.
+	 * Set it here, once, before the first open can run the drm attach.
+	 */
+	nouveau_modeset = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "modeset", 2);
+	/*
 	 * "runpm=0" in nouveau.conf keeps the GPU attached from its first open
 	 * until modunload, as before N5.  Without the taskq the same holds.
 	 */
@@ -648,8 +670,23 @@ nouveau_il_drm_attach(struct nouveau_il *il)
 		    err);
 		/*
 		 * NOTE: as i915, a failed OpenBSD attach is not undone: the drm
-		 * child stays allocated and the module stays held.
+		 * child stays allocated and the module stays held.  But the GPU
+		 * is in D0 now (nouveau_il_power_up above, then bus mastering
+		 * on), with GSP-RM down or half-booted and nothing managing it,
+		 * so it heats (1.0-1.6 C/s with no RM); nouveau_il_idle will not
+		 * power it off, since that path needs a live attach
+		 * (il_drm_state > 0).  So clear bus mastering and park it back in
+		 * the state the DDI attach left it, D3hot (or D3cold with a _PR3
+		 * resource): a failed boot then parks the GPU cold instead of
+		 * leaving the thermal guard to reboot the host at MAXT.
 		 */
+		csr = pci_conf_read(pa->pa_pc, pa->pa_tag,
+		    PCI_COMMAND_STATUS_REG);
+		pci_conf_write(pa->pa_pc, pa->pa_tag, PCI_COMMAND_STATUS_REG,
+		    csr & ~(pcireg_t)PCI_COMMAND_MASTER_ENABLE);
+		nouveau_il_power_down(il);
+		if (il->il_d3 || il->il_cold)
+			il->il_offs++;
 		return (ENXIO);
 	}
 	il->il_drm_state = 1;
