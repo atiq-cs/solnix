@@ -116,6 +116,14 @@
 # whole request buffer (a Goodix fingerprint reader got 2048 bytes it never sent).  0047-ugen-bulk-in-zero-
 # byte-resid.patch makes ugen's read(2) report such a completion as 0 bytes.  xhci_transfer_t is private to xhci,
 # so gate.nix (the proto) does not take them.
+# 0048-axf-rx-bound-packet-len.patch stops the axf USB-ethernet driver (ASIX AX88772B, over usbgem) from panicking
+# on a received frame: axf_rx_make_packet() trusted the per-packet length in the bulk-in frame's 4-byte header
+# (validated only as the complement of its checksum) without bounding it against the bytes the transfer delivered,
+# so a short or malformed frame wrapped the unsigned rest subtraction and walked b_rptr off the end of the message
+# (a kernel page fault in usbgem_bulkin_cb's callback taskq, which took down lixi).  The patch bounds the length
+# against rest and drops the frame (errrcv/frame_too_long) as the sibling usbgem drivers do.  axf is a driver, not
+# in the proto, so gate.nix does not take it.  kernel-src-patched.nix runs scripts/test-axf-rx-bound.sh on both
+# trees: the patched axf drops a runt/short/oversized frame, the bare tree faults on the oversized one.
 #
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
@@ -159,7 +167,8 @@
               ../../scripts/patches/0043-nvme-suspend-resume.patch
               ../../scripts/patches/0044-xhci-suspend-resume.patch
               ../../scripts/patches/0046-xhci-zero-length-short-transfer.patch
-              ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch ]
+              ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch
+              ../../scripts/patches/0048-axf-rx-bound-packet-len.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
@@ -290,6 +299,9 @@ derivation {
     awk '/epp->ep_bp->b_un.b_addr, len\);/ { getline; if ($0 ~ /^[ \t]*}$/) ok++ } END { exit !ok }' \
       usr/src/uts/common/io/usb/usba/usba_ugen.c \
       || { echo "FATAL: ugen bulk IN 0-byte b_resid patch (0047) not applied" >&2; exit 1; }
+    grep -q 'if (rest < (uintptr_t)PKT_HEADER_SIZE + len + (len & 1)) {' \
+      usr/src/uts/common/io/axf/axf_usbgem.c \
+      || { echo "FATAL: axf RX packet-length bound patch (0048) not applied" >&2; exit 1; }
     grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
       || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
