@@ -1,0 +1,72 @@
+solnix: axf: bound the per-packet length against the received bulk-in frame.
+
+SYMPTOM: an ASIX AX88772B USB-ethernet dongle (driver axf, framework usbgem)
+panics the kernel while receiving: "BAD TRAP: type=e (#pf Page fault)" in
+axf_rx_make_packet(), called from usbgem_bulkin_cb() on the HCD callback
+taskq.  lixi, the maintainer's X1 Extreme, hit this whenever the dongle was
+plugged in and passing traffic; it was first misattributed to the discrete
+GPU.  The faulting instruction loads a 16-bit length from tp->b_rptr, where
+tp->b_rptr points past the end of the received message.
+
+MECHANISM: an AX88772 bulk-in transfer packs one or more ethernet packets,
+each prefixed by a 4-byte header: a little-endian 16-bit length len followed
+by its one's complement cksum.  axf_rx_make_packet() walks the message, and
+for each packet reads the header, checks len + cksum == 0xffff, then advances
+by PKT_HEADER_SIZE + len (plus a pad byte when len is odd), decrementing the
+unsigned running count rest and dupb()ing a new mblk_t whose b_rptr is set to
+the next packet.  The header check only proves len and cksum are complements;
+it does not prove len fits in the bytes the transfer actually delivered.  A
+malformed or short frame can carry a self-consistent header whose len runs
+past the end of the message.  Then "rest -= len + PKT_HEADER_SIZE" wraps
+(rest is uintptr_t), so the "rest <= PKT_HEADER_SIZE" terminator is skipped,
+b_rptr of the next mblk is set past the buffer end, and the next iteration
+dereferences that wild pointer in LE16P(tp->b_rptr): a kernel page fault.
+
+THE CHANGE: before trusting len, bound it against rest.  A packet consumes
+PKT_HEADER_SIZE + len bytes, plus one pad byte when len is odd (the same
+arithmetic the loop uses to decrement rest).  If rest is smaller than that,
+the header claims a length past the delivered data; count a receive error
+(errrcv, which backs the ierrors kstat, and frame_too_long for the overrun)
+and drop the whole bulk-in frame by returning NULL, the framework's existing
+"no valid packets" signal (usbgem_bulkin_cb frees the message on NULL).  This
+is the defensive bound the sibling usbgem drivers (upf, udmf, urf) already
+apply to a device-supplied length, written in the same style: bump
+dp->stats.errrcv (and the specific counter) and return NULL.  The bump is
+unlocked, matching those drivers; rx_make_packet runs before usbgem_bulkin_cb
+takes rxlock.
+
+The check cannot overflow: len is uint16_t (<= 65535), PKT_HEADER_SIZE is 4,
+the pad is at most 1, so the right-hand side fits a uintptr_t with room to
+spare.  AX88172 parts return early (axf handles their framing differently) and
+are unaffected.
+
+SOURCE: illumos-gate at the solnix pin 4a5822399e has this code unchanged from
+illumos-gate master (ed5c6e5197); written against the pin.  No upstream fix
+exists for this at the time of writing.
+
+diff --git a/usr/src/uts/common/io/axf/axf_usbgem.c b/usr/src/uts/common/io/axf/axf_usbgem.c
+index 4d5d0b37b3a8..98ed1d716a5e 100644
+--- a/usr/src/uts/common/io/axf/axf_usbgem.c
++++ b/usr/src/uts/common/io/axf/axf_usbgem.c
+@@ -839,6 +839,21 @@
+ 			    dp->name, __func__, len, cksum);
+ 			return (NULL);
+ 		}
++
++		/*
++		 * The valid-header check above only proves len and cksum are
++		 * complements; it does not bound len against the bytes the
++		 * bulk-in transfer actually delivered.  A short transfer or a
++		 * frame whose header claims a length past the buffer end would
++		 * otherwise wrap the unsigned rest subtraction below and walk
++		 * b_rptr off the end of the message on the next iteration.
++		 * Drop the whole bulk-in frame instead.
++		 */
++		if (rest < (uintptr_t)PKT_HEADER_SIZE + len + (len & 1)) {
++			dp->stats.frame_too_long++;
++			dp->stats.errrcv++;
++			return (NULL);
++		}
+ #if DEBUG_LEVEL > 0
+ 		if (len < ETHERMIN || len > ETHERMAX) {
+ 			cmn_err(CE_NOTE,

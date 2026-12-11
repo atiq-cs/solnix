@@ -21,6 +21,9 @@ derivation {
   # 0031's regression test: the tree's own hidparser.c, built as a userland program, on 39 captured descriptors
   hidparserTest = ../../scripts/test-hidparser-push-pop.sh;
   hidparserCases = ../../scripts/hidparser-test;
+  # 0048's regression test: the tree's own axf_rx_make_packet(), built as a userland program, on synthetic frames
+  axfRxTest = ../../scripts/test-axf-rx-bound.sh;
+  axfRxCases = ../../scripts/axf-rx-test;
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
   args = [ "-c" ''
@@ -39,5 +42,7 @@ derivation {
     echo "negative control: the unpatched tree mismatches, as it must"
     HPH_DIR="$hidparserCases" /usr/bin/bash "$hidparserTest" "$out"
     HPH_DIR="$hidparserCases" /usr/bin/bash "$hidparserTest" "$src" --expect-unpatched
+    AXF_RX_DIR="$axfRxCases" /usr/bin/bash "$axfRxTest" "$out"
+    AXF_RX_DIR="$axfRxCases" /usr/bin/bash "$axfRxTest" "$src" --expect-unpatched
   '' ];
 }
