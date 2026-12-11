@@ -19,9 +19,10 @@ reported and skipped (the site would reject it).
 
 Default is a dry run: plan, build and sign the exact /begin bodies, print them,
 POST nothing. --probe-auth makes one read-only signed GET of the status endpoint
-for a random submission id (expect 404 "no such submission") plus the same with
-a wrong key (expect 403): it proves the key authenticates without creating a
-submission. --submit performs the real submissions.
+for a random submission id (an approved key gets 404 "no such submission"; a key
+still at tier 0 gets 403 "unapproved builder" until an operator raises its tier)
+plus the same with a wrong key (403): it proves the key authenticates without
+creating a submission. --submit performs the real submissions.
 
 Before a READY path is offered (dry run and --submit alike), its Deriver must pass scripts/drv-gate.sh --leaf here:
 the deriver plus every input drv whose out is not served builds from the store only. A path that fails, or whose
@@ -52,7 +53,10 @@ proposal cap answers 429 + Retry-After: `result: backoff <secs>` (wait, never a 
 import argparse, base64, hashlib, json, lzma, os, re, secrets, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
-API = "https://builders.solnix.io"  # builder routes only (infra 20261101); search.solnix.io still answers until protocol v2 R1
+# The submit API lives on builders.solnix.io (builder-only host, DNS-only since 2026-11-01).
+# search.solnix.io keeps only the search API and now answers the submit endpoints with an
+# edge 403 "Forbidden" (bare, not the app JSON), so the host is not interchangeable.
+API = "https://builders.solnix.io"
 CACHE = "https://cache.solnix.io"
 RECIPES = CACHE + "/registry/recipes.tsv"
 KEY8UNR = "cache.solnix.io-1:8UNrVAOSOrI9PGHc8/pD2Yqp265ZeYb3OId+gv4+wm8="
@@ -405,6 +409,10 @@ def poll_status(a, seed, sid, unknown="unknown"):
 
 
 def probe_auth(a, seed):
+    # An approved (tier-raised) key gets 404 "no such submission" for a random id, and a
+    # random key gets 403 -- that difference is the authentication proof.  A freshly enrolled
+    # key sits at tier 0, which the submit API rejects with 403 "unapproved builder" before
+    # it checks the signature, so both lines read 403 until an operator raises the key tier.
     sid = secrets.token_urlsafe(32)[:43]
     good = signed("GET", f"/api/v1/cache/submit/status/{sid}", a.builder, seed)
     bad = signed("GET", f"/api/v1/cache/submit/status/{sid}", a.builder, secrets.token_bytes(32))
