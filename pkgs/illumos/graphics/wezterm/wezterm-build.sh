@@ -101,6 +101,11 @@ PCD="$out/lib/pkgconfig:${PCD#:}"
 export PKG_CONFIG_PATH="${PCD#:}" PKG_CONFIG_LIBDIR="${PCD#:}"
 
 mkdir -p .cargo
+# WezTerm ships a .cargo/config (Windows-only linker settings).  cargo prefers the legacy
+# `config` over `config.toml`, so it would shadow the vendor source-replacement and then try to
+# fetch the xcb-imdkit git source online (which fails under --offline).  Drop the stock file and
+# use only the vendor's config.toml, which replaces BOTH the crates.io and the git sources.
+rm -f .cargo/config
 cp vendor/.cargo-config.toml .cargo/config.toml
 
 # --- build the three binaries ---------------------------------------------------------------
