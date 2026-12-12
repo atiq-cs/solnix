@@ -169,3 +169,13 @@ edit(
     'cfg(any(target_os = \\"linux\\", target_os = \\"macos\\", target_os = \\"freebsd\\", target_os = \\"openbsd\\", target_os = \\"illumos\\"))',
 )
 restamp("vendor/mac_address", "Cargo.toml")
+
+
+# 6. mac_address's iter/mod.rs gates `mod internal` on the same four OSes (the impl is the same
+#    getifaddrs-based src/iter/linux.rs), so widen it to illumos too.
+edit(
+    "vendor/mac_address/src/iter/mod.rs",
+    "    target_os = \"freebsd\",\n    target_os = \"openbsd\"\n))",
+    "    target_os = \"freebsd\",\n    target_os = \"openbsd\",\n    target_os = \"illumos\"\n))",
+)
+restamp("vendor/mac_address", "src/iter/mod.rs")
