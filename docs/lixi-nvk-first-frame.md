@@ -1,137 +1,157 @@
-# lixi: bring up the dGPU under nouveau (HEADLESS, render only) and prove NVK renders
+# lixi: bring up the dGPU under nouveau, gated on the tzmon-cut fix, with a cold-safe abort
 
-This is the prove-it-first, boot-once path for the RTX 3080 Ti Laptop (GA103) on lixi under
-the open NVK/nouveau stack, revised after the 2026-12-11 shutdown
-(docs/nvpower-nouveau-power-root-cause.md).  The one change that makes it safe: nouveau comes
-up HEADLESS (nouveau.conf modeset=2) -- the render node and the acceleration engine (what NVK
-uses) but NEVER the display engine.  On this muxless laptop the dGPU drives no panel (i915 owns
-the eDP, card0); nouveau is NVK's render node (card1/renderD129) and nothing else.  The display
-engine that nouveau used to bring up here is what flashed the panel and hung the boot on
-2026-12-11; headless removes it entirely.
+This is the supervised, boot-once procedure for the RTX 3080 Ti Laptop (GA103) on lixi under
+the open NVK/nouveau stack, rewritten after two failed attempts (solnix-75, solnix-76) and the
+corrected root cause (docs/nvamp1-lixi-tzmon-boot-attach-root-cause.md).
 
-This is the SIMPLE presentation path: NVK renders on the dGPU and Mesa's Vulkan WSI copies each
-frame into a wl_shm buffer that COSMIC shows like any shared-memory client (docs/gpu-offload-g2.md,
-"G2").  No dma-buf crosses from nouveau to i915, so it needs no cosmic-comp, i915 or drm-core
-change, and it does not need the zero-copy PRIME stack.
+The failure both times was not the display engine and not a plain GSP boot failure.  It was a
+boot-ordering race: consconfig binds `vgatext` to the dGPU's display function before tzmon runs,
+tzmon's early force-attach sees the GPU bound only to a generic driver, the nouveau BE's
+`solnix-dgpu-off=0` opt-out did not take, so tzmon offlined the GPU's functions and cut the slot
+(`PEG1.PXP._OFF`), and an offlined node never attaches again, so nouveau could never bind.  The
+GPU was then either cut (slot off) or, in the window before, powered and unmanaged on a laptop
+whose EC cuts power near 95 C.  nvpower1's modeset=2 / park-on-failed-attach fix does not touch
+this race (nouveau never ran its attach), so a BE carrying only that fix will fail the same way.
 
-The maintainer drives every step, supervised, at the machine.  Do NOT run heavy dGPU work on
-lixi beyond this: lixi is the daily driver, and the NVK path has destabilised it before.
+Do NOT run this until the gate below is met.  lixi is the daily driver and this path has
+destabilised it twice, each needing a full cold power-drain to recover.  The maintainer drives
+every step at the machine, supervised.
 
-## The rule: NVK on the dGPU for RENDER, never for the panel
+## The gate: do not attempt until ONE of these is true
 
-One PCI function binds exactly one illumos driver.  The dGPU is bound to the PROPRIETARY
-`nvidia` driver in lixi's default BE (the CUDA zone).  NVK needs `nouveau` bound instead, in a
-separate boot-once BE; a second reboot reverts to the default.  NEVER rebind the dGPU on the
-live desktop.  In the nouveau BE, the dGPU is a RENDER device only: COSMIC stays on card0
-(the iGPU), and nvrun runs a Vulkan or GL program on the dGPU's render node.  The dGPU never
-drives a display.
+**Preferred (stage 2, the real fix):** a solnix revision in which nouveau uses the shared `_PR3`
+cold-attach helper and the nouveau BE KEEPS tzmon's boot cut (no `solnix-dgpu-off=0`), exactly
+as the nvidia RTD3 BE does.  Then tzmon cuts the slot cold at boot, there is no powered
+unmanaged window and no stranded node, and nouveau powers the GPU on deliberately on the first
+open (`_ON` + Resizable BAR / BAR / MPS restore and verify) before it talks to nvkm.  This is
+gpu7's "stage 2" and gpu4-successor follow-up (a); it is not built yet.
 
-## Build the HEADLESS nouveau BE (off lixi, no GPU; ORCH or a builder)
+**Interim (weaker, with a stated residual risk):** a revision in which the `solnix-dgpu-off=0`
+opt-out is made robust, so tzmon is guaranteed to leave the GPU powered (set it as a `-B` boot
+property through the loader, not only in `tzmon.conf`, and verify tzmon logs the "discrete GPU
+left powered" line).  The interim removes the cut but keeps two unproven-safe conditions on the
+GA103: the powered-unmanaged boot window before nouveau binds, and whether nouveau's D3hot park
+(`pr3=0`, slot stays powered) actually cools the card.  Only run the interim if the maintainer
+accepts those.
 
-Add to lixi's config (nix-config lixi-cosmic) for a boot-once BE only:
+Until one holds, there is nothing safe to boot.  A BE carrying only nvpower1's db6177c7 does NOT
+meet the gate.
+
+## 0. Preconditions (no GPU touched)
+
+- Build the nouveau BE off lixi (ORCH or a builder), beadm create, `beadm activate -t` (boot
+  once; a power-cycle reverts to the default nvidia BE).  Add to lixi's config:
+  `hardware.graphics.i915.attachAtBoot = true;`, `nvidia.acceptFirmwareLicense = true;`,
+  `nvidia.driver = "nouveau";`.  Do not set attachAtBoot/uvm/drm/modeset/rtd3 (the asserts
+  forbid them with nouveau).
+- A second terminal (ssh from floki) runs the 1 Hz watch loop in step 2 the whole time, logging
+  to a file.  Start it before the first GPU step and keep it running.
+- Lid open, on a hard surface, AC connected.  The dGPU cold at start.
+- Note the current BE and the builder/other heavy services; stop any that would load the GPU.
+
+## 1. Prove which state the boot left the GPU in (BEFORE any open) -- the diagnosis the last two attempts skipped
+
 ```
-hardware.graphics.i915.attachAtBoot = true;          # the iGPU drives the display (card0)
-hardware.graphics.nvidia.acceptFirmwareLicense = true;
-hardware.graphics.nvidia.driver = "nouveau";          # nouveau on the dGPU (card1/renderD129), HEADLESS
-```
-Do NOT also set attachAtBoot/uvm/drm/modeset/rtd3 (the asserts forbid them with the nouveau
-driver).  On a solnix revision carrying wip/nvpower1 (or its landed form), the nouveau BE's
-nouveau.conf carries `modeset=2;` (headless) and `pr3=0;` (D3hot park).  Build the toplevel,
-beadm create the BE, beadm activate -t.  A bad boot auto-reverts: the -t activation is spent,
-so a power-cycle boots the previous default BE.
-
-## 0. Record the starting state (no GPU touched)
-```
-uname -v; beadm list                                  # confirm the nouveau BE is the running BE
-prtconf -pv | grep -A2 -iE 'pciex8086,46a6|pciex10de,2420'   # both GPUs present
-prtconf -v | grep -i dmar; grep -i immu /var/adm/messages    # VT-d/IOMMU MUST be off
-modinfo | egrep -i 'i915|nouveau|dmabuf|drm'
+uname -v; beadm list                                  # the nouveau BE is running
+egrep -i 'tzmon: solnix-dgpu-off' /var/adm/messages   # THE decisive line
+cat /kernel/drv/tzmon.conf 2>/dev/null || cat /etc/driver/drv/tzmon.conf 2>/dev/null
+kstat -p dgputemp:0:ec:pr3_sta dgputemp:0:ec:psta dgputemp:0:ec:gput_C 2>/dev/null
+modinfo | egrep -i 'nouveau|tzmon|vgatext'
 ls -lL /dev/dri 2>&1
 ```
-STOP if immu/dmar is active.  STOP if the proprietary `nvidia` module is loaded (wrong BE).
 
-## 1. The iGPU and the display
-```
-ls -lL /dev/dri/card0                                 # i915, the display
-egrep -i 'i915' /var/adm/messages | tail -10          # no i915 WARN, no panic
-```
-PASS: card0 present, no i915 WARN.
+Read the tzmon line first.  There are three outcomes:
 
-## 2. Confirm nouveau is headless and parked (NO display engine)
-nouveau binds the dGPU at boot and parks it in PCI D3hot until the first USE (an open alone
-does not wake it; a render ioctl does).  Headless means nouveau brings up NO connectors or
-CRTCs: the dGPU must show NONE in the log, and the panel must NOT flash at any point in boot.
-```
-ls -lL /dev/dri                                       # expect card1 + renderD129 (nouveau)
-kstat -p nouveau:0:gsp:managed 2>/dev/null            # 0 before first use
-kstat -p nouveau:0:pm:d3 2>/dev/null                  # 1: parked in D3hot
-kstat -p dgputemp:0:ec:gput_C 2>/dev/null             # EC dGPU temp (driver-independent)
-egrep -i 'nouveau|gsp|disp|crtc|connector|panic|NMI' /var/adm/messages | tail -30
-```
-PASS: card1 + renderD129 exist; nouveau:0:pm:d3 is 1; NO connector/CRTC/disp lines from
-nouveau (headless); the panel did not flash; no panic; the EC temp reads a plausible value.
-STOP-AND-REPORT if the panel flashed during boot, or the log shows nouveau bringing up a
-display engine: that means modeset=2 did not take (check the BE's nouveau.conf).
+- **"...discrete GPU left powered"**: the opt-out took.  The GPU is in D0 (or nouveau has parked
+  it to D3hot).  This is the interim's expected state.  Confirm nouveau bound (card1 +
+  renderD129 in /dev/dri; nouveau in modinfo) and gput_C reads a plausible, stable value.
+  Proceed to step 2.
+- **"...N function(s) ... _PR3 _OFF evaluated, _STA 1 -> 0"**: tzmon CUT the slot (this is what
+  broke solnix-76).  The opt-out did NOT take (candidate 1 or 2 in the root-cause doc).
+  pr3_sta/psta read 0, gput_C reads -1.  If the gate's stage-2 fix is present this is the
+  intended cold state and nouveau's first open will power it on; proceed.  If only the interim
+  was expected, STOP: the opt-out failed, do not open the node, reboot to revert, and report the
+  booted tzmon.conf and the loader's boot properties.
+- **No tzmon line and no nouveau bind**: tzmon did nothing but nouveau also did not bind.  STOP,
+  collect the log, reboot.
 
-## 3. THE PROOF: NVK renders one frame (timeout-guarded)
-Every Vulkan probe is wrapped in `timeout`: an immature NVK/nouveau path can wedge in-kernel.
-Run as an unprivileged user inside the COSMIC session.
+Do not proceed to an open until this step has explained the GPU's power state.
+
+## 2. The watch loop (keep it running the whole time)
+
 ```
-# a. NVK lists the dGPU (this wakes the GPU; GSP boots ~2 s):
+# 1 Hz: EC dGPU sensor (reads in D0 and D3hot, -1 when the slot is cut), THM0, power GPIO,
+# PXP _STA, fan, and who holds the nouveau nodes.  Log to a file.
+while :; do
+  date +%T
+  kstat -p dgputemp:0:ec:gput_C dgputemp:0:ec:tmp0_C dgputemp:0:ec:psta \
+    dgputemp:0:ec:pr3_sta dgputemp:0:ec:fan_rpm 2>/dev/null
+  kstat -p nouveau:0:gsp:managed nouveau:0:pm:d3 nouveau:0:pm:offs nouveau:0:pm:ons 2>/dev/null
+  fuser -d /dev/dri/card1 /dev/dri/renderD129 2>/dev/null
+  sleep 1
+done | tee /var/tmp/nvamp-watch.$(date +%H%M).log
+```
+
+## 3. First render (timeout-guarded; an immature nouveau path can wedge in-kernel)
+
+Run as the unprivileged desktop user inside the COSMIC session.  Each probe is wrapped in
+`timeout`.
+
+```
 timeout 60 nvrun vulkaninfo 2>&1 | egrep -i 'deviceName|driverName|apiVersion' | head
-# b. kstat confirms GSP-RM is now managing the GPU:
 kstat -p nouveau:0:gsp:managed 2>/dev/null            # 1 while NVK holds the GPU
-# c. one rendered frame to the panel, SHOWN BY COSMIC ON card0 (Ctrl-C after a few frames):
-timeout 30 nvrun vkcube --wsi wayland 2>&1 | tail
+timeout 30 nvrun vkcube --wsi wayland 2>&1 | tail      # Ctrl-C after a few frames
 ```
-PASS: vulkaninfo names the device (deviceName = the GA103, driverName = NVK); vkcube draws a
-spinning cube in a COSMIC window (rendered on the dGPU, shown by cosmic-comp on the iGPU).
-nvrun sets VK_DRIVER_FILES to mesa's NVK ICD and MESA_VK_WSI_DEBUG=sw (the wl_shm path).
 
-STOP-AND-REPORT if vulkaninfo times out, wedges, or lists no NVK device, or vkcube SIGSEGVs.
-Collect /var/adm/messages.  Do NOT proceed.
+PASS: vulkaninfo names the GA103 (driverName = NVK); vkcube draws in a COSMIC window (rendered
+on the dGPU, shown by cosmic-comp on the iGPU).  The watch loop shows managed go to 1 and gput
+rise moderately while the app runs.
 
-## 4. The dGPU idles back to low power (the power-management proof)
+## 4. Idle back to low power
+
 ```
-# nvrun exits -> the GPU drops to D3hot ~5-6 s after the last close:
 sleep 8
-kstat -p nouveau:0:gsp:managed 2>/dev/null            # back to 0 (GSP-RM shut down)
-kstat -p nouveau:0:pm:d3 2>/dev/null                  # back to 1 (D3hot)
-kstat -p nouveau:0:pm 2>/dev/null                     # offs/ons count the cycles
-kstat -p dgputemp:0:ec:gput_C 2>/dev/null             # falling back toward idle
-egrep -i 'nouveau|panic|WARN' /var/adm/messages | tail -10
+kstat -p nouveau:0:gsp:managed nouveau:0:pm:d3 nouveau:0:pm:offs 2>/dev/null
+kstat -p dgputemp:0:ec:gput_C 2>/dev/null
 ```
-PASS: 5-6 s after nvrun exits, managed is 0, pm:d3 is 1, the temp falls.  Repeat step 3 and
-step 4 a few times: each bring-up boots GSP (~2 s), renders, and idles back to D3hot; the host
-stays stable throughout.  This is the bring-up -> render -> idle -> repeat loop.
 
-## 5. Revert
-A plain reboot lands back in the default BE (the nouveau BE was activate -t), restoring the
-proprietary nvidia driver and the CUDA zone.  Confirm with `beadm list` after.
+PASS: ~5-6 s after nvrun exits, managed 0, pm:d3 1, gput falling.  Repeat steps 3 and 4 a few
+times: each cycle boots GSP (~2 s), renders, idles back; the host stays stable.  That loop is
+the proof the brief asks for, and the A10G already showed it works for nouveau itself; the lixi
+question is whether the GA103's power and the EC stay in bounds across it.
 
-## ABORT conditions (tighter than before)
-Any of these: abort, collect /var/adm/messages and any vmdump, power-cycle (reverts to the
-default BE), and do NOT retry blind.
-- the panel FLASHES during boot or at login (headless should make this impossible; if it
-  happens, modeset=2 did not take -- report it, do not proceed);
-- any nouveau connector/CRTC/disp line in the log (the display engine came up: not headless);
-- a hang over 30 s on any Vulkan probe (a wedged in-kernel path);
-- any nouveau or i915 WARN or panic;
-- the dGPU temp climbing with nouveau:0:gsp:managed 0 (an unmanaged powered GPU: the guard will
-  reboot at 80 C -- abort first and collect the log);
-- immu/dmar active.
+## 5. The hard thermal abort and a cold-safe recovery
 
-## The safety belt, if a bring-up fails anyway
-wip/nvpower1 makes a FAILED nouveau attach park the GPU in D3hot (bus mastering cleared) instead
-of leaving it powered to heat.  So even a GSP boot failure parks the GPU cold and the host stays
-up: the thermal guard's reboot is the last resort, not the first response.  If step 3 fails, the
-expected state is nouveau:0:pm:d3 back to 1 and the temp falling -- confirm that before any retry.
+**Abort immediately if any of these:** gput_C >= 80 and not falling; managed 0 while gput_C
+climbs (powered, unmanaged); any Vulkan probe hangs past its timeout; any nouveau or i915 WARN
+or panic; the panel flashes (should be impossible headless, and means something is wrong).
 
-## What this proves, and what it does NOT
-- PROVES: NVK renders on lixi's GA103 through nouveau HEADLESS, presented via the wl_shm WSI
-  path in a COSMIC window, and the dGPU idles back to D3hot after the app exits, with the host
-  stable across repeated bring-up/render/idle cycles.
-- Does NOT need, and does NOT exercise, the display engine (headless) or the zero-copy PRIME
-  stack (a later optimisation for 4K/high-fps).
-- The dGPU drives no display on this laptop, by design; the dGPU-memory widget in a monitor
-  stays an nvidia-driver-BE feature (docs/gpu-offload-g2.md item 5).
+The recovery must NOT assume a warm reboot clears a stuck-hot dGPU.  The lixi history is
+explicit: after the earlier crashes, warm reboots did NOT recover the machine; only a full cold
+power-drain (power off, unplug AC, remove the battery path / hold ~5 min) cleared the stuck-hot
+dGPU.  So the abort sequence is:
+
+1. Kill every holder of the nouveau nodes (`fuser -d` named them), so the GPU can idle.
+2. Watch gput for 10-15 s.  If it falls below ~60 and managed goes 0 / d3 1, a plain `reboot`
+   is safe (it reverts to the nvidia BE, where tzmon cuts the GPU cold at ~2 s).
+3. If gput stays high, or the sensor reads -1 while the slot shows powered, or the machine is
+   unresponsive: do a FULL COLD POWER-DRAIN.  Do not attempt a warm reboot; it will not clear a
+   stuck-hot GA103 and risks the EC cut cycling the box.
+4. After recovery, confirm the default BE is active (`beadm list`) and the dGPU is off
+   (dgputemp gput_C = -1 or a low idle, pr3_sta 0 under the nvidia RTD3 default).
+
+## 6. Revert
+
+A plain reboot lands in the default nvidia BE (the nouveau BE was `activate -t`).  Confirm with
+`beadm list`.
+
+## What this proves, and what it does not
+
+- PROVES (if it passes): the stage-2 (or interim) fix lets nouveau bind on lixi without the
+  tzmon cut stranding it, NVK renders headless through the wl_shm WSI path in a COSMIC window,
+  and the GA103 idles back to low power with the host stable across repeated cycles.
+- Does NOT prove anything about the display engine (headless, unused) or the zero-copy PRIME
+  stack (a later optimisation).
+- The residual lixi-specific risk, after a passing run: the GA103's GSP firmware differs from
+  the A10G's GA102, and the ThinkPad EC is the last-resort thermal cut.  The guard and this
+  procedure keep the EC cut as a backstop, not the first response.
