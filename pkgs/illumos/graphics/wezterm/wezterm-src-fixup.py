@@ -179,3 +179,15 @@ edit(
     "    target_os = \"freebsd\",\n    target_os = \"openbsd\",\n    target_os = \"illumos\"\n))",
 )
 restamp("vendor/mac_address", "src/iter/mod.rs")
+
+
+# 7. time 0.3.31 fails to compile on rustc 1.99 (a type-inference change): the Box<_> element
+#    type in parse_owned's collect cannot be inferred ("type annotations needed for Box<_>").
+#    This is not illumos-specific (it fails on any platform with this rustc); the upstream fix
+#    (time#636) annotates the slice element type.  Box<_> -> Box<[_]>.
+edit(
+    "vendor/time/src/format_description/parse/mod.rs",
+    ".collect::<Result<Box<_>, _>>()?;",
+    ".collect::<Result<Box<[_]>, _>>()?;",
+)
+restamp("vendor/time", "src/format_description/parse/mod.rs")
