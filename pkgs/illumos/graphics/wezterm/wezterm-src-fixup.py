@@ -145,3 +145,16 @@ edit(
     "        anyhow::bail!(\"the serial:// domain is not available on this platform (solnix/illumos)\")\n"
     "    }",
 )
+
+
+# 4. mac_address (via wezterm-blob-leases) gates its os module on linux/macos/freebsd/openbsd
+#    only, so on illumos `mod os` is never defined and the os/internal imports fail.  Its unix
+#    impl (src/linux.rs) uses nix::ifaddrs::getifaddrs, which supports illumos, so widen both
+#    cfg lists to include illumos.  Two occurrences (the mod and the From<nix::Error> impl).
+edit(
+    "vendor/mac_address/src/lib.rs",
+    "    target_os = \"freebsd\",\n    target_os = \"openbsd\"\n))",
+    "    target_os = \"freebsd\",\n    target_os = \"openbsd\",\n    target_os = \"illumos\"\n))",
+    want=2,
+)
+restamp("vendor/mac_address", "src/lib.rs")
