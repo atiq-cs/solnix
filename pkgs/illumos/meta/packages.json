@@ -10810,6 +10810,12 @@
 "license": "mit",
 "mainProgram": "weston"
 },
+"wezterm": {
+"description": "GPU-accelerated cross-platform terminal emulator and multiplexer",
+"homepage": "https://wezterm.org",
+"license": "mit",
+"mainProgram": "wezterm"
+},
 "wgcf": {
 "description": "Cross-platform, unofficial CLI for Cloudflare Warp",
 "homepage": "https://github.com/ViRb3/wgcf",
