@@ -322,3 +322,20 @@ before writing any such patch -- do not patch on suspicion.
 - READY+ALT set, connector connected, EDID    -> WORKS on forced probe; fix auto-HPD or enable polling.
 - No DP-alt bit on any port, only TBT         -> port is Thunderbolt; different track.
 - No DP-alt bit, USB enumerates, no TBT       -> that USB-C port is not DP-alt-wired to iGPU (use another).
+
+## Note C: which rows are a-priori likely, and which are nearly ruled out
+
+The HPD enable nibbles being 0 (the "init-ordering" row) is UNLIKELY: TC HPD
+detection is enabled by intel_hpd_init -> intel_hpd_irq_setup ->
+gen11_hpd_irq_setup -> gen11_tc_hpd_detection_setup, called from
+intel_display_driver_probe (and again on resume).  That probe is the SAME one that
+brings eDP-1 up, and eDP-1 works on lixi, so the display driver probe ran to
+completion.  Confirm the enable nibbles in step 1b anyway (it is one read), but
+expect them set.
+
+The two a-priori-likely outcomes are therefore (a) TCSS in TCCOLD (note A: a TC-
+cold / aux power-well not taken on the solnix port, the one plausible in-tree
+fix), or (b) no DP-alt sink presented on the port the maintainer used (a wiring /
+port-choice outcome, no code fix).  Step 2's TCSS_DDI_STATUS value distinguishes
+them directly: 0xffffffff => (a); a valid value with ALT/READY clear => (b).  Run
+the port sweep in step 4 to settle (b) before concluding anything needs a patch.
