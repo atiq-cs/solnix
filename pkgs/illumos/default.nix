@@ -2163,6 +2163,14 @@ in
       install = "app target/xdgen/com.system76.CosmicTerm.desktop; meta res/com.system76.CosmicTerm.metainfo.xml; tree res/icons/hicolor share/icons/hicolor; "
         + "grep -q wgpu_hal::vulkan target/release/cosmic-term || { echo 'FATAL: no wgpu Vulkan backend in cosmic-term' >&2; exit 1; }"; };
     in derivation (a // { buildKey = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON a)); });
+  # WezTerm (the GPU-accelerated terminal), built Wayland-only on the Mesa EGL/GL stack.  Its
+  # own subdir (graphics/wezterm) so a WezTerm edit does not move the COSMIC outputs.  See
+  # that dir's wezterm.nix and the sibling scripts for the X11-free-platform handling.
+  wezterm = import ./graphics/wezterm/wezterm.nix {
+    rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;
+    inherit (srcPkgs.nixChain) cacert; inherit graphics gtk; inherit (srcPkgs) openssl;
+    tools = hostfixTools; inherit (cliBase) python3; inherit (srcPkgs) bash;
+  };
   # cosmic-settings-daemon with the display backlight on illumos (./csd-backlight-illumos.py): it reads and
   # writes i915's /dev/backlight/<name>/<attr> nodes where Linux uses udev, sysfs and logind. Set here, not in
   # graphics/, for the reason cosmic-term below is.
