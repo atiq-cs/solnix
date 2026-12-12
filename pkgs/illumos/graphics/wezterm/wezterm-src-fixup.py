@@ -241,3 +241,14 @@ edit(
     "        #[cfg(all(unix, not(target_os = \"macos\")))]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (nproc_soft, nproc_hard) = getrlimit(Resource::RLIMIT_NPROC)?;",
     "        #[cfg(all(unix, not(target_os = \"macos\"), not(target_os = \"illumos\")))]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (nproc_soft, nproc_hard) = getrlimit(Resource::RLIMIT_NPROC)?;",
 )
+
+
+# 12. config/src/lua.rs make_lua_context fails on rustc 1.99 "this function depends on never type
+#     fallback being ()": the package.searchers chunk is eval'd with its result discarded, so the
+#     type cannot be inferred.  Annotate the eval as () (not illumos-specific; a rustc-2024
+#     never-type change).
+edit(
+    "config/src/lua.rs",
+    "        .set_name(\"=searcher\")\n        .eval()\n        .context(\"replace package.searchers\")?;",
+    "        .set_name(\"=searcher\")\n        .eval::<()>()\n        .context(\"replace package.searchers\")?;",
+)
