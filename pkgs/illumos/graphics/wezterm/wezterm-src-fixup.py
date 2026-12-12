@@ -35,9 +35,11 @@
 import hashlib
 import json
 import os
+import shutil
 import sys
 
 SRC = sys.argv[1]
+FIXUPS = sys.argv[2] if len(sys.argv) > 2 else None
 
 
 def edit(rel, old, new, want=1):
@@ -209,3 +211,17 @@ restamp("vendor/wayland-commons", "src/socket.rs")
 edit("vendor/zbus/src/raw/socket.rs", '    #[cfg(any(\n        target_os = "macos",\n        target_os = "ios",\n        target_os = "freebsd",\n        target_os = "dragonfly",\n        target_os = "openbsd",\n        target_os = "netbsd"\n    ))]\n    {\n        let _ = fd;\n        // FIXME\n        Ok(None)\n    }\n}', '    #[cfg(any(\n        target_os = "macos",\n        target_os = "ios",\n        target_os = "freebsd",\n        target_os = "dragonfly",\n        target_os = "openbsd",\n        target_os = "netbsd"\n    ))]\n    {\n        let _ = fd;\n        // FIXME\n        Ok(None)\n    }\n\n    // illumos: peer PID over getpeerucred is not wired here; zbus treats None as\n    // "unavailable" and still authenticates, so return None (as the BSD arm does).\n    #[cfg(target_os = "illumos")]\n    {\n        let _ = fd;\n        Ok(None)\n    }\n}')
 edit("vendor/zbus/src/raw/socket.rs", '        nix::unistd::getpeereid(fd)\n            .map(|(uid, _)| Some(uid.into()))\n            .map_err(|e| e.into())\n    }\n}', '        nix::unistd::getpeereid(fd)\n            .map(|(uid, _)| Some(uid.into()))\n            .map_err(|e| e.into())\n    }\n\n    // illumos: see get_unix_pid; return None rather than depend on getpeereid here.\n    #[cfg(target_os = "illumos")]\n    {\n        let _ = fd;\n        Ok(None)\n    }\n}')
 restamp("vendor/zbus", "src/raw/socket.rs")
+
+# 10. starship-battery (via lua-api-crates/battery -> env-bootstrap) has no illumos platform
+#     and compile_error!s on unknown OSes.  Drop in a stub illumos platform that reports no
+#     batteries (WezTerm's battery status is an optional status-bar indicator) and add the
+#     cfg_if arm.
+_battery = os.path.join(SRC, "vendor/starship-battery")
+if FIXUPS and os.path.isdir(_battery):
+    shutil.copyfile(
+        os.path.join(FIXUPS, "starship-battery-illumos.rs"),
+        os.path.join(_battery, "src/platform/illumos.rs"),
+    )
+    edit("vendor/starship-battery/src/platform/mod.rs", '    } else {\n        compile_error!("Support for this target OS is not implemented yet!\\n \\\n            You may want to create an issue: https://github.com/svartalf/rust-battery/issues/new");\n    }', '    } else if #[cfg(target_os = "illumos")] {\n        mod illumos;\n\n        pub type Manager = illumos::StubManager;\n        pub type Iterator = illumos::StubIterator;\n        pub type Device = illumos::StubDevice;\n    } else {\n        compile_error!("Support for this target OS is not implemented yet!\\n \\\n            You may want to create an issue: https://github.com/svartalf/rust-battery/issues/new");\n    }')
+    restamp("vendor/starship-battery", "src/platform/mod.rs")
+    restamp("vendor/starship-battery", "src/platform/illumos.rs")

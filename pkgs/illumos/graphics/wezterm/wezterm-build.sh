@@ -93,7 +93,7 @@ cp -RP "$fixups/xcb-imdkit-stub/." "$IMD/"
 python3 "$fixups/restamp-checksum.py" "$IMD"
 
 # --- the Wayland-only src edit (patch out the runtime X11 fallback) --------------------------
-python3 "$fixups/wezterm-src-fixup.py" "$PWD"
+python3 "$fixups/wezterm-src-fixup.py" "$PWD" "$fixups"
 
 # --- the X11 link stubs ---------------------------------------------------------------------
 CC=$W/w/cc bash "$fixups/wezterm-x11-stubs.sh" vendor "$out/lib"
