@@ -158,3 +158,14 @@ edit(
     want=2,
 )
 restamp("vendor/mac_address", "src/lib.rs")
+
+
+# 5. mac_address also gates its `nix` dependency on the same four OSes in Cargo.toml, so the
+#    widened code (edit 4) would reference a `nix` crate that is not a dependency on illumos.
+#    Widen the nix dep's target cfg too.  nix supports illumos and is already vendored.
+edit(
+    "vendor/mac_address/Cargo.toml",
+    'cfg(any(target_os = \\"linux\\", target_os = \\"macos\\", target_os = \\"freebsd\\", target_os = \\"openbsd\\"))',
+    'cfg(any(target_os = \\"linux\\", target_os = \\"macos\\", target_os = \\"freebsd\\", target_os = \\"openbsd\\", target_os = \\"illumos\\"))',
+)
+restamp("vendor/mac_address", "Cargo.toml")
