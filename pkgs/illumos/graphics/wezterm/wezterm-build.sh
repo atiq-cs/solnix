@@ -99,6 +99,11 @@ python3 "$fixups/wezterm-src-fixup.py" "$PWD" "$fixups"
 CC=$W/w/cc bash "$fixups/wezterm-x11-stubs.sh" vendor "$out/lib"
 PCD="$out/lib/pkgconfig:${PCD#:}"
 export PKG_CONFIG_PATH="${PCD#:}" PKG_CONFIG_LIBDIR="${PCD#:}"
+# cargo sets TARGET explicitly (x86_64-unknown-illumos), so the pkg_config crate treats this as
+# a cross build and, by default, refuses to run pkg-config.  Host == target here, so allow it;
+# without this the deps/fontconfig probe returns Err silently and -lfontconfig is dropped,
+# leaving wezterm_font's Fc* symbols undefined at the final link.
+export PKG_CONFIG_ALLOW_CROSS=1
 
 mkdir -p .cargo
 # WezTerm ships a .cargo/config (Windows-only linker settings).  cargo prefers the legacy
