@@ -2,7 +2,7 @@
 # wezterm-src-fixup.py <srctree>: the solnix illumos source edits for WezTerm.  Run with the
 # source tree as cwd, after the vendor dir is in place at ./vendor.
 #
-# Two edits:
+# Edits:
 #
 # 1. The Wayland-only X11 fallback.  solnix is X11-free (input.nix built libxkbcommon without
 #    its -x11 variant, and the gate ships no xcb/Xlib headers), but WezTerm's `window` crate
@@ -18,9 +18,17 @@
 #
 # 2. lua-src (the bundled-Lua builder mlua-sys uses) panics "don't know how to build Lua for
 #    x86_64-unknown-illumos": its target match has no illumos arm and no catch-all before the
-#    panic.  illumos is POSIX, so add an arm defining LUA_USE_POSIX (the conservative choice,
-#    no readline, which an embedded Lua does not need).  The edit is in the vendored crate, so
-#    its .cargo-checksum.json is re-stamped for cargo's offline verification.
+#    panic.  illumos is POSIX, so add an arm defining LUA_USE_POSIX (no readline, which an
+#    embedded Lua does not need).  The edit is in the vendored crate, so its
+#    .cargo-checksum.json is re-stamped for cargo's offline verification.
+#
+# 3. Gate out the serial:// PTY domain on illumos.  WezTerm's serial-console support pulls the
+#    serial 0.4 crate, which pulls ioctl-rs 0.1.6 and termios 0.2.2; neither has an illumos arm
+#    (ioctl-rs has no solaris/illumos ioctl constants; termios 0.2.2 has no illumos termios ABI
+#    os-module).  solnix wants WezTerm as a GUI terminal, not for the serial:// domain, so the
+#    feature is gated off on illumos rather than porting those ABI-sensitive crates.  The LOCAL
+#    shell pty (native_pty_system -> pty/src/unix.rs, openpty/forkpty) is INDEPENDENT of
+#    pty/src/serial.rs and stays on every platform, so opening a shell in a tab still works.
 #
 # Every anchor must match exactly once (FATAL otherwise), so an upstream change that moves it
 # fails here rather than silently leaving the hazard in place.
@@ -54,10 +62,7 @@ def restamp(crate_rel, file_rel):
     json.dump(sums, open(ck, "w", encoding="utf-8"))
 
 
-# 1. The X11 fallback -> a clean Wayland-only error.  The surrounding
-#    `#[cfg(feature = "wayland")]` guard means this file is always built with the wayland
-#    feature on (solnix's only build), so the bail is the non-Wayland outcome and
-#    XConnection::create_new() is never called.
+# 1. The X11 fallback -> a clean Wayland-only error.
 edit(
     "window/src/os/x_and_wayland.rs",
     "        Ok(Connection::X11(XConnection::create_new()?))\n    }",
@@ -81,3 +86,62 @@ edit(
     "            _ => panic!(\"don't know how to build Lua for {}\", target),",
 )
 restamp("vendor/lua-src", "src/lib.rs")
+
+# 3a. The serial crate dep becomes target-specific (dropped on illumos) in pty and mux.
+SERIAL_DEP_OLD = "serial = \"0.4\"\n"
+SERIAL_DEP_PTY = (
+    "# serial:// domain: not on illumos (serial 0.4 -> ioctl-rs/termios-0.2.2 have no illumos ABI).\n"
+    "[target.'cfg(not(target_os = \"illumos\"))'.dependencies]\n"
+    "serial = \"0.4\"\n"
+)
+# pty's serial dep is the last [dependencies] entry, so a target section may follow it directly.
+edit("pty/Cargo.toml", SERIAL_DEP_OLD, SERIAL_DEP_PTY)
+# mux's serial dep sits mid-[dependencies], so drop the inline line and add a target section
+# before the existing windows target section (a safe anchor) rather than splitting the table.
+edit("mux/Cargo.toml", "serial = \"0.4\"\n", "")
+edit(
+    "mux/Cargo.toml",
+    "[target.\"cfg(windows)\".dependencies]",
+    "# serial:// domain: not on illumos (see pty/Cargo.toml and wezterm-src-fixup.py).\n"
+    "[target.'cfg(not(target_os = \"illumos\"))'.dependencies]\n"
+    "serial = \"0.4\"\n\n"
+    "[target.\"cfg(windows)\".dependencies]",
+)
+
+# 3b. The serial PTY module is cfg'd out on illumos.
+edit(
+    "pty/src/lib.rs",
+    "pub mod win;\n\npub mod serial;",
+    "pub mod win;\n\n// The serial:// PTY backend is gated off on illumos; see wezterm-src-fixup.py.\n"
+    "#[cfg(not(target_os = \"illumos\"))]\npub mod serial;",
+)
+
+# 3c. new_serial_domain: keep the signature so callers compile, but on illumos bail cleanly
+#     (the serial crate is unavailable there).
+edit(
+    "mux/src/domain.rs",
+    "    pub fn new_serial_domain(serial_domain: SerialDomain) -> anyhow::Result<Self> {\n"
+    "        let port = serial_domain.port.as_ref().unwrap_or(&serial_domain.name);\n"
+    "        let mut serial = portable_pty::serial::SerialTty::new(&port);\n"
+    "        if let Some(baud) = serial_domain.baud {\n"
+    "            serial.set_baud_rate(serial::BaudRate::from_speed(baud));\n"
+    "        }\n"
+    "        let pty_system = Box::new(serial);\n"
+    "        Ok(Self::with_pty_system(&serial_domain.name, pty_system))\n"
+    "    }",
+    "    #[cfg(not(target_os = \"illumos\"))]\n"
+    "    pub fn new_serial_domain(serial_domain: SerialDomain) -> anyhow::Result<Self> {\n"
+    "        let port = serial_domain.port.as_ref().unwrap_or(&serial_domain.name);\n"
+    "        let mut serial = portable_pty::serial::SerialTty::new(&port);\n"
+    "        if let Some(baud) = serial_domain.baud {\n"
+    "            serial.set_baud_rate(serial::BaudRate::from_speed(baud));\n"
+    "        }\n"
+    "        let pty_system = Box::new(serial);\n"
+    "        Ok(Self::with_pty_system(&serial_domain.name, pty_system))\n"
+    "    }\n\n"
+    "    // solnix (illumos) gates out the serial:// domain; the serial crate is unavailable.\n"
+    "    #[cfg(target_os = \"illumos\")]\n"
+    "    pub fn new_serial_domain(_serial_domain: SerialDomain) -> anyhow::Result<Self> {\n"
+    "        anyhow::bail!(\"the serial:// domain is not available on this platform (solnix/illumos)\")\n"
+    "    }",
+)
