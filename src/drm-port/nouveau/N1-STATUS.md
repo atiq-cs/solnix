@@ -23,6 +23,38 @@
   driver.  A10G: PMCSR 0x000b from boot, then the first open, N5's power-off, vulkaninfo, vkadd and the 8-cycle
   gate as above; with runpm=0 it boots in D0 (0x0008).
 
+## Stage 2: cold attach to a slot tzmon cut at boot (nvpr3, 2026-12-12)
+
+The lixi root cause (docs/nvamp1-lixi-tzmon-boot-attach-root-cause.md): tzmon cuts the dGPU's slot and offlines its
+node about 2 s after the banner, before nouveau's forceattach binds, and an offline node never attaches, so nouveau
+never ran.  The pr3=1 path above only recovers a slot nouveau ITSELF cut (from its own attach or N5); it cannot
+reach a tzmon boot cut.  nvidia survives the identical cut with a deliberate cold attach (nvidia-oss patch 0003,
+nv_cold_poweron): a pseudo node gives a root-only minor whose open walks for the offline node, evaluates _PR3 _ON,
+restores the BARs and onlines the node.  nouveau had no such path.
+
+This adds it, mirroring 0003 (not a new mechanism):
+- The shared helper (src/drm-port/dgpu-pr3) gains dgpu_pr3_cold_on (the _ON + link wait + vendor-id poll +
+  dgpu_restore_bars with NO saved config image + D0 check, 0003's nv_cold_poweron power-on half) and
+  dgpu_pr3_cold_attach (the device-tree walk for the offline driver-bound NVIDIA display node + ndi_devi_online,
+  parameterised by driver name).  The warm dgpu_pr3_on is unchanged.  nvidia keeps its own nv_cold_poweron.
+- nouveau.conf declares a pseudo node (name="nouveau" parent="pseudo"), so nouveau's attach runs even when the GPU
+  node is offline, and creates the root-only nouveau-poweron minor.  The GPU still binds through nvidia.aliases.
+- The open of /devices/pseudo/nouveau@0:nouveau-poweron (nouveau_il_cold_poweron, root only) runs
+  dgpu_pr3_cold_attach("nouveau"): power the slot on, restore and verify the BARs, online the GPU node so nouveau's
+  GPU attach runs and (pr3=1) parks it back to D3cold until the first card/renderD open.
+- Safety: idempotent (re-open finds nothing offline); every post-_ON failure cuts the slot back to D3cold (no
+  half-powered GPU, the state that forced lixi's cold power-drains); never automatic (the open is a deliberate step,
+  so tzmon's boot cut stands until a service opens the minor).
+
+Built and gate-green on a banjo x86 builder (2026-12-12, bootstrap->builder from the Sept x86 base restored from the
+public HTTPS bank): pkgs.solnix.nouveau-driver out xk7zgfkai2by4dc6vk8g84whcwm0dci3, module sha256
+cdd80686cc92e31b369a02552024782c205fcb454c6378ca9619e638f9a1075f, 872 objects, nouveau 758/758 compile, undefined=262
+unresolved-vs-proto=0 unresolved-vs-kernel-nd=0, non-interface globals=0, collisions=0/42264, both negative controls
+FAIL as required, SIMD gate PASS; nix-store --realise --check reproduced the same out.  The actual _ON slot power-on
+cannot be tested off lixi (EC2 root ports have no _PR3); it is gated to a future supervised lixi attempt per
+docs/lixi-nvk-first-frame.md.  The nix-config BE must keep tzmon's boot cut (no solnix-dgpu-off=0) and open the
+poweron minor as a deliberate step (mirroring site/solnix-nvidia for rtd3).
+
 ## N1c, gate runs 1-3 (nvk3, 2026-11-19): links cleanly
 
 Measured on nvk3-b1 (compass m5.4xlarge, the same toolchain and proto), `gmake -f gate.mk J=16 strict`:

@@ -57,6 +57,36 @@ int dgpu_pr3_off(dgpu_pr3_t *p, ddi_acc_handle_t cfg);
 int dgpu_pr3_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg);
 
 /*
+ * Cold attach to a slot a boot-time agent (tzmon) cut and offlined at boot,
+ * with no prior dgpu_pr3_off() on this driver and so no saved config image:
+ * _ON, the link wait and vendor-id poll, then the BIOS layout rebuilt from
+ * "assigned-addresses" (dgpu_restore_bars) and verified; memory/IO decode is
+ * left off for the node attach to enable.  Refuses (ENXIO) unless the
+ * resource's _STA reads 0 (the slot is cut).  0, or an errno with the GPU cut
+ * again; on a non-zero return the caller must keep its driver off the GPU and
+ * not online the node.  cfg is the GPU's config access handle, valid across
+ * the power-on (pci_config_setup only sets up addressing).
+ */
+int dgpu_pr3_cold_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg);
+
+/*
+ * Attach a GPU that a boot-time agent (tzmon) cut and offlined, bound to the
+ * driver named drvname: walk the device tree for the offline, unattached
+ * NVIDIA display node that driver owns, confirm its root port's _PR3 reads
+ * off, power it on and restore and verify its BARs (dgpu_pr3_cold_on), then
+ * online the node so the framework attaches the driver to it.  This is
+ * nvidia-oss 0003's nv_cold_poweron, for any driver that keeps the boot cut
+ * and powers the GPU on on demand.  The caller serialises it against its own
+ * driver's power changes, and calls it from a root-only context (it onlines a
+ * device and powers hardware).
+ *
+ * 0 when a GPU was powered on and attached, or when none is offline (nothing
+ * to do).  Otherwise an errno, with the GPU powered off again and the node
+ * left offline and detached.
+ */
+int dgpu_pr3_cold_attach(const char *drvname);
+
+/*
  * After a fundamental reset (or as a test, after any D0 entry): with memory
  * and I/O decode off, write the Resizable BAR sizes, then the BAR bases from
  * "assigned-addresses", then Max_Payload_Size from the root port; then verify
