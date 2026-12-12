@@ -90,4 +90,10 @@ xkbx11_syms=$(grep -hoE 'pub fn [a-z_0-9]+' "$XKB"/src/xkb/x11/ffi.rs | awk '{pr
 # shellcheck disable=SC2086
 gen libxkbcommon-x11.so.0 xkbcommon-x11 1.7.0 4 $xkbx11_syms
 
+# libxcb-image: WezTerm's window/src/os/x11/xcb_util.rs links it directly (#[link(name =
+# "xcb-image")]) for the three xcb_image_* fns it declares.  Unlike the crate FFI above, this
+# set lives in WezTerm's own source, not a vendored crate, so the three stable xcb-util/image
+# entry points are listed here.
+gen libxcb-image.so.0 xcb-image 0.4.0 3 xcb_image_create_native xcb_image_destroy xcb_image_put
+
 echo "wezterm-x11-stubs: wrote link-only X11 stubs to $O" >&2
