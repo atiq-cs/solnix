@@ -191,3 +191,13 @@ edit(
     ".collect::<Result<Box<[_]>, _>>()?;",
 )
 restamp("vendor/time", "src/format_description/parse/mod.rs")
+
+
+# 8. wayland-commons 0.29.5 uses nix's MsgFlags::MSG_CMSG_CLOEXEC, which nix does not define on
+#    illumos (it is Linux/BSD only).  Build the recvmsg flags without it on illumos.
+edit(
+    "vendor/wayland-commons/src/socket.rs",
+    '        let msg = socket::recvmsg::<()>(\n            self.fd,\n            &mut iov[..],\n            Some(&mut cmsg),\n            socket::MsgFlags::MSG_DONTWAIT\n                | socket::MsgFlags::MSG_CMSG_CLOEXEC\n                | socket::MsgFlags::MSG_NOSIGNAL,\n        )?;',
+    '        // illumos\' nix has no MSG_CMSG_CLOEXEC (it is Linux/BSD only); build the recv\n        // flags without it there.  Received fds are then not auto-CLOEXEC, which a\n        // terminal tolerates (it does not exec across a wayland fd handoff).\n        #[cfg(not(target_os = "illumos"))]\n        let recv_flags = socket::MsgFlags::MSG_DONTWAIT\n            | socket::MsgFlags::MSG_CMSG_CLOEXEC\n            | socket::MsgFlags::MSG_NOSIGNAL;\n        #[cfg(target_os = "illumos")]\n        let recv_flags = socket::MsgFlags::MSG_DONTWAIT | socket::MsgFlags::MSG_NOSIGNAL;\n        let msg = socket::recvmsg::<()>(\n            self.fd,\n            &mut iov[..],\n            Some(&mut cmsg),\n            recv_flags,\n        )?;',
+)
+restamp("vendor/wayland-commons", "src/socket.rs")
