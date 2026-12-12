@@ -11,6 +11,17 @@
  * changed is the state they hang off (dgpu_pr3_t instead of nvidia's
  * nv_rtd3_t and nv_illumos_state_t) and the log prefix.
  *
+ * dgpu_pr3_cold_on() and dgpu_pr3_cold_attach() generalise patch 0003's
+ * nv_cold_poweron() (kernel-illumos/nvidia/nvidia_cold.c), the power-on half
+ * of nvidia's cold attach to a GPU tzmon offlined at boot: the device-tree
+ * walk for the offline driver-bound NVIDIA display node (nv_cold_walk), the
+ * root port's _PR3 _STA check, _ON with the Data Link Layer Link Active wait
+ * and the vendor-id poll, dgpu_restore_bars() from "assigned-addresses" with
+ * NO saved config image (a tzmon boot cut ran no dgpu_pr3_off() on this
+ * driver), and ndi_devi_online().  nvidia keeps its own nv_cold_poweron();
+ * this is the same sequence parameterised by the driver name so nouveau runs
+ * it too (nouveau.conf pr3, src/drm-port/nouveau/port/nouveau_illumos.c).
+ *
  * Why the restore is not optional: on that laptop PEG1.PXP's _ON (PON)
  * powers the slot and trains the link but restores no PCI config, so the
  * GPU comes out of a fundamental reset with every BAR 0, every Resizable BAR
@@ -42,6 +53,7 @@
 #define	DGPU_LINK_WAIT_MS	5000	/* after _ON, until the GPU answers */
 #define	DGPU_NBARS		6
 #define	DGPU_REBAR_MAX		6
+#define	DGPU_VENDOR_NVIDIA	0x10de	/* the only vendor the cold walk takes */
 
 struct dgpu_pr3 {
 	dev_info_t		*dp_dip;	/* the GPU (function 0) */
@@ -230,24 +242,58 @@ dgpu_wait_link(dgpu_pr3_t *p)
 	return (-1);
 }
 
-/* Refuse a GPU that did not come back right: D3hot, _OFF, EIO. */
+/*
+ * Refuse a GPU that responded but did not come back right: D3hot (it answers
+ * config, so the PMCSR write lands), then _OFF, EIO.  "why" is the log prefix.
+ */
 static int
-dgpu_pr3_refuse(dgpu_pr3_t *p, ddi_acc_handle_t cfg, const char *what)
+dgpu_pr3_refuse(dgpu_pr3_t *p, ddi_acc_handle_t cfg, const char *why,
+    const char *what)
 {
 	(void) dgpu_pmcsr(cfg, PCI_PMCSR_D3HOT);
 	(void) AcpiEvaluateObject(p->dp_pr, "_OFF", NULL, NULL);
-	dev_err(p->dp_dip, CE_WARN, "pr3: on: refused: %s; the GPU is off "
-	    "again (_PR3 _STA %d)", what, dgpu_pr3_sta(p));
+	dev_err(p->dp_dip, CE_WARN, "%s: refused: %s; the GPU is off "
+	    "again (_PR3 _STA %d)", why, what, dgpu_pr3_sta(p));
 	return (EIO);
 }
 
 /*
- * The on sequence (0002 rtd3_power_on_locked with 0003's restore).  As
- * Linux's pcie_wait_for_link: no config request to the GPU until the root
- * port reports the data link up, then 100 ms, then the vendor id.
+ * Refuse a GPU that never answered after _ON (the link or the vendor id timed
+ * out): just _OFF, since a PMCSR write to an unresponsive function is
+ * meaningless (0003's nv_cold_poweron off: path skips the D3hot write unless
+ * the vendor id read back).  Leaving the slot powered is the half-powered
+ * state that overheats a laptop dGPU, so always cut it.
  */
-int
-dgpu_pr3_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg)
+static int
+dgpu_pr3_off_only(dgpu_pr3_t *p, const char *why, const char *what)
+{
+	(void) AcpiEvaluateObject(p->dp_pr, "_OFF", NULL, NULL);
+	dev_err(p->dp_dip, CE_WARN, "%s: refused: %s; the slot is cut again "
+	    "(_PR3 _STA %d)", why, what, dgpu_pr3_sta(p));
+	return (EIO);
+}
+
+/*
+ * The shared on sequence (0002 rtd3_power_on_locked with 0003's restore).
+ * As Linux's pcie_wait_for_link: no config request to the GPU until the root
+ * port reports the data link up, then 100 ms, then the vendor id, then the
+ * BAR/ReBAR/MPS restore and verify, then D0.  "why" is the log prefix.
+ *
+ * saved controls where the BARs come from.  A warm resume (dgpu_pr3_on)
+ * passes B_TRUE: the caller cut the slot with dgpu_pr3_off(), which saved the
+ * config image, so pci_restore_config_regs() writes it back first and
+ * dgpu_restore_bars() then redoes the sizes and bases with decode off (the
+ * image goes back in register order, BARs before the Resizable BAR control,
+ * after which a BAR is undefined; PCIe 6.0 7.8.6).  A cold attach to a slot
+ * tzmon cut at boot (dgpu_pr3_cold_on) passes B_FALSE: there was no
+ * dgpu_pr3_off() on this driver and so no saved image, so the BIOS layout is
+ * rebuilt from "assigned-addresses" alone, exactly as 0003's nv_cold_poweron
+ * does.  Either way the GPU comes out of a fundamental reset with every BAR
+ * 0 and every Resizable BAR at its default size.
+ */
+static int
+dgpu_pr3_on_common(dgpu_pr3_t *p, ddi_acc_handle_t cfg, const char *why,
+    boolean_t saved)
 {
 	uint16_t ven = 0xffff, vid, cmd;
 	int i, sta0, sta1, d0, link;
@@ -258,9 +304,18 @@ dgpu_pr3_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg)
 	(void) AcpiEvaluateObject(p->dp_pr, "_ON", NULL, NULL);
 	sta1 = dgpu_pr3_sta(p);
 	if ((link = dgpu_wait_link(p)) < 0) {
-		dev_err(p->dp_dip, CE_WARN, "pr3: on: the link did not come "
+		dev_err(p->dp_dip, CE_WARN, "%s: the link did not come "
 		    "up within %d ms of _ON (_PR3 _STA %d -> %d)",
-		    DGPU_LINK_WAIT_MS, sta0, sta1);
+		    why, DGPU_LINK_WAIT_MS, sta0, sta1);
+		/*
+		 * A cold attach must not leave the slot powered with no link:
+		 * that half-powered, unmanaged state overheats a laptop dGPU (it
+		 * is what forced lixi's earlier cold power-drains).  Cut it.  The
+		 * warm resume's caller already owns the GPU and handles the
+		 * failure, so its behaviour stays as it was.
+		 */
+		if (!saved)
+			return (dgpu_pr3_off_only(p, why, "no link after _ON"));
 		return (EIO);
 	}
 	delay(drv_usectohz(100000));
@@ -270,21 +325,196 @@ dgpu_pr3_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg)
 		delay(drv_usectohz(10000));
 	}
 	if (ven != vid) {
-		dev_err(p->dp_dip, CE_WARN, "pr3: on: no config response %d ms "
+		dev_err(p->dp_dip, CE_WARN, "%s: no config response %d ms "
 		    "after _ON (_PR3 _STA %d -> %d, vendor 0x%x)",
-		    DGPU_LINK_WAIT_MS, sta0, sta1, ven);
+		    why, DGPU_LINK_WAIT_MS, sta0, sta1, ven);
+		if (!saved)
+			return (dgpu_pr3_off_only(p, why,
+			    "no config response after _ON"));
 		return (EIO);
 	}
-	(void) pci_restore_config_regs(p->dp_dip);
-	if (dgpu_restore_bars(p->dp_dip, cfg, "pr3: on", &cmd) != 0)
-		return (dgpu_pr3_refuse(p, cfg,
+	if (saved)
+		(void) pci_restore_config_regs(p->dp_dip);
+	if (dgpu_restore_bars(p->dp_dip, cfg, why, &cmd) != 0)
+		return (dgpu_pr3_refuse(p, cfg, why,
 		    "the BARs did not read back as the BIOS set them"));
-	pci_config_put16(cfg, PCI_CONF_COMM, cmd);
+	if (saved) {
+		/*
+		 * A warm resume gives the GPU back as it was, decode on.  A cold
+		 * attach leaves memory/IO decode off (dgpu_restore_bars left it
+		 * off): the GPU driver's own node attach enables decode and bus
+		 * mastering (nouveau_il_drm_attach; nvidia's nv_attach_gpu), after
+		 * ndi_devi_online brings the node back.
+		 */
+		pci_config_put16(cfg, PCI_CONF_COMM, cmd);
+	}
 	d0 = dgpu_pmcsr(cfg, PCI_PMCSR_D0);
-	dev_err(p->dp_dip, CE_NOTE, "!pr3: on (_PR3 _STA %d -> %d, link up "
-	    "after %d ms, config after +%d ms, PM state %d)", sta0, sta1, link,
-	    100 + i * 10, d0);
+	if (!saved && d0 != PCI_PMCSR_D0) {
+		/* a fundamental reset leaves it in D0; anything else is wrong */
+		return (dgpu_pr3_refuse(p, cfg, why, "not in D0 after _ON"));
+	}
+	dev_err(p->dp_dip, CE_NOTE, "!%s (_PR3 _STA %d -> %d, link up "
+	    "after %d ms, config after +%d ms, PM state %d)", why, sta0, sta1,
+	    link, 100 + i * 10, d0);
 	return (0);
+}
+
+/*
+ * Warm resume from dgpu_pr3_off(): the saved config image goes back, then the
+ * restore and verify.  See dgpu_pr3_on_common.  0, or EIO with the GPU cut
+ * again (D3hot, _OFF).
+ */
+int
+dgpu_pr3_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg)
+{
+	return (dgpu_pr3_on_common(p, cfg, "pr3: on", B_TRUE));
+}
+
+/*
+ * Cold attach to a slot a boot-time agent (tzmon) cut and offlined, with no
+ * prior dgpu_pr3_off() on this driver and so no saved config image: _ON,
+ * the link wait and vendor-id poll, then the BIOS layout rebuilt from
+ * "assigned-addresses" (dgpu_restore_bars) and verified, decode left off for
+ * the node attach.  This is 0003's nv_cold_poweron power-on half, for a
+ * driver that keeps the boot cut and powers the GPU on on first open.  0, or
+ * EIO with the GPU cut again; the caller must keep its driver off the GPU and
+ * not online the node on a failure.
+ * NB: cfg is the GPU's config access handle (pci_config_setup only sets up
+ * addressing, so it is valid across the power-on); the first read through it
+ * is the vendor-id poll, after _ON and the link are up.
+ */
+int
+dgpu_pr3_cold_on(dgpu_pr3_t *p, ddi_acc_handle_t cfg)
+{
+	int sta = dgpu_pr3_sta(p);
+
+	if (sta != 0) {
+		dev_err(p->dp_dip, CE_WARN, "cold attach: refused: the root "
+		    "port's _PR3 _STA is %d, not 0 (the slot is not cut)", sta);
+		return (ENXIO);
+	}
+	return (dgpu_pr3_on_common(p, cfg, "cold attach", B_FALSE));
+}
+
+/*
+ * Find the offline, unattached NVIDIA display node bound to the driver named
+ * drvname (0003 nv_cold_walk): tzmon offlines the GPU's functions at boot, and
+ * an offline node is never attached by devfsadm, so the driver that would own
+ * it is never called.  The walk holds the node it returns (ndi_hold_devi);
+ * the caller releases it.
+ */
+typedef struct {
+	major_t		major;
+	dev_info_t	*dip;
+} dgpu_find_t;
+
+static int
+dgpu_cold_walk(dev_info_t *dip, void *arg)
+{
+	dgpu_find_t *f = arg;
+	int cls;
+
+	if (ddi_driver_major(dip) != f->major || i_ddi_devi_attached(dip) ||
+	    !DEVI_IS_DEVICE_OFFLINE(dip))
+		return (DDI_WALK_CONTINUE);
+	cls = ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "class-code", -1);
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS, "vendor-id",
+	    -1) != DGPU_VENDOR_NVIDIA || cls == -1 ||
+	    ((cls >> 16) & 0xff) != PCI_CLASS_DISPLAY)
+		return (DDI_WALK_CONTINUE);
+	ndi_hold_devi(dip);
+	f->dip = dip;
+	return (DDI_WALK_TERMINATE);
+}
+
+/*
+ * Attach a GPU a boot-time agent (tzmon) cut and offlined, bound to the driver
+ * named drvname.  This is 0003's nv_cold_poweron, generalised so a second
+ * driver (nouveau) runs the same sequence: find the offline node, confirm its
+ * root port's _PR3 reads off, power it on and restore and verify its BARs
+ * (dgpu_pr3_cold_on), then ndi_devi_online it so the framework attaches the
+ * driver to it (which enables decode and bus mastering and brings the GPU
+ * up).  The caller serialises this against its own driver's power changes.
+ *
+ * Returns 0 when a GPU was powered on and attached, or when none is offline
+ * (nothing to do: already attached, or no such GPU).  Otherwise an errno,
+ * with the GPU powered off again (the node stays offline and detached, so the
+ * driver never sees a mis-powered or mis-sized GPU).
+ */
+int
+dgpu_pr3_cold_attach(const char *drvname)
+{
+	dgpu_find_t f;
+	dev_info_t *dip;
+	dgpu_pr3_t *p;
+	ddi_acc_handle_t cfg;
+	const char *why = NULL;
+	int rc = 0;
+
+	f.major = ddi_name_to_major((char *)drvname);
+	f.dip = NULL;
+	if (f.major == DDI_MAJOR_T_NONE)
+		return (ENXIO);
+	ndi_devi_enter(ddi_root_node());
+	ddi_walk_devs(ddi_get_child(ddi_root_node()), dgpu_cold_walk, &f);
+	ndi_devi_exit(ddi_root_node());
+	if ((dip = f.dip) == NULL)
+		return (0);		/* nothing offline: nothing to do */
+
+	/*
+	 * The parent's _PR3 lookup and the root port's config handle
+	 * (dgpu_pr3_init); then confirm the slot is cut and power it on.
+	 */
+	if ((p = dgpu_pr3_init(dip, &why)) == NULL) {
+		dev_err(dip, CE_WARN, "cold attach: refused: %s", why);
+		rc = ENXIO;
+		goto out;
+	}
+	if (dgpu_pr3_sta(p) != 0) {
+		dev_err(dip, CE_WARN, "cold attach: refused: offline but its "
+		    "root port's _PR3 _STA is %d, not powered off",
+		    dgpu_pr3_sta(p));
+		rc = ENXIO;
+		goto fini;
+	}
+	/*
+	 * The GPU's config access handle: pci_config_setup only establishes
+	 * addressing, so the handle is valid across the power-on and its reads
+	 * reflect live config space once dgpu_pr3_cold_on's _ON has powered the
+	 * slot (dgpu_pr3_on uses a handle set up at attach the same way).  Reads
+	 * through it before _ON return all 1s, which dgpu_pr3_cold_on does not
+	 * do: its first GPU read is the vendor-id poll after the link is up.
+	 */
+	if (pci_config_setup(dip, &cfg) != DDI_SUCCESS) {
+		dev_err(dip, CE_WARN, "cold attach: cannot set up config space");
+		rc = EIO;
+		goto fini;
+	}
+	rc = dgpu_pr3_cold_on(p, cfg);
+	pci_config_teardown(&cfg);
+	if (rc != 0)
+		goto fini;		/* cold_on cut it again on a failure */
+	if (ndi_devi_online(dip, 0) != NDI_SUCCESS ||
+	    !i_ddi_devi_attached(dip)) {
+		dev_err(dip, CE_WARN, "cold attach: %s did not attach after "
+		    "power-on", drvname);
+		rc = EIO;
+		/* an unattached powered GPU: cut it again, nothing owns it */
+		if (!i_ddi_devi_attached(dip) &&
+		    pci_config_setup(dip, &cfg) == DDI_SUCCESS) {
+			(void) dgpu_pmcsr(cfg, PCI_PMCSR_D3HOT);
+			pci_config_teardown(&cfg);
+			(void) AcpiEvaluateObject(p->dp_pr, "_OFF", NULL, NULL);
+			dev_err(dip, CE_NOTE, "!cold attach: _PR3 _OFF again, "
+			    "_STA %d", dgpu_pr3_sta(p));
+		}
+	}
+fini:
+	dgpu_pr3_fini(p);
+out:
+	ndi_rele_devi(dip);
+	return (rc);
 }
 
 /* ---------------------------------------- the restore (0003 nvidia_cold.c) */

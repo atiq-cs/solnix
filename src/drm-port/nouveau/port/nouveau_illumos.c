@@ -113,6 +113,13 @@ extern void drm_sched_fence_slab_fini(void);
 #define	NOUVEAU_IL_MAXUNIT	4	/* obsd_glue.c OBSD_DRM_MAXUNIT */
 #define	PCI_VENDOR_NVIDIA	0x10de
 #define	PCI_CLASS_DISPLAY_BASE	0x03
+/*
+ * The pseudo node's cold-attach minor (nouveau-poweron, root only): a kind
+ * (bits 7:0) that is none of card/render/dmabuf/bl/text, so it can never
+ * collide with a GPU node's minors (i915_drmioc.h I915_IL_MINOR).  Its open
+ * powers on and attaches a GPU tzmon cut at boot (nouveau_il_cold_poweron).
+ */
+#define	NOUVEAU_IL_MINOR_POWERON	0x000000feu
 /* Linux nouveau's runtime PM autosuspend delay (nouveau_drm.c, 5000 ms). */
 #define	NOUVEAU_IL_HOLDOFF_S	5
 #define	NOUVEAU_IL_PMCSR_NSR	0x0008	/* PMCSR No_Soft_Reset */
@@ -209,6 +216,8 @@ static id_space_t *nouveau_il_clones;
 static dev_info_t *nouveau_il_dips[NOUVEAU_IL_MAXUNIT];
 /* nouveau.conf's drm-card-base, as the last attach read it (default 0). */
 static int nouveau_il_card_base;
+/* The pseudo node (nouveau-poweron): its dip, for getinfo. */
+static dev_info_t *nouveau_il_poweron_dip;
 
 /*
  * Count one call of nouveau's interrupt handler for the instance behind
@@ -434,6 +443,26 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 
 	if (cmd != DDI_ATTACH)
 		return (DDI_FAILURE);
+	/*
+	 * The pseudo node (nouveau.conf name="nouveau" parent="pseudo"): it
+	 * attaches regardless of the GPU node's state, so it is still here when
+	 * tzmon has cut the slot and offlined the GPU node at boot.  It owns
+	 * only the root-only nouveau-poweron minor, whose open powers the GPU
+	 * on and attaches nouveau to it (nouveau_il_cold_poweron).  It touches
+	 * no GPU and allocates no soft state; nouveau's GPU attach runs on the
+	 * real display node (below) once the cold attach onlines it.
+	 */
+	if (strcmp(ddi_node_name(ddi_get_parent(dip)), "pseudo") == 0) {
+		if (ddi_create_minor_node(dip, "nouveau-poweron", S_IFCHR,
+		    NOUVEAU_IL_MINOR_POWERON, DDI_PSEUDO, 0) != DDI_SUCCESS) {
+			cmn_err(CE_WARN, "!nouveau: no nouveau-poweron minor: no "
+			    "cold attach");
+			return (DDI_FAILURE);
+		}
+		nouveau_il_poweron_dip = dip;
+		ddi_report_dev(dip);
+		return (DDI_SUCCESS);
+	}
 	if (inst >= NOUVEAU_IL_MAXUNIT ||
 	    ddi_soft_state_zalloc(nouveau_il_state, inst) != DDI_SUCCESS)
 		return (DDI_FAILURE);
@@ -797,7 +826,15 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	int inst = ddi_get_instance(dip);
 	struct nouveau_il *il = ddi_get_soft_state(nouveau_il_state, inst);
 
-	if (cmd != DDI_DETACH || il == NULL)
+	if (cmd != DDI_DETACH)
+		return (DDI_FAILURE);
+	/* the pseudo node (nouveau-poweron): no soft state, just the minor */
+	if (strcmp(ddi_node_name(ddi_get_parent(dip)), "pseudo") == 0) {
+		ddi_remove_minor_node(dip, NULL);
+		nouveau_il_poweron_dip = NULL;
+		return (DDI_SUCCESS);
+	}
+	if (il == NULL)
 		return (DDI_FAILURE);
 	mutex_enter(&il->il_lock);
 	if (il->il_drm_state < 0 || il->il_npend > 0 ||
@@ -862,9 +899,27 @@ static int
 nouveau_il_getinfo(dev_info_t *dip, ddi_info_cmd_t cmd, void *arg, void **res)
 {
 	struct nouveau_il *il;
-	int inst = nouveau_il_minor_inst(getminor((dev_t)arg));
+	minor_t m = getminor((dev_t)arg);
+	int inst;
 
 	(void) dip;
+	/* the pseudo node's cold-attach minor maps to the pseudo dip */
+	if (m == NOUVEAU_IL_MINOR_POWERON) {
+		switch (cmd) {
+		case DDI_INFO_DEVT2DEVINFO:
+			if (nouveau_il_poweron_dip == NULL)
+				return (DDI_FAILURE);
+			*res = nouveau_il_poweron_dip;
+			return (DDI_SUCCESS);
+		case DDI_INFO_DEVT2INSTANCE:
+			*res = (void *)(uintptr_t)(nouveau_il_poweron_dip == NULL ?
+			    0 : ddi_get_instance(nouveau_il_poweron_dip));
+			return (DDI_SUCCESS);
+		default:
+			return (DDI_FAILURE);
+		}
+	}
+	inst = nouveau_il_minor_inst(m);
 	if (inst < 0)
 		return (DDI_FAILURE);
 	switch (cmd) {
@@ -951,15 +1006,68 @@ out:
 	return (err);
 }
 
+/*
+ * The open of nouveau-poweron, the pseudo node's cold-attach minor (root
+ * only).  On lixi tzmon cuts the dGPU's slot and offlines its node at boot,
+ * before nouveau's GPU attach could run; an offline node is never attached by
+ * devfsadm, so nouveau never binds.  This open is nouveau's deliberate
+ * recovery, the analog of the nvidia RTD3 BE's open of nvidia@0:nvidia-poweron
+ * (nvidia-oss patch 0003, nv_cold_poweron): it powers the slot on and attaches
+ * nouveau to the GPU node (dgpu_pr3_cold_attach: _ON, the BAR/ReBAR/MPS restore
+ * and verify, then ndi_devi_online).
+ *
+ * The open contract (the three properties a cold attach must hold):
+ *   (a) idempotent.  dgpu_pr3_cold_attach only acts on an offline, unattached
+ *       node; after a successful attach the node is online and attached, so a
+ *       second open finds nothing and returns 0.  Re-open never double-onlines
+ *       or double-powers.
+ *   (b) no half-powered GPU on failure.  Every failure after _ON (no link, no
+ *       config response, a mis-sized BAR, not in D0, or the node not
+ *       attaching) cuts the slot back (D3hot where the GPU answers, then _PR3
+ *       _OFF).  A powered, unmanaged GPU is the state that forced lixi's
+ *       earlier cold power-drains, so it is never left behind: a failed open
+ *       returns the dGPU to the same cold state tzmon left it in.
+ *   (c) deliberate, never automatic.  The pseudo node's attach only creates
+ *       this minor; nothing opens it on its own.  tzmon's boot cut stands
+ *       until a boot or session service opens it on purpose (the nix-config
+ *       BE, mirroring site/solnix-nvidia's open for rtd3, gated on the
+ *       diagnose-first step of docs/lixi-nvk-first-frame.md).
+ *
+ * 0 when the GPU was powered on and attached, or when none is offline
+ * (already up, or no dGPU).  An errno (from drv_priv or the cold attach) with
+ * the GPU left cold otherwise.  A module-wide lock serialises concurrent
+ * opens: only one cold attach runs at a time.
+ */
+static kmutex_t nouveau_il_cold_lock;
+
+static int
+nouveau_il_cold_poweron(cred_t *cr)
+{
+	int rc;
+
+	if ((rc = drv_priv(cr)) != 0)
+		return (rc);
+	mutex_enter(&nouveau_il_cold_lock);
+	rc = dgpu_pr3_cold_attach("nouveau");
+	mutex_exit(&nouveau_il_cold_lock);
+	return (rc);
+}
+
 static int
 nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 {
-	struct nouveau_il *il = nouveau_il_get(*devp);
+	struct nouveau_il *il;
 	minor_t m = getminor(*devp);
 	id_t clone;
 
+	if (otyp != OTYP_CHR)
+		return (ENXIO);
+	/* the pseudo node's cold-attach minor: power on + attach a cut GPU */
+	if (m == NOUVEAU_IL_MINOR_POWERON)
+		return (nouveau_il_cold_poweron(cr));
+	il = nouveau_il_get(*devp);
 	(void) cr;
-	if (il == NULL || otyp != OTYP_CHR)
+	if (il == NULL)
 		return (ENXIO);
 	if (I915_IL_KIND(m) == I915_IL_DMABUF)	/* only misc/dmabuf opens these */
 		return (nouveau_glue_dmabuf_open(I915_IL_CLONE(m)));
@@ -995,12 +1103,17 @@ nouveau_il_open(dev_t *devp, int flag, int otyp, cred_t *cr)
 static int
 nouveau_il_close(dev_t dev, int flag, int otyp, cred_t *cr)
 {
-	struct nouveau_il *il = nouveau_il_get(dev);
-	uint8_t *st = &nouveau_il_clone_st[I915_IL_CLONE(getminor(dev))];
+	struct nouveau_il *il;
+	uint8_t *st;
 	dev_t odev;
 	int err;
 
 	(void) flag; (void) otyp; (void) cr;
+	/* the pseudo node's cold-attach minor: its open held nothing */
+	if (getminor(dev) == NOUVEAU_IL_MINOR_POWERON)
+		return (0);
+	il = nouveau_il_get(dev);
+	st = &nouveau_il_clone_st[I915_IL_CLONE(getminor(dev))];
 	if (I915_IL_KIND(getminor(dev)) == I915_IL_DMABUF) {
 		/* the export's drm reference may have been the last holder */
 		nouveau_glue_dmabuf_close(I915_IL_CLONE(getminor(dev)));
@@ -1482,10 +1595,12 @@ _init(void)
 		return (err);
 	obsd_compat_init();
 	(void) drm_sched_fence_slab_init();	/* pool_init cannot fail */
+	mutex_init(&nouveau_il_cold_lock, NULL, MUTEX_DRIVER, NULL);
 	nouveau_il_clones = id_space_create("nouveau_clone", 1,
 	    I915_IL_CLONE_MAX + 1);
 	if ((err = mod_install(&nouveau_il_modlinkage)) != 0) {
 		id_space_destroy(nouveau_il_clones);
+		mutex_destroy(&nouveau_il_cold_lock);
 		drm_sched_fence_slab_fini();
 		obsd_compat_fini();
 		ddi_soft_state_fini(&nouveau_il_state);
@@ -1501,6 +1616,7 @@ _fini(void)
 	if ((err = mod_remove(&nouveau_il_modlinkage)) != 0)
 		return (err);
 	id_space_destroy(nouveau_il_clones);
+	mutex_destroy(&nouveau_il_cold_lock);
 	drm_sched_fence_slab_fini();
 	obsd_compat_fini();
 	ddi_soft_state_fini(&nouveau_il_state);
