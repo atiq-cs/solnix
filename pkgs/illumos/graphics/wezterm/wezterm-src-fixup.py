@@ -225,3 +225,19 @@ if FIXUPS and os.path.isdir(_battery):
     edit("vendor/starship-battery/src/platform/mod.rs", '    } else {\n        compile_error!("Support for this target OS is not implemented yet!\\n \\\n            You may want to create an issue: https://github.com/svartalf/rust-battery/issues/new");\n    }', '    } else if #[cfg(target_os = "illumos")] {\n        mod illumos;\n\n        pub type Manager = illumos::StubManager;\n        pub type Iterator = illumos::StubIterator;\n        pub type Device = illumos::StubDevice;\n    } else {\n        compile_error!("Support for this target OS is not implemented yet!\\n \\\n            You may want to create an issue: https://github.com/svartalf/rust-battery/issues/new");\n    }')
     restamp("vendor/starship-battery", "src/platform/mod.rs")
     restamp("vendor/starship-battery", "src/platform/illumos.rs")
+
+
+# 11. config::update_ulimit uses nix::sys::resource (getrlimit/setrlimit), whose nix module does
+#     not compile on illumos (nix 0.26's resource.rs has no illumos arm, and RLIMIT_NPROC is not
+#     an illumos resource).  Raising ulimits is best-effort, so make update_ulimit a no-op on
+#     illumos by excluding it from both rlimit cfg blocks.
+edit(
+    "config/src/config.rs",
+    "    pub fn update_ulimit(&self) -> anyhow::Result<()> {\n        #[cfg(unix)]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (no_file_soft, no_file_hard) = getrlimit(Resource::RLIMIT_NOFILE)?;",
+    "    pub fn update_ulimit(&self) -> anyhow::Result<()> {\n        // illumos: nix::sys::resource does not build there and raising ulimits is best-effort.\n        #[cfg(all(unix, not(target_os = \"illumos\")))]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (no_file_soft, no_file_hard) = getrlimit(Resource::RLIMIT_NOFILE)?;",
+)
+edit(
+    "config/src/config.rs",
+    "        #[cfg(all(unix, not(target_os = \"macos\")))]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (nproc_soft, nproc_hard) = getrlimit(Resource::RLIMIT_NPROC)?;",
+    "        #[cfg(all(unix, not(target_os = \"macos\"), not(target_os = \"illumos\")))]\n        {\n            use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};\n            use std::convert::TryInto;\n\n            let (nproc_soft, nproc_hard) = getrlimit(Resource::RLIMIT_NPROC)?;",
+)
