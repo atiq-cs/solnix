@@ -53,7 +53,7 @@ let
     SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
     PATH = "${rust}/bin:${tools}/bin:${world}/bin:${world}/usr/bin";
     outputHashMode = "recursive"; outputHashAlgo = "sha256";
-    outputHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";   # TODO: fill from the build's got:
+    outputHash = "sha256-2UPHbJFYAHdJtn+PVDPnMgLJ8GqTTFirlxKXWXxuOCY=";   # wezterm's cargo-vendor FOD (captured + --check-verified on banjo x86)
     args = [ "-c" ''
       set -eu; export HOME=$PWD CARGO_HOME=$PWD/ch
       cp -RP "$src/tree" s; find s ! -type l -exec chmod u+w {} +; cd s

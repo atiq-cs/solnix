@@ -31,12 +31,17 @@ T=$(mktemp -d "${TMPDIR:-/var/tmp}/wzx11.XXXXXX")
 trap 'find "$T" -depth -delete' EXIT
 mkdir -p "$O/pkgconfig"
 
-# find_crate <prefix>: the vendored crate dir whose name starts with <prefix> (cargo vendor
-# names dirs <crate>-<version>; the exact version is pinned by Cargo.lock).
+# find_crate <name>: the vendored crate dir <name>.  cargo vendor names dirs by the bare crate
+# name (no version suffix), so prefer an exact-match dir, falling back to a <name>-<version>
+# glob for older cargo.
 find_crate() {
   local hit
-  hit=$(find "$V" -maxdepth 1 -type d -name "$1*" | head -1)
-  [ -n "$hit" ] || { echo "FATAL: wezterm-x11-stubs: no vendored crate $1*" >&2; exit 1; }
+  if [ -d "$V/$1" ]; then
+    echo "$V/$1"
+    return 0
+  fi
+  hit=$(find "$V" -maxdepth 1 -type d -name "$1-*" | head -1)
+  [ -n "$hit" ] || { echo "FATAL: wezterm-x11-stubs: no vendored crate $1" >&2; exit 1; }
   echo "$hit"
 }
 
@@ -61,9 +66,9 @@ gen() {
   echo "STUB $so: $n symbols" >&2
 }
 
-XCB=$(find_crate xcb-1)
-X11=$(find_crate x11-2)
-XKB=$(find_crate xkbcommon-0)
+XCB=$(find_crate xcb)
+X11=$(find_crate x11)
+XKB=$(find_crate xkbcommon)
 
 # libxcb: pub(crate) fn NAME( in src/ffi/base.rs + ext.rs.
 xcb_syms=$(grep -rhoE 'pub\(crate\) fn [a-z_0-9]+' "$XCB"/src/ffi/base.rs "$XCB"/src/ffi/ext.rs | awk '{print $NF}' | sort -u)
