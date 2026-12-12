@@ -252,3 +252,9 @@ edit(
     "        .set_name(\"=searcher\")\n        .eval()\n        .context(\"replace package.searchers\")?;",
     "        .set_name(\"=searcher\")\n        .eval::<()>()\n        .context(\"replace package.searchers\")?;",
 )
+
+# 13. deps/fontconfig/build.rs relies on a pkg_config probe that cargo's cross detection
+#     refuses on illumos (so -lfontconfig is dropped and wezterm_font's Fc* symbols are
+#     undefined at link).  Add an explicit fallback that links fontconfig from the store lib
+#     dir the builder passes in WEZTERM_FONTCONFIG_LIB.
+edit("deps/fontconfig/build.rs", '    } else {\n        // deliberately not erroring out here as fontconfig is an\n        // optional dependency that can be activated in test builds.\n        // I don\'t like this but don\'t want to solve this right now.\n        // panic!("no fontconfig");\n    }\n}', '    } else if let Ok(libdir) = std::env::var("WEZTERM_FONTCONFIG_LIB") {\n        // solnix: cargo\'s cross detection makes the pkg_config probe above refuse to run, so\n        // link fontconfig explicitly from the store lib dir the builder provides.\n        println!("cargo:rustc-link-search=native={}", libdir);\n        println!("cargo:rustc-link-lib=fontconfig");\n    } else {\n        // deliberately not erroring out here as fontconfig is an\n        // optional dependency that can be activated in test builds.\n        // I don\'t like this but don\'t want to solve this right now.\n        // panic!("no fontconfig");\n    }\n}')

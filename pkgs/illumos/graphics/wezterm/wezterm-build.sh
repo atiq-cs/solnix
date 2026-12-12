@@ -24,9 +24,12 @@ cd "$W"
 # The store RUNPATH and the -L search dirs, from every store lib dir in $libDirs.
 RP=""
 PCD=""
+FCDIR=""
 for d in $libDirs; do
   [ -d "$d/lib/amd64" ] && RP="$RP:$d/lib/amd64"
   for s in lib/amd64/pkgconfig share/pkgconfig; do [ -d "$d/$s" ] && PCD="$PCD:$d/$s"; done
+  # The fontconfig store dir, for the deps/fontconfig build.rs illumos fallback (see below).
+  [ -e "$d/lib/amd64/libfontconfig.so" ] && FCDIR="$d/lib/amd64"
 done
 RP="$out/lib:${RP#:}:$gccLibDir/amd64"
 LD="-L$out/lib"
@@ -104,6 +107,10 @@ export PKG_CONFIG_PATH="${PCD#:}" PKG_CONFIG_LIBDIR="${PCD#:}"
 # without this the deps/fontconfig probe returns Err silently and -lfontconfig is dropped,
 # leaving wezterm_font's Fc* symbols undefined at the final link.
 export PKG_CONFIG_ALLOW_CROSS=1
+# The pkg_config crate still refuses the fontconfig probe under cargo's cross detection even with
+# the flag above, so deps/fontconfig/build.rs (patched by wezterm-src-fixup.py) also honours an
+# explicit lib dir.  fontconfig's symbols link from solnix's real libfontconfig here.
+export WEZTERM_FONTCONFIG_LIB="$FCDIR"
 
 mkdir -p .cargo
 # WezTerm ships a .cargo/config (Windows-only linker settings).  cargo prefers the legacy
