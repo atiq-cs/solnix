@@ -136,21 +136,27 @@ cargo build --release --offline -j "$J" \
   -p wezterm -p wezterm-mux-server
 T=target/release
 
+# wezterm-gui is the only binary that opens a GL context: window/src/egl.rs dlopens the bare
+# soname "libEGL.so.1" (libloading), not a link-time NEEDED entry, so unlike cosmic-comp (which
+# LINKS libEGL via smithay and resolves it through its RUNPATH) the lookup is not satisfied by the
+# binary's own RUNPATH deterministically.  The wrapper prepends Mesa's lib/amd64 to LD_LIBRARY_PATH
+# so the dlopen resolves Mesa's libEGL (and, transitively, its libGLESv2/libgbm/libgallium carrying
+# the iris DRI driver), and sets EGL_PLATFORM=wayland so Mesa selects the Wayland platform.  Mesa
+# negotiates the DRM device over the Wayland dma-buf protocol from cosmic-comp, so no GBM device
+# node env is needed, exactly as cosmic-comp runs with no GL env of its own.  wezterm and
+# wezterm-mux-server are headless and open no GL, so they ship unwrapped.
 mkdir -p "$out/bin"
-for b in wezterm wezterm-gui wezterm-mux-server; do
-  if [ -n "${wrap:-}" ]; then
-    mkdir -p "$out/libexec"
-    cp "$T/$b" "$out/libexec/$b"
-    {
-      echo "#!$runtimeBash"
-      for kv in $wrap; do echo ": \"\${${kv%%=*}:=${kv#*=}}\"; export ${kv%%=*}"; done
-      echo "exec -a \"\$0\" $out/libexec/$b \"\$@\""
-    } >"$out/bin/$b"
-    chmod +x "$out/bin/$b"
-  else
-    cp "$T/$b" "$out/bin/"
-  fi
-done
+mkdir -p "$out/libexec"
+cp "$T/wezterm-gui" "$out/libexec/wezterm-gui"
+{
+  echo "#!$runtimeBash"
+  echo "LD_LIBRARY_PATH=$mesaLib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH"
+  echo ": \"\${EGL_PLATFORM:=wayland}\"; export EGL_PLATFORM"
+  echo "exec -a \"\$0\" $out/libexec/wezterm-gui \"\$@\""
+} >"$out/bin/wezterm-gui"
+chmod +x "$out/bin/wezterm-gui"
+cp "$T/wezterm" "$out/bin/"
+cp "$T/wezterm-mux-server" "$out/bin/"
 
 # --- data files: desktop entry, icon, terminfo, appdata -------------------------------------
 install -Dm0644 assets/wezterm.desktop "$out/share/applications/org.wezfurlong.wezterm.desktop"
