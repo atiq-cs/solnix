@@ -83,6 +83,11 @@ let
       ((with graphics; [ mesa libdrm wayland wayland-protocols libxkbcommon libffi expat pixman ])
         ++ (with gtk; [ fontconfig freetype harfbuzz ])
         ++ [ openssl ] ++ rtLibs));
+    # Mesa's lib/amd64, prepended to LD_LIBRARY_PATH by the wezterm-gui wrapper so the bare-soname
+    # dlopen("libEGL.so.1") in window/src/egl.rs resolves Mesa's libEGL (and its libGLESv2/libgbm/
+    # libgallium carrying the iris DRI driver).  mesa is already a libDirs input, so the closure
+    # carries the GL stack; this just makes the runtime dlopen deterministic.
+    mesaLib = "${graphics.mesa}/lib/amd64";
     tsErrnoGate = ../../ts-errno-gate.sh;
     zeroChecksum = ../../zero-checksum.sh;
     splitDebug = ../../split-debug-od.sh;
