@@ -518,13 +518,17 @@ in
       enable = true;
       category = "site";
       description = "solnix nouveau dGPU _PR3 cold attach after the dump device";
-      model = "contract";
+      # transient, not contract: this is a one-shot that opens the nouveau-poweron minor, runs the cold
+      # attach, and exits.  A contract model treats the start method exiting as the service dying and
+      # restarts it until SMF gives up and marks it maintenance (seen on lixi: the attach succeeded,
+      # 'cold attach: ok', but the service still went to maintenance).  transient = done when start exits 0.
+      model = "transient";
       requires = [ "svc:/site/solnix-nvidia-guard:default" "svc:/system/dumpadm:default" "svc:/system/filesystem/local:default" ];
       environment = {
         LOG = "/var/log/solnix-nvidia.log";
       };
-      start.exec = "/bin/sh ${./nouveau-up.sh} &";
-      stop.exec = ":kill";
+      start.exec = "/bin/sh ${./nouveau-up.sh}";
+      stop.exec = ":true";   # transient one-shot: no process to kill after the start method exits
     };
   })
   (lib.mkIf nvBound {
