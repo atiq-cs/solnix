@@ -72,11 +72,15 @@ i915's Type-C hotplug then surfaces the sink over the normal DP path.  Whether
 i915 needs an explicit hotplug poke after the mux flip is the main open question
 and is only answerable on lixi.
 
-## Where this lands in illumos-gate
+## Where this lands in solnix
 
-A new leaf driver `uts/i86pc/io/ucsi/` (i86pc because the UCSI-over-ACPI binding
-is x86-laptop firmware).  The _HID match "USBC000" goes in the ACPI bind path
-(the `acpi_drv` name-table model, or the generic `acpidev_device` class).
+An out-of-tree leaf driver `src/ports/ucsi/` (ucsi.c transport + command core,
+ucsi_dp.c the DP decision logic, ucsi.h / ucsi_dp.h constants, Makefile.illumos,
+ucsi.mapfile, ucsi.conf, ucsi_dp_test.c the gate test), built against the gate
+proto headers and the kernelNd source the mkTphkeyKernel way
+(pkgs/illumos/ucsi-driver.nix).  The _HID match "USBC000" is a driver_aliases
+compatible name the ACPI nexus (acpinex) emits for \_SB.UBTC; the
+hardware.usbc.dpAltMode option lays the module and writes the alias.
 
 ## Scope boundary
 
