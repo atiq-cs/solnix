@@ -16,9 +16,14 @@ export PATH="$tools/bin:$python3/bin:$world/bin"
 # rustc the vendored crate paths, so a per-host build dir would name the host in the NAR.  See
 # cosmic-build.sh for the full reasoning.
 W=/var/tmp/wezterm-$buildKey
-rm -rf "$W"
+# The vendored crate trees are copied read-only from the store (cp -RP below), so a plain rm of $W
+# fails on a host whose umask/perms leave nested vendor files unwritable (seen on lixi: rm could not
+# remove vendor/xcb-imdkit/*).  chmod the tree writable first, then remove.  rmw() is used for both the
+# pre-build clear and the EXIT trap.
+rmw() { [ -e "$1" ] || return 0; chmod -R u+w "$1" 2>/dev/null || true; rm -rf "$1"; }
+rmw "$W"
 mkdir -m 700 "$W"
-trap 'cd /; rm -rf "$W"' EXIT
+trap 'cd /; rmw "$W"' EXIT
 cd "$W"
 
 # The store RUNPATH and the -L search dirs, from every store lib dir in $libDirs.
