@@ -940,6 +940,20 @@ let
     };
   };
 
+  # ucsi: the UCSI ACPI leaf driver (_HID "USBC000", \_SB.UBTC) that enters
+  # DisplayPort alt mode so a USB-C external monitor lights up
+  # (src/ports/ucsi, hardware.usbc.dpAltMode).
+  ucsi-driver = import ./ucsi-driver.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd kernelNdSrcPatched ld;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # solnix-rebuild-ng: the Python nixos-rebuild-ng ported to solnix (./solnix-rebuild-ng.nix,
   # src/ports/solnix-rebuild-ng), shipped beside the Bash solnix-rebuild.  Pure stdlib at
   # runtime, so it runs on the native solnix python3 (cliBase.python3, 3.13); gnupatch
@@ -1850,6 +1864,59 @@ let
     '' ];
   };
 
+  # The UCSI device's ACPI compatible name(s), bound when hardware.usbc.dpAltMode
+  # is on.  The firmware device \_SB.UBTC has _HID EisaId("USBC000") and _CID
+  # EisaId("PNP0CA0").  illumos' acpinex forms a driver-binding compatible name
+  # from each; the exact spelling is confirmed from `prtconf -v` of the UBTC node
+  # on lixi (docs/usbc-dp-altmode-test.md).  Both likely forms are listed, so the
+  # alias matches whichever acpinex emits; a name that matches no node binds
+  # nothing and is harmless.
+  ucsiAliases = [ "acpiUSBC000" "usbc000" "acpivnex,USBC000" ];
+
+  # mkUcsiDriversDb base bound -- `base` with ucsi, bound to ucsiAliases when
+  # `bound` (hardware.usbc.dpAltMode).  ucsi makes no minor node (it drives the
+  # IOM mux through the ACPI mailbox, not a /dev node), so no minor_perm.
+  mkUcsiDriversDb = base: bound:
+    mkDriversDbWith base [ { name = "ucsi"; perm = null; aliases = if bound then ucsiAliases else [ ]; } ];
+
+  # mkUcsiKernel base -- `base` (a kernel slice) with kernel/drv/amd64/ucsi and
+  # kernel/drv/ucsi.conf laid in, the mkTphkeyKernel way.  The conf carries the
+  # ucsi-dp-alt-mode property (set to 1 by mkUcsiKernelDpOn); the DB alias binds
+  # it.  On a machine with no USBC000 device ucsi simply never attaches.
+  mkUcsiKernel = base: dpOn: derivation {
+    name = "illumos-kernel-ucsi";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base dpOn;
+    module = ucsi-driver;
+    strip = [ base slices.kernel ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel ucsi-driver stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      ${stripSliceRefs}
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      mkdir -p "$out/kernel/drv/amd64"
+      [ ! -e "$out/kernel/drv/ucsi.conf" ] || { echo "FATAL: ucsi.conf in the tree" >&2; exit 1; }
+      cp "$module/kernel/drv/amd64/ucsi" "$out/kernel/drv/amd64/ucsi"; chmod 0555 "$out/kernel/drv/amd64/ucsi"
+      # The DP-alt toggle: lay the shipped conf (ucsi-dp-alt-mode=0) or flip it to 1.
+      if [ "$dpOn" = 1 ]; then
+        sed 's/^ucsi-dp-alt-mode=0;/ucsi-dp-alt-mode=1;/' "$module/kernel/drv/ucsi.conf" > "$out/kernel/drv/ucsi.conf"
+        grep -qx 'ucsi-dp-alt-mode=1;' "$out/kernel/drv/ucsi.conf" || { echo "FATAL: ucsi.conf dp toggle" >&2; exit 1; }
+      else
+        cp "$module/kernel/drv/ucsi.conf" "$out/kernel/drv/ucsi.conf"
+      fi
+      chmod 0444 "$out/kernel/drv/ucsi.conf"
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
   # The Bluetooth HCI interface hardware.bluetoothUbt.attachAtBoot binds ubt to: interface 0 of the
   # X1E Gen 5's AX211 (8087:0033) only, so usb_mid keeps the device and ugen stays for the firmware
   # loader (docs/bluetooth-phase1-plan.md 3: a class alias would bind interface 1 too).
@@ -2126,6 +2193,7 @@ in
   # X1E touchpad (dwiic + ihid) and its driver-DB/kernel helpers (modules/config/touchpad-i2c-hid.nix).
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
+  inherit ucsi-driver mkUcsiDriversDb mkUcsiKernel ucsiAliases;
   # its touchscreen + pen (usbdigi, built in touchpad-driver; modules/config/touchscreen-usb-digitizer.nix)
   inherit usbDigitizerAliases mkUsbdigiDriversDb mkUsbdigiKernel;
   inherit mkSofKernel mkNvidiaUvmKernel mkNvidiaUvmDb;

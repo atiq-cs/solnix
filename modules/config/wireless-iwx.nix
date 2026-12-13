@@ -129,10 +129,13 @@ let
   # ThinkPad hotkeys (options in ./thinkpad-hotkeys.nix) after everything else, so no existing major moves.
   wantTphkey = config.hardware.thinkpad.hotkeys.enable;
   finalDb3 = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
+  # UCSI USB-C DP alt mode (options in ./usbc-dp-altmode.nix) after tphkey, so no existing major moves.
+  wantUcsi = config.hardware.usbc.dpAltMode.enable;
+  finalDb3b = if wantUcsi then s.mkUcsiDriversDb finalDb3 true else finalDb3;
   # fingerprint readers bound to ugen (services.fprintd.usbIds, ./fprintd.nix): ugen has a major and no stock aliases.
   ugenIds = if config.services.fprintd.enable then config.services.fprintd.usbIds else [ ];
   wantUgen = ugenIds != [ ];
-  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3 [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3;
+  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3b [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3b;
   # the USB touchscreen + pen (options in ./touchscreen-usb-digitizer.nix) after everything else, as tphkey.
   wantDigi = config.hardware.touchscreen.usbDigitizer.enable;
   finalDb5 = if wantDigi then s.mkUsbdigiDriversDb finalDb4 else finalDb4;
@@ -142,7 +145,8 @@ let
   uvmKern = if nvUvm then s.mkNvidiaUvmKernel gpuKern else gpuKern;
   tpKern = if wantTouchpad then s.mkTouchpadKernel uvmKern else uvmKern;
   hkKern0 = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
-  hkKern = if wantDigi then s.mkUsbdigiKernel hkKern0 else hkKern0;
+  ucsiKern = if wantUcsi then s.mkUcsiKernel hkKern0 1 else hkKern0;
+  hkKern = if wantDigi then s.mkUsbdigiKernel ucsiKern else ucsiKern;
   # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
   wantSof = config.hardware.audio.sofDmic.enable;
   sofKern = if wantSof then s.mkSofKernel hkKern else hkKern;
@@ -462,7 +466,7 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantSof || wantUgen
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantUcsi || wantSof || wantUgen
     || wantDigi || bt.enable) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
