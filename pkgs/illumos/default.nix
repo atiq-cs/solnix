@@ -1318,6 +1318,11 @@ let
     nv = nouveau-driver;
     conf = builtins.concatStringsSep "\n" [
       "# solnix: rendered by mkNouveauBootKernel (hardware.graphics.nvidia.driver = \"nouveau\")"
+      # The pseudo node (as nvidia.conf has it): nouveau attaches even when tzmon cut the PCI slot at
+      # boot, giving the /devices/pseudo/nouveau@0:nouveau-poweron minor whose open runs the _PR3 cold
+      # attach.  Without this line the pseudo node never attaches, the poweron minor is absent, and
+      # solnix-nouveau-up fails (seen on lixi: 'no /devices/pseudo/nouveau@0:nouveau-poweron').
+      "name=\"nouveau\" parent=\"pseudo\" instance=0;"
       "drm-card-base=${toString cardBase};" "modeset=2;" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
     ];
     args = [ "-c" ''
