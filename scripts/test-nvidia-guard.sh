@@ -223,6 +223,18 @@ off 0 0; run nouveau-off-d3cold       ok     "" SAMPLES=5 DRIVER=nouveau
 off 1 0; run nouveau-off-psta-on      reboot "" SAMPLES=40 DRIVER=nouveau GRACE=5
 off 0 1; run nouveau-off-pr3-on       reboot "" SAMPLES=40 DRIVER=nouveau GRACE=5
 rm -f "$T/managed" "$T/psta" "$T/pr3_sta"
+# nouveau with nvidia.pr3 (EXPECT_OFF=1): tzmon keeps its boot cut, so the FIRST sample must see the GPU off
+# (no reading, psta 0, pr3_sta 0), exactly as for nvidia's rtd3.  The cold attach (site/solnix-nouveau-up)
+# brings it on later.  EXPECT_OFF is driver-agnostic in the guard; these prove it under DRIVER=nouveau.
+echo 0 > "$T/managed"
+off 0 0; run nouveau-pr3-cold-start     ok     -1 SAMPLES=5 DRIVER=nouveau EXPECT_OFF=1
+off 0 0; run nouveau-pr3-cold-start-empty ok   "" SAMPLES=5 DRIVER=nouveau EXPECT_OFF=1
+# ... the negative controls: the dGPU is powered at the first sample (tzmon did not cut it), so reboot
+off 1 1; run nouveau-pr3-powered-hot    reboot 75 DRIVER=nouveau EXPECT_OFF=1
+off 1 0; run nouveau-pr3-powered-psta   reboot -1 DRIVER=nouveau EXPECT_OFF=1
+off 0 1; run nouveau-pr3-powered-pr3    reboot -1 DRIVER=nouveau EXPECT_OFF=1
+off 0 0; run nouveau-pr3-reading-off    reboot 45 DRIVER=nouveau EXPECT_OFF=1
+rm -f "$T/managed" "$T/psta" "$T/pr3_sta"
 # the bring-up (nvidia-up.sh) must refuse to start RM unless the guard renews OKFILE
 U=$(dirname "$G")/nvidia-up.sh
 for c in devfsadm dumpadm mdb; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done; chmod +x "$T"/bin/*
