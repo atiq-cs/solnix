@@ -69,6 +69,9 @@ let
   wantNv = nvMedia || nvBound;
   # nouveau bound at boot (hardware.graphics.nvidia.driver = "nouveau"): one dGPU driver per BE.
   nouveauBound = gfx.nvidia.driver == "nouveau";
+  # the nouveau _PR3 cold-attach BE (hardware.graphics.nvidia.pr3): tzmon keeps its boot cut, nouveau.conf pr3=1,
+  # and site/solnix-nouveau-up cold-attaches the GPU (the nouveau analog of the nvidia rtd3 BE).
+  nouveauPr3 = nouveauBound && gfx.nvidia.pr3;
   wantGpu = gfx.onMedia || i915Bound || nvBound || nouveauBound;
   # DRM minors as NixOS (systemd 50-udev-default.rules): renderD* 0666 for everyone; the OpenBSD drm core refuses
   # every ioctl not marked DRM_RENDER_ALLOW on a render minor (drm_ioctl.c drm_ioctl_permit), so no modeset and no
@@ -97,7 +100,8 @@ let
   gpuKern = if nvBound then s.mkNvidiaBootKernel gpuKern0 (s.nvidiaGspFirmware gfx.nvidia.acceptFirmwareLicense)
     { rtd3 = gfx.nvidia.rtd3; modeset = gfx.nvidia.modeset; drm = gfx.nvidia.drm; }
     else if nouveauBound then s.mkNouveauBootKernel gpuKern0
-      { firmware = s.nouveauFirmware gfx.nvidia.acceptFirmwareLicense; cardBase = if i915Bound then 1 else 0; }
+      { firmware = s.nouveauFirmware gfx.nvidia.acceptFirmwareLicense; cardBase = if i915Bound then 1 else 0;
+        pr3 = if nouveauPr3 then 1 else 0; }
     else gpuKern0;
   # the touchpad (options in ./touchpad-i2c-hid.nix) last: dwiic + ihid, the dacf rule.
   wantTouchpad = config.hardware.touchpad.i2cHid.enable;
@@ -487,8 +491,9 @@ in
         MAXT = toString gfx.nvidia.maxTempC;
         INTERVAL = "1";
         LOG = "/var/log/solnix-nvidia.log";
-      } // lib.optionalAttrs gfx.nvidia.rtd3 { EXPECT_OFF = "1"; }
-        # nouveau: GSP-RM's kstat and nouveau's two nodes (mkNouveauBootKernel's drm-card-base)
+      } // lib.optionalAttrs (gfx.nvidia.rtd3 || nouveauPr3) { EXPECT_OFF = "1"; }
+        # nouveau: GSP-RM's kstat and nouveau's two nodes (mkNouveauBootKernel's drm-card-base). With nvidia.pr3
+        # tzmon keeps its boot cut (as rtd3), so EXPECT_OFF=1 makes the guard's first sample expect the GPU off.
         // lib.optionalAttrs nouveauBound {
           DRIVER = "nouveau";
           DRMNODES = if i915Bound then "/dev/dri/card1 /dev/dri/renderD129" else "/dev/dri/card0 /dev/dri/renderD128";
@@ -500,6 +505,23 @@ in
   (lib.mkIf nouveauBound {
     # nvrun: a Vulkan or GL program on NVK, shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
     environment.systemPackages = [ s.nvrun ];
+  })
+  # nouveau _PR3 cold attach (hardware.graphics.nvidia.pr3): tzmon cut the slot at boot, so after the thermal
+  # guard is sampling and the dump device is up, open the pseudo node's nouveau-poweron minor once to run the
+  # cold attach (src/drm-port/dgpu-pr3), the nouveau analog of site/solnix-nvidia's RTD3 path.
+  (lib.mkIf nouveauPr3 {
+    smf.services.solnix-nouveau-up = {
+      enable = true;
+      category = "site";
+      description = "solnix nouveau dGPU _PR3 cold attach after the dump device";
+      model = "contract";
+      requires = [ "svc:/site/solnix-nvidia-guard:default" "svc:/system/dumpadm:default" "svc:/system/filesystem/local:default" ];
+      environment = {
+        LOG = "/var/log/solnix-nvidia.log";
+      };
+      start.exec = "/bin/sh ${./nouveau-up.sh} &";
+      stop.exec = ":kill";
+    };
   })
   (lib.mkIf nvBound {
     environment.systemPackages = [ s.nvidia-probe ] ++ lib.optional gfx.nvidia.drm s.libdrm-tests;   # modetest -D /dev/dri/card1

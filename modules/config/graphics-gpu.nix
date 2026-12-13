@@ -177,6 +177,32 @@ in
         RTX 3080 Ti; keep it to a boot-once BE until it is.
       '';
     };
+    nvidia.pr3 = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The nouveau analog of nvidia.rtd3: D3cold through the root port's ACPI
+        _PR3, with a deliberate cold attach. It applies only with
+        nvidia.driver = "nouveau". With it set, the BE renders nouveau.conf
+        pr3=1 (nouveau uses _PR3 for D3cold and, after the cold attach, parks
+        the GPU back to D3cold until the first card/renderD open) and KEEPS
+        tzmon's boot-time dGPU power-off (no solnix-dgpu-off=0), so the GPU is
+        off from about 2 s after the kernel banner with no powered-unmanaged
+        boot window and no bind race. site/solnix-nouveau-up then opens the
+        root-only minor /devices/pseudo/nouveau@0:nouveau-poweron once the
+        thermal guard is sampling; that open runs the cold attach (power on,
+        restore and verify the BARs, online the GPU node), so nouveau binds.
+        The cold attach returns the GPU to the cold state on any failure, so a
+        failed power-on never leaves it half-powered, and the open is
+        idempotent. site/solnix-nvidia-guard's first sample expects the GPU
+        off (as with nvidia.rtd3). Without it a nouveau BE opts tzmon out of
+        its boot cut and nouveau parks the GPU in D3hot (the slot stays
+        powered); that is the design docs/nvamp1-lixi-tzmon-boot-attach-root-cause.md
+        found failed on lixi. Default off; measured only on the X1E's RTX 3080
+        Ti, so keep it to a boot-once BE until it has run there. Needs
+        nvidia.driver = "nouveau".
+      '';
+    };
     nvidia.modeset = lib.mkOption {
       type = lib.types.bool;
       default = cfg.nvidia.drm;
@@ -330,6 +356,13 @@ in
     message = ''
       hardware.graphics.nvidia.uvm lays nvidia_uvm, which runs on the bound
       nvidia driver: it needs hardware.graphics.nvidia.attachAtBoot.
+    '';
+  } {
+    assertion = !cfg.nvidia.pr3 || cfg.nvidia.driver == "nouveau";
+    message = ''
+      hardware.graphics.nvidia.pr3 is the nouveau _PR3 cold-attach: it needs
+      hardware.graphics.nvidia.driver = "nouveau". nvidia.rtd3 is the nvidia
+      driver's equivalent.
     '';
   }];
 }

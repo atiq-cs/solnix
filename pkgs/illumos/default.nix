@@ -1281,9 +1281,13 @@ let
   #       the attach to the first open, and 5 s after the last close),
   #       ddi-forceattach=1 (the attach 2 s after the banner, and no
   #       auto-unload that would leave the GPU in D0 with no driver), pr3;
-  #   kernel/drv/tzmon.conf     solnix-dgpu-off=0: tzmon's boot-time dGPU cut
-  #       leaves the GPU's config space reading all 1s, and nouveau's attach
-  #       reads it (gpu7 PLAN section 4, stage 2 step 3);
+  #   kernel/drv/tzmon.conf     pr3 = 0 (D3hot BE): solnix-dgpu-off=0, tzmon's
+  #       boot-time dGPU cut is opted out, nouveau parks the slot itself; the
+  #       cut would leave the GPU's config space reading all 1s and nouveau's
+  #       attach reads it (gpu7 PLAN section 4, stage 2 step 3).  pr3 != 0
+  #       (the _PR3 cold-attach BE): tzmon KEEPS its boot cut (no
+  #       solnix-dgpu-off=0), as the nvidia rtd3 BE does, so the GPU is off at
+  #       boot and site/solnix-nouveau-up cold-attaches it later;
   #   kernel/misc/amd64/dgputemp  the EC sensor the thermal guard reads;
   #   usr/kernel/firmware/drm/nvidia/  nouveau-firmware (GA102 + the GA103
   #       links, 61 MB of GSP-RM), on the module path that obsd-compat's
@@ -1321,8 +1325,8 @@ let
       printf "$conf" > "$out/kernel/drv/nouveau.conf"
       cp "$dgputemp/kernel/misc/amd64/dgputemp" "$out/kernel/misc/amd64/dgputemp"
       grep -q '^solnix-dgpu-off' "$out/kernel/drv/tzmon.conf" && { echo "FATAL: tzmon.conf already sets solnix-dgpu-off" >&2; exit 1; }
-      printf '%s\n' '# solnix: nouveau drives the dGPU and parks it itself; no boot-time power-off' 'solnix-dgpu-off=0;' \
-        >> "$out/kernel/drv/tzmon.conf"
+      ${if pr3 == 0 then "printf '%s\\n' '# solnix: nouveau drives the dGPU and parks it itself; no boot-time power-off' 'solnix-dgpu-off=0;' >> \"$out/kernel/drv/tzmon.conf\""
+        else "# pr3: tzmon keeps its boot-time dGPU cut; nouveau cold-attaches later (src/drm-port/dgpu-pr3, site/solnix-nouveau-up)"}
       chmod 0444 "$out/kernel/drv/nouveau.conf" "$out/kernel/drv/tzmon.conf"
       mkdir -p "$out/usr/kernel/firmware/drm"
       # tar, not cp -R (which follows the GA103 links and copies 61 MB of GSP-RM twice)
