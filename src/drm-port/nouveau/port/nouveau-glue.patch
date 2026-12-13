@@ -172,7 +172,7 @@
  static int __init
  nouveau_drm_init(void)
  {
-@@ -1512,3 +1542,93 @@
+@@ -1512,3 +1542,110 @@
  MODULE_AUTHOR(DRIVER_AUTHOR);
  MODULE_DESCRIPTION(DRIVER_DESC);
  MODULE_LICENSE("GPL and additional rights");
@@ -229,17 +229,34 @@
 +	ddev->dev->dv_private = parent->dv_private;
 +	pdev->irq = parent->dv_unit + 1;
 +
++	/*
++	 * Three stages can fail; name which one in the log.  The deep nvkm
++	 * error ("<subdev>: init failed, N", "<type> ctor failed: N") names
++	 * the exact subdev, but on a cold _PR3 attach the useful fact is
++	 * which of these three returned: _pci_new is the GPU/VBIOS/subdev
++	 * ctors (device identify, VBIOS shadow), _device_new is the first
++	 * nvif udevice ctor, which runs nvkm_device_init = the GSP-RM boot,
++	 * and _device_init is TTM/BIOS/accel/display after the GPU is up.
++	 */
 +	ret = nvkm_device_pci_new(pdev, nouveau_config, nouveau_debug, &device);
-+	if (ret)
++	if (ret) {
++		printf("drm: nouveau_obsd_attach: nvkm_device_pci_new "
++		    "(ctor) failed, %d\n", ret);
 +		return ret;
++	}
 +	drm = nouveau_drm_device_new(&driver_pci, ddev->dev, device);
 +	if (IS_ERR(drm)) {
 +		ret = PTR_ERR(drm);
++		printf("drm: nouveau_obsd_attach: nouveau_drm_device_new "
++		    "(nvkm_device_init / GSP-RM boot) failed, %d\n", ret);
 +		goto fail_nvkm;
 +	}
 +	ret = nouveau_drm_device_init(drm);
-+	if (ret)
++	if (ret) {
++		printf("drm: nouveau_obsd_attach: nouveau_drm_device_init "
++		    "(ttm/bios/accel/display) failed, %d\n", ret);
 +		goto fail_drm;
++	}
 +
 +	/*
 +	 * No drm_client_setup(): the console stays on the firmware framebuffer
@@ -521,3 +538,11 @@
  			kvfree(msg);
  			return -ETIMEDOUT;
  		}
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -3073,3 +3073,5 @@ nvkm_device_init(struct nvkm_device *device)
+ fail_subdev:
++	printf("drm: nvkm_device_init: subdev %s init failed, %d\n",
++	    subdev->name, ret);
+ 	list_for_each_entry_from(subdev, &device->subdev, head)
+ 		nvkm_subdev_fini(subdev, NVKM_POWEROFF);
