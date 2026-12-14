@@ -52,6 +52,36 @@
 #    illumos rejects those on an AF_UNIX socketpair with EINVAL, which killed read_from_pane_pty
 #    so the shell pty never opened.  The buffer sizing is an optimization; warn and continue.
 #
+# 17. The integrated-buttons MAXIMIZE button does nothing on COSMIC.  The button's click handler
+#    (wezterm-gui mouseevent.rs) is a toggle: it reads self.window_state and sends unset_maximized
+#    (restore) when it believes the window is already maximized, else set_maximized (maximize).
+#    That state comes from the Wayland backend's xdg_toplevel.configure handler
+#    (window/src/os/wayland/window.rs), which folds State::Maximized AND State::Tiled{Left,Right,
+#    Top,Bottom} all into WindowState::MAXIMIZED.  COSMIC is a tiling compositor: it reports a
+#    Tiled state for a normally-placed window, so wezterm thinks the (un-maximized) window is
+#    already MAXIMIZED and the button sends unset_maximized -- a no-op.  Minimize and close work
+#    because they do not read window_state.  (The maximize Wayland op itself is correct and wired
+#    identically to the working minimize: maximize() -> set_maximized() -> toplevel.set_maximized;
+#    the fault is the state misclassification, not a missing op.)  Fix: map ONLY State::Maximized
+#    to WindowState::MAXIMIZED; tiled is not maximized, so it falls to the no-op catch-all.  A real
+#    maximize still reports MAXIMIZED (State::Maximized wins even when sent with a Tiled state), so
+#    the maximize/restore toggle round-trips.  Fixing the mapping (one place) keeps every reader of
+#    window_state correct, not just the button.
+#
+# 18. Default window_decorations to INTEGRATED_BUTTONS|RESIZE.  COSMIC's server-side title bar
+#    (window_decorations = "TITLE") renders oversized on this stack, so solnix uses WezTerm's own
+#    integrated title bar + min/max/close buttons.  WezTerm's compiled default is TITLE|RESIZE;
+#    change the WindowDecorations Default impl to INTEGRATED_BUTTONS|RESIZE so a fresh install with
+#    no user wezterm.lua gets the correct title bar out of the box.  A user can still override it.
+#
+# 19. Size the integrated title-bar font like a native title bar.  The integrated title rendered
+#    oversized because wezterm-font make_title_font_impl falls back to a per-platform system size
+#    (compute_title_font) of 10pt on Windows but 12pt everywhere else, including illumos, when
+#    window_frame.font_size is unset.  12pt bold is too large next to COSMIC's native chrome.
+#    This is NOT a Wayland scale bug: the pixel size is font_size * dpi / 72, so it already scales
+#    with DPI; only the point size default is wrong.  Add illumos to the Windows 10pt branch so
+#    the title matches a native title bar at any DPI.  A user can override window_frame.font_size.
+#
 # Every anchor must match exactly once (FATAL otherwise), so an upstream change that moves it
 # fails here rather than silently leaving the hazard in place.
 import hashlib
@@ -397,4 +427,71 @@ edit(
     "    }\n"
     "    Ok((tx, rx))\n"
     "}",
+)
+
+
+# 17. The integrated MAXIMIZE button is a no-op on COSMIC because the Wayland configure handler
+#     conflates tiled with maximized.  COSMIC (a tiling compositor) sends a State::Tiled* in
+#     xdg_toplevel.configure for a normally-placed window; this handler mapped every Tiled* state
+#     (and Maximized) to WindowState::MAXIMIZED, so wezterm believed the window was already
+#     maximized and the button sent unset_maximized (a visible no-op) instead of set_maximized.
+#     Map ONLY State::Maximized to MAXIMIZED and let the Tiled* states fall to the catch-all, so
+#     window_state reflects the real xdg maximized state and the button's maximize/restore toggle
+#     works.  A genuine maximize still carries State::Maximized (which wins even if a Tiled state
+#     is also present), so the restore-on-second-click half of the toggle is unaffected.
+edit(
+    "window/src/os/wayland/window.rs",
+    "                        State::Maximized\n"
+    "                        | State::TiledLeft\n"
+    "                        | State::TiledRight\n"
+    "                        | State::TiledTop\n"
+    "                        | State::TiledBottom => {\n"
+    "                            state |= WindowState::MAXIMIZED;\n"
+    "                        }",
+    "                        // solnix: map ONLY a real Maximized state to WindowState::MAXIMIZED.\n"
+    "                        // COSMIC is a tiling compositor and sends a Tiled* state for a\n"
+    "                        // normally-placed window; folding Tiled* into MAXIMIZED made the\n"
+    "                        // integrated maximize button's toggle read \"already maximized\" and\n"
+    "                        // send unset_maximized (a no-op).  Tiled is not maximized, so let the\n"
+    "                        // Tiled* states fall to the catch-all below.  A genuine maximize still\n"
+    "                        // carries State::Maximized, which sets the bit here.\n"
+    "                        State::Maximized => {\n"
+    "                            state |= WindowState::MAXIMIZED;\n"
+    "                        }",
+)
+
+
+# 18. Default window_decorations to INTEGRATED_BUTTONS|RESIZE (compiled default is TITLE|RESIZE).
+#     solnix uses WezTerm's own integrated title bar because COSMIC's server-side title renders
+#     oversized on this stack.  Change the WindowDecorations Default impl so a fresh install with
+#     no user wezterm.lua gets the integrated title bar; a user can still override it.
+edit(
+    "wezterm-input-types/src/lib.rs",
+    "impl Default for WindowDecorations {\n"
+    "    fn default() -> Self {\n"
+    "        WindowDecorations::TITLE | WindowDecorations::RESIZE\n"
+    "    }\n"
+    "}",
+    "impl Default for WindowDecorations {\n"
+    "    fn default() -> Self {\n"
+    "        // solnix default: COSMIC's server-side title renders oversized on this stack, so use\n"
+    "        // WezTerm's integrated title bar with its own min/max/close buttons.  Overridable in a\n"
+    "        // user wezterm.lua (window_decorations = \"TITLE|RESIZE\").\n"
+    "        WindowDecorations::INTEGRATED_BUTTONS | WindowDecorations::RESIZE\n"
+    "    }\n"
+    "}",
+)
+
+
+# 19. Size the integrated title-bar font like a native title bar.  make_title_font_impl falls back
+#     to compute_title_font's system size when window_frame.font_size is unset, which is 10pt on
+#     Windows but 12pt on every other platform, including illumos -- too large next to COSMIC's
+#     native chrome.  This is a point-size default, not a Wayland scale bug: the rendered pixel
+#     size is font_size * dpi / 72, so it already scales with DPI.  Add illumos to the 10pt branch.
+edit(
+    "wezterm-font/src/lib.rs",
+    "        let font_size = if cfg!(windows) { 10. } else { 12. };",
+    "        // solnix: match a native title bar; the non-Windows 12pt default is too large next to\n"
+    "        // COSMIC's chrome on the integrated title bar.  Still DPI-scaled (pixel_size uses dpi).\n"
+    "        let font_size = if cfg!(windows) || cfg!(target_os = \"illumos\") { 10. } else { 12. };",
 )
