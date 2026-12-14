@@ -103,6 +103,7 @@ let
     // import ./rust-nc1.nix { inherit cargoPkg chk; inherit (h) openssl; }   # nc1: Rust tools the maintainer's nix-config uses (a new file)
     // import ./rust-dd1.nix { inherit cargoPkg chk; }   # dd1: more Rust tools the maintainer's nix-config uses (a new file)
     // import ./rust-port1.nix { inherit cargoPkg chk; inherit (base.nixChain) nix; }   # port1: Rust tools of the maintainer's workstation (a new file)
+    // import ./rust-maki1.nix { inherit cargoPkg chk; }   # maki1: maki, the maintainer's Rust TUI coding agent (a new file)
     // import ./rshyve.nix (h // { inherit cargoPkg; inherit (c5) gnupatch; });   # rshy1: rshyve + its libtpms (a new file)
   gotools = import ./go-tools.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; } // import ./go-c1.nix { inherit (goChain) goPkg go_1_27; inherit chk; inherit (c5) python3; }
     // import ./go-recipes2.nix { inherit (goChain) goPkg; inherit chk; }
