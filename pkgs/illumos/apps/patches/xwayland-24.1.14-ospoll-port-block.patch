@@ -1,0 +1,75 @@
+Subject: ospoll: illumos event-port backend blocks instead of spinning
+
+Xwayland's event-loop poll backend (os/ospoll.c, the HAVE_PORT_CREATE
+path) built a timespec straight from the millisecond timeout the X
+server hands ospoll_wait().  The server passes -1 to mean "block
+indefinitely" (os/WaitFor.c check_timers() returns -1 when no timer is
+pending, and os/inputthread.c calls ospoll_wait(fds, -1) directly).
+For timeout == -1 the conversion yields tv_nsec == (-1 % 1000) *
+1000000 == -1000000, a negative nanosecond field.  illumos port_getn()
+rejects that with EINVAL (uts/common/fs/portfs/port.c
+port_get_timeout(): tv_nsec < 0 -> EINVAL; confirmed by port_getn(3C)).
+
+port_getn() then returned non-zero, nready stayed 0, no event was
+drained, and the server immediately looped back and called port_getn()
+again -- a tight busy-loop that burned a full CPU core (~28k
+port_getn()/pollsys() pairs per second seen under truss).  Under
+cosmic-comp this starved the compositor's event handling and froze the
+whole COSMIC desktop whenever any X11 client kept Xwayland alive.
+
+Pass a NULL timespec for a negative timeout: the illumos port blocks
+forever, which is exactly what -1 asks for (port_getn(3C): a NULL
+timeout blocks until an event, a signal, or the port closes).  Keep
+the millisecond-to-timespec conversion for timeout >= 0 (0 -> {0,0} is
+the correct non-blocking poll).
+
+Also drain the events port_getn() delivers on ETIME: the man page
+states that when the interval expires nget is updated with the number
+of returned port_event_t structures, so a finite timeout that elapses
+with events posted must still report them.  The previous code accepted
+events only on a 0 return and silently dropped those.
+
+---
+--- a/os/ospoll.c
++++ b/os/ospoll.c
+@@ -40,6 +40,7 @@
+ #endif
+ 
+ #if !HAVE_OSPOLL && defined(HAVE_PORT_CREATE)
++#include <errno.h>
+ #include <port.h>
+ #include <poll.h>
+ #define PORT            1
+@@ -602,14 +603,30 @@
+ #define MAX_EVENTS      256
+     port_event_t events[MAX_EVENTS];
+     uint_t nget = 1;
++    /*
++     * illumos port_getn() rejects a timespec whose tv_nsec is negative with
++     * EINVAL.  A negative timeout means "block indefinitely"; computing a
++     * timespec from it (tv_nsec = (-1 % 1000) * 1000000 = -1000000) would
++     * trip that check, and the failed port_getn() left the X server spinning
++     * a CPU core instead of blocking.  A NULL timeout tells the port to block
++     * forever, which is what a negative timeout asks for.
++     */
+     timespec_t port_timeout = {
+         .tv_sec = timeout / 1000,
+         .tv_nsec = (timeout % 1000) * 1000000
+     };
++    timespec_t *port_timeoutp = timeout < 0 ? NULL : &port_timeout;
++    int port_ret;
+ 
+     nready = 0;
+-    if (port_getn(ospoll->epoll_fd, events, MAX_EVENTS, &nget, &port_timeout)
+-        == 0) {
++    /*
++     * port_getn() fills events[] and updates nget on success and on ETIME
++     * (the timeout elapsed but events were posted); only a hard error leaves
++     * no events to drain.
++     */
++    port_ret = port_getn(ospoll->epoll_fd, events, MAX_EVENTS, &nget,
++                         port_timeoutp);
++    if (port_ret == 0 || (port_ret < 0 && errno == ETIME)) {
+         nready = nget;
+     }
+     for (int i = 0; i < nready; i++) {

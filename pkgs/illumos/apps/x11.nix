@@ -203,14 +203,20 @@ int main(void){ Display *d = XOpenDisplay(NULL); if (!d) return 1; printf("ok %d
   # glamor/DRI3 off (they need GBM dmabuf over linux/dma-buf.h; X clients render through shm), no libei/libdecor (not on solnix;
   # -enable-ei-portal is still accepted), and xwayland-input.c's linux/input.h is the evdev codes header. The check runs it with
   # no compositor and expects its "could not connect to wayland server" give-up, and -version.
+  # ./patches/xwayland-24.1.14-ospoll-port-block.patch: the os/ospoll.c illumos event-port backend built a timespec from the
+  # server's -1 "block forever" timeout, giving tv_nsec = -1000000, which illumos port_getn() rejects with EINVAL; the failed
+  # call left Xwayland busy-looping a CPU core (starving cosmic-comp and freezing COSMIC). The patch passes NULL (block forever)
+  # for a negative timeout and drains events delivered on ETIME.
   xwayland = mkSrcPkg {
     pname = "xwayland"; version = "24.1.14";
     src = xorg "xserver/xwayland-24.1.14.tar.xz" "4eb6b98d678299a4b96138d886345b294130695760345ef84596225a8224078a";
-    deps = xsrvDeps ++ [ wayland ]; linkDeps = xsrvLink ++ [ wayland-protocols libffi libdrm ]; nativeTools = [ wayland ] ++ mesonTools;
+    deps = xsrvDeps ++ [ wayland ]; linkDeps = xsrvLink ++ [ wayland-protocols libffi libdrm ]; nativeTools = [ wayland gnupatch ] ++ mesonTools;
     build = ''
       ${anchor "hw/xwayland/xwayland-input.c" 1 "#include <linux/input.h>"}
       sed -i 's|^#include <linux/input.h>$|#include "input-event-codes.h"|' hw/xwayland/xwayland-input.c
       cp ${evdev}/input-event-codes.h hw/xwayland/
+      ${anchor "os/ospoll.c" 1 "&port_timeout)"}
+      patch -p1 < ${./patches/xwayland-24.1.14-ospoll-port-block.patch}
       ${mesonBuild "-Dxvfb=false -Dglamor=false -Ddri3=false -Dxwayland_ei=false -Dlibdecor=false -Ddocs=false -Ddevel-docs=false ${xsrvFlags xkbcomp}"}
       rm -rf "$out/share/X11/xkb/compiled"
       ${chk ''"$out/bin/Xwayland" -version'' "^The X\\.Org Foundation Xwayland Version 24\\.1\\.14 "}
