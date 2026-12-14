@@ -504,3 +504,28 @@ edit(
     "    color = from_srgb(color);\n"
     "    // Apply window_background_image_opacity to the background image",
 )
+
+# 15d. The glium painter downcasts the atlas back to its concrete texture type to build the
+#      glium sampler.  call_draw_glium (wezterm-gui/src/termwindow/render/draw.rs) does
+#      `tex.downcast_ref::<SrgbTexture2d>().unwrap()`.  Edit 15a made the atlas a linear
+#      glium Texture2d, so the downcast to SrgbTexture2d now returns None and the unwrap panics
+#      at the first paint (draw.rs:157), before any window shows.  Point the downcast at the
+#      linear Texture2d so it resolves and the painter binds the real atlas.  glium generates
+#      the AsUniformValue impl for Sampler<Texture2d> exactly as for Sampler<SrgbTexture2d>, so
+#      the downstream Sampler::new / uniforms.add code is unchanged.
+edit(
+    "wezterm-gui/src/termwindow/render/draw.rs",
+    "        use window::glium::texture::SrgbTexture2d;\n"
+    "\n"
+    "        let gl_state = self.render_state.as_ref().unwrap();\n"
+    "        let tex = gl_state.glyph_cache.borrow().atlas.texture();\n"
+    "        let tex = tex.downcast_ref::<SrgbTexture2d>().unwrap();",
+    "        // solnix: the glyph atlas is a LINEAR glium Texture2d (see renderstate.rs edit\n"
+    "        // 15a), not an SrgbTexture2d, so the painter downcasts to the linear type.  The\n"
+    "        // old SrgbTexture2d downcast returned None here and panicked at the first paint.\n"
+    "        use window::glium::texture::Texture2d as GliumTexture2d;\n"
+    "\n"
+    "        let gl_state = self.render_state.as_ref().unwrap();\n"
+    "        let tex = gl_state.glyph_cache.borrow().atlas.texture();\n"
+    "        let tex = tex.downcast_ref::<GliumTexture2d>().unwrap();",
+)
