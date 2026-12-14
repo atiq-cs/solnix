@@ -1,0 +1,244 @@
+--- a/src/info/platform/mod.rs
++++ b/src/info/platform/mod.rs
+@@ -6,6 +6,9 @@
+ #[cfg(target_os = "linux")]
+ mod linux;
+ 
++#[cfg(target_os = "illumos")]
++mod illumos;
++
+ #[cfg(feature = "nvml")]
+ mod nvml;
+ 
+@@ -38,6 +41,9 @@
+     #[cfg(target_os = "linux")]
+     return Box::new(linux::LinuxPlatform::new());
+ 
++    #[cfg(target_os = "illumos")]
++    return Box::new(illumos::IllumosPlatform::new());
++
+     #[cfg(feature = "nvml")]
+     return Box::new(nvml::NvmlPlatform::new());
+ 
+--- a/src/info/platform/illumos/mod.rs
++++ b/src/info/platform/illumos/mod.rs
+@@ -0,0 +1,219 @@
++// illumos GPU reporting for cosmic-monitor.
++//
++// illumos has no /sys/class/drm, so the Linux platform's sysfs/DRM scan finds nothing and the GPU panel
++// stays empty.  This platform reports the machine's GPUs from kstat instead: the discrete GPU's temperature
++// and power state from the solnix `dgputemp` embedded-controller driver, and the integrated GPU's presence
++// from the i915 driver.  Reading a kstat is passive; it evaluates the EC's own stored reading and does not
++// power the dGPU on (see src/ports/dgputemp/dgputemp.c: "Nothing is evaluated until the kstat is read").
++
++use std::ffi::{CStr, c_char, c_int, c_void};
++use std::ptr;
++
++use sysinfo::Components;
++
++use crate::info::{GpuId, GpuItem, GpuState, Platform};
++
++// The dgputemp kstat reports whole degrees C, with -1 as the sentinel for "no reading" (the dGPU is powered
++// off or the EC field is unreadable); 128 (0x80) is the EC's own no-reading marker for GPUT.  Treat both as
++// "no temperature" so a parked-cold dGPU shows as present-but-idle rather than a bogus reading.
++const DGPU_TEMP_NONE: i32 = -1;
++const DGPU_TEMP_EC_NONE: i32 = 128;
++
++// The discrete GPU's fixed identity.  There is no name kstat; the board is known from the hardware this
++// driver targets (the ThinkPad X1 Extreme's NVIDIA dGPU, driven by nouveau/NVK as GA103).
++const DGPU_NAME: &str = "NVIDIA GeForce RTX 3080 Ti Laptop GPU (NVK GA103)";
++const DGPU_ID: GpuId = GpuId::Other(0);
++
++// The integrated GPU: Intel's, bound by the i915 driver.  It is the boot/display GPU on this muxless laptop.
++const IGPU_NAME: &str = "Intel Iris Xe Graphics (i915)";
++const IGPU_ID: GpuId = GpuId::Other(1);
++
++// Minimal libkstat FFI.  The vendored sysinfo already declares and links libkstat (#[link(name = "kstat")]),
++// so these symbols resolve at link time; this block re-declares only the few entry points this platform uses.
++#[repr(C)]
++struct KstatCtl {
++    _private: [u8; 0],
++}
++
++#[repr(C)]
++struct Kstat {
++    _private: [u8; 0],
++}
++
++#[link(name = "kstat")]
++unsafe extern "C" {
++    fn kstat_open() -> *mut KstatCtl;
++    fn kstat_close(ctl: *mut KstatCtl) -> c_int;
++    fn kstat_lookup(
++        ctl: *mut KstatCtl,
++        module: *const c_char,
++        instance: c_int,
++        name: *const c_char,
++    ) -> *mut Kstat;
++    fn kstat_read(ctl: *mut KstatCtl, stat: *mut Kstat, data: *mut c_void) -> c_int;
++    fn kstat_data_lookup(stat: *mut Kstat, name: *const c_char) -> *mut c_void;
++}
++
++// The named-statistic value union, enough of <sys/kstat.h> kstat_named_t to read an i32 statistic.
++const KSTAT_DATA_INT32: u8 = 1;
++
++#[repr(C)]
++struct KstatNamed {
++    name: [c_char; 31],
++    data_type: u8,
++    value: KstatNamedValue,
++}
++
++#[repr(C)]
++union KstatNamedValue {
++    i32_: i32,
++    _pad: [u8; 16],
++}
++
++// A one-shot kstat chain handle.  Dropping it closes the chain.
++struct Kstats {
++    ctl: *mut KstatCtl,
++}
++
++impl Kstats {
++    fn open() -> Option<Self> {
++        let ctl = unsafe { kstat_open() };
++        if ctl.is_null() {
++            None
++        } else {
++            Some(Self { ctl })
++        }
++    }
++
++    // Whether a module:instance:name kstat exists.  Used to detect the iGPU (i915) without reading any value.
++    fn exists(&self, module: &CStr, instance: c_int, name: &CStr) -> bool {
++        !unsafe { kstat_lookup(self.ctl, module.as_ptr(), instance, name.as_ptr()) }.is_null()
++    }
++
++    // One INT32 statistic from a named kstat, or None if the kstat, the read, or the field is missing.
++    fn read_i32(&self, module: &CStr, instance: c_int, name: &CStr, stat: &CStr) -> Option<i32> {
++        let ks = unsafe { kstat_lookup(self.ctl, module.as_ptr(), instance, name.as_ptr()) };
++        if ks.is_null() || unsafe { kstat_read(self.ctl, ks, ptr::null_mut()) } < 0 {
++            return None;
++        }
++        let named = unsafe { kstat_data_lookup(ks, stat.as_ptr()) } as *const KstatNamed;
++        if named.is_null() {
++            return None;
++        }
++        let named = unsafe { &*named };
++        if named.data_type != KSTAT_DATA_INT32 {
++            return None;
++        }
++        Some(unsafe { named.value.i32_ })
++    }
++}
++
++impl Drop for Kstats {
++    fn drop(&mut self) {
++        unsafe { kstat_close(self.ctl) };
++    }
++}
++
++// A whole-degree temperature from a dgputemp statistic, or None when the driver reports no reading.
++fn dgpu_temp(kstats: &Kstats, stat: &CStr) -> Option<f32> {
++    match kstats.read_i32(c"dgputemp", 0, c"ec", stat) {
++        Some(v) if v != DGPU_TEMP_NONE && v != DGPU_TEMP_EC_NONE => Some(v as f32),
++        _ => None,
++    }
++}
++
++// The discrete GPU as cosmic-monitor sees it, or None when neither dgputemp nor nouveau is present (no dGPU
++// on this machine).  The dGPU is listed whenever one of its kstats exists, even while it is parked cold, so
++// it shows as present-but-idle rather than coming and going as it powers down.
++fn dgpu_item(kstats: &Kstats) -> Option<GpuItem> {
++    let psta = kstats.read_i32(c"dgputemp", 0, c"ec", c"psta");
++    let pr3 = kstats.read_i32(c"dgputemp", 0, c"ec", c"pr3_sta");
++    let gput = kstats.read_i32(c"dgputemp", 0, c"ec", c"gput_C");
++    let managed = kstats.read_i32(c"nouveau", 0, c"gsp", c"managed");
++
++    // The dGPU is reported if the EC driver or nouveau know about it at all.
++    if psta.is_none() && pr3.is_none() && gput.is_none() && managed.is_none() {
++        return None;
++    }
++
++    // Power on and reset released (psta == 1), or nouveau driving it (managed == 1), means active; anything
++    // else (cut, cold, or unknown) is the fail-safe parked state, which the UI shows as suspended/idle.
++    let active = psta == Some(1) || pr3 == Some(1) || managed == Some(1);
++    let state = if active {
++        GpuState::Active
++    } else {
++        GpuState::Suspended
++    };
++
++    Some(GpuItem {
++        boot_vga: false,
++        id: DGPU_ID,
++        name: DGPU_NAME.to_string(),
++        state,
++        frequency: None,
++        power: None,
++        temp: dgpu_temp(kstats, c"gput_C"),
++        usage: None,
++        vram_used: None,
++        vram_total: None,
++    })
++}
++
++// The integrated GPU, when the i915 driver is bound.  It has no temperature kstat today, so only presence
++// and name are reported.  It is the boot/display GPU on this muxless laptop (boot_vga), so the panel selects
++// it by default.
++fn igpu_item(kstats: &Kstats) -> Option<GpuItem> {
++    if !kstats.exists(c"i915", 0, c"fm") {
++        return None;
++    }
++    Some(GpuItem {
++        boot_vga: true,
++        id: IGPU_ID,
++        name: IGPU_NAME.to_string(),
++        state: GpuState::Active,
++        frequency: None,
++        power: None,
++        temp: None,
++        usage: None,
++        vram_used: None,
++        vram_total: None,
++    })
++}
++
++pub struct IllumosPlatform {
++    gpu_items: Vec<GpuItem>,
++}
++
++impl IllumosPlatform {
++    pub fn new() -> Self {
++        let mut platform = Self {
++            gpu_items: Vec::new(),
++        };
++        platform.scan();
++        platform
++    }
++
++    // Re-read the GPU kstats into the cached item list.  Cheap and passive; runs on every refresh tick.
++    fn scan(&mut self) {
++        self.gpu_items.clear();
++        let Some(kstats) = Kstats::open() else {
++            return;
++        };
++        if let Some(igpu) = igpu_item(&kstats) {
++            self.gpu_items.push(igpu);
++        }
++        if let Some(dgpu) = dgpu_item(&kstats) {
++            self.gpu_items.push(dgpu);
++        }
++    }
++}
++
++impl Platform for IllumosPlatform {
++    fn refresh(&mut self, _refresh_processes: bool, _components: &Components) {
++        self.scan();
++    }
++
++    fn gpus(&self) -> Vec<GpuItem> {
++        self.gpu_items.clone()
++    }
++}

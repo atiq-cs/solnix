@@ -161,6 +161,12 @@ in {
   # (kstat, /proc, mnttab, ksensor), back-ported to that fork's API; the patch's header says how. The vendored crate's
   # checksums are re-stamped for the files the patch adds or changes, as the calendar's i18n-embed-fl edit. Dropped: nvml (NVIDIA's
   # NVML, dlopen'd by bare name: no illumos build) and wgpu.
+  #
+  # GPU panel: cosmic-monitor has its OWN platform layer (src/info/platform), not sysinfo's GPU API. Its default_platform()
+  # returns a Linux platform that scans /sys/class/drm, which illumos lacks, so the panel shows no GPU. ./cosmic-monitor-illumos-gpu.patch
+  # adds src/info/platform/illumos (reports the dGPU and iGPU from the dgputemp/nouveau/i915 kstats) and routes
+  # default_platform() to it on illumos. These are the crate's own sources, so no .cargo-checksum re-stamp (that is for vendored
+  # crates). The dGPU shows present-but-idle while parked cold (gput_C = -1); reading the EC kstat is passive and does not wake it.
   cosmic-monitor = mk {
     pname = "cosmic-monitor"; version = "1.11.0"; url = epoch "cosmic-monitor";
     sha256 = "c63aef9814982fd6dd1a0527c83bbe29c015154dee32a1ac9ce8f84290afd52b";
@@ -170,6 +176,10 @@ in {
     # <dir>/lib/amd64 of each libDirs entry on the RUNPATH, so ${world}/usr is the entry for it
     libDirs = "${world}/usr ${a0.libDirs}";
     prep = ''
+      # cosmic-monitor's own platform layer: add the illumos GPU reporter (dGPU + iGPU from kstat) and route to it.
+      patch -p1 --no-backup-if-mismatch < ${./cosmic-monitor-illumos-gpu.patch} >&2 || { echo "FATAL: cosmic-monitor illumos GPU patch" >&2; exit 1; }
+      grep -q 'mod illumos;' src/info/platform/mod.rs || { echo "FATAL: cosmic-monitor illumos platform not wired" >&2; exit 1; }
+      [ -f src/info/platform/illumos/mod.rs ] || { echo "FATAL: cosmic-monitor illumos platform module missing" >&2; exit 1; }
       d=vendor/sysinfo; grep -q '^version = "0.39.2"$' $d/Cargo.toml || { echo "FATAL: cosmic-monitor's sysinfo is not 0.39.2" >&2; exit 1; }
       ( cd $d && patch -p1 --no-backup-if-mismatch < ${./sysinfo-0.39.2-illumos.patch} ) >&2 || { echo "FATAL: sysinfo illumos patch" >&2; exit 1; }
       grep -q 'pub const IS_SUPPORTED_SYSTEM: bool = true;' $d/src/unix/illumos/mod.rs || { echo "FATAL: sysinfo illumos backend missing" >&2; exit 1; }
