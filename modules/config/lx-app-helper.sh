@@ -33,6 +33,11 @@ pkgs=$(print -r -- "$row" | cut -f4 | tr ',' ' ') envs=$(print -r -- "$row" | cu
 [[ $(zoneadm -z "$ZONE" list -p 2> /dev/null | cut -d: -f3) == running ]] || die "zone $ZONE is not running (svcs site/solnix-zones)"
 zl() { zlogin "$ZONE" "$@"; }
 zl /bin/sh -c 'mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777 tmpfs /dev/shm' || die "mounting /dev/shm in $ZONE"
+# Keep systemd out of the lx zone's init.  A hand `apt-get install <app>` that pulls systemd-sysv as
+# a recommend makes /sbin/init systemd, and after a reboot systemd's /run tmpfs hides the /run/user
+# lofs mount so no lx app gets a Wayland socket.  Our own installs already pass --no-install-recommends;
+# hold systemd-sysv so a manual install cannot replace init either.  Harmless if apt-mark is absent.
+zl /bin/sh -c 'command -v apt-mark > /dev/null && apt-mark hold systemd-sysv > /dev/null 2>&1 || true'
 zl /bin/sh -c "getent passwd $user > /dev/null || useradd -u $uid -m -s /bin/bash $user" || die "adding $user in $ZONE"
 [[ $(zl /usr/bin/id -u "$user") == "$uid" ]] || die "zone user $user does not have uid $uid"
 # The home must exist and belong to the user.  useradd -m only creates it for a NEW user and never
