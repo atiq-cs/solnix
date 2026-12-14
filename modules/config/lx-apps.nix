@@ -40,8 +40,38 @@ let
           no user or mount namespaces): solnix-lx-app lays out the runtime at /usr and the app at /app and chroots, so
           the zone is the app's sandbox and the Flatpak permission model ([Context] in its metadata) is not enforced.
         ''; };
+      aptRepo = lib.mkOption {
+        type = t.nullOr (t.submodule {
+          options = {
+            sourcesLine = lib.mkOption { type = t.str;
+              example = "deb https://download.sublimetext.com/ apt/stable/";
+              description = ''
+                The one-line apt source for the vendor repo, WITHOUT the `[signed-by=...]` option (the helper inserts
+                it, pointing at the verified key it just installed). Use the flat form `deb <url> <suite>/` for a flat
+                repo, or `deb <url> <suite> <components>` for a component repo.
+              ''; };
+            keyUrl = lib.mkOption { type = t.str;
+              example = "https://download.sublimetext.com/sublimehq-pub.gpg";
+              description = "URL of the repo's ASCII-armored or binary OpenPGP signing key (public key material)."; };
+            keyFingerprint = lib.mkOption { type = t.str;
+              example = "1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A";
+              description = ''
+                The 40-hex-character fingerprint of a primary key the downloaded key file MUST contain. The helper
+                fails closed if no key in the file matches, so a substituted key is refused. Pin a fingerprint you have
+                verified from a source independent of `keyUrl` (a keyserver, a second published copy).
+              ''; };
+          };
+        });
+        default = null;
+        description = ''
+          A vendor apt repo for an app in neither Debian's repos nor Flathub (closed-source vendor repos such as
+          Sublime HQ or 1Password). On first launch the helper verifies the signing key's fingerprint against
+          `keyFingerprint` (fail closed), trusts it, adds the repo, then apt-installs `packages`. Set `command` and
+          `packages` alongside it (the binary the repo installs and the package name(s)).
+        '';
+      };
       packages = lib.mkOption { type = t.listOf t.str; default = [ ];
-        description = "Debian packages the app needs, apt-installed in the zone on its first launch (`command` apps)."; };
+        description = "Debian packages the app needs, apt-installed in the zone on its first launch (`command`/`aptRepo` apps)."; };
       env = lib.mkOption { type = t.attrsOf t.str; default = { GSK_RENDERER = "cairo"; };
         description = "Extra environment for the app. The default keeps GTK 4 on its CPU renderer (no GPU in an lx zone)."; };
       desktopEntry = {
@@ -58,9 +88,16 @@ let
   # The helper zlogin runs as root, through pfexec. Its arguments come from an unprivileged caller, so it trusts none of
   # them beyond an app name it looks up in the generation's app table; the user is the caller's own (pfexec keeps the
   # real uid), and the environment it passes in is rebuilt from that user's runtime dir.
+  # Table columns (TAB-separated): name, kind (flatpak|cmd|aptRepo), what (flatpak id, or the escaped command for
+  # cmd/aptRepo), packages (comma-joined), env (space-joined k=v), then for aptRepo three trailing columns: the apt
+  # sources line, the signing-key URL, and the expected key fingerprint (empty for other kinds). None of these three
+  # can contain a tab, so each is its own column.
+  appKind = a: if a.flatpak != null then "flatpak" else if a.aptRepo != null then "aptRepo" else "cmd";
+  aptRepoCols = a: if a.aptRepo == null then "\t\t" else
+    "${a.aptRepo.sourcesLine}\t${a.aptRepo.keyUrl}\t${a.aptRepo.keyFingerprint}";
   appTable = pkgs.writeText "solnix-lx-apps.tsv" (lib.concatStrings (lib.mapAttrsToList (n: a:
-    "${n}\t${if a.flatpak != null then "flatpak" else "cmd"}\t${if a.flatpak != null then a.flatpak else lib.escapeShellArgs a.command}\t${
-      lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\n") cfg));
+    "${n}\t${appKind a}\t${if a.flatpak != null then a.flatpak else lib.escapeShellArgs a.command}\t${
+      lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\t${aptRepoCols a}\n") cfg));
   helper = pkgs.writeScript "solnix-lx-app-helper" ''
     #!/usr/bin/ksh93
     exec /usr/bin/ksh93 ${./lx-app-helper.sh} ${appTable} ${zoneName} ${./lx-flatpak-run.sh} "$@"
@@ -127,8 +164,16 @@ in
 
   config = lib.mkIf on {
     assertions = [
+      # Each app is exactly one kind: a Flathub id, or a command (optionally backed by a vendor apt repo). flatpak and
+      # command are mutually exclusive; aptRepo is an install source for a command app, so it requires command and
+      # cannot pair with flatpak.
       { assertion = lib.all (a: (a.command != [ ]) != (a.flatpak != null)) (lib.attrValues cfg);
         message = "solnix.lxApps.<name>: set exactly one of `command` and `flatpak`."; }
+      { assertion = lib.all (a: a.aptRepo == null || (a.command != [ ] && a.packages != [ ])) (lib.attrValues cfg);
+        message = "solnix.lxApps.<name>: `aptRepo` needs `command` (the binary to run) and `packages` (what to apt-install)."; }
+      { assertion = lib.all (a: a.aptRepo == null || builtins.match "[0-9A-Fa-f]{40}" a.aptRepo.keyFingerprint != null)
+          (lib.attrValues cfg);
+        message = "solnix.lxApps.<name>.aptRepo.keyFingerprint: a 40-hex-character OpenPGP v4 fingerprint."; }
       { assertion = lib.all (n: builtins.match "[a-z0-9][a-z0-9_.-]*" n != null) (lib.attrNames cfg);
         message = "solnix.lxApps.<name>: a name is [a-z0-9][a-z0-9_.-]* (it names a desktop file and a table key)."; }
       { assertion = lib.all (u: config.users.users ? ${u} && config.users.users.${u}.uid != null) zcfg.users;

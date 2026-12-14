@@ -15,4 +15,28 @@
     packages = [ "gnome-text-editor" ];
     desktopEntry.name = "Text Editor (Debian)";
   };
+  # A vendor apt repo app: Sublime Merge is Linux-only, closed-source, and in neither Debian nor Flathub; it lives only
+  # in Sublime HQ's own apt repo (a flat repo). The signing key's fingerprint is pinned and verified on first launch.
+  solnix.lxApps.sublime-merge = {
+    command = [ "sublime_merge" ];
+    packages = [ "sublime-merge" ];
+    aptRepo = {
+      sourcesLine = "deb https://download.sublimetext.com/ apt/stable/";
+      keyUrl = "https://download.sublimetext.com/sublimehq-pub.gpg";
+      keyFingerprint = "1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A";
+    };
+    desktopEntry = { name = "Sublime Merge (Linux)"; categories = [ "Development" "RevisionControl" ]; };
+  };
+  # 1Password's desktop app is likewise vendor-only (its own apt repo). The install path is declarative here; the
+  # renderer currently does not draw in lx (a separate bug), so a window is not expected yet, only a correct install.
+  solnix.lxApps."1password" = {
+    command = [ "1password" ];
+    packages = [ "1password" ];
+    aptRepo = {
+      sourcesLine = "deb https://downloads.1password.com/linux/debian/amd64 stable main";
+      keyUrl = "https://downloads.1password.com/linux/keys/1password.asc";
+      keyFingerprint = "3FEF9748469ADBE15DA7CA80AC2D62742012EA22";
+    };
+    desktopEntry = { name = "1Password (Linux)"; categories = [ "Utility" "Security" ]; };
+  };
 }

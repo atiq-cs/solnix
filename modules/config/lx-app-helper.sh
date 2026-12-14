@@ -28,6 +28,8 @@ row=$(awk -F'\t' -v n="$NAME" '$1 == n' "$TABLE")
 [[ -n $row ]] || die "no lx app named '$NAME' (solnix.lxApps)"
 kind=$(print -r -- "$row" | cut -f2) what=$(print -r -- "$row" | cut -f3)
 pkgs=$(print -r -- "$row" | cut -f4 | tr ',' ' ') envs=$(print -r -- "$row" | cut -f5)
+sources=$(print -r -- "$row" | cut -f6) keyurl=$(print -r -- "$row" | cut -f7)
+fpr=$(print -r -- "$row" | cut -f8 | tr -d ' ' | tr 'a-f' 'A-F')
 
 # 3. The zone: running, /dev/shm mounted, the user present with the same uid.
 [[ $(zoneadm -z "$ZONE" list -p 2> /dev/null | cut -d: -f3) == running ]] || die "zone $ZONE is not running (svcs site/solnix-zones)"
@@ -53,6 +55,40 @@ if [[ $kind == flatpak ]]; then
 	zl /bin/sh -c "flatpak info $what > /dev/null 2>&1 || { flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install -y --noninteractive flathub $what; }" ||
 		die "installing $what from Flathub"
 	zl /bin/sh -c "cat > /usr/local/sbin/lx-flatpak-run && chmod 0755 /usr/local/sbin/lx-flatpak-run" < "$FPRUN" || die "lx-flatpak-run"
+elif [[ $kind == aptRepo ]]; then
+	# Vendor apt repo (an app in neither Debian nor Flathub). Trust boundary: the signing key is fetched over the
+	# network and MUST match the fingerprint pinned in the module, or the install fails closed. We verify, then trust.
+	[[ -n $sources && -n $keyurl ]] || die "aptRepo '$NAME': empty sources line or key URL"
+	[[ $fpr == +([0-9A-F]) && ${#fpr} == 40 ]] || die "aptRepo '$NAME': fingerprint is not 40 hex chars"
+	keyring=/etc/apt/keyrings/solnix-lx-$NAME.gpg
+	list=/etc/apt/sources.list.d/solnix-lx-$NAME.sources.list
+	# Install curl + gpg (for the fetch and the fingerprint check) once; harmless if already present.
+	zl /bin/sh -c 'command -v gpg > /dev/null && command -v curl > /dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl gpg ca-certificates; }' ||
+		die "installing curl/gpg in $ZONE"
+	# Only add the key+repo once: a present keyring means a prior launch already verified and trusted it.
+	if ! zl /bin/sh -c "test -s $keyring"; then
+		# Fetch to a temp file, verify the pinned fingerprint is a PRIMARY key in the downloaded material (fail closed),
+		# then dearmor into the keyring. gpg reads armored or binary; a 'fpr' line after a 'pub' line (not a 'sub') is a
+		# primary fingerprint. A key substituted at the URL will not carry the pinned fingerprint, so grep -qx rejects
+		# it and set -e aborts before the keyring or the repo is written.
+		zl /bin/sh -c "
+			set -e
+			tmp=\$(mktemp)
+			trap 'rm -f \"\$tmp\"' EXIT
+			curl -fsSL -o \"\$tmp\" '$keyurl'
+			gpg --show-keys --with-colons \"\$tmp\" 2>/dev/null \
+				| awk -F: '\$1==\"pub\"{p=1;next} \$1==\"fpr\"&&p{print \$10;p=0}' \
+				| grep -qx '$fpr'
+			mkdir -p /etc/apt/keyrings
+			gpg --dearmor < \"\$tmp\" > '$keyring.new'
+			mv '$keyring.new' '$keyring'
+			chmod 0644 '$keyring'
+		" || die "aptRepo '$NAME': signing key does not match fingerprint $fpr (refusing to add the repo)"
+		# Write the repo with [signed-by] pointing at the key we just verified, then refresh and install.
+		zl /bin/sh -c "printf '%s\n' '${sources/deb /deb [signed-by=$keyring] }' > $list" || die "aptRepo '$NAME': writing $list"
+	fi
+	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
+		die "installing $pkgs from the $NAME vendor repo in $ZONE"
 elif [[ -n $pkgs ]]; then
 	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
 		die "installing $pkgs in $ZONE"
