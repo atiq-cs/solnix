@@ -695,7 +695,7 @@ let
     mkdir -p $out/etc
     printf '%s\n' '${config.networking.hostName}' > $out/etc/nodename
     ${concatStringsSep "\n    " (mapAttrsToList (fname: content:
-      "mkdir -p $out/etc/$(dirname ${fname}); cp ${pkgs.writeText "solnix-etc-${builtins.replaceStrings ["/"] ["-"] fname}" content} $out/etc/${fname}")
+      "mkdir -p $out/etc/$(dirname ${fname}); cp ${pkgs.writeText "solnix-etc-${builtins.replaceStrings ["/" ","] ["-" "-"] fname}" content} $out/etc/${fname}")
       configEtc)}
     # TLS trust store (NixOS security/ca.nix: environment.etc."ssl/certs/ca-certificates.crt"
     # and "ssl/certs/ca-bundle.crt" from the cacert package). illumos ships per-CA PEMs
