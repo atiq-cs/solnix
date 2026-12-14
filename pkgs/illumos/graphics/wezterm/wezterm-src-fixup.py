@@ -30,6 +30,18 @@
 #    shell pty (native_pty_system -> pty/src/unix.rs, openpty/forkpty) is INDEPENDENT of
 #    pty/src/serial.rs and stays on every platform, so opening a shell in a tab still works.
 #
+# 14. The Wayland keymap must not abort on a missing Compose file.  WezTerm's
+#    Keyboard::new_from_string / new_default build an xkb compose table with
+#    xkb::compose::Table::new_from_locale and `?` its error.  On X11-free solnix xkbcommon
+#    cannot find a Compose file for locale "C", so that call fails, the whole keymap build
+#    returns Err, connection.rs logs-and-swallows it, keyboard_mapper stays None, and the next
+#    keyboard event hits window/src/os/wayland/window.rs's .expect("no keymap") and aborts the
+#    process (the panic crosses the C wl_keyboard callback).  A compose table only drives
+#    dead-key / multi-key compose sequences, which a terminal does not need; its absence must
+#    degrade, not fail.  So (a) on a compose-from-locale failure fall back to an empty compose
+#    table (built from an empty buffer), keeping the compiled keymap, and (b) make the window
+#    keyboard handler skip an event rather than panic if the mapper is somehow still absent.
+#
 # Every anchor must match exactly once (FATAL otherwise), so an upstream change that moves it
 # fails here rather than silently leaving the hazard in place.
 import hashlib
@@ -251,6 +263,56 @@ edit(
     "config/src/lua.rs",
     "        .set_name(\"=searcher\")\n        .eval()\n        .context(\"replace package.searchers\")?;",
     "        .set_name(\"=searcher\")\n        .eval::<()>()\n        .context(\"replace package.searchers\")?;",
+)
+
+# 14a. The xkb compose table is optional (it only drives compose/dead-key sequences): on a
+#      from-locale failure, fall back to an empty compose table so the compiled keymap still
+#      yields a working Keyboard instead of failing the whole mapper.  The same three-line block
+#      appears in Keyboard::new_from_string and Keyboard::new_default (and a third keyboard
+#      constructor), so replace all occurrences.
+edit(
+    "window/src/os/x11/keyboard.rs",
+    "        let table =\n"
+    "            xkb::compose::Table::new_from_locale(&context, locale, xkb::compose::COMPILE_NO_FLAGS)\n"
+    "                .map_err(|_| anyhow!(\"Failed to acquire compose table from locale\"))?;",
+    "        // solnix is X11-free, so xkbcommon finds no Compose file for some locales (e.g. \"C\").\n"
+    "        // A compose table only drives dead-key / multi-key sequences a terminal does not need,\n"
+    "        // so fall back to an empty compose table rather than failing the whole keymap.\n"
+    "        let table = xkb::compose::Table::new_from_locale(\n"
+    "            &context,\n"
+    "            locale,\n"
+    "            xkb::compose::COMPILE_NO_FLAGS,\n"
+    "        )\n"
+    "        .or_else(|_| {\n"
+    "            xkb::compose::Table::new_from_buffer(\n"
+    "                &context,\n"
+    "                &b\"\"[..],\n"
+    "                \"C\",\n"
+    "                xkb::compose::FORMAT_TEXT_V1,\n"
+    "                xkb::compose::COMPILE_NO_FLAGS,\n"
+    "            )\n"
+    "        })\n"
+    "        .map_err(|_| anyhow!(\"Failed to acquire compose table from locale\"))?;",
+    want=3,
+)
+
+# 14b. A keyboard event must never abort the terminal: if keyboard_mapper is still None (a future
+#      keymap-step failure), skip the event with a warning instead of .expect()-panicking across
+#      the C wl_keyboard callback.
+edit(
+    "window/src/os/wayland/window.rs",
+    "        let mut mapper = conn.keyboard_mapper.borrow_mut();\n"
+    "        let mapper = mapper.as_mut().expect(\"no keymap\");",
+    "        let mut mapper = conn.keyboard_mapper.borrow_mut();\n"
+    "        // No keymap installed (e.g. the compositor keymap failed to build): drop the event\n"
+    "        // rather than panic, which would abort across the C wl_keyboard callback.\n"
+    "        let mapper = match mapper.as_mut() {\n"
+    "            Some(mapper) => mapper,\n"
+    "            None => {\n"
+    "                log::warn!(\"no keymap installed; ignoring keyboard event\");\n"
+    "                return;\n"
+    "            }\n"
+    "        };",
 )
 
 # 13. deps/fontconfig/build.rs relies on a pkg_config probe that cargo's cross detection
