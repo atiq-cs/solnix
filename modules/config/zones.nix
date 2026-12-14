@@ -218,7 +218,18 @@ let
   # site/solnix-zones' spec: name, zonecfg file, install env (with the zonecfg file: the reinstall stamp), autostart
   specText = lib.concatStrings (lib.mapAttrsToList (n: z: "${n} ${zs.${n}.zonecfg} ${zs.${n}.installEnv} ${lib.boolToString z.autoStart}\n") cfg);
   spec = pkgs.writeText "solnix-zones.spec" specText;
-  startExec = "/usr/bin/ksh93 ${./zones.sh} ${spec} start ${if natted == { } then "- -" else "${gzVnic} ${hostAddress}"} ${lib.concatStringsSep "," config.solnix.zonesNetwork.uplinks}";
+  uplinkCsv = lib.concatStringsSep "," config.solnix.zonesNetwork.uplinks;
+  startExec = "/usr/bin/ksh93 ${./zones.sh} ${spec} start ${if natted == { } then "- -" else "${gzVnic} ${hostAddress}"} ${uplinkCsv}";
+  # The syseventd handler for a datalink that appears after boot (a USB-C NIC that enumerates late): execs the ksh93
+  # handler with the uplink list baked in; the sysevent.conf macro appends the event's link name as the last argument.
+  uplinkHandler = sh "exec /usr/bin/ksh93 ${./zones-uplink-sysevent.sh} ${uplinkCsv} \"$@\"\n" "solnix-zones-uplink-sysevent";
+  # A sysevent.conf line (cmd/syseventd/etc/README): class subclass vendor publisher user reserved1 reserved2 path
+  # args.  SOLNIX is this project's vendor; the $link macro expands to the EC_datalink event's link-name attribute
+  # (sys/sysevent/datalink.h DATALINK_EV_LINK_NAME).  Both subclasses fire when a datalink appears: phys_add for a new
+  # physical link (a late usbecmN), link_state for a link that comes up.
+  uplinkSyseventConf = lib.concatMapStrings (sub:
+    "EC_datalink ${sub} SOLNIX - - - - ${uplinkHandler} \$link\n")
+    [ "ESC_datalink_phys_add" "ESC_datalink_link_state" ];
   # the solnix brand, shared with the builder zone (community/builder-zone.nix): the install hook reads each zone's
   # settings from its solnix-install attr ("-"), so one brand serves every zone
   hook = sh "exec /usr/bin/ksh93 ${./community/zone-install.sh} - \"$@\"\n" "solnix-zone-install";
@@ -294,6 +305,10 @@ in
     # NAT out of every uplink, and forwarding on the zones' gateway VNIC and the uplinks only (IFF_ROUTER per interface)
     environment.generatedEtc."ipf/ipnat.conf" = lib.mkIf (natted != { }) (lib.concatMapStrings (u:
       "map ${u} ${hostAddress} -> 0/32 portmap tcp/udp auto\nmap ${u} ${hostAddress} -> 0/32\n") config.solnix.zonesNetwork.uplinks);
+    # syseventd handler: a uplink that plumbs after boot (a USB-C NIC that enumerates late) refreshes site/solnix-zones,
+    # whose reconcile re-applies forwarding (IFF_ROUTER) to the now-present uplink.  syseventd reads this at startup, so
+    # the handler is registered before the late datalink event fires.
+    environment.generatedEtc."sysevent/config/SOLNIX,EC_datalink,sysevent.conf" = lib.mkIf (natted != { }) uplinkSyseventConf;
     # in on the gateway VNIC: the zones may go anywhere but to the GZ itself (no GZ service is reachable from a zone).
     # `to <uplink>/32` is the uplink's current address (a DHCP one too); ipf resolves an interface name as an address
     # only when the rule names it (`on zgw0,<uplink>`: the packet is matched against the first, fil.c fr_ifa)

@@ -23,6 +23,12 @@ if command -v nix > /dev/null && [ "$(uname -s)" = Linux ]; then
     'c.system.build.zonecfgs.web' "{ $Z; }"
   want "ipnat: the zones subnet out of each uplink" '^"map ena0 10.231.0.1/24 -> 0/32 portmap tcp/udp auto\\nmap ena0 10.231.0.1/24 -> 0/32\\n"$' \
     'c.environment.generatedEtc."ipf/ipnat.conf"' "{ $Z; }"
+  want "sysevent: an EC_datalink handler that refreshes zones when an uplink appears" \
+    '^"EC_datalink ESC_datalink_phys_add SOLNIX - - - - /nix/store/[a-z0-9]+-solnix-zones-uplink-sysevent \$link\\nEC_datalink ESC_datalink_link_state SOLNIX - - - - /nix/store/[a-z0-9]+-solnix-zones-uplink-sysevent \$link\\n"$' \
+    'c.environment.generatedEtc."sysevent/config/SOLNIX,EC_datalink,sysevent.conf"' "{ $Z; }"
+  want "sysevent: no handler for a physical-link (non-NATed) zone" '^false$' \
+    '(c.environment.generatedEtc ? "sysevent/config/SOLNIX,EC_datalink,sysevent.conf")' \
+    '{ solnix.zones.web = { address = "192.0.2.50/24"; link = "ena0"; }; }'
   want "ipf: zones may not reach the GZ" 'block in log quick on zgw0 from any to 10.231.0.1/32\\nblock in log quick on zgw0,ena0 from any to ena0/32' 'c.solnix.firewall.extraRules' "{ $Z; }"
   want "a zone on a physical link: no NAT, no etherstub, no gateway" '^\[\[\],\{"zweb0":"ena0"\},false\]$' \
     '[ c.networking.etherstubs (builtins.mapAttrs (_: v: v.link) c.networking.vnics) (c.environment.generatedEtc ? "ipf/ipnat.conf") ]' \
@@ -163,4 +169,21 @@ run_gw "a $T/a.cfg /nix/store/env-a2 true
 [ $rc = 95 ] && grep -q "FATAL: forwarding on zgw0" "$T/out" \
   && ok "NEG: forwarding on the gateway VNIC fails -> rc 95 (maintenance), as before" \
   || fail "NEG gateway forwarding (rc $rc): $(tr '\n' '|' < $T/out)"
+# the uplink sysevent handler (zones-uplink-sysevent.sh): a configured uplink that appears refreshes site/solnix-zones;
+# any other datalink event, or no uplinks, is a no-op. Stub svcadm records a refresh; the handler gets <uplink,...> <link>.
+cat > "$P/svcadm" <<'S'
+#!/bin/sh
+echo "svcadm $*" >> "$ZS/../log"
+exit 0
+S
+chmod +x "$P/svcadm"
+hrun() { : > "$T/log"; ZS=$Z ZUS_PATH=$P $K "$F/modules/config/zones-uplink-sysevent.sh" "$1" "$2" > "$T/out" 2>&1; }
+hrun "iwx0,usbecm3" usbecm3
+grep -q "svcadm refresh svc:/site/solnix-zones:default" "$T/log" && ok "uplink handler: a configured uplink appearing refreshes solnix-zones" || fail "uplink handler match: $(tr '\n' '|' < $T/log) :: $(tr '\n' '|' < $T/out)"
+hrun "iwx0,usbecm3" net0
+! grep -q svcadm "$T/log" && ok "uplink handler: a non-uplink datalink event is a no-op" || fail "uplink handler non-uplink: $(tr '\n' '|' < $T/log)"
+hrun "usbecm3" usbecm30
+! grep -q svcadm "$T/log" && ok "uplink handler: an exact match only (usbecm3 != usbecm30)" || fail "uplink handler prefix: $(tr '\n' '|' < $T/log)"
+hrun "-" usbecm3
+! grep -q svcadm "$T/log" && ok "uplink handler: no uplinks (no NATed zone) is a no-op" || fail "uplink handler no-uplinks: $(tr '\n' '|' < $T/log)"
 exit $bad
