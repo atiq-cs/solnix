@@ -42,6 +42,16 @@
 #    table (built from an empty buffer), keeping the compiled keymap, and (b) make the window
 #    keyboard handler skip an event rather than panic if the mapper is somehow still absent.
 #
+# 15. Default to the WebGpu front_end.  WezTerm's OpenGL path (glium/GLES on Mesa) renders every
+#    glyph as a solid block on Intel iris Mesa GLES: freetype's coverage is correct (ls-fonts
+#    confirms) but glium's GL glyph-atlas round-trip binarizes it.  WebGpu (wgpu/anv Vulkan)
+#    renders anti-aliased text.  Move #[default] from OpenGL to WebGpu; a user wezterm.lua can
+#    still override it.
+#
+# 16. Make the pane-pty socketpair's SO_SNDBUF/SO_RCVBUF setsockopt non-fatal on illumos.
+#    illumos rejects those on an AF_UNIX socketpair with EINVAL, which killed read_from_pane_pty
+#    so the shell pty never opened.  The buffer sizing is an optimization; warn and continue.
+#
 # Every anchor must match exactly once (FATAL otherwise), so an upstream change that moves it
 # fails here rather than silently leaving the hazard in place.
 import hashlib
@@ -320,3 +330,71 @@ edit(
 #     undefined at link).  Add an explicit fallback that links fontconfig from the store lib
 #     dir the builder passes in WEZTERM_FONTCONFIG_LIB.
 edit("deps/fontconfig/build.rs", '    } else {\n        // deliberately not erroring out here as fontconfig is an\n        // optional dependency that can be activated in test builds.\n        // I don\'t like this but don\'t want to solve this right now.\n        // panic!("no fontconfig");\n    }\n}', '    } else if let Ok(libdir) = std::env::var("WEZTERM_FONTCONFIG_LIB") {\n        // solnix: cargo\'s cross detection makes the pkg_config probe above refuse to run, so\n        // link fontconfig explicitly from the store lib dir the builder provides.\n        println!("cargo:rustc-link-search=native={}", libdir);\n        println!("cargo:rustc-link-lib=fontconfig");\n    } else {\n        // deliberately not erroring out here as fontconfig is an\n        // optional dependency that can be activated in test builds.\n        // I don\'t like this but don\'t want to solve this right now.\n        // panic!("no fontconfig");\n    }\n}')
+
+
+# 15. Default to the WebGpu front_end, not OpenGL.  WezTerm's OpenGL path (glium = GL ES over
+#     EGL on Mesa) renders every glyph as a SOLID block on lixi's Intel iris Mesa GLES: freetype
+#     rasterizes correct grayscale anti-aliased coverage (confirmed with
+#     `wezterm ls-fonts --text E --rasterize-ascii`, which reads the in-memory CPU glyph bitmap
+#     and shows a proper graded 'E'), but glium's GL glyph-atlas round-trip loses it -- the
+#     rendered coverage comes back strictly BINARY (every pixel full foreground or full
+#     background, no gradient), on BOTH the iris hardware driver AND Mesa llvmpipe
+#     (front_end = "Software" is still the glium GL path with LIBGL_ALWAYS_SOFTWARE=1).  The
+#     WebGpu front_end (wgpu over the Intel anv Vulkan driver, with its own WGSL shaders and
+#     texture path, bypassing glium) renders readable anti-aliased text on the same machine.
+#     So make WebGpu the compiled-in default; a user can still override it in their own
+#     wezterm.lua (`front_end = "OpenGL"`).  Move the `#[default]` attribute from OpenGL to
+#     WebGpu on the FrontEndSelection enum.
+edit(
+    "config/src/frontend.rs",
+    "    #[default]\n"
+    "    OpenGL,\n"
+    "    WebGpu,",
+    "    OpenGL,\n"
+    "    // solnix default: glium's GL glyph atlas renders binary (solid-block) glyphs on Intel\n"
+    "    // iris Mesa GLES; WebGpu (wgpu/anv Vulkan) renders anti-aliased text.  See\n"
+    "    // wezterm-src-fixup.py edit 15.  Overridable in a user wezterm.lua.\n"
+    "    #[default]\n"
+    "    WebGpu,",
+)
+
+
+# 16. The pane PTY reader must not die when setsockopt(SO_SNDBUF/SO_RCVBUF) fails.  mux/src/lib.rs
+#     allocate_socketpair() sets a larger send/recv buffer on the AF_UNIX socketpair that carries
+#     a pane's pty output.  illumos rejects setsockopt(SO_SNDBUF) (and SO_RCVBUF) on a Unix-domain
+#     socketpair with EINVAL (errno 22), unlike Linux.  The `?` there made that EINVAL fatal, so
+#     allocate_socketpair returned Err, read_from_pane_pty bailed, and the pane showed
+#     "Unable to allocate a socketpair: SO_SNDBUF: setsockopt: Invalid argument" instead of a
+#     shell prompt -- the PTY never came up.  The buffer sizing is an optimization, not a
+#     correctness requirement, so on illumos warn and keep the default socket buffers rather
+#     than failing.  Other platforms keep the strict behaviour.
+edit(
+    "mux/src/lib.rs",
+    "fn allocate_socketpair() -> anyhow::Result<(FileDescriptor, FileDescriptor)> {\n"
+    "    let (mut tx, mut rx) = socketpair().context(\"socketpair\")?;\n"
+    "    set_socket_buffer(&mut tx, SO_SNDBUF, BUFSIZE).context(\"SO_SNDBUF\")?;\n"
+    "    set_socket_buffer(&mut rx, SO_RCVBUF, BUFSIZE).context(\"SO_RCVBUF\")?;\n"
+    "    Ok((tx, rx))\n"
+    "}",
+    "fn allocate_socketpair() -> anyhow::Result<(FileDescriptor, FileDescriptor)> {\n"
+    "    let (mut tx, mut rx) = socketpair().context(\"socketpair\")?;\n"
+    "    // illumos rejects setsockopt(SO_SNDBUF/SO_RCVBUF) on an AF_UNIX socketpair with EINVAL;\n"
+    "    // the larger buffers are an optimization, not a correctness requirement, so a failure\n"
+    "    // there must not sink the pane's pty.  Warn and keep the default buffer sizes.\n"
+    "    #[cfg(target_os = \"illumos\")]\n"
+    "    {\n"
+    "        if let Err(err) = set_socket_buffer(&mut tx, SO_SNDBUF, BUFSIZE) {\n"
+    "            log::warn!(\"SO_SNDBUF not set on socketpair (illumos): {err:#}; using default\");\n"
+    "        }\n"
+    "        if let Err(err) = set_socket_buffer(&mut rx, SO_RCVBUF, BUFSIZE) {\n"
+    "            log::warn!(\"SO_RCVBUF not set on socketpair (illumos): {err:#}; using default\");\n"
+    "        }\n"
+    "    }\n"
+    "    #[cfg(not(target_os = \"illumos\"))]\n"
+    "    {\n"
+    "        set_socket_buffer(&mut tx, SO_SNDBUF, BUFSIZE).context(\"SO_SNDBUF\")?;\n"
+    "        set_socket_buffer(&mut rx, SO_RCVBUF, BUFSIZE).context(\"SO_RCVBUF\")?;\n"
+    "    }\n"
+    "    Ok((tx, rx))\n"
+    "}",
+)
