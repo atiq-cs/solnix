@@ -35,6 +35,11 @@ zl() { zlogin "$ZONE" "$@"; }
 zl /bin/sh -c 'mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777 tmpfs /dev/shm' || die "mounting /dev/shm in $ZONE"
 zl /bin/sh -c "getent passwd $user > /dev/null || useradd -u $uid -m -s /bin/bash $user" || die "adding $user in $ZONE"
 [[ $(zl /usr/bin/id -u "$user") == "$uid" ]] || die "zone user $user does not have uid $uid"
+# The home must exist and belong to the user.  useradd -m only creates it for a NEW user and never
+# chowns a pre-existing /home/$user, so a home made earlier (by an install step or a bind mount as
+# root) stays root-owned and every lx app fails to write its config (1Password could not create its
+# settings folder).  Create it if missing and force the ownership, idempotently, on every launch.
+zl /bin/sh -c "mkdir -p /home/$user && chown $uid:$uid /home/$user" || die "fixing /home/$user ownership in $ZONE"
 
 # 4. First launch: install what the app needs (as root in the zone).
 if [[ $kind == flatpak ]]; then
