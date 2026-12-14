@@ -305,6 +305,17 @@ nouveau_pci_enable_msi(struct pci_dev *pdev)
  * offers it (nouveau_pci_enable_msi said yes), else the fixed line.  irq is
  * the cookie nouveau_obsd_attach put in pdev->irq: the instance number plus
  * one.
+ *
+ * On a cold _PR3 attach the GPU comes out of a fundamental reset with its MSI
+ * capability at reset defaults (dgpu_pr3_cold_on skips pci_restore_config_regs
+ * and restores only the BARs and the command register).  nvkm_device_init asks
+ * for the interrupt (request_irq) during nouveau_obsd_attach, inside
+ * nvkm_device_pci_new; if the MSI establish fails there, the whole ctor returns
+ * EIO and nouveau never attaches (lixi's GA103, Dec 2026: pci_intr_establish
+ * returned NULL on the MSI vector after the cold reset).  So where the node
+ * offers MSI we try it first and fall back to the fixed line, the path the A10G
+ * ran on, rather than failing the attach; nvidia's driver falls back to INTx
+ * the same way.
  */
 extern dev_info_t *nouveau_il_irq_dip(unsigned int);
 
@@ -329,13 +340,41 @@ nv_irq_trampoline(void *a)
 	return (claimed);
 }
 
+/*
+ * Map one interrupt type (DDI_INTR_TYPE_MSI or _FIXED) and establish the
+ * handler on it.  Returns the established cookie, or NULL with the vector freed
+ * again.  type names the type in the log.
+ */
+static void *
+nv_try_irq(struct pci_attach_args *pa, struct obsd_pci_chipset *pc,
+    unsigned int irq, int type, struct nv_irq *ni, const char *name)
+{
+	pci_intr_handle_t ih;
+	void *cookie;
+	const char *what = (type == DDI_INTR_TYPE_MSI) ? "MSI" : "fixed";
+
+	if ((type == DDI_INTR_TYPE_MSI ? pci_intr_map_msi(pa, &ih) :
+	    pci_intr_map(pa, &ih)) != 0) {
+		cmn_err(CE_WARN, "nouveau%u: no %s interrupt (map)", irq - 1,
+		    what);
+		return (NULL);
+	}
+	cookie = pci_intr_establish(pc, ih, IPL_TTY, nv_irq_trampoline, ni, name);
+	if (cookie == NULL) {
+		cmn_err(CE_WARN, "nouveau%u: %s interrupt establish failed",
+		    irq - 1, what);
+		(void) ddi_intr_free(ih.ih);
+		return (NULL);
+	}
+	return (cookie);
+}
+
 int
 nouveau_request_irq(unsigned int irq, irq_handler_t handler, unsigned long flags,
     const char *name, void *arg)
 {
 	struct obsd_pci_chipset pc = { 0 };
 	struct pci_attach_args pa = { 0 };
-	pci_intr_handle_t ih;
 	struct nv_irq *ni;
 	dev_info_t *dip = nouveau_il_irq_dip(irq);
 
@@ -348,21 +387,32 @@ nouveau_request_irq(unsigned int irq, irq_handler_t handler, unsigned long flags
 	pc.pc_dip = dip;
 	pa.pa_pc = &pc;
 	pa.pa_flags = PCI_FLAGS_MSI_ENABLED;
-	if (nv_has_msi(dip) ? pci_intr_map_msi(&pa, &ih) != 0 :
-	    pci_intr_map(&pa, &ih) != 0) {
-		cmn_err(CE_WARN, "nouveau%u: no %s interrupt", irq - 1,
-		    nv_has_msi(dip) ? "MSI" : "fixed");
-		return (-ENODEV);
-	}
 	ni->handler = handler;
 	ni->arg = arg;
 	ni->irq = irq;
-	ni->cookie = pci_intr_establish(&pc, ih, IPL_TTY, nv_irq_trampoline, ni,
-	    name);
-	if (ni->cookie == NULL) {
-		(void) ddi_intr_free(ih.ih);
-		return (-EIO);
+
+	/*
+	 * MSI first where the node offers it, else the fixed line; on an MSI
+	 * establish failure (the cold-reset case) fall back to the fixed line
+	 * rather than failing the whole device ctor.  Each nv_try_irq() that
+	 * fails has already logged which type and whether map or establish
+	 * failed, so a bare EIO here names its cause in the log above it.
+	 */
+	if (nv_has_msi(dip)) {
+		ni->cookie = nv_try_irq(&pa, &pc, irq, DDI_INTR_TYPE_MSI, ni,
+		    name);
+		if (ni->cookie == NULL) {
+			cmn_err(CE_NOTE, "!nouveau%u: MSI unavailable, "
+			    "falling back to the fixed line", irq - 1);
+			ni->cookie = nv_try_irq(&pa, &pc, irq,
+			    DDI_INTR_TYPE_FIXED, ni, name);
+		}
+	} else {
+		ni->cookie = nv_try_irq(&pa, &pc, irq, DDI_INTR_TYPE_FIXED, ni,
+		    name);
 	}
+	if (ni->cookie == NULL)
+		return (-EIO);
 	return (0);
 }
 
