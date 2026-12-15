@@ -203,6 +203,29 @@ in
         nvidia.driver = "nouveau".
       '';
     };
+    nvidia.nouveauDisplay = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Render nouveau.conf with modeset=1 (full KMS) instead of the default
+        modeset=2 (headless), so nouveau brings up the dGPU's display engine
+        (dispnv50: connectors, CRTCs, HPD, EDID) and can drive the dGPU's own
+        HDMI/DP port.  Default false: every existing BE keeps modeset=2, the
+        render node and NVK accel with no display engine, since the dGPU drives
+        no panel on these laptops.  Set it only to build a supervised
+        display-test BE for the dGPU's native HDMI port
+        (docs/lixi-dgpu-hdmi-probe.md): with it, modetest -D /dev/dri/card1 -c
+        lists the HDMI connector and its EDID, and modetest -s lights it.
+
+        SAFETY: the display engine has not run on the GA10x on this hardware,
+        and initialising it for an unwired or mis-probed output is a modeset
+        that can hang the boot (the nouveau.conf comment).  So a BE with this
+        set MUST be boot-once (beadm activate -t): if modeset=1 hangs the boot,
+        a power-cycle auto-reverts to the known-good default BE.  Never make it
+        a permanent BE or the default until it has booted cleanly on the
+        hardware.  Applies only with nvidia.driver = "nouveau".
+      '';
+    };
     nvidia.modeset = lib.mkOption {
       type = lib.types.bool;
       default = cfg.nvidia.drm;
@@ -363,6 +386,12 @@ in
       hardware.graphics.nvidia.pr3 is the nouveau _PR3 cold-attach: it needs
       hardware.graphics.nvidia.driver = "nouveau". nvidia.rtd3 is the nvidia
       driver's equivalent.
+    '';
+  } {
+    assertion = !cfg.nvidia.nouveauDisplay || cfg.nvidia.driver == "nouveau";
+    message = ''
+      hardware.graphics.nvidia.nouveauDisplay renders nouveau.conf modeset=1
+      (full KMS): it needs hardware.graphics.nvidia.driver = "nouveau".
     '';
   }];
 }
