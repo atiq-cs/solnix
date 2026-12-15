@@ -887,3 +887,17 @@ sub(HC, "#include \"sandbox/policy/switches.h\"\n",
 sub("sandbox/linux/tests/unit_tests.h", "#ifdef __NR_mmap2\nconst int kMMapNr = __NR_mmap2;\n#else\nconst int kMMapNr = __NR_mmap;\n#endif\n",
     "#if defined(__sun)\n// No kMMapNr: the seccomp-BPF tests that use it aren't built on illumos.\n#elif defined(__NR_mmap2)\n"
     "const int kMMapNr = __NR_mmap2;\n#else\nconst int kMMapNr = __NR_mmap;\n#endif\n")
+
+# The HID service: FreeBSD's patch adds IS_OPENBSD (HidServiceFido) and IS_FREEBSD (HidServiceFreeBSD) arms to the
+# per-OS ladder in HidService::Create() and its include block, but names those BSDs specifically, so solaris-arm.py
+# does not widen them.  illumos then fell through to the ladder's `#else return nullptr;`, and HidManagerImpl's
+# constructor CHECKs the service pointer, so the browser aborted the first time a page or extension bound the HID
+# manager (the 1Password extension's security-key probe during sign-in).  Route illumos to HidServiceSolaris
+# (solaris/new/services/device/hid/), a no-device stub: WebHID then reports zero devices instead of aborting.
+HS = "services/device/hid/hid_service.cc"
+sub(HS, "#elif BUILDFLAG(IS_FREEBSD)\n#include \"services/device/hid/hid_service_freebsd.h\"\n#elif BUILDFLAG(IS_MAC)\n",
+    "#elif BUILDFLAG(IS_FREEBSD)\n#include \"services/device/hid/hid_service_freebsd.h\"\n"
+    "#elif BUILDFLAG(IS_SOLARIS)\n#include \"services/device/hid/hid_service_solaris.h\"\n#elif BUILDFLAG(IS_MAC)\n")
+sub(HS, "#elif BUILDFLAG(IS_FREEBSD)\n  return std::make_unique<HidServiceFreeBSD>();\n#elif BUILDFLAG(IS_MAC)\n",
+    "#elif BUILDFLAG(IS_FREEBSD)\n  return std::make_unique<HidServiceFreeBSD>();\n"
+    "#elif BUILDFLAG(IS_SOLARIS)\n  return std::make_unique<HidServiceSolaris>();\n#elif BUILDFLAG(IS_MAC)\n")

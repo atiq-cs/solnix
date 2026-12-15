@@ -344,3 +344,16 @@ sub(BG, "  if (use_epoll) {\n    sources += [ \"message_loop/message_pump_epoll_
 FF = "third_party/ffmpeg/BUILD.gn"
 sub(FF, '      libs += [\n        "m",\n        "z",\n      ]\n',
     '      libs += [ "m" ]\n      if (!is_solaris) {\n        libs += [ "z" ]\n      }\n')
+
+# The HID service: FreeBSD's BUILD.gn patch adds is_openbsd (fido) and is_freebsd source blocks but no illumos one,
+# so nothing compiled a HID service for solaris and HidService::Create() returned nullptr (cxxarm.py routes the
+# Create() ladder to HidServiceSolaris; this block compiles that stub, from solaris/new/services/device/hid/).
+HIDB = "services/device/hid/BUILD.gn"
+sub(HIDB, "  if (is_freebsd) {\n    sources += [\n      \"hid_connection_freebsd.cc\",\n"
+          "      \"hid_connection_freebsd.h\",\n      \"hid_service_freebsd.cc\",\n"
+          "      \"hid_service_freebsd.h\",\n    ]\n  }\n",
+    "  if (is_freebsd) {\n    sources += [\n      \"hid_connection_freebsd.cc\",\n"
+    "      \"hid_connection_freebsd.h\",\n      \"hid_service_freebsd.cc\",\n"
+    "      \"hid_service_freebsd.h\",\n    ]\n  }\n\n"
+    "  if (is_solaris) {\n    sources += [\n      \"hid_service_solaris.cc\",\n"
+    "      \"hid_service_solaris.h\",\n    ]\n  }\n")
