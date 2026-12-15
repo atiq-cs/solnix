@@ -1,0 +1,38 @@
+--- a/drm_gem_ttm_helper.c
++++ b/drm_gem_ttm_helper.c
+@@ -21,12 +21,33 @@
+ 	return r;
+ }
+ 
++/*
++ * solnix: OpenBSD left this a STUB(); fill it in with the standard DRM
++ * dumb-buffer map-offset path (Linux's drm_gem_ttm_helper.c of the same
++ * name).  nouveau sets .dumb_map_offset to this, so DRM_IOCTL_MODE_MAP_DUMB
++ * (drm_mode_mmap_dumb_ioctl) reaches here: look the dumb BO up by handle,
++ * give it a drm_vma fake mmap offset if it has none, and return that offset.
++ * Userland then mmap(2)s the DRM fd at the offset; the illumos cdev's
++ * devmap(9E) resolves it back to the BO through nouveau_glue_bo_map's exact
++ * drm_vma lookup and pins the TTM pages (VRAM BAR1 or GART), so no separate
++ * fault path is needed.  This is what lights a scanout framebuffer: without
++ * an offset MAP_DUMB returned -ENOSYS and modetest could not map the buffer.
++ */
+ int
+ drm_gem_ttm_dumb_map_offset(struct drm_file *filp, struct drm_device *dev,
+     uint32_t handle, uint64_t *offset_p)
+ {
+-	STUB();
+-	return -ENOSYS;
++	struct drm_gem_object *gem;
++	int ret;
++
++	gem = drm_gem_object_lookup(filp, handle);
++	if (gem == NULL)
++		return -ENOENT;
++	ret = drm_gem_create_mmap_offset(gem);
++	if (ret == 0)
++		*offset_p = drm_vma_node_offset_addr(&gem->vma_node);
++	drm_gem_object_put(gem);
++	return ret;
+ }
+ 
+ int
