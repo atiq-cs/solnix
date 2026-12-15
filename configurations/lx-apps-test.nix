@@ -5,7 +5,12 @@
   imports = [ ./cloud-ec2.nix ];
   solnix.zonesNetwork.uplinks = [ "ena0" ];
   users.users.lxt = { uid = 1000; home = "/export/home/lxt"; createHome = true; };
-  solnix.lxAppsZone = { users = [ "lxt" ]; shareHome = [ "Documents" ]; };
+  # lxt2 holds BOTH "solnix LX Apps" (via lxAppsZone.users) AND "Primary Administrator" (a wildcard, uid=0 profile).
+  # A user with both must still launch lx apps: the helper runs euid 0 for zlogin but keeps the real uid the caller's,
+  # so the "run it as a desktop user, not root" guard must pass. This regresses the double-pfexec bug (the old two-line
+  # helper wrapper's second exec re-entered pfexecd, where "Primary Administrator" matched and set the real uid to 0).
+  users.users.lxt2 = { uid = 1001; home = "/export/home/lxt2"; createHome = true; profiles = [ "Primary Administrator" ]; };
+  solnix.lxAppsZone = { users = [ "lxt" "lxt2" ]; shareHome = [ "Documents" ]; };
   solnix.lxApps.text-editor = {
     flatpak = "org.gnome.TextEditor";
     desktopEntry = { name = "Text Editor (Linux)"; icon = "org.gnome.TextEditor"; categories = [ "Utility" "TextEditor" ]; };
