@@ -28,6 +28,19 @@ let
     text = "[Icon Theme]\nInherits=Cosmic\n";
     destination = "/share/icons/default/index.theme";
   };
+  # cosmic-term's default monospace font (its config font_name, libcosmic default "Noto Sans Mono").  COSMIC
+  # Terminal's text stack (cosmic-text/fontdb) resolves the braille block U+2800-28FF that btm and htop plot with,
+  # but Noto Sans Mono has no braille glyph, so cosmic-text fell through to the proportional DejaVu Sans (0.732 em
+  # against the 0.600 cell) and every graph row ran wide and blocky.  FreeMono (GNU FreeFont, already in the default
+  # font set) covers all 256 braille cells at the cell's own 0.600 em and fontconfig flags it monospaced (isFixedPitch),
+  # so naming it the default keeps the braille in the primary monospace font and the graphs align.  cosmic-config reads
+  # this as the system default for the key when the user has set no override (libcosmic cosmic-config get ->
+  # get_system_default, which reads <XDG_DATA_DIR>/cosmic/<app-id>/v<version>/<key>); the value is a RON string.
+  cosmicTermFontDefault = pkgs.writeTextFile {
+    name = "cosmic-term-font-default";
+    text = ''"FreeMono"'';
+    destination = "/share/cosmic/com.system76.CosmicTerm/v1/font_name";
+  };
 in
 {
   assertions = [{
@@ -41,7 +54,7 @@ in
 
   solnix.roles = [ "cosmic-desktop" ];
   # xwayland: NixOS's cosmic module adds it to the core packages when xwayland.enable; cosmic-comp runs `Xwayland` from PATH
-  environment.systemPackages = [ s.wayland s.libdrm mesa s.greetd ] ++ cfg.packages ++ [ fallbackCursorTheme ]
+  environment.systemPackages = [ s.wayland s.libdrm mesa s.greetd ] ++ cfg.packages ++ [ fallbackCursorTheme cosmicTermFontDefault ]
     ++ lib.optional cfg.xwayland.enable s.xwayland
     # NixOS's cosmic module (adwaita-icon-theme, xdg-user-dirs; xdg.sounds: sound-theme-freedesktop) and graphical-desktop
     # (xdg-utils). Not in cfg.packages, as NixOS keeps them out of its COSMIC list.
