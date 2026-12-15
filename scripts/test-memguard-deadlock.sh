@@ -10,6 +10,11 @@
 #  (b2) hopeless, the one resumed build leaves free under HARD_KB: the largest is killed.
 #  (c) normal: free drops, builds pause; free recovers, they resume; no RESUME-ONE or KILL.
 #  (d) ARC above c_min counts as free: no pause. NEG: without it, a pause.
+#  (e) too big to fit: a single 22 GiB build on a 32 GiB host is over the 50% resume ceiling, so it is KILLED, not
+#      resumed (the lixi pageout_deadman panic, 2026-12-15, where the "smallest" build was itself too big). NEG: the
+#      same build on a 64 GiB host fits and is resumed.
+#  (f) the danger floor: paused builds leave RAW free under DANGER_KB -> the largest is SIGKILLed at once, with nothing
+#      resumed, before pageout_deadman.
 #   bash scripts/test-memguard-deadlock.sh [repo]   # exits 0 on pass, 1 on any FAIL
 set -u
 F=${1:-$(cd "$(dirname "$0")/.." && pwd)}; S=$F/modules/config/solnix-memguard.sh; bad=0
@@ -41,8 +46,10 @@ GL=()
 # build <rss_kb> <ticks>: a session that ends after <ticks> x 0.1 s of running time (0 = never); sets BP
 build() { setsid sh -c 'i=0; while [ "$1" = 0 ] || [ $i -lt "$1" ]; do sleep 0.1; i=$((i+1)); done' x "$2" &
   BP=$!; sleep 0.2; echo "$1" > "$T/rss.$BP"; echo "$BP" >> "$T/sids"; GL+=("$BP"); }
-# start <script> <log>: the guard on the shims, 0.2 s rounds
+# start <script> <log>: the guard on the shims, 0.2 s rounds. TOTAL_KB / RESUME_FRAC / DANGER_KB pass through so a case
+# can exercise the resume-fits ceiling and the raw-free danger kill; unset TOTAL_KB leaves the fits check fail-open.
 start() { PATH=$B:$PATH MG_PASSWD=$T/passwd MG_GROUP_FILE=$T/group MG_GROUP=mgt FLOOR_KB=4194304 \
+    TOTAL_KB=${TOTAL_KB:-} RESUME_FRAC=${RESUME_FRAC:-50} DANGER_KB=${DANGER_KB:-524288} \
     MG_INTERVAL=0.2 MG_STUCK_ROUNDS=4 MG_GIVEUP_ROUNDS=${GIVEUP:-1000} MG_KILL_WAIT=0.5 /bin/sh "$1" > "$2" 2>&1 &
   GP=$!; }
 stop() { kill "$GP" 2>/dev/null; wait "$GP" 2>/dev/null
@@ -118,5 +125,38 @@ start "$S" "$T/d.log"; sleep 1.5
   || no "(d) paused: $(tail -1 "$T/d.log")"
 noarc
 waitlog "$T/d.log" PAUSE && ok "(d) NEG without the ARC: paused" || no "(d) NEG no PAUSE"
+stop
+
+# (e) the lixi panic, fixed: a single 22 GiB build on a 32 GiB host (TOTAL_KB), free under the floor but above the
+# danger floor. The smallest (== the only) build is over the 50% resume ceiling (16 GiB), so resuming it cannot help:
+# memguard KILLS it instead of resuming it back to OOM. NEG: the SAME build on a 64 GiB host fits, so it is resumed.
+build 23000000 0; A=$BP; echo $((23000000 + 2000000)) > "$T/base"   # 22 GiB RSS, ~2 GiB free (under 4 GiB floor, over 512 MiB danger)
+TOTAL_KB=$((32 * 1024 * 1024)) start "$S" "$T/e.log"
+if waitlog "$T/e.log" "KILL build session $A" 600; then
+  grep -q 'resume ceiling' "$T/e.log" && ok "(e) too-big build killed for exceeding the resume ceiling, not resumed" \
+    || no "(e) killed but not for the ceiling: $(tail -2 "$T/e.log")"
+  ! grep -q RESUME-ONE "$T/e.log" && ok "(e) the too-big build was never resumed" || no "(e) a RESUME-ONE slipped through"
+  sleep 1; ! alive "$A" && ok "(e) the too-big build is gone" || no "(e) the too-big build still alive"
+else no "(e) never killed the too-big build: $(tail -2 "$T/e.log")"; fi
+stop
+
+# NEG (e): the same 22 GiB build on a 64 GiB host is under the 32 GiB ceiling -> it fits and is resumed, not killed.
+build 23000000 0; A=$BP; echo $((23000000 + 2000000)) > "$T/base"
+TOTAL_KB=$((64 * 1024 * 1024)) start "$S" "$T/en.log"
+waitlog "$T/en.log" "RESUME-ONE build session $A" 600 && ! grep -q 'resume ceiling' "$T/en.log" \
+  && ok "NEG (e) the build fits a 64 GiB host: resumed, not killed" || no "NEG (e): $(tail -2 "$T/en.log")"
+stop
+
+# (f) the danger floor: two builds paused, RAW free under DANGER_KB (512 MiB). Even with nothing resumed, the largest is
+# SIGKILLed at once -- the last line of defence before pageout_deadman, which no RESUME-ONE wait (STUCK rounds) would beat.
+build 16000000 0; A=$BP; build 7000000 0; Bb=$BP; echo $((16000000 + 7000000 + 300000)) > "$T/base"   # ~300 MiB raw free
+DANGER_KB=524288 start "$S" "$T/f.log"
+if waitlog "$T/f.log" "KILL build session $A" 600; then
+  grep -q 'danger floor' "$T/f.log" && ok "(f) raw free under the danger floor: the largest killed at once" \
+    || no "(f) killed but not for the danger floor: $(tail -2 "$T/f.log")"
+  ! grep -q RESUME-ONE "$T/f.log" && ok "(f) no build was resumed before the danger kill" || no "(f) a RESUME-ONE preceded it"
+  sleep 1; ! alive "$A" && alive "$Bb" && ok "(f) the largest is gone, the smaller lives" \
+    || no "(f) A alive=$(alive "$A" && echo y) B alive=$(alive "$Bb" && echo y)"
+else no "(f) never killed under the danger floor: $(tail -2 "$T/f.log")"; fi
 stop
 [ $bad = 0 ] && echo "PASS" || echo "FAILED"; exit $bad
