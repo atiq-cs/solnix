@@ -2,7 +2,8 @@
 # test-memguard.sh -- services.solnix-memguard (modules/config/solnix-memguard.{nix,sh}).
 #  eval (floki; any host with nix): the opportunistic builder turns the guard on and requires it (require_all, restart_on
 #    restart); idle/dedicated builders and a private host have no guard; the guard alone can be turned on; its environment
-#    follows the options and nix's build-users-group. NEG: build-users-group "" is rejected.
+#    follows the options and nix's build-users-group. NEG: build-users-group "" is rejected. The ARC cap
+#    (services.zfs.arcMaxMiB) renders a /etc/system.d fragment with zfs_arc_max in hex bytes; null writes nothing.
 #  run (an illumos host, MG_RUN=1, as an unprivileged user): `solnix-memguard list` against a fake passwd/group whose build
 #    group holds the CALLER's own uid/gid (so the caller's processes are the "builds"): a child of this test is listed,
 #    every listed pid is the build user's, init is not; a uid-0 user named <group>N and a user not named <group>N are no
@@ -56,4 +57,8 @@ want "private host: no builder, no guard" '^false$' 'c.smf.services ? solnix-mem
 want "opportunistic, guard turned off: the builder does not require it" '^\[false,\[\]\]$' "[ (c.smf.services ? solnix-memguard) ($dep) ]" "{ $O services.solnix-memguard.enable = false; }"
 want "the guard alone (no builder): on, with nix's group" '"MG_GROUP":"nixbld"' 'c.smf.services.solnix-memguard.environment' '{ services.solnix-memguard.enable = true; }'
 want "NEG build-users-group \"\" rejected" 'needs nix.settings.build-users-group' 'c.system.assertionsChecked' '{ services.solnix-memguard.enable = true; nix.settings.build-users-group = ""; }'
+# The ARC cap (CAUSE 2 of the lixi pageout_deadman panic: a low zfs_arc_max lets reclaim win the swap-on-zvol race).
+want "ARC cap: 4096 MiB renders a system.d fragment, zfs_arc_max as hex bytes" '^"\* ZFS ARC cap .*4096 MiB.*\\nset zfs:zfs_arc_max = 0x100000000\\n"$' 'c.environment.generatedEtc."system.d/solnix-arc-cap"' '{ services.zfs.arcMaxMiB = 4096; }'
+want "ARC cap: default (null) writes no fragment" '^false$' 'c.environment.generatedEtc ? "system.d/solnix-arc-cap"' '{ }'
+want "ARC cap: 1024 MiB renders 0x40000000" 'set zfs:zfs_arc_max = 0x40000000' 'c.environment.generatedEtc."system.d/solnix-arc-cap"' '{ services.zfs.arcMaxMiB = 1024; }'
 [ $bad = 0 ] && echo "PASS" || echo "FAILED"; exit $bad
