@@ -36,8 +36,9 @@ let
   # wezterm stays crisp because it draws braille itself (its custom_block_glyphs), bypassing the font.
   #
   # The fix teaches cosmic-term to do the same: the cosmic-term-braille-fixup.py prep hook (below) patches the
-  # vendored cryoglyph (cosmic's glyphon text renderer) to rasterize U+2800-28FF as a cell-filled 2x4 dot grid
-  # rather than taking the font glyph.  That is font-agnostic, so the terminal keeps the maintainer's preferred
+  # vendored iced_tiny_skia text renderer (the backend solnix runs cosmic-term with, ICED_BACKEND=tiny-skia) to
+  # rasterize U+2800-28FF as a cell-filled 2x4 dot grid rather than taking the font glyph.  That is
+  # font-agnostic, so the terminal keeps the maintainer's preferred
   # face.  FiraCode Nerd Font Mono is that face (the mono it uses in wezterm, GNOME, VS Code and kmscon); its
   # monospaced variant is named here so cosmic-text treats it as the mono primary.  cosmic-config reads this as
   # the system default for the key when the user has set no override (libcosmic cosmic-config get ->
@@ -84,7 +85,7 @@ in
   # Noto pair (noto-fonts has no CJK), which this list carried before fonts.nix. fontdb (cosmic-text) reads
   # /etc/fonts/fonts.conf and its includes itself, so COSMIC and fontconfig programs see the same fonts.
   # nerd-fonts-fira-code is cosmic-term's default terminal face (see cosmicTermFontDefault above); braille there
-  # comes from the cryoglyph fixup, not the font, so the face needs no braille glyph.
+  # comes from the iced_tiny_skia fixup, not the font, so the face needs no braille glyph.
   fonts.packages = with s; [ fira noto-fonts open-sans noto-fonts-cjk-sans noto-fonts-cjk-serif nerd-fonts-fira-code ];
   fonts.enableDefaultPackages = lib.mkDefault true;
   # NixOS graphical-desktop.nix: services.speechd (Firefox's Web Speech API, screen readers).
