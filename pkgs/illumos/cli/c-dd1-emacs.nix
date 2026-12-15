@@ -1,7 +1,7 @@
 # cli/c-dd1-emacs.nix -- the TLS stack GNU Emacs needs, for the maintainer's nix-config (lane dd1, 2026-11-18): nettle here; GnuTLS
 # and emacs follow (GnuTLS waits on a B18 allowlist review of two upstream test keys). drv pnames and versions are the x86 queue jobs'. Sources and flags are nixpkgs
 # f4a03c0's, pinned by sha256 (equal to nixpkgs' flat hashes, measured). A new file, so no served drv moves; x86 only, as ./c-dd1.nix.
-{ mkSrcPkg, world, chk, hostTools, gnum4, gmp6, ... }:
+{ mkSrcPkg, world, chk, hostTools, gnum4, gmp6, ncurses, zlib, ... }:
 {
   # nettle (LGPL-3.0-or-later or GPL-2.0-or-later): the low-level crypto library GnuTLS uses, as nixpkgs (--enable-fat). Its
   # solaris arm sets libdir lib/64; the store layout is lib/amd64. Check: sha256 of "abc" through nettle-hash, and a hogweed link.
@@ -17,6 +17,38 @@
       gmake -j''${NIX_BUILD_CORES:-4}; gmake check; gmake install
       ${chk ''printf abc | "$out/bin/nettle-hash" -a sha256'' "ba7816bf ?8f01cfea ?414140de ?5dae2223 ?b00361a3 ?96177a9c ?b410ff61 ?f20015ad"}
       ls "$out/lib/amd64/libhogweed.so.6" "$out/lib/amd64/pkgconfig/nettle.pc" > /dev/null
+    '';
+  };
+
+  # emacs-nox (GPL-3.0-or-later): terminal GNU Emacs (no X/GTK), the maintainer's editor.  emacs
+  # 30.2 names illumos through its `solaris` opsys (configure.ac), which sets the right
+  # LIBS_SYSTEM=-lsocket -lnsl.  Built nox: --with-x-toolkit=no --without-x and every image/
+  # sound/IPC/TLS option off, so the heavy GTK/cairo/image/gnutls closure never enters.  The
+  # portable dumper (--with-dumping=pdumper, the default since emacs 27) runs temacs on the
+  # builder to write emacs.pdmp; no unexec, which illumos never supported.  native-compilation
+  # off (it needs libgccjit, a later want); bignums use the bundled mini-gmp (--without-libgmp,
+  # so no gmp in the runtime closure).  MAKEINFO=no skips the texinfo manuals.  -D__EXTENSIONS__:
+  # emacs' process and terminal code uses the XPG/__EXTENSIONS__-gated struct members on illumos.
+  emacs-nox = mkSrcPkg {
+    pname = "emacs-nox"; version = "30.2";
+    src = { url = "https://ftpmirror.gnu.org/gnu/emacs/emacs-30.2.tar.xz";
+            sha256 = "b3f36f18a6dd2715713370166257de2fae01f9d38cfe878ced9b1e6ded5befd9"; };
+    deps = [ world ncurses zlib ];
+    nativeTools = hostTools;
+    build = ''
+      CFLAGS="-O2 -D__EXTENSIONS__" ./configure --prefix="$out" \
+        --with-x-toolkit=no --without-x --without-ns --with-dumping=pdumper \
+        --without-sound --without-dbus --without-gsettings --without-gconf --without-selinux \
+        --without-gnutls --without-xml2 --without-libgmp --without-native-compilation \
+        --without-harfbuzz --without-cairo --without-gpm --without-xpm --without-png \
+        --without-jpeg --without-gif --without-tiff --without-lcms2 --without-rsvg \
+        --without-webp --without-imagemagick --without-mailutils --disable-build-details \
+        MAKEINFO=no
+      gmake -j''${NIX_BUILD_CORES:-4}; gmake install
+      # the TTY emacs loads its own pdmp and runs a trivial batch form to prove the dump is good
+      ${chk ''"$out/bin/emacs" --version'' "^GNU Emacs 30\\.2"}
+      ${chk ''"$out/bin/emacs" -Q --batch --eval '(princ (+ 40 2))' '' "^42$"}
+      ls "$out/libexec/emacs/30.2/"*"/emacs-"*".pdmp" > /dev/null || { echo "FATAL: no emacs pdmp (dump failed)" >&2; exit 1; }
     '';
   };
 }

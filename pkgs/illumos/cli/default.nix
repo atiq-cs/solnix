@@ -119,7 +119,7 @@ let
   # qnew5: idle1's ranked leaves (a new file, so no served drv moves); x86 only, as c11
   c12 = if gtkMeson == null then { } else import ./c-qnew5.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c4) perl; inherit (ti) texinfo;
     inherit (c10) lzip; inherit (c7) groff; inherit gtkMeson; });
-  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1p // cddf1p // cdd1n // cdd1b // ca6 // cport1 // cport3 // crq2 // crq3;   # c11, c12, cdd1, cdd1e, cdd1p, cddf1p, cdd1n, cdd1b, ca6, cport1, cport3, crq2, crq3: on this line, so the `in` line other lanes edit stays main's
+  data = import ./data.nix h // c11 // c12 // cdd1 // cdd1e // cdd1net // cdd1p // cborg1 // cddf1p // cdd1n // cdd1b // ca6 // cport1 // cport3 // crq2 // crq3;   # c11, c12, cdd1, cdd1e, cdd1net, cdd1p, cborg1, cddf1p, cdd1n, cdd1b, ca6, cport1, cport3, crq2, crq3: on this line, so the `in` line other lanes edit stays main's
   # rq2: the recipes2 lane's data/install leaves of the x86 queue (a new file, so no served drv moves); x86 only, as c11
   crq2 = if gtkMeson == null then { } else import ./c-rq2.nix (h // { inherit (c5) python3; inherit gtkMeson; });
   # rq3: the recipes2 lane's C/C++ tool leaves of the x86 queue (a new file, so no served drv moves); x86 only, as c11
@@ -144,6 +144,11 @@ let
   cdd1p = if gtkMeson == null then { } else let p = pdd1; apps = [ "git-filter-repo" "s3cmd" "tldr" "nixpkgs-review" "httpie" "pipx" "urlscan" ]; in
     builtins.listToAttrs (map (n: { name = if builtins.elem n apps then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p))
     // ctg1 // cport1p;
+  # clitools1: borgbackup + its Cython/msgpack (C-ext deps lz4/zstd/xxhash/openssl); a new file, so no served drv moves; x86 only, as cdd1p
+  cborg1 = if gtkMeson == null then { } else let
+      p = import ./py-borg1.nix { inherit (python) buildPythonPackage buildPythonApplication setuptools wheel packaging; inherit chk;
+        inherit (pdd1) setuptools-scm; inherit (base) openssl; inherit (base.nixChain) zstd; inherit (ca6) lz4; inherit (c5) xxhash; };
+    in builtins.listToAttrs (map (n: { name = if n == "borgbackup" then n else "python3.13-${n}"; value = p.${n}; }) (builtins.attrNames p));
   # ddf1: huggingface-hub (the `hf` CLI) + the pure-Python library tree it needs (httpx/typer/fsspec stacks; a new
   # file, so no served drv moves); x86 only, as cdd1p.  tqdm/pyyaml come from the py-tools2 library set, the rest from pdd1.
   cddf1p = if gtkMeson == null then { } else let
@@ -170,6 +175,8 @@ let
   # dd1: nettle (and later gnutls + emacs), a new file, so no served drv moves; x86 only, as c11
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
+  # clitools1: mosh (its protobuf/abseil-cpp are c10, x86 only); a new file, so no served drv moves
+  cdd1net = if gtkMeson == null then { } else import ./c-dd1-net.nix (h // { inherit (c10) protobuf abseil-cpp; inherit (c4) perl; inherit (base) openssh; });
   # dd1: C and script tools of the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c11
   cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
     inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });
