@@ -2248,6 +2248,16 @@ in
     inherit (srcPkgs.nixChain) cacert; inherit graphics gtk; inherit (srcPkgs) openssl;
     tools = hostfixTools; inherit (cliBase) python3; inherit (srcPkgs) bash;
   };
+  # Zed (zed-editor 1.25.3, the Rust GUI editor), built Wayland-only on the Mesa wgpu/Vulkan
+  # stack (gpui_wgpu over wgpu 30, the same path cosmic-term-wgpu proved).  Its own subdir
+  # (graphics/zed) so a Zed edit does not move the COSMIC or WezTerm outputs.  See that dir's
+  # zed.nix and the sibling scripts for the X11-free / wgpu-illumos / no-webrtc handling.
+  zed-editor = import ./graphics/zed/zed.nix {
+    rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;
+    inherit (srcPkgs.nixChain) cacert; inherit graphics gtk; inherit (srcPkgs) openssl;
+    inherit (cli) vulkan-loader; inherit (graphics) mesa;
+    tools = hostfixTools; inherit (cliBase) python3; inherit (srcPkgs) bash;
+  };
   # cosmic-settings-daemon with the display backlight on illumos (./csd-backlight-illumos.py): it reads and
   # writes i915's /dev/backlight/<name>/<attr> nodes where Linux uses udev, sysfs and logind. Set here, not in
   # graphics/, for the reason cosmic-term below is.
