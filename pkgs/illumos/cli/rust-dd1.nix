@@ -28,4 +28,14 @@ in {
       cp contrib/helix.png "$out/share/icons/hicolor/256x256/apps/helix.png"
     '';
     check = chk ''"$out/bin/hx" --version && HOME="$W" "$out/bin/hx" --health 2>&1 | head -12'' "helix 25\\.07\\.1"; };
+
+  # starship (ISC): the cross-shell prompt (the maintainer's shell prompt).  Built without default
+  # features: "battery" pulls starship-battery, which has no illumos backend (its battery crate
+  # supports only linux/macos/windows/freebsd/dragonfly), and "notify" pulls notify-rust -> zbus,
+  # whose unix peer-credentials code has no illumos arm (the same blocker that keeps cargo-watch
+  # out, ./rust.nix).  Dropping both loses only the optional `battery` prompt module and the
+  # command-duration desktop notification; the prompt itself is unaffected.  Check: --version.
+  starship = pkg { vendorHash = fake; pname = "starship"; version = "1.28.0"; src = gh "starship/starship" "refs/tags/v1.28.0" "e9446b85b4cccba158637bbd2b1106d80a85b129f5f3b86605993963174271be";
+    bins = "starship"; noDefault = true;
+    check = chk ''"$out/bin/starship" --version'' "^starship 1\\.28\\.0"; };
 }
