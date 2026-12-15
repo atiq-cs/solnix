@@ -1204,7 +1204,7 @@ let
       ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}; . ${./illumos-bin.sh}"}
       mkdir -p "$out/bin"
       cp "$src" hold-dgpu.c
-      gcc -O2 -Wall -Werror -D__EXTENSIONS__ -I"$libdrm/include/libdrm" -o "$out/bin/hold-dgpu" hold-dgpu.c \
+      gcc -O2 -Wall -Werror -D__EXTENSIONS__ -I"$libdrm/include" -I"$libdrm/include/libdrm" -o "$out/bin/hold-dgpu" hold-dgpu.c \
         -L"$libdrm/lib/amd64" -ldrm -Wl,-R,"$libdrm/lib/amd64" -Wl,-R,${libc}/lib/amd64
       # -h prints the usage (no GPU touched), so the build can prove the
       # binary runs and links.  A runtime attach needs the dGPU, so stop here.
