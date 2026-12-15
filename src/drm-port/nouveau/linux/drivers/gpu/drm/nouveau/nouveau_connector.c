@@ -49,6 +49,8 @@
 #include <nvif/class.h>
 #include <nvif/if0011.h>
 
+static int nouveau_connector_get_modes(struct drm_connector *connector);
+
 struct drm_display_mode *
 nouveau_conn_native_mode(struct drm_connector *connector)
 {
@@ -410,7 +412,6 @@ static struct nouveau_encoder *
 nouveau_connector_ddc_detect(struct drm_connector *connector)
 {
 	struct drm_device *dev = connector->dev;
-	struct nouveau_drm *drm = nouveau_drm(dev);
 	struct pci_dev *pdev = to_pci_dev(dev->dev);
 	struct nouveau_connector *conn = nouveau_connector(connector);
 	struct nouveau_encoder *nv_encoder = NULL, *found = NULL;
@@ -420,10 +421,6 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 
 	drm_connector_for_each_possible_encoder(connector, encoder) {
 		nv_encoder = nouveau_encoder(encoder);
-		NV_WARN(drm, "EDIDDBG ddc_detect [%s] encoder dcb_type=%d i2c=%s constructed=%d\n",
-			connector->name, nv_encoder->dcb->type,
-			nv_encoder->i2c ? "yes" : "NULL",
-			nvif_object_constructed(&nv_encoder->outp.object));
 
 		if (nvif_object_constructed(&nv_encoder->outp.object)) {
 			enum nvif_outp_detect_status status;
@@ -438,8 +435,6 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 				return nv_encoder;
 			} else {
 				status = nvif_outp_detect(&nv_encoder->outp);
-				NV_WARN(drm, "EDIDDBG ddc_detect [%s] nvif_outp_detect status=%d (0=NOT_PRESENT 1=PRESENT 2=UNKNOWN)\n",
-					connector->name, status);
 				switch (status) {
 				case PRESENT:
 					return nv_encoder;
@@ -459,13 +454,8 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 					 * the presence test, exactly as a
 					 * successful DDC read means connected.
 					 */
-					if (!nv_encoder->i2c) {
-						NV_WARN(drm, "EDIDDBG ddc_detect [%s] UNKNOWN+no-i2c -> returning encoder (will force edid_get)\n",
-							connector->name);
+					if (!nv_encoder->i2c)
 						return nv_encoder;
-					}
-					NV_WARN(drm, "EDIDDBG ddc_detect [%s] UNKNOWN but has i2c -> falling to DDC probe\n",
-						connector->name);
 					break;
 				default:
 					WARN_ON(1);
@@ -586,6 +576,65 @@ nouveau_connector_set_edid(struct nouveau_connector *nv_connector,
 	}
 }
 
+/* Rebuild connector->modes from the cached EDID when a connected detect finds
+ * the mode list empty.
+ *
+ * The DRM probe helper (drm_helper_probe_single_connector_modes, the
+ * .fill_modes vfunc) is the only path that calls .get_modes to populate the
+ * connector's mode list, and the GETCONNECTOR ioctl invokes it only when the
+ * caller holds DRM master.  A transient-disconnect probe prunes the whole mode
+ * list (drm_probe_helper.c, the connector_status_disconnected branch), after
+ * which an async HPD re-detect or a non-master GETCONNECTOR re-detect reports
+ * the sink connected again but never refills the modes.  The connector then
+ * sits connected with an empty mode list, and modetest -c returns 0 modes on
+ * every probe after the first.
+ *
+ * Repopulate the list here from the EDID nouveau already has, so a connected
+ * TMDS/HDMI connector always exposes its modes, independent of DRM master.
+ * Act only when the list is empty: a full fill_modes probe marks the existing
+ * modes stale (not removed) before calling detect, so the list is non-empty
+ * there and this refill stands aside, leaving fill_modes to do its complete
+ * add/validate/prune pass.  This mirrors fill_modes' add and prune steps for
+ * the one validation this sink needs: a TMDS output has interlace_allowed ==
+ * false, so interlaced EDID modes are rejected exactly as the full probe helper
+ * rejects them.  The caller holds mode_config.mutex (detect runs from
+ * fill_modes, the HPD work, or the poll worker, all of which take it), the lock
+ * drm_connector_list_update and drm_mode_prune_invalid require.
+ */
+static void
+nouveau_connector_refill_modes(struct drm_connector *connector)
+{
+	struct nouveau_connector *nv_connector = nouveau_connector(connector);
+	struct drm_device *dev = connector->dev;
+	struct drm_display_mode *mode;
+
+	if (!nv_connector->edid || !nv_connector->detected_encoder)
+		return;
+	if (!list_empty(&connector->modes))
+		return;
+
+	/* get_modes adds the EDID modes to probed_modes; list_update moves
+	 * them into the (empty) modes list. */
+	nouveau_connector_get_modes(connector);
+	drm_connector_list_update(connector);
+
+	/* Reject modes the sink can't drive.  A TMDS connector sets
+	 * interlace_allowed == false, which is the only rejection this sink's
+	 * EDID triggers (the three 1920x1080i CEA modes); everything else,
+	 * including the native 4K, is valid. */
+	list_for_each_entry(mode, &connector->modes, head) {
+		if (mode->status != MODE_OK)
+			continue;
+		if ((mode->flags & DRM_MODE_FLAG_INTERLACE) &&
+		    !connector->interlace_allowed)
+			mode->status = MODE_NO_INTERLACE;
+		else if ((mode->flags & DRM_MODE_FLAG_DBLSCAN) &&
+			 !connector->doublescan_allowed)
+			mode->status = MODE_NO_DBLESCAN;
+	}
+	drm_mode_prune_invalid(dev, &connector->modes, false);
+}
+
 static enum drm_connector_status
 nouveau_connector_detect(struct drm_connector *connector, bool force)
 {
@@ -616,8 +665,6 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 	}
 
 	nv_encoder = nouveau_connector_ddc_detect(connector);
-	NV_WARN(drm, "EDIDDBG detect [%s] ddc_detect returned %s\n",
-		connector->name, nv_encoder ? "encoder" : "NULL");
 	if (nv_encoder) {
 		struct edid *new_edid = NULL;
 
@@ -643,9 +690,6 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 				new_edid = NULL;
 				ret = nvif_outp_edid_get(&nv_encoder->outp,
 							 (u8 **)&new_edid);
-				NV_WARN(drm, "EDIDDBG detect [%s] edid_get attempt %d ret=%d new_edid=%s\n",
-					connector->name, attempt, ret,
-					new_edid ? "set" : "NULL");
 				if (ret > 0 && new_edid)
 					break;
 				kfree(new_edid);
@@ -653,15 +697,11 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 			}
 			if (!new_edid) {
 				if (nv_connector->edid) {
-					NV_WARN(drm, "EDIDDBG detect [%s] edid_get failed x3, RETAINING cached edid -> connected\n",
-						connector->name);
 					nouveau_connector_set_encoder(connector,
 								      nv_encoder);
 					conn_status = connector_status_connected;
 					goto out;
 				}
-				NV_WARN(drm, "EDIDDBG detect [%s] edid_get failed x3, NO cached edid -> disconnected\n",
-					connector->name);
 				return connector_status_disconnected;
 			}
 		}
@@ -735,8 +775,11 @@ detect_analog:
 	if (!nv_connector->edid)
 		drm_dp_cec_unset_edid(&nv_connector->aux);
 
-	NV_WARN(drm, "EDIDDBG detect [%s] returning conn_status=%d (1=connected 2=disconnected 3=unknown) edid=%s\n",
-		connector->name, conn_status, nv_connector->edid ? "cached" : "none");
+	/* A connected connector must expose its modes even when the probe
+	 * helper's master-gated refill does not run; rebuild them from the
+	 * cached EDID here.  See nouveau_connector_refill_modes. */
+	if (conn_status == connector_status_connected)
+		nouveau_connector_refill_modes(connector);
 
 	pm_runtime_mark_last_busy(dev->dev);
 	pm_runtime_put_autosuspend(dev->dev);
@@ -1039,14 +1082,7 @@ nouveau_connector_get_modes(struct drm_connector *connector)
 	}
 
 	if (nv_connector->edid) {
-		NV_WARN(drm, "EDIDDBG get_modes [%s] edid=%p extensions=%u (blocks=%u, size=%u)\n",
-			connector->name, nv_connector->edid,
-			nv_connector->edid->extensions,
-			nv_connector->edid->extensions + 1,
-			(nv_connector->edid->extensions + 1) * 128);
 		ret = drm_add_edid_modes(connector, nv_connector->edid);
-		NV_WARN(drm, "EDIDDBG get_modes [%s] drm_add_edid_modes returned %d\n",
-			connector->name, ret);
 	} else
 	if (nv_encoder->dcb->type == DCB_OUTPUT_LVDS &&
 	    (nv_encoder->dcb->lvdsconf.use_straps_for_mode ||

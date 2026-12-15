@@ -887,20 +887,13 @@ static int
 r535_outp_detect(struct nvkm_outp *outp)
 {
 	const struct nvkm_rm_api *rmapi = outp->disp->rm.objcom.client->gsp->rm->api;
-	int ret, cs_ret;
+	int ret;
 
-	ret = cs_ret = rmapi->disp->get_connect_state(outp->disp, outp->index);
+	ret = rmapi->disp->get_connect_state(outp->disp, outp->index);
 	if (ret == 1) {
 		ret = r535_outp_dfp_get_info(outp);
-		nvkm_warn(&outp->disp->engine.subdev,
-			  "EDIDDBG r535_outp_detect idx=%d connect_state=%d dfp_get_info=%d\n",
-			  outp->index, cs_ret, ret);
 		if (ret == 0)
 			ret = 1;
-	} else {
-		nvkm_warn(&outp->disp->engine.subdev,
-			  "EDIDDBG r535_outp_detect idx=%d connect_state=%d (no dfp_get_info)\n",
-			  outp->index, cs_ret);
 	}
 
 	return ret;

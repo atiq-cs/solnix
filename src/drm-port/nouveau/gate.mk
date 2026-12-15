@@ -78,7 +78,6 @@ KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genun
 
 $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch \
             $(HERE)/port/ttm-tt-nocopyswap.patch $(HERE)/port/drm-gem-ttm-dumb-map.patch \
-            $(HERE)/port/drm-edid-debug.patch \
             $(PORT)/i915/obsd-minorindex.patch $(PORT)/i915/obsd-jiffies.patch \
             $(PORT)/dmabuf/obsd-primeimport.patch
 	mkdir -p $(W)
@@ -98,8 +97,6 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/ttm-tt-nocopyswap.patch
 	# drm_gem_ttm_dumb_map_offset: OpenBSD left it a STUB; fill in the real dumb-map path (MAP_DUMB).
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/drm-gem-ttm-dumb-map.patch
-	# TEMPORARY (lane edidmodes2): drm_warn tracing of the EDID->modes path (tag EDIDDBG).  Remove with the fix.
-	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/drm-edid-debug.patch
 	# drmopen leaves drm_minor.index the xarray key, so the minors leave drm_minors_xa (as i915-driver.nix).
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-minorindex.patch
 	# jiffies read from lbolt on each use (as i915-driver.nix).
