@@ -9,6 +9,8 @@ has an illumos arm for it):
 - collection/gpu/illumos.rs (new) + collection.rs: with the "gpu" feature, the memory widget gets a row per GPU from
   sysinfo's Gpus (the nvidia driver's nvidia:N:mem kstat, which never wakes the GPU), only while the reading is fresh;
   a GPU that RTD3 has off, or whose RM is down, gets no row, as Linux bottom drops a GPU that isn't awake.  No NVML.
+  It also reads the nouveau driver's nouveau:0:mem {used, total} kstat (the dGPU under NVK, which sysinfo's Gpus does
+  not know) the same way, passively; nouveau publishes 0/0 when the GPU is parked cold, so that read drops the row too.
 
 diff -ruN a/src/collection/memory/arc.rs b/src/collection/memory/arc.rs
 --- a/src/collection/memory/arc.rs
@@ -254,28 +256,102 @@ diff -ruN a/src/collection/gpu.rs b/src/collection/gpu.rs
 diff -ruN a/src/collection/gpu/illumos.rs b/src/collection/gpu/illumos.rs
 --- a/src/collection/gpu/illumos.rs
 +++ b/src/collection/gpu/illumos.rs
-@@ -0,0 +1,46 @@
-+//! GPU memory on illumos, from sysinfo's `Gpus`.
+@@ -0,0 +1,131 @@
++//! GPU memory on illumos, from sysinfo's `Gpus` and the nouveau kstat.
 +//!
 +//! sysinfo's illumos backend reads the nvidia driver's `nvidia:N:mem` kstat,
 +//! which never wakes the GPU.  A GPU whose resource manager is down (powered
 +//! off by runtime D3, or never opened) has a total but no used value; it gets
 +//! no row, as Linux bottom drops a GPU that isn't awake.
++//!
++//! sysinfo does not know the nouveau driver, so the NVK dGPU is read directly
++//! from its `nouveau:0:mem` {used, total} kstat through libkstat.  nouveau
++//! publishes those bytes only while the GPU is attached and GSP-RM manages it;
++//! parked cold it reports 0/0 without touching the hardware, so the read never
++//! wakes the GPU and a 0 total drops the row, as for the nvidia path.
 +
 +use std::num::NonZeroU64;
 +
 +use crate::collection::memory::MemData;
 +
 +/// One `(name, MemData)` per GPU with a fresh memory reading, for the memory
-+/// widget.  `gpus` is refreshed here.
++/// widget: sysinfo's Gpus (the nvidia driver) plus the nouveau dGPU.  `gpus`
++/// is refreshed here.
 +pub fn get_gpu_memory(gpus: &mut sysinfo::Gpus) -> Vec<(String, MemData)> {
 +    gpus.refresh(true);
-+    gpus.iter()
++    let mut rows: Vec<(String, MemData)> = gpus
++        .iter()
 +        .filter_map(|gpu| {
 +            let row = memory_row(gpu.total_memory(), gpu.used_memory())?;
 +            Some((gpu.model().unwrap_or("GPU").to_owned(), row))
 +        })
-+        .collect()
++        .collect();
++    if let Some((used, total)) = nouveau_vram() {
++        if let Some(row) = memory_row(Some(total), Some(used)) {
++            rows.push((NOUVEAU_MODEL.to_owned(), row));
++        }
++    }
++    rows
++}
++
++/// The dGPU label.  nouveau:0 is the NVK-bound discrete GPU on the hybrid
++/// laptops in scope (lixi: an RTX 3080 Ti Laptop GPU, a GA103).
++const NOUVEAU_MODEL: &str = "RTX 3080 Ti (NVK GA103)";
++
++/// `(used, total)` VRAM bytes from the `nouveau:0:mem` kstat, or `None` when
++/// nouveau publishes nothing (not loaded) or a zero total (the dGPU is parked
++/// cold or its GSP-RM is down).  Reading the kstat never wakes the GPU:
++/// nouveau fills it passively and reports 0 when cold.
++fn nouveau_vram() -> Option<(u64, u64)> {
++    use std::ffi::{CStr, c_char, c_int, c_void};
++
++    #[link(name = "kstat")]
++    unsafe extern "C" {
++        fn kstat_open() -> *mut c_void;
++        fn kstat_close(kc: *mut c_void) -> c_int;
++        fn kstat_lookup(
++            kc: *mut c_void, module: *const c_char, instance: c_int, name: *const c_char,
++        ) -> *mut c_void;
++        fn kstat_read(kc: *mut c_void, ksp: *mut c_void, buf: *mut c_void) -> c_int;
++        fn kstat_data_lookup(ksp: *mut c_void, name: *const c_char) -> *mut c_void;
++    }
++
++    #[repr(C)]
++    struct KstatNamed {
++        name: [c_char; 31],
++        data_type: u8,
++        value: u64,
++    }
++    const KSTAT_DATA_UINT64: u8 = 4;
++
++    fn value(ksp: *mut c_void, name: &CStr) -> u64 {
++        // SAFETY: ksp is a kstat that kstat_read() has filled, and
++        // kstat_data_lookup() returns null or a pointer to one of its named
++        // statistics.
++        let named = unsafe { kstat_data_lookup(ksp, name.as_ptr()) };
++        match unsafe { named.cast::<KstatNamed>().as_ref() } {
++            Some(named) if named.data_type == KSTAT_DATA_UINT64 => named.value,
++            _ => 0,
++        }
++    }
++
++    // SAFETY: every pointer passed is either one libkstat returned (checked
++    // for null) or a NUL-terminated literal, and kc is closed once, after its
++    // last use.
++    unsafe {
++        let kc = kstat_open();
++        if kc.is_null() {
++            return None;
++        }
++        let ksp = kstat_lookup(kc, c"nouveau".as_ptr(), 0, c"mem".as_ptr());
++        let vram = if !ksp.is_null() && kstat_read(kc, ksp, std::ptr::null_mut()) != -1 {
++            Some((value(ksp, c"used"), value(ksp, c"total")))
++        } else {
++            None
++        };
++        kstat_close(kc);
++        vram
++    }
 +}
 +
 +fn memory_row(total: Option<u64>, used: Option<u64>) -> Option<MemData> {
@@ -299,5 +375,16 @@ diff -ruN a/src/collection/gpu/illumos.rs b/src/collection/gpu/illumos.rs
 +        // no reading at all, or a zero total
 +        assert!(memory_row(None, None).is_none());
 +        assert!(memory_row(Some(0), Some(0)).is_none());
++    }
++
++    #[test]
++    fn nouveau_cold_gpu_drops_its_row() {
++        // nouveau publishes used=0,total=0 when the dGPU is parked cold; a
++        // zero total drops the row, as for the nvidia path.
++        assert!(memory_row(Some(0), Some(0)).is_none());
++        // attached: a 16 GiB dGPU with 1 GiB in use gets a row.
++        let row = memory_row(Some(16 << 30), Some(1 << 30)).unwrap();
++        assert_eq!(row.total_bytes.get(), 16 << 30);
++        assert_eq!(row.used_bytes, 1 << 30);
 +    }
 +}

@@ -348,6 +348,29 @@ nouveau_glue_gsp_managed(struct drm_device *dev)
 }
 
 /*
+ * The dGPU's VRAM, kstat nouveau:<inst>:mem {used, total}: *totalp is the
+ * VRAM nouveau exposes to clients (drm->gem.vram_available, the "VRAM: N
+ * MiB" the driver logs at attach, equal to the NVIF ram_user), *usedp the
+ * bytes the TTM VRAM manager has handed out (ttm_resource_manager_usage,
+ * the same value NOUVEAU_GETPARAM_VRAM_USED returns).  Both read driver
+ * state already in memory: no MMIO, so the call never touches the GPU and
+ * never wakes it.  The caller must only call this while the drm attach is
+ * up (nouveau_illumos.c guards it on il_drm_state and GSP-RM being
+ * managed); dev must be that attach's drm_device.
+ */
+void
+nouveau_glue_vram(struct drm_device *dev, uint64_t *usedp, uint64_t *totalp)
+{
+	struct nouveau_drm *drm = nouveau_drm(dev);
+	struct ttm_resource_manager *vram_mgr =
+	    ttm_manager_type(&drm->ttm.bdev, TTM_PL_VRAM);
+
+	*totalp = drm->gem.vram_available;
+	*usedp = vram_mgr != NULL ?
+	    (uint64_t)ttm_resource_manager_usage(vram_mgr) : 0;
+}
+
+/*
  * DRM_NOUVEAU_NVIF, which Linux serves outside the drm ioctl table
  * (nouveau_drm_ioctl, the driver's unlocked_ioctl): the argument is
  * variable-length, so nouveau_abi16_ioctl copies it in and out itself from

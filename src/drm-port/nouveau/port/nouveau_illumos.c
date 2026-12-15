@@ -49,6 +49,11 @@
  *   kstat nouveau:<inst>:pm {d3, d3cold, offs, ons}: 1 while the GPU is in
  *     D3hot, 1 while its slot is cut, and the runtime power-offs and
  *     power-ons so far.
+ *   kstat nouveau:<inst>:mem {used, total}: the dGPU's VRAM in bytes, read
+ *     passively (nouveau_il_mem_update): nonzero only while the attach is up
+ *     and GSP-RM manages the GPU, 0 when it is parked cold.  The read never
+ *     touches the hardware, so a reader (btm's memory widget) cannot wake
+ *     the GPU.
  */
 #include <sys/types.h>
 #include <sys/modctl.h>
@@ -87,6 +92,7 @@ extern int nouveau_glue_bo_map(dev_t, uint64_t, size_t, void **, uint64_t *,
     size_t *, int *, void **);
 extern void nouveau_glue_bo_unmap(void *);
 extern int nouveau_glue_gsp_managed(struct drm_device *);
+extern void nouveau_glue_vram(struct drm_device *, uint64_t *, uint64_t *);
 extern int nouveau_glue_nvif(dev_t, void *, uint32_t);
 extern void nouveau_glue_dmabuf_register(dev_info_t *, major_t, int);
 extern int nouveau_glue_dmabuf_open(uint32_t);
@@ -142,6 +148,7 @@ struct nouveau_il {
 	int			il_drmunit;	/* drm_cd unit */
 	kstat_t			*il_intr_ks;	/* nouveau:<inst>:intr */
 	kstat_t			*il_gsp_ks;	/* nouveau:<inst>:gsp */
+	kstat_t			*il_mem_ks;	/* nouveau:<inst>:mem */
 	kstat_t			*il_pm_ks;	/* nouveau:<inst>:pm */
 	uint_t			il_maps;	/* live devmap pins */
 	ddi_taskq_t		*il_pmtq;	/* off task; NULL: runpm=0 */
@@ -200,6 +207,18 @@ struct nouveau_il_gsp_kstat {
 	kstat_named_t	gk_managed;
 };
 
+/*
+ * kstat nouveau:<inst>:mem, computed at each read (nouveau_il_mem_update):
+ * the dGPU's VRAM in bytes.  Read passively, only while the drm attach is
+ * up and GSP-RM manages the GPU; when the GPU is parked cold both fields
+ * read 0 and nothing touches the hardware (nouveau_il_mem_update), so a
+ * reader such as btm never wakes it.
+ */
+struct nouveau_il_mem_kstat {
+	kstat_named_t	mk_used;
+	kstat_named_t	mk_total;
+};
+
 /* kstat nouveau:<inst>:pm, computed at each read (nouveau_il_pm_update). */
 struct nouveau_il_pm_kstat {
 	kstat_named_t	pk_d3;
@@ -256,6 +275,32 @@ nouveau_il_gsp_update(kstat_t *ks, int rw)
 	mutex_enter(&il->il_lock);
 	gk->gk_managed.value.ui32 = il->il_drm_state > 0 ?
 	    (uint32_t)nouveau_glue_gsp_managed(il->il_drm) : 0;
+	mutex_exit(&il->il_lock);
+	return (0);
+}
+
+/*
+ * ks_update for nouveau:<inst>:mem.  il_lock orders the read against the
+ * drm attach and detach, like the gsp kstat's.  The VRAM figures come only
+ * from a GPU that is attached and GSP-RM manages (gsp:managed); when it is
+ * parked cold (D3cold, no attach, or GSP down) both fields read 0 and
+ * nouveau_glue_vram is never called, so the read never touches the hardware
+ * and never wakes the GPU.  This mirrors the gsp kstat's managed guard.
+ */
+static int
+nouveau_il_mem_update(kstat_t *ks, int rw)
+{
+	struct nouveau_il *il = ks->ks_private;
+	struct nouveau_il_mem_kstat *mk = ks->ks_data;
+	uint64_t used = 0, total = 0;
+
+	if (rw == KSTAT_WRITE)
+		return (EACCES);
+	mutex_enter(&il->il_lock);
+	if (il->il_drm_state > 0 && nouveau_glue_gsp_managed(il->il_drm))
+		nouveau_glue_vram(il->il_drm, &used, &total);
+	mk->mk_used.value.ui64 = used;
+	mk->mk_total.value.ui64 = total;
 	mutex_exit(&il->il_lock);
 	return (0);
 }
@@ -538,6 +583,18 @@ nouveau_il_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		il->il_gsp_ks->ks_private = il;
 		il->il_gsp_ks->ks_update = nouveau_il_gsp_update;
 		kstat_install(il->il_gsp_ks);
+	}
+	il->il_mem_ks = kstat_create("nouveau", inst, "mem", "misc",
+	    KSTAT_TYPE_NAMED, sizeof (struct nouveau_il_mem_kstat) /
+	    sizeof (kstat_named_t), 0);
+	if (il->il_mem_ks != NULL) {
+		struct nouveau_il_mem_kstat *mk = il->il_mem_ks->ks_data;
+
+		kstat_named_init(&mk->mk_used, "used", KSTAT_DATA_UINT64);
+		kstat_named_init(&mk->mk_total, "total", KSTAT_DATA_UINT64);
+		il->il_mem_ks->ks_private = il;
+		il->il_mem_ks->ks_update = nouveau_il_mem_update;
+		kstat_install(il->il_mem_ks);
 	}
 	il->il_pm_ks = kstat_create("nouveau", inst, "pm", "misc",
 	    KSTAT_TYPE_NAMED, sizeof (struct nouveau_il_pm_kstat) /
@@ -852,6 +909,8 @@ nouveau_il_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	/* ks_update takes il_lock: delete it unlocked, before the drm goes */
 	if (il->il_gsp_ks != NULL)
 		kstat_delete(il->il_gsp_ks);
+	if (il->il_mem_ks != NULL)
+		kstat_delete(il->il_mem_ks);
 	if (il->il_pm_ks != NULL)
 		kstat_delete(il->il_pm_ks);
 	mutex_enter(&il->il_lock);
