@@ -277,6 +277,41 @@ in
         nvidia.drm.
       '';
     };
+    nvidia.extendDesktopNouveau = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The nouveau analog of nvidia.extendDesktop: extend the COSMIC desktop
+        onto a monitor on the dGPU's own HDMI/DP port, with the dGPU rendering
+        and scanning out that head itself (mode d of
+        docs/design-hybrid-graphics.md).  The session's cosmic-comp may open
+        card1 (nouveau) as well as card0
+        (COSMIC_DRM_ALLOW_DEVICES=card0,card1); the login screen stays on
+        card0.  Unlike the proprietary nvidia.extendDesktop, nothing is copied
+        through the CPU: cosmic-comp gives card1's output a target_node of
+        card1, so it renders that head's framebuffer on nouveau and nouveau
+        scans it out on its own port (src/backend/kms/surface/mod.rs
+        render_node_for_output).  The internal eDP panel stays rendered and
+        scanned out on card0/i915, unchanged.  The cross-driver
+        i915-export -> nouveau-import bridge is NOT used for this head and is
+        not ported; a window moved from the internal panel onto the external
+        head is the one case that would exercise a cross-node import, so the
+        first supervised demo is a native or mirrored external desktop.
+
+        The session opens card1 at login, which wakes the dGPU and holds it
+        for the length of the session (an open card1 client blocks nouveau's
+        idle park), so the dGPU is continuously powered and GSP-managed while
+        the session runs, not parked on idle.  The thermal guard
+        (site/solnix-nvidia-guard) stays armed with its SIGSTOP/kill/reboot
+        ladder.
+
+        SAFETY: a continuously-busy dGPU under desktop-render load is the
+        unproven thermal case (docs/design-hybrid-graphics.md section 2), so
+        this is OFF by default and is a supervised, boot-once bring-up, not a
+        daily-driver switch.  Needs nvidia.driver = "nouveau" and
+        nvidia.nouveauDisplay (card1 has no display engine without it).
+      '';
+    };
     nvidia.uvm = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -344,6 +379,23 @@ in
     message = ''
       hardware.graphics.nvidia.extendDesktop lets COSMIC use card1, which
       nvidia-drm makes: it needs hardware.graphics.nvidia.drm.
+    '';
+  } {
+    assertion = !cfg.nvidia.extendDesktopNouveau || (cfg.nvidia.driver == "nouveau" && cfg.nvidia.nouveauDisplay);
+    message = ''
+      hardware.graphics.nvidia.extendDesktopNouveau drives a monitor on the
+      dGPU's own HDMI/DP port under nouveau: it needs
+      hardware.graphics.nvidia.driver = "nouveau" and
+      hardware.graphics.nvidia.nouveauDisplay (the display engine that
+      enumerates card1's connectors; modeset=2 is headless).
+    '';
+  } {
+    assertion = !(cfg.nvidia.extendDesktop && cfg.nvidia.extendDesktopNouveau);
+    message = ''
+      hardware.graphics.nvidia.extendDesktop (the proprietary CPU-copy path)
+      and hardware.graphics.nvidia.extendDesktopNouveau (the nouveau native
+      path) are the two driver-specific ways to add card1 as a COSMIC output;
+      a BE binds one dGPU driver, so set at most one.
     '';
   } {
     assertion = !cfg.nvidia.drm || cfg.nvidia.modeset;

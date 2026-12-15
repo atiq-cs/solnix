@@ -72,7 +72,8 @@ in
         nodes (bare names) the compositor may open; [ ] sets nothing, so it opens every card.
         With nvidia.drm or the nouveau driver it is card0 only, so the desktop never holds
         the dGPU's card1 and the dGPU stays off;
-        hardware.graphics.nvidia.extendDesktop adds card1 for the session (not the greeter).
+        hardware.graphics.nvidia.extendDesktop (nvidia-drm) or .extendDesktopNouveau (nouveau)
+        adds card1 for the session (not the greeter).
         cosmic-comp skips an unlisted card only if it resolves as a DRM node, which card1
         does with nvidia-drm's minor fix (nvidia_drm_minor.h, the same build) and nouveau's.
       '';

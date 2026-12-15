@@ -4,9 +4,10 @@ let
   inherit (lib) mkIf;
   # COSMIC_DRM_ALLOW_DEVICES (cfg.drmAllowDevices), for the greeter's compositor and the session's alike.
   allowEnv = lib.optionalString (cfg.drmAllowDevices != [ ]) " COSMIC_DRM_ALLOW_DEVICES=${lib.concatStringsSep "," cfg.drmAllowDevices}";
-  # hardware.graphics.nvidia.extendDesktop: the session may open nvidia-drm's card1 too; the greeter keeps allowEnv.
+  # hardware.graphics.nvidia.extendDesktop (nvidia-drm, CPU copy) or .extendDesktopNouveau (nouveau, card1
+  # renders its own head): the session may open card1 too; the greeter keeps allowEnv.
   # An empty list already allows every card.
-  sessionAllow = if config.hardware.graphics.nvidia.extendDesktop && cfg.drmAllowDevices != [ ]
+  sessionAllow = if (config.hardware.graphics.nvidia.extendDesktop || config.hardware.graphics.nvidia.extendDesktopNouveau) && cfg.drmAllowDevices != [ ]
     then lib.unique (cfg.drmAllowDevices ++ [ "card1" ]) else cfg.drmAllowDevices;
   greeter = s.cosmic-greeter;
   # greetd.toml (NixOS services.greetd.settings): cosmic-greeter-start as the cosmic-greeter user.
