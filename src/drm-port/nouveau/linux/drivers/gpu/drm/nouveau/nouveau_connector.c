@@ -1014,9 +1014,16 @@ nouveau_connector_get_modes(struct drm_connector *connector)
 		nv_connector->native_mode = NULL;
 	}
 
-	if (nv_connector->edid)
+	if (nv_connector->edid) {
+		NV_WARN(drm, "EDIDDBG get_modes [%s] edid=%p extensions=%u (blocks=%u, size=%u)\n",
+			connector->name, nv_connector->edid,
+			nv_connector->edid->extensions,
+			nv_connector->edid->extensions + 1,
+			(nv_connector->edid->extensions + 1) * 128);
 		ret = drm_add_edid_modes(connector, nv_connector->edid);
-	else
+		NV_WARN(drm, "EDIDDBG get_modes [%s] drm_add_edid_modes returned %d\n",
+			connector->name, ret);
+	} else
 	if (nv_encoder->dcb->type == DCB_OUTPUT_LVDS &&
 	    (nv_encoder->dcb->lvdsconf.use_straps_for_mode ||
 	     drm->vbios.fp_no_ddc) && nouveau_bios_fp_mode(dev, NULL)) {
