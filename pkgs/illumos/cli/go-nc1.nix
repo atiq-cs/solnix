@@ -130,4 +130,10 @@ in {
   yq-go = pkg { pname = "yq-go"; version = "4.54.1"; src = gh "mikefarah/yq" "refs/tags/v4.54.1" "0cec36e7035dd56c508bda56245cbd71e4495d2317bc2528165c4162bce79335";
     vendorHash = "sha256-k0tb6Gks+APMDWlEwxbJP+cpCKeFvBkt4bg00j86KRs="; subPkgs = ".";
     check = chk ''"$out/bin/yq" --version'' "4\\.54\\.1"; };
+  # sops (MPL-2.0): the maintainer's secrets editor (SOPS: Secrets OPerationS).  Pure Go, no CGO
+  # (as every goPkg here, CGO=0); its age/pgp/kms backends are pure Go too.  Only cmd/sops, as
+  # nixpkgs.  vendorHash computed from `go mod vendor` on go 1.26.10 (goPkg's go_1_26).
+  sops = pkg { pname = "sops"; version = "3.13.3"; src = gh "getsops/sops" "refs/tags/v3.13.3" "49811c5ed80f6b4d4e98cef98e3f7378406aa692fd773dfb72ad1b4dfb940448";
+    vendorHash = "sha256-8D86X6DiHgtCCkJkJIx/OyyQptICqF0l5B3gwedRot8="; subPkgs = "./cmd/sops"; ldflags = "-s -w -X github.com/getsops/sops/v3/version.Version=3.13.3";
+    check = chk ''"$out/bin/sops" --version'' "sops 3\\.13\\.3"; };
 }
