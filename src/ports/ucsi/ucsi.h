@@ -76,6 +76,17 @@ extern "C" {
 #define	UCSI_ACK_COMMAND_COMPLETE	((uint64_t)1 << 17)
 
 /*
+ * SET_NOTIFICATION_ENABLE data bits (UCSI spec 4.5.1): the PPM raises a
+ * notification only for the events enabled here.  The DP-alt path needs command
+ * completion (so a command's completion can be seen) and the connector change
+ * that signals a partner was attached.  Bit positions from Linux ucsi.h
+ * (UCSI_ENABLE_NTFY_CMD_COMPLETE etc.).
+ */
+#define	UCSI_ENABLE_NTFY_CMD_COMPLETE	((uint64_t)1 << 16)
+#define	UCSI_ENABLE_NTFY_CONNECTOR_CHANGE ((uint64_t)1 << 30)
+#define	UCSI_ENABLE_NTFY_ERROR		((uint64_t)1 << 31)
+
+/*
  * GET_ALTERNATE_MODES data bits (UCSI spec 4.5.6): recipient in bits 16..18,
  * connector in bits 24..30, the alt-mode list offset in bits 32..39.  The
  * recipient "SOP" asks for the attached partner's modes.

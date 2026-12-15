@@ -57,10 +57,10 @@
 #include "ucsi_dp.h"
 
 /*
- * Per-instance state.  There is one UCSI device per machine.  "us_cci" and
- * "us_complete" are updated from the Notify callback and read by the command
- * path under us_lock; us_cmd_lock serialises whole commands so only one runs
- * against the single mailbox at a time.
+ * Per-instance state.  There is one UCSI device per machine.  us_cmd_lock
+ * serialises whole commands so only one runs against the single mailbox at a
+ * time; completion is detected by polling CCI inside that command, so no
+ * condition variable or shared completion state is needed.
  */
 typedef struct ucsi_state {
 	dev_info_t	*us_dip;
@@ -70,20 +70,18 @@ typedef struct ucsi_state {
 	size_t		us_mbox_len;
 	boolean_t	us_notify_installed;
 	kmutex_t	us_cmd_lock;	/* one command at a time */
-	kmutex_t	us_lock;	/* guards us_cci / us_complete / us_cv */
-	kcondvar_t	us_cv;
-	uint32_t	us_cci;		/* last CCI posted by firmware */
-	boolean_t	us_complete;	/* command-complete / ack seen */
 	taskq_t		*us_tq;		/* connector-change work */
-	uint32_t	us_pending;	/* bitmask of connectors with a change */
 	uint8_t		us_nconn;	/* connector count from GET_CAPABILITY */
 	boolean_t	us_dp_enabled;	/* ucsi-dp-alt-mode property set */
 } ucsi_state_t;
 
 static void	*ucsi_softstate;
 
-/* Command completion must arrive within this long or the command fails. */
+/* A command must complete within this long or it fails. */
 #define	UCSI_CMD_TIMEOUT_US	(5 * MICROSEC)
+
+/* How long to settle between CCI polls while waiting for completion. */
+#define	UCSI_CMD_POLL_US	(2 * MILLISEC)
 
 /*
  * Build and evaluate the UCSI _DSM with the given function number.  The _DSM
@@ -138,45 +136,66 @@ ucsi_write_control(ucsi_state_t *us, uint64_t control)
 {
 	ASSERT(MUTEX_HELD(&us->us_cmd_lock));
 
-	mutex_enter(&us->us_lock);
-	us->us_complete = B_FALSE;
-	mutex_exit(&us->us_lock);
-
 	bcopy(&control, us->us_mbox + UCSI_CONTROL, sizeof (control));
 	return (ucsi_dsm(us, UCSI_DSM_FUNC_WRITE));
 }
 
 /*
- * Wait for the firmware to post command/ack completion, then pull CCI out of
- * the mailbox with _DSM READ.  Returns 0 and *ccip on completion, EIO on
- * timeout.  Called with us_cmd_lock held.
+ * Wait for the firmware to post command/ack completion and return the CCI.
+ *
+ * The UCSI ACPI transport makes CCI readable synchronously: _DSM READ runs the
+ * firmware's ECRD(), which pulls a fresh CCI (and MESSAGE_IN) from the embedded
+ * controller into the mailbox.  So completion is detected by polling: read CCI,
+ * check for a completion bit, sleep, repeat until the bit is set or the
+ * deadline passes.  Linux's ACPI UCSI bootstrap (ucsi_reset_ppm) polls CCI the
+ * same way, precisely because the PPM's asynchronous Notify(0x80) is not
+ * reliable during and immediately after a reset; polling is correct for every
+ * command and removes the dependency on a Notify arriving for completion.  The
+ * Notify handler is left to dispatch unsolicited connector-change work only.
+ *
+ * "mask" is the set of CCI completion bits any of which ends the wait
+ * (COMMAND_COMPLETE for a command, ACK_COMPLETE for an ACK, RESET_COMPLETE for
+ * a PPM reset).  Returns 0 and *ccip on completion, EIO on timeout.  Called
+ * with us_cmd_lock held.
+ *
+ * The loop settles before each read, including the first: the PPM clears the
+ * previous command's completion bit only once it accepts the new command, so
+ * reading too eagerly after _DSM WRITE could see a stale COMMAND_COMPLETE.  The
+ * settle also gives the embedded controller time to process (the firmware's own
+ * NTFY path sleeps before it reports a change).
  */
 static int
-ucsi_wait_cci(ucsi_state_t *us, uint32_t *ccip)
+ucsi_wait_cci(ucsi_state_t *us, uint32_t mask, uint32_t *ccip)
 {
 	clock_t deadline;
-	int rc = 0;
+	uint32_t cci;
+	int rc;
 
 	ASSERT(MUTEX_HELD(&us->us_cmd_lock));
 
-	mutex_enter(&us->us_lock);
 	deadline = ddi_get_lbolt() + drv_usectohz(UCSI_CMD_TIMEOUT_US);
-	while (!us->us_complete) {
-		if (cv_timedwait(&us->us_cv, &us->us_lock, deadline) == -1) {
-			rc = EIO;
-			break;
+	for (;;) {
+		delay(drv_usectohz(UCSI_CMD_POLL_US));
+
+		if ((rc = ucsi_dsm(us, UCSI_DSM_FUNC_READ)) != 0)
+			return (rc);
+		bcopy(us->us_mbox + UCSI_CCI, &cci, sizeof (cci));
+
+		/*
+		 * A set BUSY indicator means the rest of CCI is not yet
+		 * meaningful; keep polling.  Otherwise any requested
+		 * completion bit ends the wait.
+		 */
+		if (!(cci & UCSI_CCI_BUSY) && (cci & mask) != 0) {
+			*ccip = cci;
+			return (0);
+		}
+
+		if (ddi_get_lbolt() >= deadline) {
+			dev_err(us->us_dip, CE_WARN, "UCSI command timed out");
+			return (EIO);
 		}
 	}
-	mutex_exit(&us->us_lock);
-	if (rc != 0) {
-		dev_err(us->us_dip, CE_WARN, "UCSI command timed out");
-		return (rc);
-	}
-
-	if ((rc = ucsi_dsm(us, UCSI_DSM_FUNC_READ)) != 0)
-		return (rc);
-	bcopy(us->us_mbox + UCSI_CCI, ccip, sizeof (*ccip));
-	return (0);
 }
 
 /*
@@ -197,7 +216,7 @@ ucsi_acknowledge(ucsi_state_t *us, boolean_t conn_ack)
 
 	if ((rc = ucsi_write_control(us, ctrl)) != 0)
 		return (rc);
-	return (ucsi_wait_cci(us, &cci));
+	return (ucsi_wait_cci(us, UCSI_CCI_ACK_COMPLETE, &cci));
 }
 
 /*
@@ -207,8 +226,11 @@ ucsi_acknowledge(ucsi_state_t *us, boolean_t conn_ack)
  * connector change (used by the connector-change path's final command).  "in"
  * may be NULL when no reply payload is wanted.
  *
- * Mirrors Linux ucsi_run_command: a BUSY CCI cancels and retries once; an
- * ERROR or NOT_SUPPORTED CCI maps to EIO / ENOTSUP and suppresses conn_ack.
+ * Mirrors Linux ucsi_run_command for everything the DP-alt path needs: an
+ * ERROR or NOT_SUPPORTED CCI maps to EIO / ENOTSUP and suppresses conn_ack.  A
+ * transient BUSY indicator is absorbed by ucsi_wait_cci's poll loop (it keeps
+ * polling while BUSY is set), so by the time the wait returns COMMAND_COMPLETE
+ * the PPM is no longer busy.
  */
 static int
 ucsi_run_command(ucsi_state_t *us, uint64_t control, void *in, size_t in_len,
@@ -221,17 +243,8 @@ ucsi_run_command(ucsi_state_t *us, uint64_t control, void *in, size_t in_len,
 
 	if ((rc = ucsi_write_control(us, control)) != 0)
 		return (rc);
-	if ((rc = ucsi_wait_cci(us, &cci)) != 0)
+	if ((rc = ucsi_wait_cci(us, UCSI_CCI_COMMAND_COMPLETE, &cci)) != 0)
 		return (rc);
-
-	if (cci & UCSI_CCI_BUSY) {
-		/* Cancel the stuck command, then report busy. */
-		if (ucsi_write_control(us, UCSI_CANCEL) == 0)
-			(void) ucsi_wait_cci(us, &cci);
-		return (EBUSY);
-	}
-	if (!(cci & UCSI_CCI_COMMAND_COMPLETE))
-		return (EIO);
 
 	if (cci & UCSI_CCI_NOT_SUPPORTED)
 		err = ENOTSUP;
@@ -256,9 +269,11 @@ ucsi_run_command(ucsi_state_t *us, uint64_t control, void *in, size_t in_len,
 /*
  * ACPI Notify handler.  The firmware posts Notify 0x80 on \_SB.UBTC both to
  * signal command completion and to report a connector change.  This runs on
- * the ACPICA event thread, so it must not block: read CCI, wake any command
- * waiter on command/ack completion, and dispatch the connector-change work to
- * the taskq when the firmware reports a connector in CCI.
+ * the ACPICA event thread, so it must not block and must not read the shared
+ * mailbox (a command may be polling CCI on the taskq under us_cmd_lock): it
+ * only records that a connector change may be pending and dispatches the
+ * worker, which does the blocking UCSI reads under the command lock.  Command
+ * and ACK completion are detected by the command path's own CCI poll, not here.
  */
 static void ucsi_connector_change(void *arg);
 static void ucsi_enter_dp(ucsi_state_t *us, uint8_t con);
@@ -267,71 +282,42 @@ static void
 ucsi_notify(ACPI_HANDLE hdl, uint32_t event, void *ctx)
 {
 	ucsi_state_t *us = ctx;
-	uint32_t cci;
 
 	if (event != 0x80)
 		return;
 
-	if (ucsi_dsm(us, UCSI_DSM_FUNC_READ) != 0)
-		return;
-	bcopy(us->us_mbox + UCSI_CCI, &cci, sizeof (cci));
-
-	/* A BUSY indicator means the rest of CCI is not yet meaningful. */
-	if (cci & UCSI_CCI_BUSY)
-		return;
-
-	mutex_enter(&us->us_lock);
-	us->us_cci = cci;
-	if (cci & (UCSI_CCI_COMMAND_COMPLETE | UCSI_CCI_ACK_COMPLETE)) {
-		us->us_complete = B_TRUE;
-		cv_signal(&us->us_cv);
-	}
-	mutex_exit(&us->us_lock);
-
 	/*
-	 * A nonzero connector field is an unsolicited connector change.  Record
-	 * it in the pending bitmask and dispatch the worker, which runs the
-	 * blocking enter sequence off this event thread.  Only when DP alt mode
-	 * is enabled; otherwise there is nothing for the work to do.
+	 * The firmware posts Notify 0x80 for command/ack completion and for an
+	 * unsolicited connector change.  Completion is handled by the command
+	 * path's poll, so the only work here is the connector change, and only
+	 * when DP alt mode is enabled.  Reading which connector changed needs a
+	 * mailbox read that would race the command path, so the worker instead
+	 * scans every connector; GET_CONNECTOR_STATUS filters to the one with a
+	 * DP-alt partner.
 	 */
 	if (us->us_dp_enabled) {
-		uint8_t con = UCSI_CCI_CONNECTOR(cci);
-		if (con != 0 && con < 32) {
-			mutex_enter(&us->us_lock);
-			us->us_pending |= (1U << con);
-			mutex_exit(&us->us_lock);
-			(void) taskq_dispatch(us->us_tq,
-			    ucsi_connector_change, us, TQ_NOSLEEP);
-		}
+		(void) taskq_dispatch(us->us_tq, ucsi_connector_change, us,
+		    TQ_NOSLEEP);
 	}
 }
 
 /*
- * The connector-change worker: for each connector marked pending since the
- * last run, if a DisplayPort alt-mode partner is present, enter DP alt mode.
- * Runs on the taskq so its blocking UCSI commands never run on the ACPI event
- * thread.  Draining the whole pending bitmask makes a coalesced dispatch (two
- * Notifies, one taskq run) handle both connectors.
+ * The connector-change worker: on a connector-change Notify, scan every
+ * connector and, if a DisplayPort alt-mode partner is present, enter DP alt
+ * mode.  Runs on the taskq so its blocking UCSI commands never run on the ACPI
+ * event thread.  Scanning all connectors (rather than keying off the Notify's
+ * CCI connector field) avoids a mailbox read in the event handler that would
+ * race the command path; GET_CONNECTOR_STATUS filters to the connected one.
  */
 static void
 ucsi_connector_change(void *arg)
 {
 	ucsi_state_t *us = arg;
-	uint32_t pending;
 	uint8_t con;
 
 	mutex_enter(&us->us_cmd_lock);
-
-	mutex_enter(&us->us_lock);
-	pending = us->us_pending;
-	us->us_pending = 0;
-	mutex_exit(&us->us_lock);
-
-	for (con = 1; con < 32; con++) {
-		if ((pending & (1U << con)) != 0)
-			ucsi_enter_dp(us, con);
-	}
-
+	for (con = 1; con <= us->us_nconn; con++)
+		ucsi_enter_dp(us, con);
 	mutex_exit(&us->us_cmd_lock);
 }
 
@@ -482,9 +468,32 @@ ucsi_map_mailbox(ucsi_state_t *us)
 }
 
 /*
- * First proof: read VERSION and the connector count.  Mapping the mailbox and
- * completing GET_CAPABILITY demonstrates the whole transport (CONTROL write,
- * _DSM WRITE, Notify, _DSM READ, MESSAGE_IN read, ACK) end to end.
+ * Reset the PPM and wait (by polling CCI) for RESET_COMPLETE.  PPM_RESET is a
+ * special command: it is not acknowledged with ACK_CC_CI and its completion is
+ * reported as UCSI_CCI_RESET_COMPLETE, not COMMAND_COMPLETE.  Linux's
+ * ucsi_reset_ppm polls CCI for exactly this bit.  Called with us_cmd_lock held.
+ */
+static int
+ucsi_reset_ppm(ucsi_state_t *us)
+{
+	uint32_t cci;
+	int rc;
+
+	ASSERT(MUTEX_HELD(&us->us_cmd_lock));
+
+	if ((rc = ucsi_write_control(us, UCSI_PPM_RESET)) != 0)
+		return (rc);
+	return (ucsi_wait_cci(us, UCSI_CCI_RESET_COMPLETE, &cci));
+}
+
+/*
+ * First proof: reset the PPM, enable the notifications the DP-alt path needs,
+ * then read VERSION and the connector count.  The reset and the notification
+ * enable are the UCSI init handshake (UCSI spec 4.1): without them the PPM is
+ * in an undefined state and will not report command completion or a connector
+ * change, so every later command would wait forever.  Completing GET_CAPABILITY
+ * demonstrates the whole transport (reset, CONTROL write, _DSM WRITE, CCI poll,
+ * _DSM READ, MESSAGE_IN read, ACK) end to end.
  */
 static int
 ucsi_probe_firmware(ucsi_state_t *us)
@@ -497,8 +506,31 @@ ucsi_probe_firmware(ucsi_state_t *us)
 	dev_err(us->us_dip, CE_CONT, "?UCSI version %u.%u\n",
 	    (version >> 8) & 0xff, version & 0xff);
 
-	bzero(caps, sizeof (caps));
 	mutex_enter(&us->us_cmd_lock);
+
+	if ((rc = ucsi_reset_ppm(us)) != 0) {
+		mutex_exit(&us->us_cmd_lock);
+		dev_err(us->us_dip, CE_WARN, "UCSI: PPM reset failed: %d", rc);
+		return (rc);
+	}
+
+	/*
+	 * Arm the PPM to report command completion and connector change.  The
+	 * connector-change notification is what tells the driver a DP-alt
+	 * partner was plugged in, so enable it even when DP alt mode drive is
+	 * off; the Notify handler simply does nothing in that case.
+	 */
+	rc = ucsi_run_command(us, UCSI_SET_NOTIFICATION_ENABLE |
+	    UCSI_ENABLE_NTFY_CMD_COMPLETE | UCSI_ENABLE_NTFY_ERROR |
+	    UCSI_ENABLE_NTFY_CONNECTOR_CHANGE, NULL, 0, B_FALSE);
+	if (rc != 0) {
+		mutex_exit(&us->us_cmd_lock);
+		dev_err(us->us_dip, CE_WARN,
+		    "UCSI: SET_NOTIFICATION_ENABLE failed: %d", rc);
+		return (rc);
+	}
+
+	bzero(caps, sizeof (caps));
 	rc = ucsi_run_command(us, UCSI_GET_CAPABILITY, caps, sizeof (caps),
 	    B_FALSE);
 	mutex_exit(&us->us_cmd_lock);
@@ -527,8 +559,6 @@ ucsi_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	us = ddi_get_soft_state(ucsi_softstate, instance);
 	us->us_dip = dip;
 	mutex_init(&us->us_cmd_lock, NULL, MUTEX_DRIVER, NULL);
-	mutex_init(&us->us_lock, NULL, MUTEX_DRIVER, NULL);
-	cv_init(&us->us_cv, NULL, CV_DRIVER, NULL);
 
 	/*
 	 * DP alt mode is driven only when the driver.conf the dpAltMode toggle
@@ -575,8 +605,6 @@ fail:
 		taskq_destroy(us->us_tq);
 	if (us->us_mbox != NULL)
 		AcpiOsUnmapMemory(us->us_mbox, us->us_mbox_len);
-	cv_destroy(&us->us_cv);
-	mutex_destroy(&us->us_lock);
 	mutex_destroy(&us->us_cmd_lock);
 	ddi_soft_state_free(ucsi_softstate, instance);
 	return (DDI_FAILURE);
@@ -604,8 +632,6 @@ ucsi_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		taskq_destroy(us->us_tq);
 	if (us->us_mbox != NULL)
 		AcpiOsUnmapMemory(us->us_mbox, us->us_mbox_len);
-	cv_destroy(&us->us_cv);
-	mutex_destroy(&us->us_lock);
 	mutex_destroy(&us->us_cmd_lock);
 	ddi_soft_state_free(ucsi_softstate, instance);
 	return (DDI_SUCCESS);

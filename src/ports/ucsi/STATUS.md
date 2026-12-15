@@ -10,7 +10,11 @@ and the Linux->illumos mapping.
 - Binds the ACPI device \_SB.UBTC (_HID "USBC000") as a leaf driver.
 - Reads the mailbox base from _CRS (Memory32Fixed on lixi) and maps it.
 - Runs UCSI commands through the mailbox + the UCSI _DSM (func 1 WRITE, func 2
-  READ), with the completion delivered as ACPI Notify 0x80.
+  READ), with completion detected by polling CCI (via _DSM READ, which returns
+  a fresh CCI synchronously through the embedded controller).
+- At attach runs the UCSI init handshake: reset the PPM, then
+  SET_NOTIFICATION_ENABLE for command-complete and connector-change, before any
+  other command.
 - On a connector-change Notify, dispatches work to a taskq that runs
   GET_CONNECTOR_STATUS, GET_ALTERNATE_MODES, then SET_NEW_CAM enter=1 when a
   DisplayPort-alt-mode partner is present.
