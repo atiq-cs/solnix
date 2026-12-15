@@ -43,11 +43,12 @@ standard `_DSM`.  It is not a non-ACPI embedded-controller PD path.
 | `acpi_evaluate_dsm(h, guid, 1, func)`   | `AcpiEvaluateObject(h, "_DSM", arglist, ret)` with a 4-element package (buffer UUID, int rev, int func, empty package) - `ucsi_dsm()` |
 | `devm_memremap(res->start, len, WB)`    | `AcpiOsMapMemory(base, 0x1000)`; base from `_CRS` |
 | `readl/writel` on `ua->base`            | `bcopy` to/from the mapped kva at the UCSI offsets |
-| `acpi_install_notify_handler(...)`      | `AcpiInstallNotifyHandler(h, ACPI_DEVICE_NOTIFY, cb, ctx)` - `ucsi_notify()` |
+| `acpi_install_notify_handler(...)`      | `AcpiInstallNotifyHandler(h, ACPI_DEVICE_NOTIFY, cb, ctx)` - `ucsi_notify()`, which dispatches connector-change work only |
 | platform_driver + `_HID` match          | a `dev_ops` driver bound by `_HID "USBC000"`; model is `uts/i86pc/io/acpi_drv/acpi_drv.c` |
-| `ucsi_run_command()` (submit/wait/ack)  | `ucsi_run_command()`: write CONTROL, `_DSM` WRITE, wait on `cv` signalled by Notify, `_DSM` READ, read MESSAGE_IN, ACK_CC_CI |
+| `ucsi_run_command()` (submit/wait/ack)  | `ucsi_run_command()`: write CONTROL, `_DSM` WRITE, poll CCI via `_DSM` READ for COMMAND_COMPLETE, read MESSAGE_IN, ACK_CC_CI |
 | typec class, partner/cable/PDO, power   | NOT PORTED - the DP-alt goal does not need the Type-C object model |
-| `wait_for_completion`                   | `cv_timedwait` (bounded, so a missed Notify cannot wedge) |
+| `ucsi_reset_ppm` + `SET_NOTIFICATION_ENABLE` | the UCSI init handshake at attach: reset the PPM (poll for RESET_COMPLETE), then arm command-complete and connector-change notifications before any other command |
+| `wait_for_completion`                   | `ucsi_wait_cci`: poll CCI via `_DSM` READ with a bounded deadline.  The UCSI ACPI transport returns a fresh CCI synchronously on `_DSM` READ, so completion is polled (as Linux's reset path does); the Notify is used only to trigger connector-change work |
 
 All the ACPICA and DDI primitives are present in the solnix illumos tree
 (`uts/intel/sys/acpi/acpixf.h`, `acpiosxf.h`): `AcpiEvaluateObject`,
@@ -56,7 +57,9 @@ All the ACPICA and DDI primitives are present in the solnix illumos tree
 
 ## The DisplayPort-alt-mode enter sequence (the point of the driver)
 
-On attach: `GET_CAPABILITY (0x06)` -> connector count.
+On attach, the UCSI init handshake (`ucsi_reset_ppm` then
+`SET_NOTIFICATION_ENABLE` with command-complete + connector-change), then
+`GET_CAPABILITY (0x06)` -> connector count.
 
 On `Notify(0x80)` for a connector:
 1. `GET_CONNECTOR_STATUS (0x12)` - partner present, change flags.
