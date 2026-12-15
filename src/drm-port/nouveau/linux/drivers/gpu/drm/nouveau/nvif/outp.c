@@ -446,6 +446,7 @@ nvif_outp_edid_get(struct nvif_outp *outp, u8 **pedid)
 
 	ret = nvif_mthd(&outp->object, NVIF_OUTP_V0_EDID_GET, args, sizeof(*args));
 	NVIF_ERRON(ret, &outp->object, "[EDID_GET] size:%d", args->size);
+	NVIF_ERROR(&outp->object, "EDIDDBG nvif_outp_edid_get mthd_ret:%d size:%u", ret, args->size);
 	if (ret)
 		goto done;
 
@@ -471,6 +472,7 @@ nvif_outp_detect(struct nvif_outp *outp)
 
 	ret = nvif_mthd(&outp->object, NVIF_OUTP_V0_DETECT, &args, sizeof(args));
 	NVIF_ERRON(ret, &outp->object, "[DETECT] status:%02x", args.status);
+	NVIF_ERROR(&outp->object, "EDIDDBG nvif_outp_detect mthd_ret:%d raw_status:%02x", ret, args.status);
 	if (ret)
 		return UNKNOWN;
 

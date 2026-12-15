@@ -410,6 +410,7 @@ static struct nouveau_encoder *
 nouveau_connector_ddc_detect(struct drm_connector *connector)
 {
 	struct drm_device *dev = connector->dev;
+	struct nouveau_drm *drm = nouveau_drm(dev);
 	struct pci_dev *pdev = to_pci_dev(dev->dev);
 	struct nouveau_connector *conn = nouveau_connector(connector);
 	struct nouveau_encoder *nv_encoder = NULL, *found = NULL;
@@ -419,6 +420,10 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 
 	drm_connector_for_each_possible_encoder(connector, encoder) {
 		nv_encoder = nouveau_encoder(encoder);
+		NV_WARN(drm, "EDIDDBG ddc_detect [%s] encoder dcb_type=%d i2c=%s constructed=%d\n",
+			connector->name, nv_encoder->dcb->type,
+			nv_encoder->i2c ? "yes" : "NULL",
+			nvif_object_constructed(&nv_encoder->outp.object));
 
 		if (nvif_object_constructed(&nv_encoder->outp.object)) {
 			enum nvif_outp_detect_status status;
@@ -433,6 +438,8 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 				return nv_encoder;
 			} else {
 				status = nvif_outp_detect(&nv_encoder->outp);
+				NV_WARN(drm, "EDIDDBG ddc_detect [%s] nvif_outp_detect status=%d (0=NOT_PRESENT 1=PRESENT 2=UNKNOWN)\n",
+					connector->name, status);
 				switch (status) {
 				case PRESENT:
 					return nv_encoder;
@@ -452,8 +459,13 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 					 * the presence test, exactly as a
 					 * successful DDC read means connected.
 					 */
-					if (!nv_encoder->i2c)
+					if (!nv_encoder->i2c) {
+						NV_WARN(drm, "EDIDDBG ddc_detect [%s] UNKNOWN+no-i2c -> returning encoder (will force edid_get)\n",
+							connector->name);
 						return nv_encoder;
+					}
+					NV_WARN(drm, "EDIDDBG ddc_detect [%s] UNKNOWN but has i2c -> falling to DDC probe\n",
+						connector->name);
 					break;
 				default:
 					WARN_ON(1);
@@ -604,6 +616,8 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 	}
 
 	nv_encoder = nouveau_connector_ddc_detect(connector);
+	NV_WARN(drm, "EDIDDBG detect [%s] ddc_detect returned %s\n",
+		connector->name, nv_encoder ? "encoder" : "NULL");
 	if (nv_encoder) {
 		struct edid *new_edid = NULL;
 
@@ -629,6 +643,9 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 				new_edid = NULL;
 				ret = nvif_outp_edid_get(&nv_encoder->outp,
 							 (u8 **)&new_edid);
+				NV_WARN(drm, "EDIDDBG detect [%s] edid_get attempt %d ret=%d new_edid=%s\n",
+					connector->name, attempt, ret,
+					new_edid ? "set" : "NULL");
 				if (ret > 0 && new_edid)
 					break;
 				kfree(new_edid);
@@ -636,11 +653,15 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 			}
 			if (!new_edid) {
 				if (nv_connector->edid) {
+					NV_WARN(drm, "EDIDDBG detect [%s] edid_get failed x3, RETAINING cached edid -> connected\n",
+						connector->name);
 					nouveau_connector_set_encoder(connector,
 								      nv_encoder);
 					conn_status = connector_status_connected;
 					goto out;
 				}
+				NV_WARN(drm, "EDIDDBG detect [%s] edid_get failed x3, NO cached edid -> disconnected\n",
+					connector->name);
 				return connector_status_disconnected;
 			}
 		}
@@ -713,6 +734,9 @@ detect_analog:
  out:
 	if (!nv_connector->edid)
 		drm_dp_cec_unset_edid(&nv_connector->aux);
+
+	NV_WARN(drm, "EDIDDBG detect [%s] returning conn_status=%d (1=connected 2=disconnected 3=unknown) edid=%s\n",
+		connector->name, conn_status, nv_connector->edid ? "cached" : "none");
 
 	pm_runtime_mark_last_busy(dev->dev);
 	pm_runtime_put_autosuspend(dev->dev);
