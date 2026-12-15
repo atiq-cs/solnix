@@ -90,6 +90,13 @@ in import ./cosmic-apps.nix { inherit src vendorOf cargoApp graphics vendorHashe
     libs = with graphics; [ libxkbcommon wayland libffi ];
     features = "wayland,dbus-config"; bins = "cosmic-term";
     required = "rustix wayland-backend winit softbuffer";
+    # Draw Braille Patterns (U+2800-28FF) in the terminal ourselves, like wezterm, rather than from a font: the
+    # prep patches the vendored cryoglyph text renderer to rasterize a cell-filled 2x4 dot grid for the braille
+    # range, so btm/htop graphs stay crisp whatever the terminal font (see modules/config/desktop-cosmic-config.nix).
+    # The script is its own store-path input (env.brailleFixup), not part of the shared $fixups, so only this
+    # package's drvPath moves, not every COSMIC app's.
+    prep = "python3 $brailleFixup $PWD";
+    env.brailleFixup = builtins.path { name = "cosmic-term-braille-fixup.py"; path = ./cosmic-term-braille-fixup.py; };
     wrap = "ICED_BACKEND=tiny-skia UMEM_OPTIONS=backend=mmap"; NO_SOFTBUFFER_KMS = "1";
   };
 }
