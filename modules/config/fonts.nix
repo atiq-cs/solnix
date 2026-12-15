@@ -149,7 +149,7 @@ in
       defaultFonts = {
         sansSerif = fontList "Families sans-serif resolves to, in order." [ "DejaVu Sans" ];
         serif = fontList "Families serif resolves to, in order." [ "DejaVu Serif" ];
-        monospace = fontList "Families monospace resolves to, in order." [ "DejaVu Sans Mono" ];
+        monospace = fontList "Families monospace resolves to, in order." [ "DejaVu Sans Mono" "FreeMono" ];
         emoji = fontList "Families emoji resolves to, in order." [ "Noto Color Emoji" ];
       };
       hinting = {
