@@ -30,7 +30,7 @@ destabilised it before (docs/lixi-nvk-first-frame.md, its abort section).
   the same connector/CRTC/EDID state, no modeset.  Always pass a node path
   (its no-argument enumeration uses drmGetDevices, not reliable on illumos).
 
-## THE PRECONDITION: the BE must run full KMS (nouveau.conf modeset=1)
+## THE PRECONDITION: build a display-capable BE (hardware.graphics.nvidia.nouveauDisplay = true)
 
 The default nouveau BE ships nouveau.conf `modeset=2` (headless):
 nouveau_illumos.c and nouveau.conf are explicit that headless brings up the
@@ -40,22 +40,52 @@ headless BE `modetest -D /dev/dri/card1 -c` reports ZERO connectors and there is
 nothing to light.  The display-engine code (dispnv50) IS compiled into the
 module (47 objects); headless is a runtime choice, not missing code.
 
-To probe or light the HDMI connector the BE must run nouveau with
-`modeset=1` (full KMS).  As of this writing mkNouveauBootKernel
-(modules/config/wireless-iwx.nix) hardwires modeset=2 and takes no modeset
-parameter, so lighting the HDMI port needs a BE built with modeset=1.  That is
-a deliberate step, not a default: the nouveau.conf comment warns that
-initialising the GA10x display engine for unwired outputs is a modeset that can
-hang the boot, so run a modeset=1 BE boot-once (beadm activate -t), supervised,
-with the dump device and the thermal guard armed, exactly as
-docs/lixi-nvk-first-frame.md requires for the render path.
+To probe or light the HDMI connector the BE must run nouveau with `modeset=1`
+(full KMS).  That is now a gated option:
 
-Open question for the maintainer before the test: add a
-`hardware.graphics.nvidia.kms` option that renders nouveau.conf modeset=1 (and
-whether to keep the dGPU's card node off the COSMIC seat so cosmic-comp does
-not grab it), or hand-edit nouveau.conf on the boot-once BE for the one test.
+```nix
+hardware.graphics.nvidia.driver = "nouveau";
+hardware.graphics.nvidia.acceptFirmwareLicense = true;
+hardware.graphics.nvidia.nouveauDisplay = true;   # renders nouveau.conf modeset=1
+```
 
-## The test (run on a modeset=1 nouveau BE, supervised, monitor plugged into the dGPU HDMI)
+The option defaults to false, so every existing BE keeps modeset=2 unchanged.
+Only a BE that sets `nouveauDisplay = true` gets modeset=1.  It flows through
+mkNouveauBootKernel's `modeset` parameter (modules/config/wireless-iwx.nix ->
+pkgs/illumos/default.nix); an assertion requires driver = "nouveau".  It
+composes with the rest of the nouveau BE (pr3 cold-attach, the thermal guard,
+the tools), so the display-test BE is the render BE plus this one flag.
+
+## CRITICAL SAFETY: the display-test BE MUST be boot-once (hang -> auto-revert)
+
+The nouveau.conf comment warns that initialising the GA10x display engine for
+unwired or mis-probed outputs is a modeset that CAN HANG THE BOOT, and the
+display engine has never run on the GA103 on this hardware.  So:
+
+- Build the `nouveauDisplay = true` BE OFF lixi (ORCH or a builder).
+- `beadm create` it, then `beadm activate -t` (BOOT-ONCE).  A boot-once BE
+  boots exactly once; a power-cycle reverts to the default BE (today's
+  known-good solnix-86).  So if modeset=1 hangs the boot, the maintainer
+  power-cycles and lands back on solnix-86 with no manual recovery.
+- NEVER `beadm activate` it without `-t`, and NEVER make modeset=1 the default
+  or a permanent BE, until it has booted cleanly on the hardware.
+- Arm the dump device and the thermal guard, exactly as the render path
+  (docs/lixi-nvk-first-frame.md preconditions).
+- Plug the external monitor into the dGPU's native HDMI port BEFORE the boot,
+  so the display engine has a wired output to probe at init (an unwired output
+  is the riskier case for a boot hang).
+- Watch the console during boot (the physical screen on the iGPU, and ssh from
+  floki once it is up).  Capture the boot result: booted, or hung.  If it
+  hangs, power-cycle; the next boot is solnix-86.
+
+## The test (boot-once nouveauDisplay BE, supervised, monitor plugged into the dGPU HDMI)
+
+0. The boot itself is the first result.  The maintainer reboots into the
+   boot-once BE with the external monitor already plugged into the dGPU's
+   native HDMI port.  If the boot HANGS (no console progress, no ssh), that is
+   the modeset=1 boot-hang the safety section warns of: power-cycle (reverts to
+   solnix-86) and report it; the display engine cannot init on this GA103 yet,
+   which is itself the key diagnosis.  Only if it boots does the rest run.
 
 1. Prove the boot's GPU power state first, exactly as
    docs/lixi-nvk-first-frame.md step 1 (read the tzmon line, pr3_sta/psta/gput).

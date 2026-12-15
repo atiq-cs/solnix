@@ -1327,17 +1327,20 @@ let
     '' + (if modeset || drm then msLay else "") + (if drm then drmLay else "")) ];
   } // (if modeset || drm then { nvmods = nvidia-oss-modules; } else { })
     // (if drm then { nvdrm = nvidia-drm-driver; } else { }));
-  # mkNouveauBootKernel base { firmware; cardBase; pr3; } -- `base` (mkGpuKernel's
-  # tree, i915 laid, no nvidia) plus what a BE that binds nouveau to the dGPU
-  # needs (hardware.graphics.nvidia.driver = "nouveau", graphics-gpu.nix):
+  # mkNouveauBootKernel base { firmware; cardBase; pr3; modeset; } -- `base`
+  # (mkGpuKernel's tree, i915 laid, no nvidia) plus what a BE that binds nouveau
+  # to the dGPU needs (hardware.graphics.nvidia.driver = "nouveau",
+  # graphics-gpu.nix):
   #   kernel/drv/amd64/nouveau  pkgs.solnix.nouveau-driver's module;
   #   kernel/drv/nouveau.conf   rendered here, as nvidia.conf is: drm-card-base
-  #       (1 where i915 is card0: card1 + renderD129), modeset=2 (headless:
-  #       the render node and accel for NVK, never the display engine, since
-  #       the dGPU drives no panel on these laptops), runpm=1 (N5: D3hot from
-  #       the attach to the first open, and 5 s after the last close),
-  #       ddi-forceattach=1 (the attach 2 s after the banner, and no
-  #       auto-unload that would leave the GPU in D0 with no driver), pr3;
+  #       (1 where i915 is card0: card1 + renderD129), modeset (2 headless, the
+  #       safe default: the render node and accel for NVK, never the display
+  #       engine, since the dGPU drives no panel on these laptops; 1 full KMS,
+  #       for a supervised boot-once BE that drives the dGPU's own HDMI/DP port,
+  #       docs/lixi-dgpu-hdmi-probe.md), runpm=1 (N5: D3hot from the attach to
+  #       the first open, and 5 s after the last close), ddi-forceattach=1 (the
+  #       attach 2 s after the banner, and no auto-unload that would leave the
+  #       GPU in D0 with no driver), pr3;
   #   kernel/drv/tzmon.conf     pr3 = 0 (D3hot BE): solnix-dgpu-off=0, tzmon's
   #       boot-time dGPU cut is opted out, nouveau parks the slot itself; the
   #       cut would leave the GPU's config space reading all 1s and nouveau's
@@ -1352,7 +1355,9 @@ let
   # The module must carry gpu7's D3hot park (its nouveau.conf names
   # ddi-forceattach): without it the GPU sits in D0 with no driver from POST
   # to the first open, the case that went 53 -> 94 C in ten minutes.
-  mkNouveauBootKernel = base: { firmware, cardBase ? 1, pr3 ? 0 }: derivation {
+  mkNouveauBootKernel = base: { firmware, cardBase ? 1, pr3 ? 0, modeset ? 2 }:
+    assert builtins.elem modeset [ 1 2 ];
+    derivation {
     name = "illumos-kernel-nouveau";
     system = "x86_64-solaris";
     builder = "/usr/bin/bash";
@@ -1366,7 +1371,7 @@ let
       # attach.  Without this line the pseudo node never attaches, the poweron minor is absent, and
       # solnix-nouveau-up fails (seen on lixi: 'no /devices/pseudo/nouveau@0:nouveau-poweron').
       "name=\"nouveau\" parent=\"pseudo\" instance=0;"
-      "drm-card-base=${toString cardBase};" "modeset=2;" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
+      "drm-card-base=${toString cardBase};" "modeset=${toString modeset};" "selftest=0;" "runpm=1;" "ddi-forceattach=1;" "pr3=${toString pr3};" ""
     ];
     args = [ "-c" ''
       set -eu

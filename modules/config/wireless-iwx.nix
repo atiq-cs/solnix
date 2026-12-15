@@ -101,7 +101,7 @@ let
     { rtd3 = gfx.nvidia.rtd3; modeset = gfx.nvidia.modeset; drm = gfx.nvidia.drm; }
     else if nouveauBound then s.mkNouveauBootKernel gpuKern0
       { firmware = s.nouveauFirmware gfx.nvidia.acceptFirmwareLicense; cardBase = if i915Bound then 1 else 0;
-        pr3 = if nouveauPr3 then 1 else 0; }
+        pr3 = if nouveauPr3 then 1 else 0; modeset = if gfx.nvidia.nouveauDisplay then 1 else 2; }
     else gpuKern0;
   # the touchpad (options in ./touchpad-i2c-hid.nix) last: dwiic + ihid, the dacf rule.
   wantTouchpad = config.hardware.touchpad.i2cHid.enable;
@@ -511,7 +511,8 @@ in
     # libdrm-tests (modetest) and drm_info read the dGPU's KMS connectors and EDID and can set a mode on
     # the dGPU's own ports (modetest -D /dev/dri/card1); hold-dgpu holds the GPU attached for that probe,
     # since nouveau idle-parks it ~5 s after the last client lets go.  modetest sees connectors only on a
-    # BE with nouveau.conf modeset=1 (full KMS); the default modeset=2 is headless (docs/lixi-dgpu-hdmi-probe.md).
+    # BE built with hardware.graphics.nvidia.nouveauDisplay = true (nouveau.conf modeset=1, full KMS);
+    # the default modeset=2 is headless (docs/lixi-dgpu-hdmi-probe.md).
     environment.systemPackages = [ s.nvrun s.hold-dgpu s.libdrm-tests s.drm_info ];
   })
   # nouveau _PR3 cold attach (hardware.graphics.nvidia.pr3): tzmon cut the slot at boot, so after the thermal
