@@ -136,7 +136,7 @@ mkSrcPkg {
     ( cd third_party/rust-toolchain/lib/third_party/crubit
       mkdir -p .cargo; sed 's|directory = "vendor"|directory = "${crubit-vendor}"|' ${crubit-vendor}/.cargo-config.toml > .cargo/config.toml
       CARGO_HOME="$W/cargo" CARGO_TARGET_DIR="$W/crubit-target" RUSTC_BOOTSTRAP=1 CC=clang CXX=clang++ \
-        CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER=clang RUSTFLAGS="-C link-arg=-Wl,-R,${rust}/lib" \
+        CARGO_TARGET_X86_64_UNKNOWN_ILLUMOS_LINKER=clang RUSTFLAGS="-C link-arg=-Wl,-R,${rust}/lib -C link-arg=-Wl,-R,$(rp_for 64)" \
         cargo build --release --offline --locked -j "$NIX_BUILD_CORES" -p cc_bindings_from_rs >&2 )
     mkdir -p third_party/typescript/linux-amd64/src/lib
     ln -sfn ${tsgo}/bin/tsgo third_party/typescript/linux-amd64/src/lib/tsc
