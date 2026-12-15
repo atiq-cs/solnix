@@ -26,4 +26,20 @@ want "createHome user: dirs requires solnix-create-homes" '^true$' \
   'builtins.elem "svc:/site/solnix-create-homes:default" c.smf.services.solnix-lx-apps-dirs.requires' "{ $WITHHOME; }"
 want "createHome user: solnix-create-homes is instantiated" '^true$' \
   '(c.smf.services ? solnix-create-homes)' "{ $WITHHOME; }"
+
+# The pfexec'd helper must be a single self-contained script, not a wrapper that re-execs an interpreter. A second exec
+# under pfexec re-enters pfexecd, and a caller who also holds a wildcard profile ("Primary Administrator", uid=0) then
+# matches on that second lookup and gets real uid 0, so the helper's "run it as a desktop user, not root" guard fires
+# and every lx app launch fails for that user. Guard both files: the module must not re-exec ksh93 after the helper, and
+# the helper script itself must not exec a bare interpreter.
+if grep -Eq 'exec +/usr/bin/ksh93 +\$\{\./lx-app-helper\.sh\}' "$F/modules/config/lx-apps.nix"; then
+  fail "lx-apps.nix: helper re-execs ksh93 (double-pfexec regression)"
+else
+  ok "lx-apps.nix: no ksh93 re-exec after the helper"
+fi
+if grep -Eq '^[[:space:]]*exec +(/usr/bin/)?ksh93' "$F/modules/config/lx-app-helper.sh"; then
+  fail "lx-app-helper.sh: execs a bare ksh93 (would re-enter pfexecd)"
+else
+  ok "lx-app-helper.sh: no bare ksh93 re-exec"
+fi
 exit $bad

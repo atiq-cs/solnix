@@ -1,7 +1,16 @@
 #!/usr/bin/ksh93
-# lx-app-helper.sh <app-table> <zone> <flatpak-runner> <name> [file|uri ...]   (modules/config/lx-apps.nix)
+# lx-app-helper.sh <name> [file|uri ...]   (modules/config/lx-apps.nix)
 # Runs the declared Linux app <name> in the lx apps zone as the calling user. It runs as root through pfexec (the RBAC
 # profile "solnix LX Apps"), because zlogin needs every privilege; the caller is the real uid, which pfexec keeps.
+#
+# The app table, zone name, and flatpak-runner store paths are baked in by lx-apps.nix (it fills the three
+# TABLE/ZONE/FPRUN values below), so pfexec runs THIS script directly: `pfexec <this> <name> [args]`, one
+# authorized exec, one pfexecd lookup against the "solnix LX Apps" exec_attr entry. The entry sets euid 0 (for
+# zlogin) and keeps the real uid the caller's. The script must stay the final exec under pfexec: nothing may `exec`
+# a bare interpreter after it, because the PRIV_PFEXEC flag persists across exec() and a second execve re-enters
+# pfexecd, where a caller who also holds a wildcard profile ("Primary Administrator", uid=0) would match and get
+# real uid 0, failing the desktop-user guard below. The kernel's resolution of this script's own #! interpreter is
+# part of the single authorized exec, not a new lookup.
 # NB: everything from the caller is untrusted. The app is looked up by name in the generation's table (a store file), the
 # user is getuid()'s, the environment handed to the zone is rebuilt here from that user's runtime dir, and the extra
 # arguments reach the app only as quoted arguments.
@@ -10,8 +19,9 @@
 # uid. Per app, on its first launch: apt-get install of its `packages`, or flatpak install of its Flathub id.
 set -o pipefail
 export PATH=/usr/bin:/usr/sbin:/sbin
-TABLE=${1:?} ZONE=${2:?} FPRUN=${3:?} NAME=${4:?usage: solnix-lx-app <name> [args]}
-shift 4
+TABLE='@TABLE@' ZONE='@ZONE@' FPRUN='@FPRUN@'
+NAME=${1:?usage: solnix-lx-app <name> [args]}
+shift 1
 die() { print -u2 "solnix-lx-app: $*"; exit 1; }
 
 # 1. Who: the real uid (pfexec sets only the effective uid), its name, and its session runtime dir.

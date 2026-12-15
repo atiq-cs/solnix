@@ -98,10 +98,17 @@ let
   appTable = pkgs.writeText "solnix-lx-apps.tsv" (lib.concatStrings (lib.mapAttrsToList (n: a:
     "${n}\t${appKind a}\t${if a.flatpak != null then a.flatpak else lib.escapeShellArgs a.command}\t${
       lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\t${aptRepoCols a}\n") cfg));
-  helper = pkgs.writeScript "solnix-lx-app-helper" ''
-    #!/usr/bin/ksh93
-    exec /usr/bin/ksh93 ${./lx-app-helper.sh} ${appTable} ${zoneName} ${./lx-flatpak-run.sh} "$@"
-  '';
+  helper = pkgs.writeTextFile {
+    name = "solnix-lx-app-helper";
+    executable = true;
+    # The app table, zone, and flatpak-runner store paths are baked in, so pfexec runs this script directly: one
+    # authorized exec, one pfexecd lookup (see the header of lx-app-helper.sh for why a second exec would break for a
+    # caller who also holds a wildcard profile).
+    text = builtins.replaceStrings
+      [ "@TABLE@" "@ZONE@" "@FPRUN@" ]
+      [ "${appTable}" zoneName "${./lx-flatpak-run.sh}" ]
+      (builtins.readFile ./lx-app-helper.sh);
+  };
   launcher = pkgs.writeTextFile { name = "solnix-lx-app"; executable = true; destination = "/bin/solnix-lx-app"; text = ''
     #!/usr/bin/ksh93
     # solnix-lx-app <name> [file|uri ...]: run the declared Linux app <name> in the lx zone (solnix.lxApps)
