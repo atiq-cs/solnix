@@ -28,19 +28,24 @@ let
     text = "[Icon Theme]\nInherits=Cosmic\n";
     destination = "/share/icons/default/index.theme";
   };
-  # cosmic-term's default monospace font (its config font_name, libcosmic default "Noto Sans Mono").  COSMIC
-  # Terminal's text stack (cosmic-text/fontdb) resolves the braille block U+2800-28FF that btm and htop plot with;
-  # Noto Sans Mono has no braille glyph, so it used to fall through to the proportional DejaVu Sans (0.732 em
-  # against the 0.600 cell) and every graph row ran wide and blocky.  Fixed systemically in fonts.nix:
-  # fonts.fontconfig.defaultFonts.monospace lists FreeMono (GNU FreeFont, all 256 braille cells, fontconfig flags
-  # it monospaced) after DejaVu Sans Mono, so a monospace glyph Noto lacks resolves to a TRUE-monospace braille
-  # font, not a proportional one.  The terminal keeps Noto Sans Mono (the maintainer's preference) and btm's
-  # graphs align.  cosmic-config reads
-  # this as the system default for the key when the user has set no override (libcosmic cosmic-config get ->
+  # cosmic-term's default monospace font (its config font_name, libcosmic default "Noto Sans Mono").  btm and
+  # htop plot their graphs in Braille Patterns (U+2800-28FF), and cosmic-term has no built-in glyph drawing for
+  # that block, so it draws braille from whatever font its text stack (cosmic-text 0.19 / fontdb 0.23) resolves
+  # the cell to.  No terminal font the maintainer likes carries braille, so cosmic-text fell back to a
+  # proportional font (DejaVu Sans, 0.732 em in a 0.600 em cell) and every graph row ran blocky and double-wide.
+  # wezterm stays crisp because it draws braille itself (its custom_block_glyphs), bypassing the font.
+  #
+  # The fix teaches cosmic-term to do the same: the cosmic-term-braille-fixup.py prep hook (below) patches the
+  # vendored cryoglyph (cosmic's glyphon text renderer) to rasterize U+2800-28FF as a cell-filled 2x4 dot grid
+  # rather than taking the font glyph.  That is font-agnostic, so the terminal keeps the maintainer's preferred
+  # face.  FiraCode Nerd Font Mono is that face (the mono it uses in wezterm, GNOME, VS Code and kmscon); its
+  # monospaced variant is named here so cosmic-text treats it as the mono primary.  cosmic-config reads this as
+  # the system default for the key when the user has set no override (libcosmic cosmic-config get ->
   # get_system_default, which reads <XDG_DATA_DIR>/cosmic/<app-id>/v<version>/<key>); the value is a RON string.
+  # A user who prefers another terminal font sets it in cosmic-term Settings, and that override wins.
   cosmicTermFontDefault = pkgs.writeTextFile {
     name = "cosmic-term-font-default";
-    text = ''"Noto Sans Mono"'';
+    text = ''"FiraCode Nerd Font Mono"'';
     destination = "/share/cosmic/com.system76.CosmicTerm/v1/font_name";
   };
 in
@@ -78,7 +83,9 @@ in
   # NixOS cosmic.nix: fira, noto-fonts, open-sans; graphical-desktop.nix: fonts.enableDefaultPackages. Plus the CJK
   # Noto pair (noto-fonts has no CJK), which this list carried before fonts.nix. fontdb (cosmic-text) reads
   # /etc/fonts/fonts.conf and its includes itself, so COSMIC and fontconfig programs see the same fonts.
-  fonts.packages = with s; [ fira noto-fonts open-sans noto-fonts-cjk-sans noto-fonts-cjk-serif ];
+  # nerd-fonts-fira-code is cosmic-term's default terminal face (see cosmicTermFontDefault above); braille there
+  # comes from the cryoglyph fixup, not the font, so the face needs no braille glyph.
+  fonts.packages = with s; [ fira noto-fonts open-sans noto-fonts-cjk-sans noto-fonts-cjk-serif nerd-fonts-fira-code ];
   fonts.enableDefaultPackages = lib.mkDefault true;
   # NixOS graphical-desktop.nix: services.speechd (Firefox's Web Speech API, screen readers).
   services.speechd.enable = lib.mkDefault true;
