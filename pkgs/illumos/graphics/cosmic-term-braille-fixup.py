@@ -38,7 +38,7 @@ HELPER = r'''
 /// `cell_w`/`cell_h` are the physical pixel size of a terminal cell; `top` is
 /// the cell's ascent (placement.top), matching how the font path positions a
 /// glyph above the baseline.  Returns None for a non-braille code point.
-fn braille_mask(ch: char, cell_w: i32, cell_h: i32, top: i32) -> Option<SwashImage> {
+fn braille_mask(ch: char, cell_w: i32, cell_h: i32, top: i32) -> Option<cosmic_text::SwashImage> {
     let cp = ch as u32;
     if !(0x2800..=0x28FF).contains(&cp) {
         return None;
@@ -77,9 +77,9 @@ fn braille_mask(ch: char, cell_w: i32, cell_h: i32, top: i32) -> Option<SwashIma
         }
     }
 
-    Some(SwashImage {
+    Some(cosmic_text::SwashImage {
         source: Default::default(),
-        content: SwashContent::Mask,
+        content: cosmic_text::SwashContent::Mask,
         placement: cosmic_text::Placement {
             left: 0,
             top,
