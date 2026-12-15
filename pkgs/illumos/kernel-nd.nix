@@ -125,6 +125,15 @@
 # in the proto, so gate.nix does not take it.  kernel-src-patched.nix runs scripts/test-axf-rx-bound.sh on both
 # trees: the patched axf drops a runt/short/oversized frame, the bare tree faults on the oversized one.
 #
+# 0049-acpidev-enumerate-usbc-ucsi.patch makes the ACPI enumerator create a device-tree node for the USB Type-C /
+# UCSI connector-system device \_SB.UBTC (_HID USBC000, _CID PNP0CA0).  acpidev only creates a devinfo node for an
+# ACPI DEVICE object when a class driver's filter returns CREATE/DEFAULT, and the four that do (container, cpu,
+# memory, pci) do not match USBC000; the generic device class fell through to its catch-all SCAN rule, which scans
+# children but creates no node, so prtconf showed no node and the ucsi driver (src/ports/ucsi) bound nothing.  The
+# patch adds one _HID/_CID-matched DEFAULT rule to acpidev_device_filters[] (named 'usbc'); the node's compatible
+# list leads with the bare USBC000/PNP0CA0 strings, which ucsiAliases binds.  It touches uts source and the private
+# uts header sys/acpidev.h (not in the proto), so gate.nix does not take it.
+#
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
 # the gate proto, so this has the same shape as the proto subset slices.nix's
@@ -168,7 +177,8 @@
               ../../scripts/patches/0044-xhci-suspend-resume.patch
               ../../scripts/patches/0046-xhci-zero-length-short-transfer.patch
               ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch
-              ../../scripts/patches/0048-axf-rx-bound-packet-len.patch ]
+              ../../scripts/patches/0048-axf-rx-bound-packet-len.patch
+              ../../scripts/patches/0049-acpidev-enumerate-usbc-ucsi.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
