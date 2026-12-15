@@ -91,7 +91,8 @@ in import ./cosmic-apps.nix { inherit src vendorOf cargoApp graphics vendorHashe
     features = "wayland,dbus-config"; bins = "cosmic-term";
     required = "rustix wayland-backend winit softbuffer";
     # Draw Braille Patterns (U+2800-28FF) in the terminal ourselves, like wezterm, rather than from a font: the
-    # prep patches the vendored cryoglyph text renderer to rasterize a cell-filled 2x4 dot grid for the braille
+    # prep patches the vendored iced_tiny_skia text renderer (the backend this build runs with, ICED_BACKEND=
+    # tiny-skia) to rasterize a cell-filled 2x4 dot grid for the braille
     # range, so btm/htop graphs stay crisp whatever the terminal font (see modules/config/desktop-cosmic-config.nix).
     # The script is its own store-path input (env.brailleFixup), not part of the shared $fixups, so only this
     # package's drvPath moves, not every COSMIC app's.
