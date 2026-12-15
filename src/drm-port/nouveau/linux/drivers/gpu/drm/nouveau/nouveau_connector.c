@@ -439,6 +439,21 @@ nouveau_connector_ddc_detect(struct drm_connector *connector)
 				case NOT_PRESENT:
 					continue;
 				case UNKNOWN:
+					/*
+					 * The GSP connect-state query is the
+					 * only presence test for a TMDS output
+					 * driven over the GSP (i2c_index 0xff,
+					 * so nv_encoder->i2c is NULL and the DDC
+					 * probe below cannot run).  It returns
+					 * UNKNOWN on a transient RM control
+					 * error, which must not read as
+					 * disconnected: fall back to the EDID
+					 * read in nouveau_connector_detect as
+					 * the presence test, exactly as a
+					 * successful DDC read means connected.
+					 */
+					if (!nv_encoder->i2c)
+						return nv_encoder;
 					break;
 				default:
 					WARN_ON(1);
@@ -599,9 +614,35 @@ nouveau_connector_detect(struct drm_connector *connector, bool force)
 			else
 				new_edid = drm_get_edid(connector, nv_encoder->i2c);
 		} else {
-			ret = nvif_outp_edid_get(&nv_encoder->outp, (u8 **)&new_edid);
-			if (ret < 0)
+			/*
+			 * The GSP EDID-get RM control is occasionally flaky and
+			 * returns a transient error or a zero-length blob even
+			 * while the sink is present, which would otherwise drop
+			 * the connector to 0 modes on an intermittent probe.
+			 * Retry a few times, and if every attempt fails while a
+			 * previously-read EDID is still cached, keep that EDID
+			 * and report connected rather than discarding it.
+			 */
+			int attempt;
+
+			for (attempt = 0; attempt < 3; attempt++) {
+				new_edid = NULL;
+				ret = nvif_outp_edid_get(&nv_encoder->outp,
+							 (u8 **)&new_edid);
+				if (ret > 0 && new_edid)
+					break;
+				kfree(new_edid);
+				new_edid = NULL;
+			}
+			if (!new_edid) {
+				if (nv_connector->edid) {
+					nouveau_connector_set_encoder(connector,
+								      nv_encoder);
+					conn_status = connector_status_connected;
+					goto out;
+				}
 				return connector_status_disconnected;
+			}
 		}
 
 		nouveau_connector_set_edid(nv_connector, new_edid);
