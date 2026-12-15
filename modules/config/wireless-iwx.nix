@@ -508,7 +508,11 @@ in
   })
   (lib.mkIf nouveauBound {
     # nvrun: a Vulkan or GL program on NVK, shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
-    environment.systemPackages = [ s.nvrun ];
+    # libdrm-tests (modetest) and drm_info read the dGPU's KMS connectors and EDID and can set a mode on
+    # the dGPU's own ports (modetest -D /dev/dri/card1); hold-dgpu holds the GPU attached for that probe,
+    # since nouveau idle-parks it ~5 s after the last client lets go.  modetest sees connectors only on a
+    # BE with nouveau.conf modeset=1 (full KMS); the default modeset=2 is headless (docs/lixi-dgpu-hdmi-probe.md).
+    environment.systemPackages = [ s.nvrun s.hold-dgpu s.libdrm-tests s.drm_info ];
   })
   # nouveau _PR3 cold attach (hardware.graphics.nvidia.pr3): tzmon cut the slot at boot, so after the thermal
   # guard is sampling and the dump device is up, open the pseudo node's nouveau-poweron minor once to run the

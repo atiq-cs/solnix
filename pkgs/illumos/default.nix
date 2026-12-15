@@ -500,6 +500,10 @@ let
   # libdrm's modetest (./libdrm-tests.nix), outside ./graphics so COSMIC's builds keep their source.
   libdrm-tests = import ./libdrm-tests.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai;
     gnupatch = if buildTools == [ ] then null else cliBase.gnupatch; };
+  # drm_info (./drm-info.nix): a read-only DRM topology dumper, next to modetest for reading the dGPU's
+  # connectors and EDID without a modeset (docs/lixi-dgpu-hdmi-probe.md).
+  drm_info = import ./drm-info.nix { inherit (srcPkgs) mkSrcPkg pkgconf; inherit (graphics) meson samurai libdrm;
+    inherit (cli) json_c; python3 = cliBase.python3; };
   # The maintainer's headless CLI set (the maintainer's home.packages), from source (./cli).
   # Generic Rust packages on rust199 (./cargo.nix: vendorOf FOD + cargoPkg).
   cargo = import ./cargo.nix {
@@ -1167,6 +1171,45 @@ let
       # probe would succeed at build time, and on a GPU-less builder it would fail:
       # gating the build on either makes the derivation non-hermetic (its output
       # would depend on the build host's hardware).  Build the binary and stop.
+      : > zc; /usr/bin/bash ${./zero-checksum.sh} "$out" zc; [ ! -s zc ] || { cat zc >&2; exit 1; }
+    '' ];
+  };
+  # hold-dgpu -- hold the nouveau dGPU attached for a deliberate test
+  # (src/drm-port/nvidia-oss-tools/hold-dgpu.c): open /dev/dri/card1, issue
+  # one attach-triggering ioctl (drmGetVersion -> DRM_IOCTL_VERSION, which
+  # nouveau_il_live promotes, powering the GPU on and binding nouveau), and
+  # hold the fd so the 5 s idle sweep (N5) leaves it attached, until a
+  # timeout or a signal.  It prevents only the IDLE park; the thermal guard
+  # (modules/config/nvidia-guard.sh) keeps sampling and can still cold-park
+  # on a fault.  Links the shared libdrm (graphics.libdrm, whose Linux _IOC
+  # encoding the nouveau port decodes).  A runtime tool: the build compiles
+  # and stops (no GPU on a builder), as nvidia-probe.  store tools only;
+  # the seed instance (buildTools = [ ]) keeps /usr/bin.
+  hold-dgpu = let tp = if buildTools == [ ] then "/usr/bin"
+    else builtins.concatStringsSep ":" (map (t: "${t}/bin") [ srcPkgs.coreutils srcPkgs.findutils world ]); in derivation {
+    name = "hold-dgpu-1"; pname = "hold-dgpu"; version = "1";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = tp;
+    src = ../../src/drm-port/nvidia-oss-tools/hold-dgpu.c;
+    libdrm = graphics.libdrm;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+    args = [ "-c" ''
+      set -eu
+      export PATH="$solnixDev/bin:${tp}"
+      ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}; . ${./illumos-bin.sh}"}
+      mkdir -p "$out/bin"
+      cp "$src" hold-dgpu.c
+      gcc -O2 -Wall -Werror -D__EXTENSIONS__ -I"$libdrm/include/libdrm" -o "$out/bin/hold-dgpu" hold-dgpu.c \
+        -L"$libdrm/lib/amd64" -ldrm -Wl,-R,"$libdrm/lib/amd64" -Wl,-R,${libc}/lib/amd64
+      # -h prints the usage (no GPU touched), so the build can prove the
+      # binary runs and links.  A runtime attach needs the dGPU, so stop here.
+      "$out/bin/hold-dgpu" -h 2>&1 | grep -q 'hold the nouveau dGPU' || { echo "FATAL: hold-dgpu -h" >&2; exit 1; }
+      /usr/bin/elfdump -d "$out/bin/hold-dgpu" | grep -q 'NEEDED.*libdrm.so.2' || { echo "FATAL: hold-dgpu does not link libdrm.so.2" >&2; exit 1; }
       : > zc; /usr/bin/bash ${./zero-checksum.sh} "$out" zc; [ ! -s zc ] || { cat zc >&2; exit 1; }
     '' ];
   };
@@ -2215,6 +2258,7 @@ in
   inherit (srcPkgs) gzip nano rsync smartmontools tree db1 nvi;
   wget = srcPkgs.wgetWith cli.perl cli.gnupatch;   # pod2man from the store perl (a solnix host has no /usr/bin/pod2man)
   inherit libdrm-tests;
+  inherit hold-dgpu drm_info;
   inherit (graphics) meson samurai expat libffi wayland wayland-protocols libdrm mesa
     pixman xkeyboard-config libxkbcommon libdisplay-info seatd dbus hwdata;
   # cosmic-term with its desktop entry, metainfo and hicolor icons, so it is in the launcher. The desktop entry is build.rs's
