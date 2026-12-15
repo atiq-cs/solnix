@@ -175,6 +175,20 @@ sub("build/toolchain/wrapper_utils.py", "    command = whole_archive.wrap_with_w
     "            command += ['-Wl,-R,' + os.environ['SOLNIX_RUNPATH']]\n")
 sub("build/toolchain/wrapper_utils.py", "import subprocess\nimport shutil\n", "import subprocess\nimport shutil\nimport sys\n")
 
+# The in-tree Rust build (build/rust) has the same two-libc hazard as the C++ link above.  gn
+# builds the ICU4X proc-macro crates (zerofrom_derive, yoke_derive, zerovec_derive, ...) as
+# shared objects through rustc_wrapper.py with -Clinker=c++; without the store libc on their
+# RUNPATH their unversioned NEEDED libc.so.1 binds the host /lib/64/libc.so.1.  rustc links the
+# store libc, so when it dlopens such a proc-macro .so to run a derive the process holds two
+# libcs and dies in __cxa_finalize at exit (SIGSEGV), the same failure the C++ wrapper avoids.
+# Append SOLNIX_RUNPATH as a -Clink-arg run path for every rust target, right where the wrapper
+# already turns ldflags into -Clink-arg's, reading the env as wrapper_utils.py does.
+sub("build/rust/gni_impl/rustc_wrapper.py",
+    '    rustc_args.extend(["-Clink-arg=%s" % arg for arg in ldflags])\n',
+    '    rustc_args.extend(["-Clink-arg=%s" % arg for arg in ldflags])\n'
+    "    if sys.platform.startswith('sunos') and os.environ.get('SOLNIX_RUNPATH'):\n"
+    "        rustc_args.append('-Clink-arg=-Wl,-R,' + os.environ['SOLNIX_RUNPATH'])\n")
+
 # node: GN actions run third_party/node/node.py, which picks a prebuilt by platform.system(); illumos reports SunOS.
 # localbase.sh links the store nodejs there, as FreeBSD's port links its node under freebsd/node-freebsd.
 sub("third_party/node/node.py", "    'FreeBSD': ('freebsd', 'node-freebsd', 'bin', 'node'),\n",
