@@ -1875,12 +1875,13 @@ let
 
   # The UCSI device's ACPI compatible name(s), bound when hardware.usbc.dpAltMode
   # is on.  The firmware device \_SB.UBTC has _HID EisaId("USBC000") and _CID
-  # EisaId("PNP0CA0").  illumos' acpinex forms a driver-binding compatible name
-  # from each; the exact spelling is confirmed from `prtconf -v` of the UBTC node
-  # on lixi (docs/usbc-dp-altmode-test.md).  Both likely forms are listed, so the
-  # alias matches whichever acpinex emits; a name that matches no node binds
-  # nothing and is harmless.
-  ucsiAliases = [ "acpiUSBC000" "usbc000" "acpivnex,USBC000" ];
+  # EisaId("PNP0CA0").  acpidev enumerates it (scripts/patches/0049-acpidev-
+  # enumerate-usbc-ucsi.patch): acpidev_set_compatible leads the node's
+  # "compatible" property with the bare _HID then the _CID, so the node binds on
+  # "USBC000" or "PNP0CA0".  Confirm the exact spelling from `prtconf -v` of the
+  # usbc node on lixi (docs/usbc-dp-altmode-test.md); a name that matches no node
+  # binds nothing and is harmless.
+  ucsiAliases = [ "USBC000" "PNP0CA0" ];
 
   # mkUcsiDriversDb base bound -- `base` with ucsi, bound to ucsiAliases when
   # `bound` (hardware.usbc.dpAltMode).  ucsi makes no minor node (it drives the

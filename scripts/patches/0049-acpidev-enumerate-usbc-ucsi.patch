@@ -1,0 +1,170 @@
+solnix: acpidev: enumerate the USB Type-C / UCSI ACPI device (USBC000).
+
+SYMPTOM: a USB-C external monitor and the gigabit ethernet on a USB-C
+multiport dongle stay dead on an X1 Extreme Gen 5 (lixi).  The dongle
+enumerates on the USB 2.0 path only; its HDMI output and its RTL8153-class
+USB3 NIC ride the USB-C alt-mode / superspeed path, which never comes up
+because DisplayPort alt mode is never entered.  The fix for that is the ucsi
+driver (src/ports/ucsi), which issues the UCSI SET_NEW_CAM command to flip the
+IOM lane mux.  But ucsi binds nothing: prtconf -v shows no USBC000 / PNP0CA0
+node, prtconf -D shows nothing bound to ucsi, and modload ucsi attaches to
+nothing.  The firmware does carry the UCSI tables (the SSDTs UsbCTabl,
+TbtTypeC, DTbtSsdt load at boot), so the ACPI description exists; illumos
+simply never creates a device-tree node for it.
+
+MECHANISM: acpidev (the ACPI device enumerator, uts/i86pc/io/acpi/acpidev)
+walks the ACPI namespace at boot and creates a devinfo node for an ACPI DEVICE
+object only when a class driver's filter returns ACPIDEV_FILTER_DEFAULT or
+ACPIDEV_FILTER_CREATE.  Only four _HID / _CID families get that today:
+container (PNP0A05/PNP0A06, ACPI0004), cpu (ACPI0007), memory (PNP0C80), and
+pci host bridge (PNP0A03/PNP0A08).  The USB Type-C / UCSI device \_SB.UBTC has
+_HID EisaId("USBC000") and _CID EisaId("PNP0CA0"); it is in none of those
+lists.  It is a plain DEVICE object at namespace level 2, so the generic
+catch-all class driver acpidev_class_device handles it, and its filter table
+acpidev_device_filters[] matches it only at the final rule (level 2 and
+below), which returns ACPIDEV_FILTER_SCAN: scan the children, do NOT create a
+node.  The result is no devinfo node for \_SB.UBTC, so no driver, including
+ucsi, can ever bind to it.
+
+THE CHANGE: teach acpidev_class_device to create a node for the UCSI device.
+A new filter function acpidev_device_filter_usbc matches the object's _HID /
+_CID against { "USBC000", "PNP0CA0" } and, on a match, returns
+ACPIDEV_FILTER_DEFAULT (create node and scan children) with the device name
+"usbc"; otherwise it returns ACPIDEV_FILTER_CONTINUE so the remaining rules
+run unchanged.  A rule carrying this function is inserted into
+acpidev_device_filters[] ahead of the final catch-all SCAN rule, covering
+levels 2 and below (where \_SB.UBTC lives), so UBTC matches it first.  No other
+object matches { USBC000, PNP0CA0 }, so nothing else is affected: every object
+that reached the catch-all SCAN rule before still does.  The node that
+acpidev_device_init creates carries, via acpidev_set_compatible, a "compatible"
+property whose first entries are the bare _HID and _CID strings ("USBC000",
+"PNP0CA0"), so the ucsi driver_aliases bind to it.  The two id strings are
+named in acpidev.h beside the other enumerated _HIDs.
+
+This is the smallest change that makes the node exist: no new source file, no
+class registration, no Makefile change.  It mirrors how the container class
+already carves an ACPIDEV_FILTER_DEFAULT rule out of the generic device path.
+
+TEST: on lixi with the patched kernel, prtconf -v shows a node named usbc under
+/fw/.../sb with a "compatible" property listing "USBC000" and "PNP0CA0", where
+before there was none; prtconf -D then shows ucsi bound to it once the ucsi
+driver_aliases are present (hardware.usbc.dpAltMode.enable).  NEG: on a kernel
+without this patch, prtconf -v shows no USBC000 / PNP0CA0 node and ucsi binds
+nothing.  Enumeration is independent of the ucsi driver_aliases: the node
+appears whether or not ucsi is loaded (the alias only decides whether a driver
+then binds to the node).
+
+solnix side: kernel-nd.nix takes this patch (it touches uts source and the
+uts header sys/acpidev.h, which is private to the acpidev module and not in the
+gate proto, so gate.nix does not take it).  The ucsi driver_aliases
+(pkgs/illumos/default.nix ucsiAliases) are set to the bare id strings this
+node's "compatible" property carries.
+
+--- a/usr/src/uts/i86pc/io/acpi/acpidev/acpidev_device.c	2026-12-15 08:02:48.312482751 -0500
++++ b/usr/src/uts/i86pc/io/acpi/acpidev/acpidev_device.c	2026-12-15 08:05:47.881202026 -0500
+@@ -22,10 +22,12 @@
+  * Copyright (c) 2009-2010, Intel Corporation.
+  * All rights reserved.
+  * Copyright (c) 2018, Joyent, Inc.
++ * Copyright 2026 solnix.
+  */
+ 
+ #include <sys/types.h>
+ #include <sys/atomic.h>
++#include <sys/note.h>
+ #include <sys/sunddi.h>
+ #include <sys/sunndi.h>
+ #include <sys/acpi/acpi.h>
+@@ -39,6 +41,8 @@
+     char *devname, int maxlen);
+ static acpidev_filter_result_t acpidev_device_filter_usb(acpidev_walk_info_t *,
+     ACPI_HANDLE, acpidev_filter_rule_t *, char *, int);
++static acpidev_filter_result_t acpidev_device_filter_usbc(acpidev_walk_info_t *,
++    ACPI_HANDLE, acpidev_filter_rule_t *, char *, int);
+ static ACPI_STATUS acpidev_device_init(acpidev_walk_info_t *infop);
+ 
+ static uint32_t acpidev_device_unitaddr = 0;
+@@ -70,6 +74,16 @@
+  */
+ acpidev_class_list_t *acpidev_class_list_device = NULL;
+ 
++/*
++ * _HID / _CID of the USB Type-C / UCSI connector-system device (\_SB.UBTC on
++ * an X1 Extreme Gen 5).  acpidev does not create a node for it by default
++ * because no class driver matches it, so the ucsi driver has nothing to bind.
++ */
++static char *acpidev_usbc_device_ids[] = {
++	ACPIDEV_HID_USBC,
++	ACPIDEV_CID_USBC,
++};
++
+ /* Filter rule table for boot. */
+ static acpidev_filter_rule_t acpidev_device_filters[] = {
+ 	{	/* _SB_ object type is hardcoded to DEVICE by acpica */
+@@ -92,6 +106,16 @@
+ 		NULL,
+ 		NULL,
+ 	},
++	{	/* Create a node for the USB Type-C / UCSI device (USBC000). */
++		acpidev_device_filter_usbc,
++		0,
++		ACPIDEV_FILTER_DEFAULT,
++		&acpidev_class_list_device,
++		2,
++		INT_MAX,
++		NULL,
++		ACPIDEV_NODE_NAME_USBC,
++	},
+ 	{	/* Scan a device attempting to find a USB node */
+ 		acpidev_device_filter_usb,
+ 		0,
+@@ -216,6 +240,29 @@
+ 	return (ACPIDEV_FILTER_SKIP);
+ }
+ 
++/*
++ * Match the USB Type-C / UCSI connector-system device by its _HID / _CID
++ * (USBC000 / PNP0CA0).  On a match, create a node and scan children
++ * (ACPIDEV_FILTER_DEFAULT) so the ucsi driver can bind to it; otherwise defer
++ * to the remaining filter rules (ACPIDEV_FILTER_CONTINUE).
++ */
++static acpidev_filter_result_t
++acpidev_device_filter_usbc(acpidev_walk_info_t *infop, ACPI_HANDLE hdl,
++    acpidev_filter_rule_t *afrp, char *devname, int len)
++{
++	_NOTE(ARGUNUSED(hdl));
++
++	if (!acpidev_match_device_id(infop->awi_info,
++	    ACPIDEV_ARRAY_PARAM(acpidev_usbc_device_ids))) {
++		return (ACPIDEV_FILTER_CONTINUE);
++	}
++	if (afrp->adf_replace != NULL && devname != NULL) {
++		(void) strlcpy(devname, afrp->adf_replace, len);
++	}
++
++	return (ACPIDEV_FILTER_DEFAULT);
++}
++
+ static acpidev_filter_result_t
+ acpidev_device_filter(acpidev_walk_info_t *infop, char *devname, int maxlen)
+ {
+--- a/usr/src/uts/i86pc/sys/acpidev.h	2026-12-15 08:02:48.313482733 -0500
++++ b/usr/src/uts/i86pc/sys/acpidev.h	2026-12-15 08:03:10.257081795 -0500
+@@ -60,6 +60,9 @@
+ #define	ACPIDEV_HID_PCIE_HOSTBRIDGE	"PNP0A08"
+ #define	ACPIDEV_HID_PCIEX_HOSTBRIDGE	"PNP0A08"
+ #define	ACPIDEV_HID_MEMORY		"PNP0C80"
++/* USB Type-C / UCSI connector-system device (\_SB.UBTC). */
++#define	ACPIDEV_HID_USBC		"USBC000"
++#define	ACPIDEV_CID_USBC		"PNP0CA0"
+ 
+ /* Device names for ACPI objects. */
+ #define	ACPIDEV_NODE_NAME_ROOT		"fw"
+@@ -71,6 +74,7 @@
+ #define	ACPIDEV_NODE_NAME_PROCESSOR	"cpus"
+ #define	ACPIDEV_NODE_NAME_MEMORY	"mem"
+ #define	ACPIDEV_NODE_NAME_PCI		"pci"
++#define	ACPIDEV_NODE_NAME_USBC		"usbc"
+ 
+ /* Device types for ACPI objects. */
+ #define	ACPIDEV_TYPE_ROOTNEX		"acpirootnex"
