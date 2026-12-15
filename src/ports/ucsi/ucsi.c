@@ -80,8 +80,40 @@ static void	*ucsi_softstate;
 /* A command must complete within this long or it fails. */
 #define	UCSI_CMD_TIMEOUT_US	(5 * MICROSEC)
 
-/* How long to settle between CCI polls while waiting for completion. */
-#define	UCSI_CMD_POLL_US	(2 * MILLISEC)
+/*
+ * How long to settle between CCI polls while waiting for completion.  Linux's
+ * reset bootstrap waits 20ms between CCI reads; a shorter settle just polls
+ * more often (it never shortens the deadline), so match Linux rather than
+ * hammer the embedded controller, whose own NTFY path sleeps before it reports.
+ */
+#define	UCSI_CMD_POLL_US	(20 * MILLISEC)
+
+/*
+ * Alt-mode discovery completes asynchronously after a connector first reports
+ * connected: the partner's DisplayPort alt mode is often not yet enumerated at
+ * the instant of the connect-change notification, so a single scan would see a
+ * connected partner with no DP mode and give up.  Linux retries alt-mode
+ * discovery for ~30s (ucsi_check_altmodes).  The worker reruns the per-connector
+ * GET_CONNECTOR_STATUS -> GET_ALTERNATE_MODES scan up to UCSI_DP_SCAN_TRIES
+ * times, UCSI_DP_SCAN_DELAY_US apart, as long as a connector is connected but
+ * DP alt mode has not yet been entered.
+ */
+#define	UCSI_DP_SCAN_TRIES	30
+#define	UCSI_DP_SCAN_DELAY_US	(MICROSEC)	/* 1s between tries */
+
+/*
+ * Temporary bring-up instrumentation.  ucsi_debug is a module tunable, off by
+ * default, set from /etc/system (set ucsi:ucsi_debug=1) or mdb -kw during the
+ * supervised plug-test to trace the connector-change -> DP-alt flow: whether
+ * the Notify(0x80) arrives, whether the worker runs, what each connector's
+ * status reports, and whether SET_NEW_CAM is reached.  It writes nothing when
+ * zero, so it is harmless to leave off; remove it once the flow is proven.
+ */
+int ucsi_debug = 0;
+#define	UCSI_DBG(us, ...)	do {					\
+	if (ucsi_debug)							\
+		dev_err((us)->us_dip, CE_NOTE, "!ucsi: " __VA_ARGS__);	\
+	} while (0)
 
 /*
  * Build and evaluate the UCSI _DSM with the given function number.  The _DSM
@@ -168,7 +200,7 @@ static int
 ucsi_wait_cci(ucsi_state_t *us, uint32_t mask, uint32_t *ccip)
 {
 	clock_t deadline;
-	uint32_t cci;
+	uint32_t cci = 0;
 	int rc;
 
 	ASSERT(MUTEX_HELD(&us->us_cmd_lock));
@@ -192,7 +224,9 @@ ucsi_wait_cci(ucsi_state_t *us, uint32_t mask, uint32_t *ccip)
 		}
 
 		if (ddi_get_lbolt() >= deadline) {
-			dev_err(us->us_dip, CE_WARN, "UCSI command timed out");
+			dev_err(us->us_dip, CE_WARN,
+			    "UCSI command timed out (want mask 0x%x, "
+			    "last CCI 0x%x)", mask, cci);
 			return (EIO);
 		}
 	}
@@ -276,7 +310,7 @@ ucsi_run_command(ucsi_state_t *us, uint64_t control, void *in, size_t in_len,
  * and ACK completion are detected by the command path's own CCI poll, not here.
  */
 static void ucsi_connector_change(void *arg);
-static void ucsi_enter_dp(ucsi_state_t *us, uint8_t con);
+static int ucsi_enter_dp(ucsi_state_t *us, uint8_t con);
 
 static void
 ucsi_notify(ACPI_HANDLE hdl, uint32_t event, void *ctx)
@@ -285,6 +319,9 @@ ucsi_notify(ACPI_HANDLE hdl, uint32_t event, void *ctx)
 
 	if (event != 0x80)
 		return;
+
+	UCSI_DBG(us, "Notify(0x80) received (dp_enabled=%d)",
+	    us->us_dp_enabled);
 
 	/*
 	 * The firmware posts Notify 0x80 for command/ack completion and for an
@@ -308,16 +345,39 @@ ucsi_notify(ACPI_HANDLE hdl, uint32_t event, void *ctx)
  * event thread.  Scanning all connectors (rather than keying off the Notify's
  * CCI connector field) avoids a mailbox read in the event handler that would
  * race the command path; GET_CONNECTOR_STATUS filters to the connected one.
+ *
+ * A partner's DisplayPort alt mode is discovered asynchronously, so it is
+ * often not yet enumerated at the first connect-change notification.  The
+ * worker therefore retries the scan while a connector is connected but DP alt
+ * mode has not yet been entered (ucsi_enter_dp returns EAGAIN), up to
+ * UCSI_DP_SCAN_TRIES times, UCSI_DP_SCAN_DELAY_US apart.  It stops early once
+ * no connector still wants a retry (DP entered, or nothing connected).
  */
 static void
 ucsi_connector_change(void *arg)
 {
 	ucsi_state_t *us = arg;
 	uint8_t con;
+	int try;
+
+	UCSI_DBG(us, "connector-change worker running (%u connector(s))",
+	    us->us_nconn);
 
 	mutex_enter(&us->us_cmd_lock);
-	for (con = 1; con <= us->us_nconn; con++)
-		ucsi_enter_dp(us, con);
+	for (try = 0; try < UCSI_DP_SCAN_TRIES; try++) {
+		boolean_t retry = B_FALSE;
+
+		for (con = 1; con <= us->us_nconn; con++) {
+			if (ucsi_enter_dp(us, con) == EAGAIN)
+				retry = B_TRUE;
+		}
+		if (!retry)
+			break;
+
+		UCSI_DBG(us, "DP alt mode not ready yet; retry %d of %d",
+		    try + 1, UCSI_DP_SCAN_TRIES);
+		delay(drv_usectohz(UCSI_DP_SCAN_DELAY_US));
+	}
 	mutex_exit(&us->us_cmd_lock);
 }
 
@@ -325,8 +385,15 @@ ucsi_connector_change(void *arg)
  * For one connector: if a DisplayPort alt-mode partner is present, run the
  * GET_CONNECTOR_STATUS -> GET_ALTERNATE_MODES -> SET_NEW_CAM enter sequence.
  * Called with us_cmd_lock held.
+ *
+ * Returns 0 when DisplayPort alt mode is entered (or already was); EAGAIN when
+ * a partner is connected but its DisplayPort alt mode is not yet discovered
+ * (the caller should retry after a delay); ENODEV when nothing on this
+ * connector wants DP (no partner, or an alt-mode partner that is not
+ * DisplayPort), so the caller need not retry it; or a command errno on a
+ * transport failure.
  */
-static void
+static int
 ucsi_enter_dp(ucsi_state_t *us, uint8_t con)
 {
 	ucsi_con_status_t cs;
@@ -346,13 +413,24 @@ ucsi_enter_dp(ucsi_state_t *us, uint8_t con)
 	if (rc != 0) {
 		dev_err(us->us_dip, CE_WARN,
 		    "UCSI: GET_CONNECTOR_STATUS(con %u) failed: %d", con, rc);
-		return;
+		return (rc);
 	}
 
 	ucsi_parse_con_status(status, &cs);
-	if (!cs.cs_connected || !cs.cs_alt_mode) {
-		/* No alt-mode partner on this connector; nothing to enter. */
-		return;
+	UCSI_DBG(us, "con %u: connected=%d alt_mode=%d",
+	    con, cs.cs_connected, cs.cs_alt_mode);
+
+	if (!cs.cs_connected) {
+		/* Nothing plugged on this connector. */
+		return (ENODEV);
+	}
+	if (!cs.cs_alt_mode) {
+		/*
+		 * A partner is connected but has not yet advertised any alt
+		 * mode; alt-mode discovery runs asynchronously, so ask the
+		 * caller to retry rather than give up.
+		 */
+		return (EAGAIN);
 	}
 
 	bzero(modes, sizeof (modes));
@@ -365,16 +443,23 @@ ucsi_enter_dp(ucsi_state_t *us, uint8_t con)
 	if (rc != 0) {
 		dev_err(us->us_dip, CE_WARN,
 		    "UCSI: GET_ALTERNATE_MODES(con %u) failed: %d", con, rc);
-		return;
+		return (rc);
 	}
 
 	cam = ucsi_find_dp_altmode(modes, sizeof (modes) / 6, &dp_vdo);
 	if (cam < 0) {
-		/* Partner has alt modes but not DisplayPort. */
-		return;
+		/*
+		 * The partner advertises alt modes but DisplayPort is not
+		 * among them yet.  On a fresh plug the DP mode can appear a
+		 * moment after the first modes, so retry.
+		 */
+		UCSI_DBG(us, "con %u: no DP alt mode in list yet", con);
+		return (EAGAIN);
 	}
 
 	pins = ucsi_dp_pin_assignment(dp_vdo);
+	UCSI_DBG(us, "con %u: DP alt mode cam %d vdo 0x%x pins 0x%x",
+	    con, cam, dp_vdo, pins);
 
 	rc = ucsi_run_command(us,
 	    UCSI_CMD_SET_NEW_CAM(con, 1, (uint8_t)cam, pins),
@@ -383,12 +468,13 @@ ucsi_enter_dp(ucsi_state_t *us, uint8_t con)
 		dev_err(us->us_dip, CE_WARN,
 		    "UCSI: SET_NEW_CAM enter(con %u cam %d pins 0x%x) "
 		    "failed: %d", con, cam, pins, rc);
-		return;
+		return (rc);
 	}
 
 	dev_err(us->us_dip, CE_NOTE,
 	    "!UCSI: entered DisplayPort alt mode on connector %u "
 	    "(cam %d, pins 0x%x)", con, cam, pins);
+	return (0);
 }
 
 /*
