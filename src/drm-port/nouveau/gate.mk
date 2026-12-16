@@ -85,8 +85,10 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nv50-instobj-kmap-unlock.patch
-	# same-device PRIME import (smithay's compositor re-imports its own GBM scanout buffer on card1)
-	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-nouveau-selfimport.patch
+	# same-device PRIME import (smithay's compositor re-imports its own GBM scanout buffer on card1).
+	# -F3: nouveau-glue.patch (applied above) shifts driver_stub's line numbers, so the selfimport
+	# hunk's @@ -1346 no longer lands with -F0; fuzz lets patch match it by context instead.
+	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F3 < $(HERE)/port/obsd-nouveau-selfimport.patch
 	find $(W)/nouveau.new -name '*.[ch]' -exec $(SED) -i -f $(HERE)/port/transform.sed {} +
 	cp -R $(OBSD) $(W)/obsd.new && chmod -R u+w $(W)/obsd.new
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-norcu.patch
