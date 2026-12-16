@@ -15,7 +15,10 @@ treat_warnings_as_errors = false
 fatal_linker_warnings = false
 is_debug = false
 is_component_build = false
-symbol_level = 1
+# symbol_level=0: ship chrome without debug symbols.  The daily-driver browser does not need
+# them, and the symbol_level=1 binary is multi-GiB, which both wastes the user's disk and sits
+# near the size where lld's output write misbehaves on illumos (see gnarm.py --no-mmap-output-file).
+symbol_level = 0
 use_allocator_shim = false
 use_partition_alloc = true
 use_partition_alloc_as_malloc = false

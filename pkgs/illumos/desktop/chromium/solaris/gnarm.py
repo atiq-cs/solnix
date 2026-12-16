@@ -76,9 +76,17 @@ sub("build/config/compiler/BUILD.gn", '      defines += [ "_GNU_SOURCE" ]\n',
 # rustc's illumos target always links -lssp and passes -z ignore, which illumos ld reads as as-needed; lld rejects
 # that value and keeps libssp.so.0 NEEDED (not on the runtime path, and nothing uses it).  Ahead of the libraries,
 # --as-needed gives lld the same meaning.
+#
+# lld mmaps its output file by default (FileOutputBuffer).  For the one very large link here, chrome (hundreds of MiB
+# of text even at symbol_level=0, far more with symbols), lld on illumos ftruncates the output to its final size and
+# leaves the mmap'd content unflushed: the file comes out all holes (a multi-GiB all-zero blob, not an ELF), so chrome
+# fails to exec.  The smaller outputs (crashpad, libEGL) and a synthetic multi-GiB single-PT_LOAD link are fine; only
+# chrome's complex ICF/gc-sections/thin-archive link trips it.  --no-mmap-output-file makes lld write(2) the output
+# instead, which lands the bytes on disk.
 sub("build/config/compiler/BUILD.gn", '    rustflags += [ "-Crelocation-model=pic" ]\n',
     '    rustflags += [ "-Crelocation-model=pic" ]\n    if (is_solaris) {\n'
-    '      rustflags += [ "-Zpre-link-arg=-Wl,--as-needed" ]\n    }\n')
+    '      rustflags += [ "-Zpre-link-arg=-Wl,--as-needed" ]\n'
+    '      ldflags += [ "-Wl,--no-mmap-output-file" ]\n    }\n')
 # illumos has no futex(2): libc++abi's static-init guards use its default global mutex, as on FreeBSD.
 sub("buildtools/third_party/libc++abi/BUILD.gn", '  if ((is_linux || is_android) && !is_freebsd) {\n    defines += [ "_LIBCXXABI_USE_FUTEX" ]\n',
     '  if ((is_linux || is_android) && !is_freebsd && !is_solaris) {\n    defines += [ "_LIBCXXABI_USE_FUTEX" ]\n')
