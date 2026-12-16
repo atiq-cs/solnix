@@ -77,6 +77,7 @@ KSYMS_FROM = $(GATE)/platform/i86pc/kernel/amd64/unix $(GATE)/kernel/amd64/genun
 .DEFAULT_GOAL := gate
 
 $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/port/nv50-instobj-kmap-unlock.patch \
+            $(HERE)/port/obsd-nouveau-selfimport.patch \
             $(HERE)/port/ttm-tt-nocopyswap.patch $(HERE)/port/drm-gem-ttm-dumb-map.patch \
             $(PORT)/i915/obsd-minorindex.patch $(PORT)/i915/obsd-jiffies.patch \
             $(PORT)/dmabuf/obsd-primeimport.patch
@@ -84,6 +85,8 @@ $(W)/.tree: $(HERE)/port/transform.sed $(HERE)/port/nouveau-glue.patch $(HERE)/p
 	cp -R $(HERE)/linux $(W)/nouveau.new && chmod -R u+w $(W)/nouveau.new
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nouveau-glue.patch
 	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/nv50-instobj-kmap-unlock.patch
+	# same-device PRIME import (smithay's compositor re-imports its own GBM scanout buffer on card1)
+	cd $(W)/nouveau.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(HERE)/port/obsd-nouveau-selfimport.patch
 	find $(W)/nouveau.new -name '*.[ch]' -exec $(SED) -i -f $(HERE)/port/transform.sed {} +
 	cp -R $(OBSD) $(W)/obsd.new && chmod -R u+w $(W)/obsd.new
 	cd $(W)/obsd.new && $(PATCH) -p1 --no-backup-if-mismatch -F0 < $(PORT)/i915/obsd-norcu.patch
