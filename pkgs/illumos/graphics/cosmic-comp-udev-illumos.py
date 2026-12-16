@@ -39,6 +39,18 @@ fn illumos_cards() -> io::Result<Vec<PathBuf>> {
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("card")))
         .collect();
     v.sort();
+    // cosmicgpu3 probe (TEMPORARY): every card the scan found and its stat st_rdev, so the on-
+    // hardware cosmic log shows whether card1 (the dGPU) ever reaches smithay's device list.
+    // Logged at warn so the release logger (cosmic_comp=warn, smithay=warn) keeps it.
+    for p in &v {
+        match stat(p) {
+            Ok(st) => warn!(
+                "cosmicgpu3: illumos_cards found {} rdev major={} minor={}",
+                p.display(), rustix::fs::major(st.st_rdev), rustix::fs::minor(st.st_rdev)
+            ),
+            Err(e) => warn!("cosmicgpu3: illumos_cards found {} but stat failed: {}", p.display(), e),
+        }
+    }
     Ok(v)
 }
 ''' + I + '''
