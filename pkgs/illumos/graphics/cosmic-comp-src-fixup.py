@@ -45,6 +45,76 @@ t = open(d).read()
 a = "    let context =\n        EGLContext::new_with_priority(&display, ContextPriority::High)"
 if t.count(a) != 1: sys.exit("FATAL: anchor not found in kms/device.rs: %r" % a[:60])
 t = t.replace(a, "    tracing::warn!(software = device.is_software(), path = ?path, \"illumos: EGL device\");\n" + a)
+# (4) cosmicgpu3 probe (TEMPORARY): make device_added's COSMIC_DRM_ALLOW_DEVICES decision visible.
+# The skip is an info! that the release logger (cosmic_comp=warn) drops, so a skipped card (e.g. the
+# dGPU card1) leaves no trace: 0 fds and no log line.  Re-emit the resolved render node and the
+# matched/skip verdict at WARN, keyed by the device path, so one supervised cosmic start shows
+# exactly where card1 drops out.  Remove once the enumeration bug is fixed.
+allow_anchor = (
+    '        if let Some(allowlist) = dev_list_var("COSMIC_DRM_ALLOW_DEVICES") {\n'
+    '            let mut matched = false;\n'
+    '            if let Ok(node) = DrmNode::from_dev_id(dev) {\n'
+    '                let node = node\n'
+    '                    .node_with_type(NodeType::Render)\n'
+    '                    .and_then(|res| res.ok())\n'
+    '                    .unwrap_or(node);\n'
+    '                for ident in allowlist {\n'
+    '                    if ident.matches(&node) {\n'
+    '                        matched = true;\n'
+    '                        break;\n'
+    '                    }\n'
+    '                }\n'
+    '                if !matched {\n'
+    '                    info!(\n'
+    '                        "Skipping device {} due to COSMIC_DRM_ALLOW_DEVICE list.",\n'
+    '                        path.display()\n'
+    '                    );\n'
+    '                    return Ok(Vec::new());\n'
+    '                }\n'
+    '            }\n'
+    '        }\n'
+)
+allow_probe = (
+    '        if let Some(allowlist) = dev_list_var("COSMIC_DRM_ALLOW_DEVICES") {\n'
+    '            let mut matched = false;\n'
+    '            if let Ok(node) = DrmNode::from_dev_id(dev) {\n'
+    '                let node = node\n'
+    '                    .node_with_type(NodeType::Render)\n'
+    '                    .and_then(|res| res.ok())\n'
+    '                    .unwrap_or(node);\n'
+    '                #[cfg(target_os = "illumos")]\n'
+    '                tracing::warn!(\n'
+    '                    "cosmicgpu3: device_added {} dev={} render_node={} ({})",\n'
+    '                    path.display(), dev, node, node.dev_id()\n'
+    '                );\n'
+    '                for ident in allowlist {\n'
+    '                    #[cfg(target_os = "illumos")]\n'
+    '                    tracing::warn!("cosmicgpu3:   allow ident {:?} matches={}", ident, ident.matches(&node));\n'
+    '                    if ident.matches(&node) {\n'
+    '                        matched = true;\n'
+    '                        break;\n'
+    '                    }\n'
+    '                }\n'
+    '                if !matched {\n'
+    '                    #[cfg(target_os = "illumos")]\n'
+    '                    tracing::warn!("cosmicgpu3: SKIPPING {} (not in COSMIC_DRM_ALLOW_DEVICES)", path.display());\n'
+    '                    info!(\n'
+    '                        "Skipping device {} due to COSMIC_DRM_ALLOW_DEVICE list.",\n'
+    '                        path.display()\n'
+    '                    );\n'
+    '                    return Ok(Vec::new());\n'
+    '                }\n'
+    '            } else {\n'
+    '                #[cfg(target_os = "illumos")]\n'
+    '                tracing::warn!(\n'
+    '                    "cosmicgpu3: device_added {} dev={}: DrmNode::from_dev_id FAILED (not treated as DRM node; allowlist not applied)",\n'
+    '                    path.display(), dev\n'
+    '                );\n'
+    '            }\n'
+    '        }\n'
+)
+if t.count(allow_anchor) != 1: sys.exit("FATAL: cosmicgpu3 allowlist anchor x%d (want 1) in kms/device.rs" % t.count(allow_anchor))
+t = t.replace(allow_anchor, allow_probe)
 open(d, "w").write(t)
 shutil.copy(os.path.join(here, "illumos_input.rs"), os.path.join(root, "src/backend/kms/illumos_input.rs"))
 shutil.copy(os.path.join(here, "hid2evdev.rs"), os.path.join(root, "src/backend/kms/hid2evdev.rs"))
