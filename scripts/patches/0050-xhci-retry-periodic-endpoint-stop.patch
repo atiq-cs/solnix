@@ -1,0 +1,119 @@
+solnix: xhci: retry a periodic-endpoint stop that lands on Running.
+
+SYMPTOM: the Goodix fingerprint reader (27c6:6594) on the X1 Extreme Gen 5
+reads unreliably at the greetd greeter.  The first read after enumeration
+works; later reads intermittently fail.  /var/adm/messages shows, on the
+reader's interrupt IN endpoint (slot 1, port 1, endpoint 2):
+  xhci0: asked to stop endpoint 2 on slot 1 and port 1: ended up in
+         unexpected state 1
+  xhci0: failed to quiesce endpoint on slot 1, port 1, endpoint: 2
+several times a boot (state 1 is XHCI_EP_RUNNING).
+
+MECHANISM: fprintd stops polling the interrupt IN endpoint after each read,
+which runs xhci_hcdi_pipe_stop_intr_polling() ->
+xhci_endpoint_quiesce() (uts/common/io/usb/hcd/xhci/xhci_endpoint.c) ->
+a Stop Endpoint command.  A Stop Endpoint on a periodic endpoint has a race
+(xHCI 1.2 / 4.6.9, 6.2.3): the controller can post the command's completion
+event before it writes the endpoint context's EP State field back to the
+Output Device Context in memory, and an interrupt IN ring that drained
+between the last transfer and the stop answers the command with a Context
+State Error while the EP State the driver reads back is still Running.
+xhci_endpoint_quiesce() read that state exactly once (after a single
+XHCI_DMA_SYNC) and bailed on Running with "ended up in unexpected state",
+returning failure without moving the ring's dequeue pointer (Set TR Dequeue
+is only reached on quiesce success).  The endpoint is left mid-ring, so the
+next poll re-arms from a stale dequeue position and the next read fails.
+Because it is a timing race the failure is intermittent, which is the
+"unreliable" symptom; ucsi enumeration and the dGPU-attach boot sequence
+shifted USB timing enough to expose it.
+
+THE CHANGE: when the Stop Endpoint answers with a Context State Error and the
+endpoint context reads back Running, xhci_endpoint_quiesce() now re-syncs and
+re-issues the stop up to xhci_endpoint_stop_retries (3) times, waiting
+xhci_endpoint_stop_wait (1000) microseconds between tries.  A re-issued stop
+either reads the context back as Stopped once the write-back lands (the
+stale-read case) or stops a genuinely re-armed ring for real.  A stop that
+answers Success, or a re-read that shows Stopped/Error, still takes the
+existing success path; a context that is still Running after the retries, or
+is Disabled, still logs "unexpected state" and fails, so a truly stuck
+endpoint is not papered over.  The HALTED-needs-Reset branch is unchanged.
+
+The two knobs are driver globals (patchable with mdb) and keep the quiesce
+in a context that already sleeps (xhci_command_submit() does cv_wait), so the
+added delay() is safe.  This is not related to the "xhci has no quiesce()"
+reboot warning: that is the empty devo_quiesce (ddi_quiesce_not_supported in
+xhci.c), the DDI quiesce(9E) fast-reboot entry point, a separate thing.
+
+SOURCE: written against the solnix pin illumos-gate 4a5822399e, on top of the
+kernelNd xhci patches (0006, 0008, 0044, 0046); xhci_endpoint_quiesce() is
+untouched by those and by illumos-gate master.  xhci_endpoint_stop_retries and
+xhci_endpoint_stop_wait are new driver globals; nothing outside the driver
+reads them.
+
+diff --git a/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c b/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
+index 634a6ef3f0..06cd4a8ffc 100644
+--- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
++++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_endpoint.c
+@@ -24,6 +24,17 @@
+ #include <sys/usb/hcd/xhci/xhci.h>
+ #include <sys/sdt.h>
+ 
++/*
++ * A Stop Endpoint command on a periodic (interrupt) endpoint can answer with a
++ * Context State Error while the endpoint context we read back still says
++ * Running, because the controller has not yet written the EP State field back
++ * to memory (xHCI 1.2 / 6.2.3).  xhci_endpoint_quiesce() re-issues the stop up
++ * to xhci_endpoint_stop_retries times, waiting xhci_endpoint_stop_wait
++ * microseconds between tries, for the write-back to land or the ring to stop.
++ */
++uint_t xhci_endpoint_stop_retries = 3;
++clock_t xhci_endpoint_stop_wait = 1000;
++
+ boolean_t
+ xhci_endpoint_is_periodic_in(xhci_endpoint_t *xep)
+ {
+@@ -860,14 +871,40 @@ xhci_endpoint_quiesce(xhci_t *xhcip, xhci_device_t *xd, xhci_endpoint_t *xep)
+ 	 * running, it will always transition to a stopped state and none of the
+ 	 * other valid states will allow transitions without us taking an active
+ 	 * action.
++	 *
++	 * A Stop Endpoint command on a periodic (interrupt) endpoint has a
++	 * race (xHCI 1.2 / 4.6.9, 6.2.3): the controller can post the command
++	 * completion event before it has written the endpoint context's EP
++	 * State field back to the Output Device Context in memory, and an
++	 * interrupt IN ring that drained between the last transfer and the
++	 * stop answers the command with a Context State Error while the state
++	 * we read back is still Running.  That is the fingerprint reader's
++	 * repeated open/close: a single read of the state is a coin flip.  So
++	 * if the stop lands on Running, re-sync and re-issue the stop a bounded
++	 * number of times; the context write-back lands (the ep reads back
++	 * Stopped) or a genuinely-rearmed ring stops for real.
+ 	 */
+ 	if (!(xep->xep_state & XHCI_ENDPOINT_HALTED)) {
+-		mutex_exit(&xhcip->xhci_lock);
+-		ret = xhci_command_stop_endpoint(xhcip, xd, xep);
+-		mutex_enter(&xhcip->xhci_lock);
++		uint_t tries;
++
++		for (tries = 0; tries <= xhci_endpoint_stop_retries; tries++) {
++			mutex_exit(&xhcip->xhci_lock);
++			ret = xhci_command_stop_endpoint(xhcip, xd, xep);
++			mutex_enter(&xhcip->xhci_lock);
++
++			if (ret != USB_INVALID_CONTEXT)
++				break;
+ 
+-		if (ret == USB_INVALID_CONTEXT) {
+ 			XHCI_DMA_SYNC(xd->xd_octx, DDI_DMA_SYNC_FORKERNEL);
++			if (XHCI_EPCTX_STATE(LE_32(epctx->xec_info)) !=
++			    XHCI_EP_RUNNING)
++				break;
++
++			if (tries == xhci_endpoint_stop_retries)
++				break;
++			mutex_exit(&xhcip->xhci_lock);
++			delay(drv_usectohz(xhci_endpoint_stop_wait));
++			mutex_enter(&xhcip->xhci_lock);
+ 		}
+ 	}
+ 

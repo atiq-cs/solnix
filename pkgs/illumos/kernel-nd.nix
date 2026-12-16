@@ -134,6 +134,15 @@
 # list leads with the bare USBC000/PNP0CA0 strings, which ucsiAliases binds.  It touches uts source and the private
 # uts header sys/acpidev.h (not in the proto), so gate.nix does not take it.
 #
+# 0050-xhci-retry-periodic-endpoint-stop.patch fixes the Goodix fingerprint reader (27c6:6594) reading unreliably at
+# the greetd greeter.  fprintd stops polling the reader's interrupt IN endpoint after each read, which issues a Stop
+# Endpoint command; a Stop Endpoint on a periodic endpoint can answer with a Context State Error while the endpoint
+# context still reads Running, because the controller posts the completion event before it writes the EP State field
+# back to memory (xHCI 1.2 / 6.2.3).  xhci_endpoint_quiesce() read the state once and bailed on Running ("ended up in
+# unexpected state"), returning failure without moving the ring's dequeue pointer, so the next read failed.  The patch
+# re-syncs and re-issues the stop a bounded number of times when it lands on Running; the write-back lands or the ring
+# stops for real.  It touches only xhci_endpoint.c (driver source, not in the proto), so gate.nix does not take it.
+#
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
 # the gate proto, so this has the same shape as the proto subset slices.nix's
@@ -178,7 +187,8 @@
               ../../scripts/patches/0046-xhci-zero-length-short-transfer.patch
               ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch
               ../../scripts/patches/0048-axf-rx-bound-packet-len.patch
-              ../../scripts/patches/0049-acpidev-enumerate-usbc-ucsi.patch ]
+              ../../scripts/patches/0049-acpidev-enumerate-usbc-ucsi.patch
+              ../../scripts/patches/0050-xhci-retry-periodic-endpoint-stop.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
