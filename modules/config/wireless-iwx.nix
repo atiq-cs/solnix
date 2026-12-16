@@ -532,7 +532,14 @@ in
       environment = {
         LOG = "/var/log/solnix-nvidia.log";
       };
-      start.exec = "/bin/sh ${./nouveau-up.sh}";
+      # nouveau-up.sh backgrounds the slow cold attach (the poweron open runs ndi_devi_online, which
+      # synchronously drives nouveau's GPU attach; with nouveauDisplay that includes the display engine,
+      # slow and boot-hang-prone on an unwired output) and the start method exits 0 at once, so the boot
+      # never blocks on the dGPU and the greeter comes up on the iGPU regardless.  With the method now
+      # near-instant the default 60 s timeout is ample; the generous value is belt-and-braces so the
+      # timeout can never be what gates the attach (the whole bug on lixi solnix-98 was the timeout firing
+      # while the attach was still running synchronously, 'Method ... exit timed out. Killing contract').
+      start = { exec = "/bin/sh ${./nouveau-up.sh}"; timeoutSeconds = 300; };
       stop.exec = ":true";   # transient one-shot: no process to kill after the start method exits
     };
   })
