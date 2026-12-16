@@ -1,36 +1,63 @@
 solnix: xhci -- warm-reset a USB 3 root port whose link did not train (SS.Inactive / Compliance / Cold Attach
-Status), so a device plugged in before boot is enumerated, as Linux and FreeBSD do.
+Status), so a device plugged in before boot is enumerated, as Linux and FreeBSD do; but attempt the warm reset
+only ONCE per attach, so a port that cannot train (no trainable partner, e.g. a USB3 link tunnelled over
+Thunderbolt the OS cannot set up) does not spin hubd in an endless warm-reset / re-enumerate loop.
 
 WHY
 - Measured on the X1 Extreme Gen5 (r1 image, 2026-10-21): a Belkin RTL8153 (USB 3, 5 Gb/s) on a left USB-C port,
   whose SuperSpeed lines are on the Thunderbolt 4 xHCI 56:00.0 (8086:1138 Maple Ridge), was NOT seen when plugged
   in before boot ("no wired NIC"). After an unplug/replug, usbecm0 came up at 1 Gb/s. So the controller, hubd and
   the driver work, and only the device present at controller reset is missed.
-- MECHANISM (candidate, from the specs and two other OSes; NOT yet read off the X1E's registers): xHCI 1.2 5.4.8
-  and 4.19.1.2.4.1: a USB 3 device attached when the port powers up can fail link training. The port then reports
-  PLS = SS.Inactive (6) or Compliance (10), often with PORTSC.CAS (Cold Attach Status) set, and CCS clear. Only a
-  warm reset (PORTSC.WPR) leaves that state. A hot-plug trains normally, which matches the replug result.
+- MECHANISM: xHCI 1.2 5.4.8 and 4.19.1.2.4.1: a USB 3 device attached when the port powers up can fail link
+  training. The port then reports PLS = SS.Inactive (6) or Compliance (10), often with PORTSC.CAS (Cold Attach
+  Status) set, and CCS clear. Only a warm reset (PORTSC.WPR) leaves that state. A hot-plug trains normally, which
+  matches the replug result.
 - illumos neither sees nor fixes that state. xhci_hub.c's GET_STATUS translation ignores CAS and the link state,
   so hubd sees no connection, and hubd never issues a warm reset. Linux 6.12 xhci-hub.c
   xhci_hub_report_usb3_link_state reports CONNECTION for CAS (as Compliance), and hub.c
   hub_port_warm_reset_required() turns the port reset of an SS.Inactive/Compliance port into BH_PORT_RESET.
   FreeBSD usb_hub.c warm-resets SS_INA (usbd_req_warm_reset_port, usb_request.c: U3/COMP/LOOPBACK/SS_INA).
 
-THE CHANGE (xhci_hub.c only; hubd's own reset/enumerate path is unchanged)
-- xhci_port_needs_warm_reset(raw PORTSC): port powered, and CAS set or PLS SS.Inactive/Compliance.
+THE WEDGE this version fixes (lixi, 2026-12-16, the maintainer's daily driver)
+- The same dongle is on a USB4 / Thunderbolt 4 host (xhci1 behind the Maple Ridge NHI 8086,1138). Its USB 3 path
+  is TUNNELLED over TB; the tunnel needs a USB4 connection manager to build, and illumos has none, so the xHCI root
+  port has nothing to train against. Its PORTSC sits at 0x2c0: PP set, PLS 6 (SS.Inactive), SPEED 0, CCS/CAS clear.
+- The first version of this patch reported such a port as connected (PLS==SS.Inactive) and warm-reset it, which is
+  right for a real device present at boot. But a warm reset cannot build a TB tunnel, so the port returned to
+  SS.Inactive and the predicate reported it connected again. hubd_handle_port_connect loops HUBD_PORT_RETRY=5, and
+  its only early exit is !(PORT_STATUS_CCS) (hubdi.c, and inside hubd_reset_port) -- which never fired because the
+  port kept claiming CCS. Every SS.Inactive bounce flips PLC/CSC, re-fires xhci_root_hub_psc_callback, and hubd
+  re-scans: a sustained warm-reset / re-enumerate loop that repeated "USB 3 link not trained" forever, hammered
+  xhci1, and -- with the TB controller's per-hotplug error storm -- wedged the compositor and dropped the network
+  on every dongle plug/unplug.
+- FIX: attempt the warm reset at most once per physical attach. A per-port "warm reset tried" bit (xhci_t.
+  xhci_warm_reset_tried, one bit per port; MAX_PORTS is 31) is set when we issue WPR on a not-trained port, and a
+  port counts as connected / needing a warm reset only while that bit is clear. Once warm-reset and still
+  untrained, the port reports not-connected, hubd's !(CCS) exit fires, and the loop stops after one attempt -- the
+  box stays usable and the net survives a dongle event even though the TB-tunnelled USB 3 link cannot come up. The
+  bit is cleared on a real connect-status change (CSC) or once the link actually trains (CCS set, PLS U0), so a
+  later hotplug of a trainable device (the RTL8153-present-at-boot case above) still gets its one warm reset and,
+  on success, clears the bit the normal way.
+
+THE CHANGE (xhci_hub.c and the private header xhci.h; hubd's own reset/enumerate path is unchanged)
+- xhci_t.xhci_warm_reset_tried: per-port "we already warm-reset this port and it did not train" bitmask, under
+  xhci_lock.
+- xhci_port_needs_warm_reset(xhcip, port, raw PORTSC): port powered, CAS set or PLS SS.Inactive/Compliance, AND
+  the port's tried-bit clear.
 - GET_STATUS reports such a port as connected (PORT_STATUS_CCS), so hubd's attach-time scan
-  (hubd_determine_port_connection) and its hotplug thread call hubd_handle_port_connect.
-- SET_FEATURE(PORT_RESET) on such a port sets WPR instead of PR. hubd already waits for the reset change and
-  clears C_BH_PORT_RESET (hubdi.c hubd_reset_port). One system-log NOTE ("!", not the console) per warm
-  reset with the raw PORTSC.
+  (hubd_determine_port_connection) and its hotplug thread call hubd_handle_port_connect. GET_STATUS also clears the
+  tried-bit when it sees a real CSC or a trained link, so a fresh attach is retried.
+- SET_FEATURE(PORT_RESET) on such a port sets WPR instead of PR and records the attempt. hubd already waits for the
+  reset change and clears C_BH_PORT_RESET (hubdi.c hubd_reset_port). One system-log NOTE ("!", not the console) per
+  warm reset with the raw PORTSC.
 - Tunable xhci_ss_warm_reset (default 1). 0 is the old behaviour, which is the negative control.
-RUNG: compiles with the gate's warning set, and is modelled under KVM with a QEMU qemu-xhci patched to hold a
-present-at-boot SuperSpeed device in SS.Inactive with CAS until a warm reset. NOT measured on the X1E; the
-solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1E's port is in that state.
+RUNG: compiles with the gate's warning set. NOT measured on the X1E; the supervised on-lixi plug-test (ORCH builds
+kernel-nd, the maintainer plugs/unplugs) is the proof the box no longer wedges. The solnix-diag PORTSC dump
+(/usr/lib/xhci/xhci_portsc) shows the port state (expect PLS 6 / SS.Inactive, CCS 0, on the TB-tunnelled port).
 
 --- a/usr/src/uts/common/io/usb/hcd/xhci/xhci_hub.c
 +++ b/usr/src/uts/common/io/usb/hcd/xhci/xhci_hub.c
-@@ -22,6 +22,34 @@
+@@ -22,6 +22,47 @@
  #include <sys/usb/hcd/xhci/xhci.h>
  
  /*
@@ -43,19 +70,32 @@ solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1
 + * one, as Linux does (xhci_hub_report_usb3_link_state: CAS or Compliance ->
 + * connected; hub_port_warm_reset_required) and FreeBSD does (uhub on SS_INA
 + * -> usbd_req_warm_reset_port). Set to 0 for the old behaviour.
++ *
++ * Attempt the warm reset only ONCE per attach. A warm reset recovers a real
++ * device that failed cold-attach training, but a port with no trainable
++ * partner (for instance a USB 3 link tunnelled over Thunderbolt the OS cannot
++ * set up) returns to SS.Inactive after the reset. Without the one-shot guard
++ * such a port reports connected again and hubd_handle_port_connect loops its
++ * warm-reset / re-enumerate retries without end, hammering the controller and
++ * wedging the system on every hotplug. xhci_warm_reset_tried remembers the
++ * ports we have already warm-reset; the bit is cleared on a real connect-status
++ * change or once the link actually trains, so a later attach is retried.
 + */
 +uint_t xhci_ss_warm_reset = 1;
 +
++#define	XHCI_PLS_U0		0
 +#define	XHCI_PLS_SS_INACTIVE	6
 +#define	XHCI_PLS_COMPLIANCE	10
 +
-+/* reg is a raw PORTSC read */
++/* reg is a raw PORTSC read; port is 1-based */
 +static boolean_t
-+xhci_port_needs_warm_reset(uint32_t reg)
++xhci_port_needs_warm_reset(xhci_t *xhcip, int port, uint32_t reg)
 +{
 +	uint_t pls = XHCI_PS_PLS_GET(reg);
 +
 +	if (xhci_ss_warm_reset == 0 || !(reg & XHCI_PS_PP))
++		return (B_FALSE);
++	if ((xhcip->xhci_warm_reset_tried & (1U << port)) != 0)
 +		return (B_FALSE);
 +	return ((reg & XHCI_PS_CAS) != 0 || pls == XHCI_PLS_SS_INACTIVE ||
 +	    pls == XHCI_PLS_COMPLIANCE);
@@ -65,7 +105,7 @@ solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1
   * The following structure and global define the default configuration that we
   * 'deliver' to USBA on behalf of our hub. However, it's worth noting that it's
   * going to take this in as an array of bytes off of the wire, whereas we're
-@@ -325,7 +353,7 @@
+@@ -325,7 +366,7 @@
  	int feat = ucrp->ctrl_wValue;
  	int port = XHCI_PS_INDPORT(ucrp->ctrl_wIndex);
  	uint32_t val = XHCI_PS_INDVAL(ucrp->ctrl_wIndex);
@@ -74,7 +114,7 @@ solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1
  	uintptr_t index;
  
  	ASSERT(MUTEX_HELD(&xhcip->xhci_lock));
-@@ -336,7 +364,7 @@
+@@ -336,7 +377,7 @@
  		return (USB_CR_UNSPECIFIED_ERR);
  
  	index = XHCI_PORTSC(port);
@@ -83,16 +123,17 @@ solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1
  	if (xhci_check_regs_acc(xhcip) != DDI_FM_OK) {
  		xhci_error(xhcip, "failed to read port status register for "
  		    "port %d: encountered fatal FM error, resetting device",
-@@ -404,7 +432,15 @@
+@@ -404,7 +445,16 @@
  		reg |= XHCI_PS_WPR;
  		break;
  	case CFS_PORT_RESET:
 -		reg |= XHCI_PS_PR;
-+		if (xhci_port_needs_warm_reset(raw)) {
++		if (xhci_port_needs_warm_reset(xhcip, port, raw)) {
 +			xhci_log(xhcip, "!port %d: USB 3 link not trained "
 +			    "(PORTSC 0x%x, link state %d%s); warm reset", port,
 +			    raw, XHCI_PS_PLS_GET(raw),
 +			    (raw & XHCI_PS_CAS) ? ", cold attach" : "");
++			xhcip->xhci_warm_reset_tried |= (1U << port);
 +			reg |= XHCI_PS_WPR;
 +		} else {
 +			reg |= XHCI_PS_PR;
@@ -100,13 +141,38 @@ solnix-diag PORTSC dump (/usr/lib/xhci/xhci_portsc) is what shows whether the X1
  		break;
  	case CFS_PORT_POWER:
  		reg |= XHCI_PS_PP;
-@@ -471,7 +507,8 @@
+@@ -471,7 +521,23 @@
  	}
  
  	ps = cs = 0;
 -	if (reg & XHCI_PS_CCS)
-+	/* a link that needs a warm reset counts as connected; see above */
-+	if ((reg & XHCI_PS_CCS) || xhci_port_needs_warm_reset(reg))
++	/*
++	 * Clear the one-shot warm-reset guard once the physical state changes
++	 * (a real connect/disconnect) or the link finally trains, so a later
++	 * attach of a trainable device gets a fresh warm-reset attempt.
++	 */
++	if ((reg & XHCI_PS_CSC) != 0 ||
++	    ((reg & XHCI_PS_CCS) != 0 &&
++	    XHCI_PS_PLS_GET(reg) == XHCI_PLS_U0)) {
++		xhcip->xhci_warm_reset_tried &= ~(1U << port);
++	}
++	/*
++	 * A link that still needs a warm reset counts as connected so hubd
++	 * drives the reset; once we have tried and it did not train, the guard
++	 * above makes this false and hubd stops retrying.
++	 */
++	if ((reg & XHCI_PS_CCS) ||
++	    xhci_port_needs_warm_reset(xhcip, port, reg))
  		ps |= PORT_STATUS_CCS;
  	if (reg & XHCI_PS_PED)
  		ps |= PORT_STATUS_PES;
+--- a/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
++++ b/usr/src/uts/common/sys/usb/hcd/xhci/xhci.h
+@@ -660,6 +660,7 @@
+ 	xhci_command_ring_t	xhci_command;
+ 	xhci_event_ring_t	xhci_event;
+ 	taskq_ent_t		xhci_tqe;
++	uint32_t		xhci_warm_reset_tried;
+ 	kmutex_t		xhci_lock;
+ 	kcondvar_t		xhci_statecv;
+ 	xhci_state_flags_t	xhci_state;
