@@ -154,6 +154,92 @@ dc_probe = (
 )
 if hs.count(dc_anchor) != 1: sys.exit("FATAL: cosmicgpu4 display_configuration anchor x%d (want 1) in kms/drm_helpers.rs" % hs.count(dc_anchor))
 hs = hs.replace(dc_anchor, dc_probe)
+
+# (6) cosmiccrtc1 (REAL fix, illumos-guarded): light a Connected connector on the secondary GPU.
+#
+# lixi is a MUXLESS laptop: COSMIC runs on the iGPU (card0/i915); the dGPU is card1/nouveau; the
+# external HDMI monitor is wired to the dGPU's own head.  modetest -M nouveau on lixi confirms the
+# kernel offers everything cosmic needs: HDMI-A-1 is Connected with 29 modes, its encoder has
+# possible_crtcs = 0xf (all four of card1's CRTCs eligible), and all four CRTCs are free (fb=0).
+# Yet cosmic-comp leaves the connector dark.  display_configuration() is the one function that maps
+# a Connected connector to a free CRTC; if it returns None for HDMI-A-1, connector_added marks the
+# output Disabled and apply_config_for_outputs never re-pairs it (its open_conns filter needs
+# is_enabled()), so the head never scans out.
+#
+# The gap is in the second loop ("match all remaining connectors").  It queries each connector with
+# get_connector(conn, false) -- a NON-forced probe, which the kernel is free to answer from a stale
+# cache: connector status, modes AND the encoder list may be empty/unknown until a forced probe
+# runs (drm-0.14.1 get_connector docs).  modetest performs a forced probe, which is why it sees the
+# encoder while cosmic (unforced) can leave conn.encoders() empty and fall through to
+# or_insert(None).  Two illumos-specific changes, both matching the verified modetest state:
+#   (a) force-probe the connector (get_connector(conn, true)) so state, modes and encoders are
+#       fresh -- exactly what modetest reads.  cosmic already holds DRM master on card1, so a
+#       forced probe is permitted.
+#   (b) if the connector's own encoder list still yields no free CRTC, fall back to EVERY encoder
+#       on the device and take the first free CRTC any of them reaches.  HDMI-A-1's encoder reaches
+#       all four CRTCs, so this guarantees a binding whenever a CRTC is free.
+# Non-illumos keeps the upstream loop byte-for-byte (no behaviour change off illumos).
+crtc_anchor = (
+    "    // But just in case we try to match all remaining connectors.\n"
+    "    for conn in connectors\n"
+    "        .iter()\n"
+    "        .flat_map(|conn| device.get_connector(*conn, false).ok())\n"
+    "        .filter(|conn| conn.state() == ConnectorState::Connected)\n"
+    "        .filter(|conn| !map.contains_key(&conn.handle()))\n"
+    "        .collect::<Vec<_>>()\n"
+    "        .iter()\n"
+    "    {\n"
+    "        'outer: for encoder_info in conn\n"
+    "            .encoders()\n"
+    "            .iter()\n"
+    "            .flat_map(|encoder_handle| device.get_encoder(*encoder_handle))\n"
+    "        {\n"
+    "            for crtc in res_handles.filter_crtcs(encoder_info.possible_crtcs()) {\n"
+    "                if !map.values().any(|v| *v == Some(crtc)) {\n"
+    "                    map.insert(conn.handle(), Some(crtc));\n"
+    "                    break 'outer;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        map.entry(conn.handle()).or_insert(None);\n"
+    "    }\n"
+)
+# A forced probe on illumos refreshes the connector; the device-wide encoder fallback guarantees a
+# free CRTC for a muxless dGPU's external head (see the block comment above).
+crtc_probe_arg = "        .flat_map(|conn| device.get_connector(*conn, cfg!(target_os = \"illumos\")).ok())\n"
+crtc_fallback = (
+    "        }\n"
+    "\n"
+    "        // On a muxless laptop the dGPU's external head reports an empty connector encoder\n"
+    "        // list on an unforced probe, so the loop above assigns nothing.  Fall back to every\n"
+    "        // encoder on the device and take the first free CRTC any of them reaches.\n"
+    "        #[cfg(target_os = \"illumos\")]\n"
+    "        if map.get(&conn.handle()).copied().flatten().is_none() {\n"
+    "            'dev: for encoder_info in res_handles\n"
+    "                .encoders()\n"
+    "                .iter()\n"
+    "                .flat_map(|encoder_handle| device.get_encoder(*encoder_handle))\n"
+    "            {\n"
+    "                for crtc in res_handles.filter_crtcs(encoder_info.possible_crtcs()) {\n"
+    "                    if !map.values().any(|v| *v == Some(crtc)) {\n"
+    "                        map.insert(conn.handle(), Some(crtc));\n"
+    "                        break 'dev;\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        map.entry(conn.handle()).or_insert(None);\n"
+    "    }\n"
+)
+if hs.count(crtc_anchor) != 1: sys.exit("FATAL: cosmiccrtc1 crtc-assign anchor x%d (want 1) in kms/drm_helpers.rs" % hs.count(crtc_anchor))
+crtc_new = crtc_anchor
+crtc_new = crtc_new.replace(
+    "        .flat_map(|conn| device.get_connector(*conn, false).ok())\n", crtc_probe_arg)
+crtc_new = crtc_new.replace(
+    "        }\n\n        map.entry(conn.handle()).or_insert(None);\n    }\n", crtc_fallback)
+hs = hs.replace(crtc_anchor, crtc_new)
 open(h, "w").write(hs)
 
 # env.rs device-path parse: the final arm builds the node path as "/dev/dri/{val}".  When the
