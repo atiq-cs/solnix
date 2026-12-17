@@ -35,34 +35,18 @@
 #include <sys/types.h>
 #include <sys/sunddi.h>
 
+#include "tbt_cm.h"
+
 #ifdef	__cplusplus
 extern "C" {
 #endif
 
 /*
- * PCI identity of the NHI this phase-1 driver binds.  Maple Ridge (the TB4
- * controller on lixi's ThinkPad X1 Extreme Gen 5) presents the NHI as
- * 8086,1138.  tbt_nhi.conf aliases this to the driver; add further device
- * ids there as other hosts are tested, not here.
- */
-#define	TBT_NHI_VENDOR_INTEL	0x8086
-#define	TBT_NHI_DEV_MAPLE_RIDGE	0x1138
-
-/*
- * The connection-manager mode the NHI reports.  UNKNOWN means the firmware-CM
- * capability could not be read (the driver then declines to guess).
- */
-typedef enum tbt_cm_mode {
-	TBT_CM_UNKNOWN = 0,
-	TBT_CM_SOFTWARE,	/* no firmware CM: the OS would own the fabric */
-	TBT_CM_FIRMWARE		/* a firmware CM is present and owns the fabric */
-} tbt_cm_mode_t;
-
-/*
  * Per-instance soft state.  Phase 1 holds only what a read-only probe needs:
  * the dev_info, the mapped NHI register handle and base, and the CM mode the
- * probe found.  The full CM would add the rings, the router/adapter model and
- * its locking here; phase 1 deliberately does not.
+ * probe found (tbt_cm_mode_t, in tbt_cm.h).  The full CM would add the rings,
+ * the router/adapter model and its locking here; phase 1 deliberately does
+ * not.
  */
 typedef struct tbt_nhi {
 	dev_info_t		*tn_dip;

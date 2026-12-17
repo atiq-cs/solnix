@@ -136,10 +136,13 @@ let
   # UCSI USB-C DP alt mode (options in ./usbc-dp-altmode.nix) after tphkey, so no existing major moves.
   wantUcsi = config.hardware.usbc.dpAltMode.enable;
   finalDb3b = if wantUcsi then s.mkUcsiDriversDb finalDb3 true else finalDb3;
+  # Thunderbolt/USB4 NHI probe (options in ./thunderbolt-probe.nix) after ucsi, so no existing major moves.
+  wantTbtNhi = config.hardware.thunderbolt.probe.enable;
+  finalDb3c = if wantTbtNhi then s.mkTbtNhiDriversDb finalDb3b true else finalDb3b;
   # fingerprint readers bound to ugen (services.fprintd.usbIds, ./fprintd.nix): ugen has a major and no stock aliases.
   ugenIds = if config.services.fprintd.enable then config.services.fprintd.usbIds else [ ];
   wantUgen = ugenIds != [ ];
-  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3b [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3b;
+  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3c [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3c;
   # the USB touchscreen + pen (options in ./touchscreen-usb-digitizer.nix) after everything else, as tphkey.
   wantDigi = config.hardware.touchscreen.usbDigitizer.enable;
   finalDb5 = if wantDigi then s.mkUsbdigiDriversDb finalDb4 else finalDb4;
@@ -150,7 +153,8 @@ let
   tpKern = if wantTouchpad then s.mkTouchpadKernel uvmKern else uvmKern;
   hkKern0 = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
   ucsiKern = if wantUcsi then s.mkUcsiKernel hkKern0 1 else hkKern0;
-  hkKern = if wantDigi then s.mkUsbdigiKernel ucsiKern else ucsiKern;
+  tbtKern = if wantTbtNhi then s.mkTbtNhiKernel ucsiKern else ucsiKern;
+  hkKern = if wantDigi then s.mkUsbdigiKernel tbtKern else tbtKern;
   # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
   wantSof = config.hardware.audio.sofDmic.enable;
   sofKern = if wantSof then s.mkSofKernel hkKern else hkKern;
