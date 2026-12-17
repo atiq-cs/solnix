@@ -194,4 +194,57 @@ edit("crates/gpui/src/platform.rs",
      '))]\n'
      'pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;')
 
+# 7. crates/fs/src/fs.rs: the FileHandle::current_path trait method is implemented for
+# std::fs::File with one body per OS (macos, linux, freebsd, windows), so on illumos the impl is
+# empty and E0046 "missing current_path" fires.  illumos exposes an open fd's path through
+# /proc/self/path/<fd> (a symlink to the real file, the illumos analogue of Linux's
+# /proc/self/fd/<fd>), so add an illumos+solaris arm mirroring the Linux one (read_link the proc
+# path, reject a " (deleted)" target).  Inserted after the linux arm.
+edit("crates/fs/src/fs.rs",
+     '    #[cfg(target_os = "linux")]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/fd/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n',
+     '    #[cfg(target_os = "linux")]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/fd/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n'
+     '\n'
+     '    // illumos/Solaris expose an open fd\'s path via /proc/self/path/<fd> (a symlink to the\n'
+     '    // file), the analogue of Linux\'s /proc/self/fd/<fd>.\n'
+     '    #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/path/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n')
+
 print("zed-src-fixup applied", file=sys.stderr)
