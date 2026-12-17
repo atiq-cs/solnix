@@ -100,4 +100,58 @@ edit("crates/livekit_client/src/lib.rs",
      '        target_os = "solaris"',
      count=5)
 
+# 4. increase_open_file_limit(): the nix crate (0.30.1) gates sys::resource out of solarish
+# (src/sys/mod.rs: `not(any(redox, fuchsia, solarish, haiku))`), so nix::sys::resource does not
+# exist on illumos/solaris even with the "resource" feature on, and the #[cfg(unix)] function
+# fails with E0433/E0432.  getrlimit/setrlimit/RLIMIT_NOFILE are POSIX and present in illumos
+# libc, which the util crate already depends on, so narrow the nix version off solarish and add a
+# libc version with the same behaviour (raise the soft NOFILE limit toward the target, never
+# above the hard limit, never lowering an inherited higher soft limit).
+edit("crates/util/src/util.rs",
+     '#[cfg(unix)]\n'
+     'pub fn increase_open_file_limit() -> Result<()> {\n'
+     '    use anyhow::Context as _;\n'
+     '    use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, setrlimit};',
+     '#[cfg(all(unix, any(target_os = "illumos", target_os = "solaris")))]\n'
+     'pub fn increase_open_file_limit() -> Result<()> {\n'
+     '    // nix 0.30 excludes solarish from sys::resource, so call libc getrlimit/setrlimit\n'
+     '    // directly (both are POSIX on illumos).  Same policy as the nix path below.\n'
+     '    use anyhow::Context as _;\n'
+     '\n'
+     '    let mut rl = libc::rlimit {\n'
+     '        rlim_cur: 0,\n'
+     '        rlim_max: 0,\n'
+     '    };\n'
+     '    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl) } != 0 {\n'
+     '        return Err(std::io::Error::last_os_error()).context("getrlimit(RLIMIT_NOFILE)");\n'
+     '    }\n'
+     '    let soft_limit = rl.rlim_cur;\n'
+     '    let hard_limit = rl.rlim_max;\n'
+     '    // These are startup targets, not OS ceilings. Preserve higher inherited limits.\n'
+     '    let target: libc::rlim_t = 65_536;\n'
+     '    let mut requested_limit = hard_limit.min(target);\n'
+     '\n'
+     '    while requested_limit > soft_limit {\n'
+     '        let mut set = rl;\n'
+     '        set.rlim_cur = requested_limit;\n'
+     '        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &set) } == 0 {\n'
+     '            log::info!("raised open file soft limit from {soft_limit} to {requested_limit}");\n'
+     '            return Ok(());\n'
+     '        }\n'
+     '        let error = std::io::Error::last_os_error();\n'
+     '        // Some systems enforce a ceiling below the reported hard limit.\n'
+     '        if error.raw_os_error() != Some(libc::EINVAL) || requested_limit == soft_limit + 1 {\n'
+     '            return Err(error).context("setrlimit(RLIMIT_NOFILE)");\n'
+     '        }\n'
+     '        requested_limit = soft_limit + (requested_limit - soft_limit) / 2;\n'
+     '    }\n'
+     '\n'
+     '    Ok(())\n'
+     '}\n'
+     '\n'
+     '#[cfg(all(unix, not(any(target_os = "illumos", target_os = "solaris"))))]\n'
+     'pub fn increase_open_file_limit() -> Result<()> {\n'
+     '    use anyhow::Context as _;\n'
+     '    use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, setrlimit};')
+
 print("zed-src-fixup applied", file=sys.stderr)
