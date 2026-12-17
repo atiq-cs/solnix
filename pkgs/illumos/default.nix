@@ -958,6 +958,20 @@ let
     };
   };
 
+  # tbt-nhi: the Thunderbolt/USB4 NHI probe (phase 1), a read-only PCI leaf
+  # driver that binds the Maple Ridge NHI (8086,1138), maps BAR0 read-only, and
+  # logs SW-CM vs FW-CM at attach (src/thunderbolt, hardware.thunderbolt.probe).
+  tbt-nhi-driver = import ./tbt-nhi-driver.nix {
+    inherit kmodPath; pathGate = kmodGate;
+    gate = gate';
+    inherit kernelNd kernelNdSrcPatched ld;
+    solnixDev = buildEnv {
+      name = "solnix-dev";
+      paths = [ srcPkgs.gccWrapper srcPkgs.binutils srcPkgs.gnumake ];
+      pathsToLink = [ "/bin" "/share/man" ];
+    };
+  };
+
   # solnix-rebuild-ng: the Python nixos-rebuild-ng ported to solnix (./solnix-rebuild-ng.nix,
   # src/ports/solnix-rebuild-ng), shipped beside the Bash solnix-rebuild.  Pure stdlib at
   # runtime, so it runs on the native solnix python3 (cliBase.python3, 3.13); gnupatch
@@ -1975,6 +1989,52 @@ let
     '' ];
   };
 
+  # The PCI identity of the Maple Ridge NHI, bound when hardware.thunderbolt.probe
+  # is on.  The PCI nexus already enumerates this function (the TB4 controller on
+  # lixi, 8086,1138), so a plain driver_aliases line binds the probe to it; no
+  # kernel-nd source patch is needed, unlike ucsi's ACPI node.  Confirm the id
+  # against `prtconf -v`/`scanpci` of the NHI (docs/design-usb4-thunderbolt-port.md
+  # names the device path); an id that matches no node binds nothing and is
+  # harmless.
+  tbtNhiAliases = [ "pci8086,1138" ];
+
+  # mkTbtNhiDriversDb base bound -- `base` with tbt_nhi, bound to tbtNhiAliases
+  # when `bound` (hardware.thunderbolt.probe).  tbt_nhi makes no minor node (it
+  # reads one NHI register and logs; it serves no /dev node), so no minor_perm.
+  mkTbtNhiDriversDb = base: bound:
+    mkDriversDbWith base [ { name = "tbt_nhi"; perm = null; aliases = if bound then tbtNhiAliases else [ ]; } ];
+
+  # mkTbtNhiKernel base -- `base` (a kernel slice) with kernel/drv/amd64/tbt_nhi
+  # and kernel/drv/tbt_nhi.conf laid in, the mkUcsiKernel way.  The conf carries
+  # only ddi-forceattach=1 (the probe reports once the NHI is present); the DB
+  # alias is what binds it.  On a machine with no 8086,1138 tbt_nhi never
+  # attaches.
+  mkTbtNhiKernel = base: derivation {
+    name = "illumos-kernel-tbt-nhi";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = "/usr/bin:/usr/sbin";
+    inherit base;
+    module = tbt-nhi-driver;
+    strip = [ base slices.kernel ];
+    inherit stripPerl;
+    disallowedReferences = [ base slices.kernel tbt-nhi-driver stripPerl ];
+    args = [ "-c" ''
+      set -eu
+      mkdir -p "$out"
+      ( cd "$base" && tar cf - . ) | ( cd "$out" && tar xf - )
+      ( cd "$out" && find . -type f -links +1 | while read -r f; do cp "$f" "$f.hl" && mv -f "$f.hl" "$f"; done )
+      ${stripSliceRefs}
+      for d in "$out" "$out/kernel" "$out/kernel/drv" "$out/kernel/drv/amd64"; do
+        [ -d "$d" ] && [ ! -h "$d" ] && chmod u+w "$d" 2>/dev/null || true
+      done
+      mkdir -p "$out/kernel/drv/amd64"
+      cp "$module/kernel/drv/amd64/tbt_nhi" "$out/kernel/drv/amd64/tbt_nhi"; chmod 0555 "$out/kernel/drv/amd64/tbt_nhi"
+      cp "$module/kernel/drv/tbt_nhi.conf" "$out/kernel/drv/tbt_nhi.conf"; chmod 0444 "$out/kernel/drv/tbt_nhi.conf"
+      [ -e "$out/platform/i86pc/kernel/amd64/unix" ] || { echo "FATAL: base kernel clobbered" >&2; exit 1; }
+    '' ];
+  };
+
   # The Bluetooth HCI interface hardware.bluetoothUbt.attachAtBoot binds ubt to: interface 0 of the
   # X1E Gen 5's AX211 (8087:0033) only, so usb_mid keeps the device and ugen stays for the firmware
   # loader (docs/bluetooth-phase1-plan.md 3: a class alias would bind interface 1 too).
@@ -2252,6 +2312,8 @@ in
   inherit touchpad-driver touchpadAliases mkTouchpadDriversDb mkTouchpadKernel;
   inherit tphkey-driver mkTphkeyDriversDb mkTphkeyKernel;
   inherit ucsi-driver mkUcsiDriversDb mkUcsiKernel ucsiAliases;
+  # the Thunderbolt/USB4 NHI probe (tbt_nhi, src/thunderbolt; modules/config/thunderbolt-probe.nix)
+  inherit tbt-nhi-driver mkTbtNhiDriversDb mkTbtNhiKernel tbtNhiAliases;
   # its touchscreen + pen (usbdigi, built in touchpad-driver; modules/config/touchscreen-usb-digitizer.nix)
   inherit usbDigitizerAliases mkUsbdigiDriversDb mkUsbdigiKernel;
   inherit mkSofKernel mkNvidiaUvmKernel mkNvidiaUvmDb;

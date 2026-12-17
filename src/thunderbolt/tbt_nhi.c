@@ -29,15 +29,15 @@
  * specific and must be confirmed against the Maple Ridge NHI register
  * documentation before the full driver trusts it for fabric ownership.
  *
- * shortcut: TBT_NHI_FW_CM_STATUS and its bit are placeholders pending the
- * confirmed register offset; upgrade when the Maple Ridge NHI register doc is
- * in hand (and verify against the on-lixi read in tbt_nhi_probe_cm()).  Until
- * then the probe fails safe to TBT_CM_UNKNOWN on an out-of-range map and never
- * claims a mode it cannot read.
+ * shortcut: TBT_NHI_FW_CM_STATUS is a placeholder pending the confirmed
+ * register offset; upgrade when the Maple Ridge NHI register doc is in hand
+ * (and verify against the on-lixi read in tbt_nhi_probe_cm()).  Until then the
+ * probe fails safe to TBT_CM_UNKNOWN on an out-of-range map and never claims a
+ * mode it cannot read.  The presence bit itself (TBT_NHI_FW_CM_PRESENT) and
+ * the decode live in tbt_cm.h, shared with the userland self-check.
  */
 #define	TBT_NHI_BAR0			0	/* register set 0 = BAR0 */
 #define	TBT_NHI_FW_CM_STATUS		0x37c	/* placeholder, confirm */
-#define	TBT_NHI_FW_CM_PRESENT		0x1	/* bit 0: firmware CM present */
 
 static void *tbt_nhi_soft_state;
 
@@ -66,23 +66,7 @@ tbt_nhi_probe_cm(tbt_nhi_t *tn)
 	if (ddi_check_acc_handle(tn->tn_regs_handle) != DDI_SUCCESS)
 		return;
 
-	if (status & TBT_NHI_FW_CM_PRESENT)
-		tn->tn_cm_mode = TBT_CM_FIRMWARE;
-	else
-		tn->tn_cm_mode = TBT_CM_SOFTWARE;
-}
-
-static const char *
-tbt_cm_mode_str(tbt_cm_mode_t m)
-{
-	switch (m) {
-	case TBT_CM_SOFTWARE:
-		return ("software (OS would own the USB4 fabric)");
-	case TBT_CM_FIRMWARE:
-		return ("firmware (controller firmware owns the fabric)");
-	default:
-		return ("unknown (could not read the firmware-CM status)");
-	}
+	tn->tn_cm_mode = tbt_cm_mode_from_status(status);
 }
 
 static int

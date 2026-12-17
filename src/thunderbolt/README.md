@@ -43,24 +43,36 @@ cannot read. Confirm the offset against the Maple Ridge NHI register
 documentation (not Linux source) before the full driver trusts it for fabric
 ownership. This is marked with a `shortcut:` comment at the define.
 
-## Build wiring (for whoever lands this past phase 1)
+## Build wiring (how tbwire1 landed it)
 
-This is a solnix `src/` driver like `src/drm-port/dgpu-pr3`. To build it into the
-illumos kernel it needs, in a kernel patch listed in `pkgs/illumos/kernel-nd.nix`:
+tbt_nhi binds a PCI device (8086,1138) that the PCI nexus already enumerates,
+and it uses only core DDI primitives (`ddi_regs_map_setup`, `ddi_get32`,
+`ddi_soft_state_*`, all in unix/genunix).  So it needs NO kernel-nd source
+patch and NO `misc/*` link dependency: a `driver_aliases` line binds it, exactly
+as the iwm/iwx/bluetooth PCI leaf drivers do.  It is built the ucsi/tphkey port
+way, NOT the in-gate drm-port way:
 
-1. the source placed at `usr/src/uts/common/io/thunderbolt/tbt_nhi.c` and the
-   header at `usr/src/uts/common/sys/thunderbolt/tbt_nhi.h` (or kept in
-   `src/thunderbolt/` and copied in by the derivation, as drm-port does);
-2. a `TBT_NHI_OBJS` entry and the object list in `usr/src/uts/intel/Makefile.files`,
-   with a compile rule in `usr/src/uts/intel/Makefile.rules`;
-3. a module Makefile `usr/src/uts/intel/tbt_nhi/Makefile` modeled on
-   `usr/src/uts/intel/xhci/Makefile` (MODULE = tbt_nhi, CONF_SRCDIR pointing at
-   the source dir, no `-Nmisc/usba` since phase 1 is not a USB HCD);
-4. the PCI bind alias `"pci8086,1138"` added via `add_drv -i` in packaging (the
-   same mechanism that aliases other leaf drivers), and `tbt_nhi.conf` installed.
+1. `src/thunderbolt/Makefile.illumos` builds `tbt_nhi.o` and links it with
+   `ld -r -Breduce -M tbt_nhi.mapfile` (exports only `_init`/`_fini`/`_info`),
+   against the gate uts headers.  A `test` target runs the userland CM-mode
+   self-check (`tbt_nhi_test.c` over `tbt_cm.h`) and its `TBT_CM_SABOTAGE`
+   negative control.
+2. `pkgs/illumos/tbt-nhi-driver.nix` (modelled on `ucsi-driver.nix`) is the
+   derivation: it runs the self-check gate, builds the module against
+   `kernelNdSrcPatched`, asserts unresolved=0 / exports=`_init _fini _info` /
+   no SIMD-x87 / a one-symbol negative control, and installs
+   `kernel/drv/amd64/tbt_nhi` + `kernel/drv/tbt_nhi.conf`.
+3. `pkgs/illumos/default.nix` imports it and adds `tbtNhiAliases`
+   (`["pci8086,1138"]`), `mkTbtNhiDriversDb` and `mkTbtNhiKernel`.
+4. `modules/config/thunderbolt-probe.nix` declares
+   `hardware.thunderbolt.probe.enable` (default off); the composition in
+   `modules/config/wireless-iwx.nix` lays the module into the BE kernel tree
+   and writes the `driver_aliases` line only when the option is on.
 
-Phase 1 verifies as dongle1 did: `gcc -fsyntax-only -ffreestanding -fno-builtin
--m64 -D_KERNEL -D__x86 -D_DDI_STRICT` against the gate uts headers compiles clean
-(the only `-Wextra` hits, unused-parameter in getinfo and missing-braces on the
-modlinkage, are identical to the ones stock `xhci.c` produces under the same
-flags, and the gate's real warning set does not enable them).
+The pure CM-mode decode lives in `tbt_cm.h`, shared by the kernel `tbt_nhi.c`
+and the userland `tbt_nhi_test.c`, so the test exercises exactly the code the
+module runs.  `gcc -fsyntax-only` of `tbt_nhi.c` against the gate uts headers
+compiles clean (the only `-Wextra` hits, unused-parameter in getinfo and
+missing-braces on the modlinkage, are identical to the ones stock `xhci.c`
+produces under the same flags, and the gate's real warning set does not enable
+them).
