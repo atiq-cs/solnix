@@ -16,10 +16,13 @@
 # at the head of main (or 26.11) is built and proposed with an `eval` anchor (pre-submit-check.sh --eval), a served row or not;
 # the row is the fallback. Off by default; dry runs it up to the /begin.
 #
-# The bearer: one shared X-Solnix-Build secret (infra 2026-10-28), sops solnix secrets/build-queue-bearer.yaml key
-# `build-queue-bearer`. It is NEVER in the store: the operator places it, root-only (see docs/community-features.md).
-# queueAuth (fleet6, infra R7/R8): sshsig signs each queue request with the host's enrolled key instead. The bearer is
-# deprecated and goes once every host signs. An identified builder (solnix.builder.enable) also registers its egress address.
+# queueAuth (fleet6, infra R7/R8; 2026-12-17): an identified builder (solnix.builder.enable, isolation = "none") signs each
+# queue request with its enrolled host key (sshsig), the default now that infra authorises any enrolled, non-revoked key on
+# claim/heartbeat/complete (any tier, including a self-enrolled tier 0). No shared bearer is placed on such a host, and it
+# also registers its egress address. The bearer path (queueAuth = "bearer") remains for a host that is not an enrolled
+# builder: one shared X-Solnix-Build secret (infra 2026-10-28), sops solnix secrets/build-queue-bearer.yaml key
+# `build-queue-bearer`, NEVER in the store, placed root-only by the operator (see docs/community-features.md). submit and
+# publish keep their higher-tier gate, so sshsig alone claims and builds but cannot put bytes in the served cache.
 { config, lib, pkgs, solnixSystem, ... }:
 
 let
@@ -158,13 +161,16 @@ in
       ''; };
     evalBranches = lib.mkOption { type = lib.types.listOf (lib.types.enum [ "main" "26.11" "wave6" ]); default = [ "main" "26.11" ];
       description = "The branches whose heads evalAnchored evaluates, in order (BUILDER_EVAL_BRANCHES). wave6 is opt-in: its outs are new rows until it merges."; };
-    queueAuth = lib.mkOption { type = lib.types.enum [ "bearer" "both" "sshsig" ]; default = if idk then "both" else "bearer";
+    queueAuth = lib.mkOption { type = lib.types.enum [ "bearer" "both" "sshsig" ]; default = if idk then "sshsig" else "bearer";
       description = ''
         How queue requests (claim, heartbeat, complete) authenticate to builders.solnix.io. bearer: the shared X-Solnix-Build
         secret (deprecated, infra R7). sshsig: an sshsig by this host's enrolled key (solnix.builder.identityKeyFile), made anew
-        for every request and retry (infra R8: a resent signature is refused); no bearer needed. both: the two, until infra
-        confirms the host's signed requests. Anything but bearer sends the host's identity: it needs solnix.builder.enable, and
-        isolation = "none" (the zone's untrusted user cannot read the key). Default: both on such a host, else bearer.
+        for every request and retry (infra R8: a resent signature is refused); no bearer needed. both: the two, for a host whose
+        signed requests infra has not yet accepted. Anything but bearer sends the host's identity: it needs solnix.builder.enable,
+        and isolation = "none" (the zone's untrusted user cannot read the key). Default: sshsig on such a host, else bearer.
+        Infra authorises an enrolled, non-revoked key (any tier, including a freshly self-enrolled tier 0) on the claim,
+        heartbeat and complete boundary (2026-12-17); submit/publish keeps its higher-tier gate, so a tier-0 key claims and
+        builds but cannot put bytes in the cache. An identified builder needs no hand-placed bearer to drain the queue.
       ''; };
     agentId = lib.mkOption { type = lib.types.strMatching "[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}"; default = config.networking.hostName;
       description = "agent_id sent to the queue (the host name)."; };
