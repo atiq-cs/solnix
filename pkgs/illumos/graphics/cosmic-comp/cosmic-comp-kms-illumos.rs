@@ -3,6 +3,20 @@
 #[cfg(target_os = "illumos")]
 fn init_vuid_input(dh: &DisplayHandle, session: &LibSeatSession, evlh: &LoopHandle<'static, State>) -> Result<()> {
     evlh.insert_source(illumos_input::VuidSource::new(Some(session.clone())), move |event, _, state| {
+        // The VUID pointer is not a libinput device, so cosmic's per-device config-apply never
+        // reaches it; mirror cosmic's live input_default natural_scroll into the shim's flag
+        // (illumos_input.rs reads it when it reports the scroll amount and direction).  The VUID
+        // mouse and TrackPoint have no per-device config, so input_default is the one that applies.
+        let natural = state
+            .common
+            .config
+            .cosmic_conf
+            .input_default
+            .scroll_config
+            .as_ref()
+            .and_then(|s| s.natural_scroll)
+            .unwrap_or(false);
+        illumos_input::NATURAL_SCROLL.store(natural, std::sync::atomic::Ordering::Relaxed);
         state.process_input_event(event, crate::input::InputBackendId::Normal);
         for output in state.common.shell.read().outputs() {
             state.backend.kms().schedule_render(output);
