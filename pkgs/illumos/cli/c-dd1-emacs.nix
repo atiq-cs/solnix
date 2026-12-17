@@ -36,6 +36,12 @@
     deps = [ world ncurses zlib ];
     nativeTools = hostTools;
     build = ''
+      # emacs' configure finds illumos' inotify (sys/inotify.h + inotify_init are present), so it
+      # compiles src/inotify.c, whose inotify_callback() calls ioctl(fd, FIONREAD, ...).  On illumos
+      # FIONREAD lives in <sys/filio.h>, which inotify.c does not include (it includes only
+      # <sys/ioctl.h>, where Linux declares it); add the header so the file-notification backend builds.
+      grep -q '<sys/filio.h>' src/inotify.c \
+        || sed -i 's|#include <sys/ioctl.h>|#include <sys/ioctl.h>\n#include <sys/filio.h> /* FIONREAD on illumos */|' src/inotify.c
       CFLAGS="-O2 -D__EXTENSIONS__" ./configure --prefix="$out" \
         --with-x-toolkit=no --without-x --without-ns --with-dumping=pdumper \
         --without-sound --without-dbus --without-gsettings --without-gconf --without-selinux \
