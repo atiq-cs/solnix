@@ -1,15 +1,17 @@
 # GNOME keyring auto-unlock on a fingerprint login
 
 **Status:** the solnix side is already wired for this; the remaining step is
-per-user keyring state (2026-12-15).
+per-user keyring state (2026-12-17).  Two things must be true, not one: the
+`login` keyring must have an empty password, AND it must be the Secret-Service
+default collection that apps store into.
 
 ## What the maintainer wants
 
 On lixi (the X1 Extreme Gen 5, COSMIC greeter), logging in with a fingerprint
-should leave the GNOME login keyring unlocked, so apps that use the Secret
-Service (saved web logins, the ProtonMail bridge vault, tokens) work without a
-second password prompt.  Today the keyring stays locked after a fingerprint
-login.
+should leave the GNOME keyring that apps use unlocked, so apps that use the
+Secret Service (saved web logins, the ProtonMail bridge vault, tokens) work
+without a second password prompt.  Today the keyring stays locked after a
+fingerprint login, and Chrome raises a keyring-unlock prompt.
 
 ## Why it stays locked (the mechanism)
 
@@ -57,18 +59,67 @@ password**, whatever authenticated the login.  If the login keyring's password
 is empty, it unlocks on a fingerprint login with no further prompt.  If the
 keyring is protected by the user's old login password (the normal case for an
 account that was created under password login), the empty unlock is denied and
-the keyring stays locked.  That denial is today's symptom.
+the keyring stays locked.  That denial is one of two reasons the maintainer
+still gets a prompt.
 
-## The fix (option 1: empty the login-keyring password)
+The `gkr-pam: unable to locate daemon control file` line in
+`/var/adm/messages` is **not** a defect.  On the first login the daemon is not
+up when `unlock_keyring` runs, so `get_control_file` (gkr-pam-module.c:609)
+reports no daemon and logs that line (:682) before `pam_sm_open_session`
+(:946) calls `start_daemon`, which forks `gnome-keyring-daemon --login
+--daemonize` and feeds it the empty password.  `setup_child` (:411-414) puts
+`XDG_RUNTIME_DIR` into the daemon's environment before `execve`, so the daemon
+writes its control socket to `$XDG_RUNTIME_DIR/keyring/control`, where
+gkr-pam and apps look for it.  The message is the expected "no daemon yet, I'll
+start one" path, logged every first login.  `XDG_RUNTIME_DIR` is set at PAM
+time: greetd's illumos edit makes `/var/run/user/<uid>` and `pam.putenv`s it
+(`pkgs/illumos/graphics/greetd-illumos.py`, in `session/worker.rs` after the
+environment loop and before `pam.open_session`).  So the daemon-reach is
+sound; the keyring stays locked because of the passphrase, not the socket.
 
-Give the user's login keyring an **empty password**.  Then the auto_start
-unlock above succeeds on every login path, fingerprint included.  This is the
-GNOME-documented behavior for passwordless/auto-login and fingerprint-only
-setups.
+## Why it stays locked, part two: the default-collection mismatch
 
-No solnix module change and no BE rebuild are needed: the PAM/daemon wiring is
-already in place.  The action is entirely per-user keyring state under
-`~/.local/share/keyrings/`.
+The login keyring is only one of possibly several keyrings under
+`~/.local/share/keyrings/`.  The Secret Service has a **default collection**:
+the keyring an app stores into when it does not name one.  Chrome and the
+ProtonMail bridge store into the default collection.  The file
+`~/.local/share/keyrings/default` is a one-line pointer naming that keyring.
+
+pam_gnome_keyring's `auto_start` unlocks only the `login` keyring.  If the
+default collection is some other keyring, that keyring stays locked even when
+`login` unlocks cleanly, and Chrome prompts for it.  On lixi the `default`
+pointer names `Default_keyring` (a 3330-byte passphrase-protected keyring),
+not `login`, so the auto-unlock and the keyring Chrome uses are two different
+keyrings.  Emptying `login`'s password alone cannot stop the Chrome prompt:
+Chrome never touches `login`.
+
+The standard Linux/GNOME arrangement, and what NixOS gets on a fresh account,
+is that `login` **is** the default collection.  A separate `Default_keyring`
+appears when an app creates a default collection before a `login` keyring is
+the default, which is how lixi's home ended up split.  The fix makes `login`
+the default collection again.
+
+## The fix: make `login` the empty-password default collection
+
+Two per-user changes under `~/.local/share/keyrings/`, both the standard
+Linux/GNOME state for a fingerprint-only laptop.  No solnix module change and
+no BE rebuild: the PAM/daemon/Secret-Service wiring is already in place.
+
+1. **Point the default collection at `login`.**  Write `login` into
+   `~/.local/share/keyrings/default` (replacing `Default_keyring`).  Now the
+   keyring Chrome and the bridge store into is the one `auto_start` unlocks.
+
+2. **Give `login` an empty password.**  Then the `auto_start` unlock succeeds
+   on every login path, fingerprint included.  This is the GNOME-documented
+   behavior for passwordless/auto-login and fingerprint-only setups.
+
+The secrets previously in `Default_keyring` do not move: gnome-keyring has no
+headless way to migrate items between collections, and we deliberately never
+read a keyring's contents.  After the switch the maintainer re-enters those
+secrets once (Chrome re-offers to save a login; the ProtonMail bridge logs in
+once more and writes its vault to the now-default `login` keyring).  Inspect
+both keyrings' item counts first (below) so the maintainer knows what he is
+re-entering.
 
 ### The security tradeoff (at rest)
 
@@ -95,12 +146,47 @@ auto_start creates a fresh **empty-password** login keyring.  This destroys the
 secrets stored in the old keyring (the user re-enters them once), so check what
 it holds first.
 
-`keyring-inspect.py` (lane keyring1) reads a `login.keyring` file's cleartext
-header without unlocking it and reports the keyring name, whether it is
+`keyring-inspect.py` (lane keyring1) reads any keyring file's cleartext header
+without unlocking it and reports the keyring name, whether it is
 passphrase-protected (hash_iterations > 0), the item count, and each item's
 attribute names.  Only the secrets themselves are encrypted, so the count and
-the item names are readable without the password.  Use it to decide
-delete-vs-keep before blanking the keyring.
+the item names are readable without the password; the secrets are never read.
+Run it on both `login.keyring` and `Default_keyring` to decide what the
+maintainer re-enters.
+
+### The runbook (over ssh to lixi, as the session user; no secret is read)
+
+Log the maintainer out of the COSMIC session first so no daemon holds the
+keyring files open (or run this from a text login).
+
+1. Inspect, to report counts to the maintainer (read-only, no secret):
+
+       cd ~/.local/share/keyrings
+       cat default                                        # shows the current default (Default_keyring)
+       python3 /var/tmp/keyring-inspect.py login.keyring
+       python3 /var/tmp/keyring-inspect.py Default_keyring
+
+2. Point the default collection at `login`, backing up the old pointer:
+
+       cd ~/.local/share/keyrings
+       ts=$(date +%Y%m%d-%H%M%S)
+       [ -f default ] && cp -p default "default.bak-$ts"
+       printf login > default
+
+3. Empty `login`'s password by delete-and-recreate (backs up the old file):
+
+       cd ~/.local/share/keyrings
+       ts=$(date +%Y%m%d-%H%M%S)
+       [ -f login.keyring ] && cp -p login.keyring "login.keyring.bak-$ts" \
+         && mv login.keyring "removed-login.keyring.$ts"
+       ls -la
+
+   The next fingerprint login's `auto_start` runs `gnome-keyring-daemon
+   --login` with the empty password, which creates a fresh empty-password
+   `login` keyring; the `default` pointer now names it, so apps store there.
+
+To revert: restore `default.bak-*` to `default` and the
+`removed-login.keyring.*` backup to `login.keyring` before the next login.
 
 ## The maintainer test
 
@@ -111,5 +197,15 @@ COSMIC session:
     secret-tool lookup svc keyring1-test user gburd               # prints it, NO keyring-password prompt
 
 A lookup that returns the value with no "unlock keyring" prompt confirms the
-login keyring is unlocked.  Any Secret-Service app (the ProtonMail bridge,
-saved browser logins) is then usable without a second password prompt.
+default collection (now `login`) is unlocked.  Then the two end-to-end checks
+the maintainer reported as broken:
+
+  * Open Chrome; it must not raise a GNOME keyring unlock prompt.
+  * The ProtonMail bridge's CPU use must settle to idle.  The bridge hot-spins
+    while its Secret-Service vault access keeps failing (see pmbridge1); once
+    `org.freedesktop.secrets` answers and the vault reads succeed, that retry
+    stops.  If the bridge still spins after the keyring works, the follow-up is
+    a backoff in `pkgs/illumos/web/protonmail-bridge.nix` so a mail bridge
+    never burns CPU on a persistent credential-store error.
+
+Clean up the test item: `secret-tool clear svc keyring1-test user gburd`.
