@@ -154,4 +154,44 @@ edit("crates/util/src/util.rs",
      '    use anyhow::Context as _;\n'
      '    use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, setrlimit};')
 
+# 5. gpui emoji font families: svg_renderer.rs defines EMOJI_FONT_FAMILIES once per platform
+# family.  The widener added illumos to the any(linux, freebsd) arm, but the catch-all
+# not(any(macos, windows, linux, freebsd)) arm is multi-line, so the widener's single-line
+# substring did not reach it and illumos still matches it too, defining the const twice (E0428).
+# Add illumos+solaris to the exclusion so only the linux/freebsd arm defines it on illumos.
+edit("crates/gpui/src/svg_renderer.rs",
+     '#[cfg(not(any(\n'
+     '    target_os = "macos",\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_os = "freebsd",\n'
+     ')))]',
+     '#[cfg(not(any(\n'
+     '    target_os = "macos",\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_os = "freebsd",\n'
+     '    target_os = "illumos",\n'
+     '    target_os = "solaris",\n'
+     ')))]')
+
+# 6. gpui PlatformScreenCaptureFrame: platform.rs aliases it to scap::frame::Frame only on
+# any(windows, linux) + the screen-capture feature.  The widener joined illumos to the freebsd
+# screen-capture module gate, so gpui compiles scap_screen_capture on illumos, but the frame type
+# alias (no freebsd arm, so the widener did not touch it) stays undefined on illumos and
+# ScreenCaptureFrame(pub PlatformScreenCaptureFrame) fails E0425.  scap::frame::Frame exists on
+# illumos (scap's ChannelItem = Frame on every non-macos target), so add illumos+solaris.
+edit("crates/gpui/src/platform.rs",
+     '#[cfg(all(\n'
+     '    any(target_os = "windows", target_os = "linux"),\n'
+     '    feature = "screen-capture"\n'
+     '))]\n'
+     'pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;',
+     '#[cfg(all(\n'
+     '    any(target_os = "windows", target_os = "linux", target_os = "illumos", '
+     'target_os = "solaris"),\n'
+     '    feature = "screen-capture"\n'
+     '))]\n'
+     'pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;')
+
 print("zed-src-fixup applied", file=sys.stderr)

@@ -118,6 +118,19 @@ edit("src/capturer/engine/mod.rs",
      '    }')
 
 # --- src/targets/mod.rs ---------------------------------------------------------------------
+# Display.width / Display.height are gated to any(linux, freebsd, windows); add illumos+solaris
+# so the Display struct on these targets carries the same fields.  gpui's
+# scap_screen_capture.rs reads display.width/height on the (widened) freebsd screen-capture path
+# that illumos now joins, so without this the gpui crate fails E0609 "no field width/height on
+# zed_scap::Display".  The fields are never populated at runtime (get_main_display returns Err
+# and get_all_targets returns empty on this OS), so they only need to exist for the type to
+# compile.  x_offset/y_offset (gated any(linux, freebsd)) are left alone: gpui does not read them.
+edit("src/targets/mod.rs",
+     '#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]',
+     '#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows", '
+     'target_os = "illumos", target_os = "solaris"))]',
+     count=2)
+
 # get_all_targets: nothing is capturable, so an empty list.
 edit("src/targets/mod.rs",
      '    #[cfg(any(target_os = "linux", target_os = "freebsd"))]\n'
