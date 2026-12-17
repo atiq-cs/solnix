@@ -247,4 +247,17 @@ edit("crates/fs/src/fs.rs",
      '        Ok(new_path)\n'
      '    }\n')
 
+# 8. crates/settings/src/vscode_import.rs: the `platform` string used to read VSCode's
+# terminal.integrated.env.<platform> / <platform>Exec settings is defined once per OS
+# (windows/linux/osx/freebsd), so on illumos it is undefined and the two uses fail E0425.  illumos
+# is a Linux-equivalent unix desktop for terminal settings here (VSCode has no illumos key, so the
+# value only needs to be a sensible string), so add an illumos+solaris arm using "linux".
+edit("crates/settings/src/vscode_import.rs",
+     '        #[cfg(target_os = "freebsd")]\n'
+     '        let platform = "freebsd";\n',
+     '        #[cfg(target_os = "freebsd")]\n'
+     '        let platform = "freebsd";\n'
+     '        #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '        let platform = "linux";\n')
+
 print("zed-src-fixup applied", file=sys.stderr)
