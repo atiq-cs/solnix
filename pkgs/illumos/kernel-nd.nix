@@ -298,7 +298,7 @@ derivation {
       echo "FATAL: tzmon dGPU power-off is still opt-in only" >&2; exit 1; fi
     X=usr/src/uts/common/io/usb/hcd/xhci/xhci_hub.c
     grep -q '^uint_t xhci_ss_warm_reset = 1;' $X && grep -q 'reg |= XHCI_PS_WPR;' $X \
-      && grep -q 'xhci_port_needs_warm_reset(reg))' $X \
+      && grep -q 'xhci_port_needs_warm_reset(xhcip, port, raw))' $X \
       || { echo "FATAL: xhci USB 3 warm-reset patch not applied" >&2; exit 1; }
     E=usr/src/uts/common/io/usb/clients/usbecm/usbecm.c
     if ! grep -q 'usb_pipe_xopen(ecmp->ecm_dip, &in_xdesc' $E || grep -q 'usb_pipe_open(ecmp->ecm_dip' $E; then
