@@ -42,4 +42,43 @@ if grep -Eq '^[[:space:]]*exec +(/usr/bin/)?ksh93' "$F/modules/config/lx-app-hel
 else
   ok "lx-app-helper.sh: no bare ksh93 re-exec"
 fi
+
+# RBAC two-profile fix: the launcher captures the real uid BEFORE pfexec into SOLNIX_LX_REAL_UID, and the helper reads
+# that env var instead of `id -ru` (which pfexecd's "Primary Administrator" wildcard clobbers to 0 for the launcher's
+# pfexec, so a user holding both profiles would be wrongly rejected as root).
+if grep -Eq 'SOLNIX_LX_REAL_UID=\$\(/usr/xpg4/bin/id -ru\)' "$F/modules/config/lx-apps.nix"; then
+  ok "lx-apps.nix: launcher captures the real uid before pfexec"
+else
+  fail "lx-apps.nix: launcher does not export SOLNIX_LX_REAL_UID from id -ru before pfexec"
+fi
+if grep -Eq 'uid=\$\{SOLNIX_LX_REAL_UID' "$F/modules/config/lx-app-helper.sh"; then
+  ok "lx-app-helper.sh: reads the real uid from SOLNIX_LX_REAL_UID"
+else
+  fail "lx-app-helper.sh: still trusts id -ru for the real uid (two-profile bug)"
+fi
+if grep -Eq 'uid=\$\(/usr/xpg4/bin/id -ru\)' "$F/modules/config/lx-app-helper.sh"; then
+  fail "lx-app-helper.sh: helper reads id -ru for the real uid (pfexec clobbers it to 0)"
+else
+  ok "lx-app-helper.sh: helper does not read id -ru for the guard"
+fi
+
+# Icons: /share/icons is linked into the system profile so a shipped hicolor icon reaches COSMIC's launcher.
+if grep -Eq '"/share/icons"' "$F/modules/config/lx-apps.nix"; then
+  ok "lx-apps.nix: pathsToLink includes /share/icons"
+else
+  fail "lx-apps.nix: pathsToLink does not link /share/icons (shipped app icons would not resolve)"
+fi
+
+# Filesystem widening: shareHomeFull mounts the WHOLE home, extraDirs mounts /tmp, both read-write.
+FS='solnix.lxApps.ed.command = [ "ed" ]; solnix.lxAppsZone = { users = [ "u" ]; shareHomeFull = true; extraDirs = [ "/tmp" ]; }; users.users.u = { uid = 1000; home = "/home/u"; createHome = false; }'
+want "shareHomeFull: whole home mounted at /home/u" '"/home/u"' \
+  'builtins.attrNames c.solnix.zones.lxapps.bindMounts' "{ $FS; }"
+want "shareHomeFull: home mount is read-write" '^false$' \
+  'c.solnix.zones.lxapps.bindMounts."/home/u".isReadOnly' "{ $FS; }"
+want "extraDirs: /tmp mounted read-write" '^false$' \
+  'c.solnix.zones.lxapps.bindMounts."/tmp".isReadOnly' "{ $FS; }"
+# shareHome is a no-op while shareHomeFull is on (no per-subdirectory mount for that user).
+want "shareHomeFull supersedes shareHome subdirs" '^false$' \
+  '(c.solnix.zones.lxapps.bindMounts ? "/home/u/Documents")' \
+  "{ solnix.lxApps.ed.command = [ \"ed\" ]; solnix.lxAppsZone = { users = [ \"u\" ]; shareHome = [ \"Documents\" ]; shareHomeFull = true; }; users.users.u = { uid = 1000; home = \"/home/u\"; createHome = false; }; }"
 exit $bad

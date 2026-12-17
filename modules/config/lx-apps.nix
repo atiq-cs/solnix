@@ -78,7 +78,18 @@ let
         name = lib.mkOption { type = t.str; default = name; description = "The launcher's name for the app."; };
         comment = lib.mkOption { type = t.str; default = "Linux application (lx zone)"; description = "Its tooltip."; };
         icon = lib.mkOption { type = t.str; default = "application-x-executable";
-          description = "An icon name from the host's icon theme, or an absolute path."; };
+          description = "An icon name from the host's icon theme, or an absolute path. With `iconFile`, the themed name the installed icon is reachable by (defaults to the app's name)."; };
+        iconFile = lib.mkOption { type = t.nullOr t.path; default = null;
+          example = lib.literalExpression ''./icons/discord.png'';
+          description = ''
+            A real icon file (.png or .svg) shipped into the host's hicolor icon theme, so COSMIC's launcher shows the
+            app's own icon instead of the generic fallback.  An .svg lands in hicolor/scalable/apps; any other file is
+            treated as a raster icon and lands in hicolor/256x256/apps (the icon theme's size fallback resolves it at
+            the launcher's requested size).  The installed file is named after `icon` (which should then be a plain
+            theme name, not a path), so set `icon` to a stable name and point `iconFile` at the file.
+          ''; };
+        iconSize = lib.mkOption { type = t.str; default = "256x256";
+          description = "The hicolor size directory for a raster `iconFile` (ignored for .svg, which goes to scalable)."; };
         categories = lib.mkOption { type = t.listOf t.str; default = [ "Utility" ]; description = "freedesktop Categories."; };
         mimeTypes = lib.mkOption { type = t.listOf t.str; default = [ ]; description = "MimeType entries."; };
       };
@@ -111,12 +122,29 @@ let
   };
   launcher = pkgs.writeTextFile { name = "solnix-lx-app"; executable = true; destination = "/bin/solnix-lx-app"; text = ''
     #!/usr/bin/ksh93
-    # solnix-lx-app <name> [file|uri ...]: run the declared Linux app <name> in the lx zone (solnix.lxApps)
+    # solnix-lx-app <name> [file|uri ...]: run the declared Linux app <name> in the lx zone (solnix.lxApps).
+    #
+    # Capture the caller's real uid HERE, before pfexec, and hand it to the helper as SOLNIX_LX_REAL_UID.
+    # pfexec sets the effective uid from the "solnix LX Apps" exec_attr entry, but a caller who also holds a
+    # wildcard profile ("Primary Administrator", cmd `*`, uid=0;gid=0) makes pfexecd's lookup for the pfexec
+    # invocation match that wildcard FIRST, so the helper's own `id -ru` would report REAL uid 0 and the
+    # desktop-user guard would wrongly reject gburd (who holds both profiles).  This launcher runs as the
+    # caller with no pfexec active, so its `id -ru` is the true desktop uid; pfexec preserves the environment,
+    # so the helper reads it back uncontaminated.
+    export SOLNIX_LX_REAL_UID=$(/usr/xpg4/bin/id -ru)
     exec /usr/bin/pfexec ${helper} "$@"
   ''; };
   desktopItems = pkgs.runCommand "solnix-lx-apps-desktop" { } (''
     mkdir -p $out/share/applications
-  '' + lib.concatStrings (lib.mapAttrsToList (n: a: ''
+  '' + lib.concatStrings (lib.mapAttrsToList (n: a:
+    let
+      # Ship a real icon file into the hicolor theme so Icon= resolves to the app's own icon.  An .svg is scalable;
+      # anything else is a raster at iconSize.  The file is named after `icon`, which the .desktop references.
+      isSvg = a.desktopEntry.iconFile != null && lib.hasSuffix ".svg" (toString a.desktopEntry.iconFile);
+      iconSubdir = if isSvg then "scalable" else a.desktopEntry.iconSize;
+      iconExt = if isSvg then "svg" else "png";
+      iconDest = "$out/share/icons/hicolor/${iconSubdir}/apps/${a.desktopEntry.icon}.${iconExt}";
+    in ''
     cat > $out/share/applications/solnix-lx-${n}.desktop <<'EOF'
     [Desktop Entry]
     Type=Application
@@ -128,6 +156,9 @@ let
     ${lib.optionalString (a.desktopEntry.mimeTypes != [ ]) "MimeType=${lib.concatMapStrings (m: m + ";") a.desktopEntry.mimeTypes}\n"}Terminal=false
     X-solnix-Generated=solnix.lxApps
     EOF
+  '' + lib.optionalString (a.desktopEntry.iconFile != null) ''
+    mkdir -p $out/share/icons/hicolor/${iconSubdir}/apps
+    cp ${a.desktopEntry.iconFile} ${iconDest}
   '') cfg));
   profile = "solnix LX Apps";
   # The default image: Debian's official trixie amd64 root file system (the debian:trixie-20261104 image's one layer,
@@ -165,7 +196,22 @@ in
     shareHome = lib.mkOption { type = t.listOf t.str; default = [ ]; example = [ "Documents" "Downloads" ];
       description = ''
         Subdirectories of each listed user's host home shared read-write into the zone, at the same path under the
-        zone user's home. Nothing else of the host home is visible in the zone.
+        zone user's home. Nothing else of the host home is visible in the zone. Ignored for a user covered by
+        `shareHomeFull`, which already mounts the whole home.
+      ''; };
+    shareHomeFull = lib.mkOption { type = t.bool; default = false;
+      description = ''
+        Share each listed user's WHOLE host home read-write into the zone, at the same path, instead of only the
+        `shareHome` subdirectories. Needed when an app's file picker must reach anywhere under the home for
+        upload/download (Discord, Slack, Sublime Merge). This drops the per-subdirectory sandbox to the whole home:
+        an app in the zone can then read and write every file under the user's home. `shareHome` is a no-op when this
+        is on.
+      ''; };
+    extraDirs = lib.mkOption { type = t.listOf t.str; default = [ ]; example = [ "/tmp" ];
+      description = ''
+        Extra absolute host directories shared read-write into the zone at the same path (e.g. `/tmp` for scratch
+        files). Each must exist on the host at zone boot (zoneadm verifies every lofs source). These widen what an
+        app can read and write beyond the home; add only directories the apps genuinely need.
       ''; };
   };
 
@@ -187,6 +233,8 @@ in
         message = "solnix.lxAppsZone.users: every user must be declared in users.users with a uid."; }
       { assertion = lib.all (d: builtins.match "[A-Za-z0-9][A-Za-z0-9 _.-]*" d != null) zcfg.shareHome;
         message = "solnix.lxAppsZone.shareHome: plain directory names under the home, no `/` or `..`."; }
+      { assertion = lib.all (d: builtins.match "/[^.].*" d != null && builtins.match ".*[.][.].*" d == null) zcfg.extraDirs;
+        message = "solnix.lxAppsZone.extraDirs: absolute host paths with no `..` component (e.g. /tmp)."; }
     ];
     solnix.enableZones = true;
     solnix.zones.${zoneName} = {
@@ -196,11 +244,18 @@ in
       inherit (zcfg) address;
       bindMounts = {
         "/run/user" = { hostPath = "/var/run/user"; isReadOnly = false; };
-      } // lib.listToAttrs (lib.concatMap (u: let h = config.users.users.${u}.home; in map (d:
-        lib.nameValuePair "/home/${u}/${d}" { hostPath = "${h}/${d}"; isReadOnly = false; }) zcfg.shareHome) zcfg.users);
+      }
+      # Per-user home sharing: the whole home when shareHomeFull, else only the named shareHome subdirectories.
+      // lib.listToAttrs (lib.concatMap (u: let h = config.users.users.${u}.home; in
+        if zcfg.shareHomeFull
+        then [ (lib.nameValuePair "/home/${u}" { hostPath = h; isReadOnly = false; }) ]
+        else map (d: lib.nameValuePair "/home/${u}/${d}" { hostPath = "${h}/${d}"; isReadOnly = false; }) zcfg.shareHome
+      ) zcfg.users)
+      # Extra host directories (e.g. /tmp), shared read-write at the same path for every app in the zone.
+      // lib.listToAttrs (map (d: lib.nameValuePair d { hostPath = d; isReadOnly = false; }) zcfg.extraDirs);
     };
     environment.systemPackages = [ launcher desktopItems ];
-    environment.pathsToLink = [ "/share/applications" ];
+    environment.pathsToLink = [ "/share/applications" "/share/icons" ];
     # zoneadm verifies every lofs source before it installs or boots the zone, so the runtime-dir root (a tmpfs, empty
     # at boot) and each shared home subdirectory must exist first: made here, before site/solnix-zones.
     smf.services.solnix-lx-apps-dirs = {
@@ -214,11 +269,14 @@ in
       requires = [ "svc:/system/filesystem/local:default" ]
         ++ lib.optional (lib.any (u: config.users.users.${u}.createHome) zcfg.users) "svc:/site/solnix-create-homes:default";
       dependents = [ "svc:/site/solnix-zones:default" ];
+      # Pre-create each shareHome subdirectory (zoneadm verifies every lofs source exists before it boots the zone).
+      # shareHomeFull mounts the whole home, whose source is the home itself (already present), so there are no
+      # subdirectories to make; extraDirs (e.g. /tmp) must already exist on the host and are not created here.
       start.exec = "/usr/bin/ksh93 -c ${lib.escapeShellArg (''
         /usr/bin/mkdir -p -m 0755 /var/run/user
-      '' + lib.concatMapStrings (u: let uu = config.users.users.${u}; in lib.concatMapStrings (d: ''
+      '' + lib.optionalString (!zcfg.shareHomeFull) (lib.concatMapStrings (u: let uu = config.users.users.${u}; in lib.concatMapStrings (d: ''
         [[ -d ${lib.escapeShellArg "${uu.home}/${d}"} ]] || { /usr/bin/mkdir -m 0700 ${lib.escapeShellArg "${uu.home}/${d}"} && /usr/bin/chown ${u}:${uu.group} ${lib.escapeShellArg "${uu.home}/${d}"}; }
-      '') zcfg.shareHome) zcfg.users)}";
+      '') zcfg.shareHome) zcfg.users))}";
       stop.exec = ":true";
     };
     # The RBAC profile: the helper alone, as euid 0 with all privileges. i.rbac (svc:/system/rbac) merges a fragment only when it is newer than

@@ -1,16 +1,18 @@
 #!/usr/bin/ksh93
 # lx-app-helper.sh <name> [file|uri ...]   (modules/config/lx-apps.nix)
 # Runs the declared Linux app <name> in the lx apps zone as the calling user. It runs as root through pfexec (the RBAC
-# profile "solnix LX Apps"), because zlogin needs every privilege; the caller is the real uid, which pfexec keeps.
+# profile "solnix LX Apps"), because zlogin needs every privilege. The calling desktop user is NOT read from `id -ru`
+# here: the launcher (solnix-lx-app) captured it before pfexec and passed it as SOLNIX_LX_REAL_UID (see section 1 and
+# the launcher comment in lx-apps.nix for why pfexec clobbers the real uid for a caller who also holds "Primary
+# Administrator").
 #
 # The app table, zone name, and flatpak-runner store paths are baked in by lx-apps.nix (it fills the three
 # TABLE/ZONE/FPRUN values below), so pfexec runs THIS script directly: `pfexec <this> <name> [args]`, one
 # authorized exec, one pfexecd lookup against the "solnix LX Apps" exec_attr entry. The entry sets euid 0 (for
-# zlogin) and keeps the real uid the caller's. The script must stay the final exec under pfexec: nothing may `exec`
-# a bare interpreter after it, because the PRIV_PFEXEC flag persists across exec() and a second execve re-enters
-# pfexecd, where a caller who also holds a wildcard profile ("Primary Administrator", uid=0) would match and get
-# real uid 0, failing the desktop-user guard below. The kernel's resolution of this script's own #! interpreter is
-# part of the single authorized exec, not a new lookup.
+# zlogin). The script must stay the final exec under pfexec: nothing may `exec` a bare interpreter after it, because
+# the PRIV_PFEXEC flag persists across exec() and a second execve re-enters pfexecd, where a caller who also holds a
+# wildcard profile would match again. The kernel's resolution of this script's own #! interpreter is part of the
+# single authorized exec, not a new lookup.
 # NB: everything from the caller is untrusted. The app is looked up by name in the generation's table (a store file), the
 # user is getuid()'s, the environment handed to the zone is rebuilt here from that user's runtime dir, and the extra
 # arguments reach the app only as quoted arguments.
@@ -24,8 +26,12 @@ NAME=${1:?usage: solnix-lx-app <name> [args]}
 shift 1
 die() { print -u2 "solnix-lx-app: $*"; exit 1; }
 
-# 1. Who: the real uid (pfexec sets only the effective uid), its name, and its session runtime dir.
-uid=$(/usr/xpg4/bin/id -ru) || die "id"
+# 1. Who: the caller's real uid, its name, and its session runtime dir.  The launcher (solnix-lx-app) captured the
+# real uid with `id -ru` BEFORE pfexec and exported it as SOLNIX_LX_REAL_UID, because pfexec cannot be trusted to leave
+# the real uid intact here: a caller who also holds a wildcard profile ("Primary Administrator", uid=0) makes pfexecd set
+# the real uid to 0 for the launcher's pfexec, so this helper's own `id -ru` would report 0.  Read the launcher's value
+# and validate it (a non-root numeric uid that resolves to a passwd name); refuse an actual root invocation.
+uid=${SOLNIX_LX_REAL_UID:?launch lx apps with solnix-lx-app (it sets SOLNIX_LX_REAL_UID); do not run the helper directly}
 [[ $uid == +([0-9]) && $uid != 0 ]] || die "run it as a desktop user, not root"
 user=$(getent passwd "$uid" | cut -d: -f1)
 [[ $user == [a-z_]*([a-z0-9_-]) ]] || die "no passwd name for uid $uid"

@@ -10,10 +10,14 @@
   # so the "run it as a desktop user, not root" guard must pass. This regresses the double-pfexec bug (the old two-line
   # helper wrapper's second exec re-entered pfexecd, where "Primary Administrator" matched and set the real uid to 0).
   users.users.lxt2 = { uid = 1001; home = "/export/home/lxt2"; createHome = true; profiles = [ "Primary Administrator" ]; };
-  solnix.lxAppsZone = { users = [ "lxt" "lxt2" ]; shareHome = [ "Documents" ]; };
+  # shareHomeFull shares each user's WHOLE home rw into the zone (file pickers reach anywhere under the home), and
+  # extraDirs adds /tmp for scratch.  These supersede per-subdirectory shareHome (a no-op while shareHomeFull is on).
+  solnix.lxAppsZone = { users = [ "lxt" "lxt2" ]; shareHome = [ "Documents" ]; shareHomeFull = true; extraDirs = [ "/tmp" ]; };
   solnix.lxApps.text-editor = {
     flatpak = "org.gnome.TextEditor";
-    desktopEntry = { name = "Text Editor (Linux)"; icon = "org.gnome.TextEditor"; categories = [ "Utility" "TextEditor" ]; };
+    # iconFile ships a real icon into the hicolor theme so Icon= resolves to the app's own icon, not the generic fallback.
+    desktopEntry = { name = "Text Editor (Linux)"; icon = "solnix-lx-text-editor"; iconFile = ./lx-apps-test-icon.svg;
+      categories = [ "Utility" "TextEditor" ]; };
   };
   solnix.lxApps.gnome-text-editor-deb = {
     command = [ "gnome-text-editor" "--standalone" ];
