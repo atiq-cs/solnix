@@ -37,15 +37,16 @@ let
 
   # cargo vendor (the network step) as a fixed-output derivation, pinned by its NAR hash.
   # --locked pulls the git deps (wgpu/cpal/rodio/naga/reqwest/livekit) into the vendor dir
-  # alongside the crates.io crates.  Seed with the all-A placeholder; the FOD build reports the
-  # real hash on first run (cli/rust-dd1.nix convention), captured after an on-illumos vendor.
+  # alongside the crates.io crates.  outputHash is the NAR hash captured from the on-illumos
+  # vendor (cli/rust-dd1.nix convention): the all-A placeholder was replaced once the FOD
+  # build reported the real hash on daisy.
   vendor = derivation {
     name = "zed-${version}-vendor"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
     src = unpack zed-src; inherit rust;
     SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
     PATH = "${rust}/bin:${tools}/bin:${world}/bin:${world}/usr/bin";
     outputHashMode = "recursive"; outputHashAlgo = "sha256";
-    outputHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    outputHash = "sha256-FZZjV7dLfbL6Pc/vscnFGiG/zjLYtQQSmwqT9CNpNqI=";
     args = [ "-c" ''
       set -eu; export HOME=$PWD CARGO_HOME=$PWD/ch
       cp -RP "$src/tree" s; find s ! -type l -exec chmod u+w {} +; cd s
