@@ -175,6 +175,34 @@ let
     '';
   };
 
+  # OpenNTPD -- the NTP daemon that disciplines the clock. illumos-gate dropped
+  # NTP from the core gate years ago, so the proto-world ships no ntpd and no
+  # svc:/network/ntp manifest (first-boot-defaults.nix wrote /etc/inet/ntp.conf
+  # but nothing read it -> the clock drifted free). OpenNTPD is OpenBSD's
+  # portable daemon: a single sbin/ntpd + bin/ntpctl, privsep, and a first-class
+  # Solaris compat layer (compat/adjfreq_solaris.c uses ntp_adjtime(2), which
+  # illumos has; getentropy/getifaddrs/daemon all have _solaris shims). The
+  # NixOS parallel is services.openntpd. --disable-https-constraint drops the
+  # libtls/libssl dependency (the `constraint` directive we do not use), keeping
+  # the closure to libc + the world. localstatedir=/var puts the drift file at
+  # /var/db/ntpd.drift (openntpd's DRIFTFILE is compile-time, LOCALSTATEDIR/db/
+  # ntpd.drift, not a config directive).
+  openntpd = mkSrcPkg {
+    pname = "openntpd"; version = "6.8p1";
+    src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenNTPD/openntpd-6.8p1.tar.gz";
+            sha256 = "8582db838a399153d4a17f2a76518b638cc3020f58028575bf54127518f55a46"; };
+    deps = [ needWorld ];
+    nativeTools = hostTools;
+    build = ''
+      ./configure --prefix="$out" --sysconfdir=/etc/inet --localstatedir=/var \
+        --with-privsep-path=/var/empty --with-privsep-user=ntp \
+        --disable-https-constraint --without-rpath
+      gmake -j6
+      gmake install
+      [ -x "$out/sbin/ntpd" ] || { echo "FATAL: openntpd built no sbin/ntpd" >&2; exit 1; }
+    '';
+  };
+
   # NSPR + NSS: the gate's libldap.so.5 (Sun's Mozilla LDAP C SDK) NEEDs libnspr4,
   # libplc4, libnss3 and libssl3 (versions NSPR_4.0 / NSS_3.2), and libsldap,
   # passwdutil, the pam_unix_* modules, nss_ldap, kmf_nss and the ldap* tools reach

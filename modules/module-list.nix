@@ -50,6 +50,7 @@
   ./config/solnix-document-portal.nix
   ./config/solnix-accounts.nix
   ./config/solnix-timedate.nix
+  ./config/ntp.nix
   ./config/logind.nix
   ./config/solnix-memguard.nix
   ./config/tailscale.nix
