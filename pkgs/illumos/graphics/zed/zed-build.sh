@@ -114,6 +114,15 @@ python3 "$fixups/zed-wgpu30-illumos.py" "$PWD/vendor"
 python3 "$fixups/zed-scap-illumos.py" "$PWD/vendor"
 python3 "$fixups/restamp-checksum.py" "vendor/zed-scap"
 
+# illumos port of wayland-backend's pure-Rust SERVER backend (src/rs/server_impl): upstream has
+# only epoll (linux) and kqueue (bsd/macos) readiness backends, so on illumos three bindings
+# (poll_fd, ret, dispatch_all_clients) exist in no cfg arm and socket.rs uses the absent
+# RecvFlags::CMSG_CLOEXEC.  The shared cli/rust-fixups script adds an illumos/solaris arm at each
+# site (poll(2) readiness + post-recvmsg CLOEXEC).  gpui's wayland path pulls this crate's server
+# feature; re-stamp the vendored crate after the edit.
+python3 "$waylandBackendFixup" "vendor/wayland-backend"
+python3 "$fixups/restamp-checksum.py" "vendor/wayland-backend"
+
 mkdir -p .cargo
 cp vendor/.cargo-config.toml .cargo/config.toml
 grep -q 'directory = "vendor"' .cargo/config.toml || { echo "FATAL: cargo vendor config" >&2; exit 1; }

@@ -84,6 +84,9 @@ let
     tsErrnoGate = ../../ts-errno-gate.sh;
     zeroChecksum = ../../zero-checksum.sh;
     splitDebug = ../../split-debug-od.sh;
+    # the shared illumos port of wayland-backend's pure-Rust SERVER backend (poll(2) readiness +
+    # post-recvmsg CLOEXEC); reused verbatim from cli/rust-fixups so there is one source of truth.
+    waylandBackendFixup = ../../cli/rust-fixups/wayland-backend-illumos.py;
     args = [ ./zed-build.sh ];
     outputs = [ "out" "debug" ];
     TZ = "UTC";
