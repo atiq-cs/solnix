@@ -2524,6 +2524,8 @@ in
     pathsToLink = [ "/bin" "/share/man" ];
   };
   curl = srcPkgs.nixChain.curl;
+  # OpenNTPD, the NTP daemon (modules/config/ntp.nix wires it into the SMF service).
+  openntpd = srcPkgs.openntpd;
   # nix 2.24.15 and its dependency chain, from source (./nix-src.nix).
   nixChain = srcPkgs.nixChain;
   nixSrc = srcPkgs.nixChain.nix;
