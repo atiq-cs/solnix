@@ -16,7 +16,7 @@
 # transport (illumos joins freebsd's no-webrtc path).  Features cut: real-time call audio/video
 # (libwebrtc/livekit) and device audio (cpal falls back to its NullHost; illumos has no ALSA).
 { rust, gcc, gate, libc, world, gccLib, cacert, graphics, gtk, openssl, vulkan-loader, mesa
-, tools, python3, bash }:
+, tools, python3, bash, ftPriv }:
 let
   rtLibs = [ libc world gcc.lib ];
 
@@ -73,6 +73,7 @@ let
     libDirs = builtins.concatStringsSep " " (map (d: "${d}")
       ((with graphics; [ mesa libdrm wayland wayland-protocols libxkbcommon libffi expat pixman ])
         ++ (with gtk; [ fontconfig freetype harfbuzz ])
+        ++ ftPriv
         ++ [ vulkan-loader openssl ] ++ rtLibs));
     # Prepended to LD_LIBRARY_PATH by the zed wrapper so the bare-soname dlopen of
     # libvulkan.so.1 (wgpu-hal/ash) and Mesa's libEGL resolve at window-creation time, and the

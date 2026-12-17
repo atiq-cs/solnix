@@ -2369,6 +2369,10 @@ in
     inherit (srcPkgs.nixChain) cacert; inherit graphics gtk; inherit (srcPkgs) openssl;
     inherit (cli) vulkan-loader; inherit (graphics) mesa;
     tools = hostfixTools; inherit (cliBase) python3; inherit (srcPkgs) bash;
+    # freetype2.pc Requires.private zlib/libpng/libbrotlidec: pkgconf chases them during the
+    # yeslogic-fontconfig-sys probe, so their .pc dirs must be on PKG_CONFIG_PATH (the ftPriv set
+    # default.nix already names for the gtk meson builds).
+    ftPriv = [ srcPkgs.zlib gtk.libpng srcPkgs.nixChain.brotli srcPkgs.nixChain.bzip2 ];
   };
   # cosmic-settings-daemon with the display backlight on illumos (./csd-backlight-illumos.py): it reads and
   # writes i915's /dev/backlight/<name>/<attr> nodes where Linux uses udev, sysfs and logind. Set here, not in
