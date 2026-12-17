@@ -106,6 +106,14 @@ vfixpatch 'calloop-wayland-source' "$fixups/calloop-wayland-source-illumos-timer
 # wgpu-illumos.py); re-stamps the edited vendored files itself.
 python3 "$fixups/zed-wgpu30-illumos.py" "$PWD/vendor"
 
+# add an unsupported-capture branch to the vendored zed-scap crate: its nine public functions are
+# cfg-gated to macos/windows/linux/freebsd only, so on illumos every body is empty and returns ()
+# where a real type is wanted.  The catch-all arm returns the honest unsupported value per type
+# (screen capture is not essential to run the editor).  scap is vendored, so re-stamp its whole
+# checksum map (restamp-checksum.py) after the edit, as vfixpatch does for the wayland patches.
+python3 "$fixups/zed-scap-illumos.py" "$PWD/vendor"
+python3 "$fixups/restamp-checksum.py" "vendor/zed-scap"
+
 mkdir -p .cargo
 cp vendor/.cargo-config.toml .cargo/config.toml
 grep -q 'directory = "vendor"' .cargo/config.toml || { echo "FATAL: cargo vendor config" >&2; exit 1; }
