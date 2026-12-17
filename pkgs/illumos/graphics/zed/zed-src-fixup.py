@@ -260,4 +260,22 @@ edit("crates/settings/src/vscode_import.rs",
      '        #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
      '        let platform = "linux";\n')
 
+# 9. crates/client/src/telemetry.rs: os_name() -> String is a chain of per-OS #[cfg] blocks
+# (macos/linux/freebsd/windows), so on illumos the body is empty and returns () (E0308).  Add an
+# illumos+solaris arm mirroring the linux/freebsd ones ("illumos <compositor>").  (os_version()
+# just below uses any(linux, freebsd), which zed-widen-freebsd.py already widens to illumos.)
+edit("crates/client/src/telemetry.rs",
+     '    #[cfg(target_os = "freebsd")]\n'
+     '    {\n'
+     '        format!("FreeBSD {}", gpui::guess_compositor())\n'
+     '    }\n',
+     '    #[cfg(target_os = "freebsd")]\n'
+     '    {\n'
+     '        format!("FreeBSD {}", gpui::guess_compositor())\n'
+     '    }\n'
+     '    #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '    {\n'
+     '        format!("illumos {}", gpui::guess_compositor())\n'
+     '    }\n')
+
 print("zed-src-fixup applied", file=sys.stderr)
