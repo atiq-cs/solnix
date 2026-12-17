@@ -116,6 +116,70 @@ allow_probe = (
 if t.count(allow_anchor) != 1: sys.exit("FATAL: cosmicgpu3 allowlist anchor x%d (want 1) in kms/device.rs" % t.count(allow_anchor))
 t = t.replace(allow_anchor, allow_probe)
 open(d, "w").write(t)
+
+# (5) cosmicgpu4 probe (TEMPORARY): the cosmicgpu3 probe proved card1 passes the allowlist and
+# reaches Device::new (the render-node resolution is correct: the "renderD384" it logs is just
+# DrmNode's Display printing the raw illumos minor 384 = renderD129, inst-1 render).  The monitor
+# is still dark, so the gap is downstream, in display_configuration(): a connector is lit only if it
+# is Connected AND gets a crtc.  Its result (and the Disconnected connectors it drops) is never
+# logged, so the on-hardware log cannot say whether card1's HDMI-A-1 is Disconnected (nouveau detect
+# gap) or Connected-but-crtc-less (resource/encoder gap).  Log every connector display_configuration
+# sees: handle, interface, state, and the crtc it assigned, at WARN.  Remove once the gap is fixed.
+h = os.path.join(root, "src/backend/kms/drm_helpers.rs")
+hs = open(h).read()
+dc_anchor = (
+    "    disable_crtcs(device, &cleanup)?;\n"
+    "\n"
+    "    Ok(map)\n"
+    "}"
+)
+dc_probe = (
+    "    disable_crtcs(device, &cleanup)?;\n"
+    "\n"
+    "    #[cfg(target_os = \"illumos\")]\n"
+    "    for conn in connectors\n"
+    "        .iter()\n"
+    "        .flat_map(|conn| device.get_connector(*conn, false).ok())\n"
+    "    {\n"
+    "        let iface = interface_name(device, conn.handle())\n"
+    "            .unwrap_or_else(|_| String::from(\"?\"));\n"
+    "        tracing::warn!(\n"
+    "            \"cosmicgpu4: display_configuration conn={:?} iface={} state={:?} crtc={:?}\",\n"
+    "            conn.handle(), iface, conn.state(), map.get(&conn.handle()).copied().flatten()\n"
+    "        );\n"
+    "    }\n"
+    "\n"
+    "    Ok(map)\n"
+    "}"
+)
+if hs.count(dc_anchor) != 1: sys.exit("FATAL: cosmicgpu4 display_configuration anchor x%d (want 1) in kms/drm_helpers.rs" % hs.count(dc_anchor))
+hs = hs.replace(dc_anchor, dc_probe)
+open(h, "w").write(hs)
+
+# env.rs device-path parse: the final arm builds the node path as "/dev/dri/{val}".  When the
+# allowlist entry is already an absolute path (/dev/dri/card1, which the maintainer naturally
+# writes, and which the cosmicgpu3 run showed), this yields "/dev/dri//dev/dri/card1" and the
+# parse fails ("failed to get node from path /dev/dri//dev/dri").  Accept an absolute path as-is
+# so both "card1" and "/dev/dri/card1" resolve.
+e = os.path.join(root, "src/utils/env.rs")
+es = open(e).read()
+env_anchor = (
+        "        // try to parse as device path\n"
+        "\n"
+        "        let path = format!(\"/dev/dri/{}\", val);\n"
+)
+env_fix = (
+        "        // try to parse as device path\n"
+        "\n"
+        "        let path = if val.starts_with('/') {\n"
+        "            val.to_string()\n"
+        "        } else {\n"
+        "            format!(\"/dev/dri/{}\", val)\n"
+        "        };\n"
+)
+if es.count(env_anchor) != 1: sys.exit("FATAL: env.rs device-path anchor x%d (want 1)" % es.count(env_anchor))
+es = es.replace(env_anchor, env_fix)
+open(e, "w").write(es)
 shutil.copy(os.path.join(here, "illumos_input.rs"), os.path.join(root, "src/backend/kms/illumos_input.rs"))
 shutil.copy(os.path.join(here, "hid2evdev.rs"), os.path.join(root, "src/backend/kms/hid2evdev.rs"))
 print("cosmic-comp illumos source fixup: kms/mod.rs + illumos_input.rs + hid2evdev.rs", file=sys.stderr)
