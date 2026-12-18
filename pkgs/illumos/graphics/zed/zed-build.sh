@@ -138,6 +138,14 @@ python3 "$fixups/restamp-checksum.py" "vendor/wayland-backend"
 python3 "$fixups/zed-minidump-illumos.py" "$PWD/vendor"
 python3 "$fixups/restamp-checksum.py" "vendor/minidump-writer"
 
+# let the vendored ipc-channel crate build + work on illumos: its OS backend selector
+# (src/platform/mod.rs) covers unix(linux/openbsd/freebsd), macos, windows and an in-process
+# fallback, but not illumos, so the os module is undefined (E0432).  illumos runs the same
+# AF_UNIX/SOCK_SEQPACKET/shm_open unix backend freebsd uses; add it to the two unix gates, and fix
+# the hardcoded SCM_RIGHTS (0x01 on BSD, 0x1010 on illumos) so fd passing is correct.  Re-stamp.
+python3 "$fixups/zed-ipc-channel-illumos.py" "$PWD/vendor"
+python3 "$fixups/restamp-checksum.py" "vendor/ipc-channel"
+
 mkdir -p .cargo
 cp vendor/.cargo-config.toml .cargo/config.toml
 grep -q 'directory = "vendor"' .cargo/config.toml || { echo "FATAL: cargo vendor config" >&2; exit 1; }
