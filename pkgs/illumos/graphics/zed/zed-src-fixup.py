@@ -294,4 +294,22 @@ edit("crates/call/src/call_impl/diagnostics.rs",
      '        target_os = "solaris"',
      count=4)
 
+# 11. gpui crate: gpui_linux (the Wayland backend, which illumos uses via the widened platform
+# gates) imports PriorityQueueReceiver/Sender, the layer_shell module and the WindowKind::LayerShell
+# variant from gpui, but gpui gates all of those to linux (+windows/wasm for the queue), so on
+# illumos they are configured out and gpui_linux fails E0432/E0599.  Widen the gates to include
+# illumos+solaris: the priority-queue export, and the three all(linux, wayland) layer-shell gates
+# (the module, the set_exclusive_edge default method, and the WindowKind variant).
+edit("crates/gpui/src/gpui.rs",
+     '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\n'
+     'pub use queue::{PriorityQueueReceiver, PriorityQueueSender};',
+     '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "illumos", '
+     'target_os = "solaris", target_family = "wasm"))]\n'
+     'pub use queue::{PriorityQueueReceiver, PriorityQueueSender};')
+edit("crates/gpui/src/platform.rs",
+     '#[cfg(all(target_os = "linux", feature = "wayland"))]',
+     '#[cfg(all(any(target_os = "linux", target_os = "illumos", target_os = "solaris"), '
+     'feature = "wayland"))]',
+     count=3)
+
 print("zed-src-fixup applied", file=sys.stderr)
