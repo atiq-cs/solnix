@@ -312,4 +312,32 @@ edit("crates/gpui/src/platform.rs",
      'feature = "wayland"))]',
      count=3)
 
+# 12. gpui mod queue: widening the priority-queue re-export (edit 11) requires the queue module
+# itself to be declared on illumos.  Its #[cfg(any(...))] gate names windows/linux/wasm (plus the
+# test/bench features) but not illumos, so the re-export failed E0432 "unresolved import queue".
+# Add illumos+solaris to the mod gate so the module compiles where the re-export now needs it.
+edit("crates/gpui/src/gpui.rs",
+     '#[cfg(any(\n'
+     '    test,\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_family = "wasm",\n'
+     '    feature = "test-support",\n'
+     '    feature = "bench-support"\n'
+     '))]\n'
+     '#[expect(missing_docs)]\n'
+     'pub mod queue;',
+     '#[cfg(any(\n'
+     '    test,\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_os = "illumos",\n'
+     '    target_os = "solaris",\n'
+     '    target_family = "wasm",\n'
+     '    feature = "test-support",\n'
+     '    feature = "bench-support"\n'
+     '))]\n'
+     '#[expect(missing_docs)]\n'
+     'pub mod queue;')
+
 print("zed-src-fixup applied", file=sys.stderr)
