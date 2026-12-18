@@ -366,4 +366,60 @@ edit("crates/gpui_linux/src/linux/dispatcher.rs",
      '                unsafe { pthread_setschedparam(thread_id, policy, &sched_param) }\n'
      '            };')
 
+# 14. crates/languages: the Rust/Ty/Ruff LSP adapters define GITHUB_ASSET_KIND and ARCH_SERVER_NAME
+# in per-OS impl blocks (macos/linux/freebsd/windows) used to pick the prebuilt language-server
+# binary to download from GitHub.  illumos matches none, so the consts are undefined and the
+# languages crate fails E0599.  Add an illumos+solaris impl mirroring the freebsd arm
+# ("unknown-illumos", same AssetKind); the download would 404 (no illumos server release), but the
+# adapter still compiles and an illumos user points Zed at a local server.  One edit per adapter,
+# anchored on its freebsd impl block.
+edit("crates/languages/src/rust.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+edit("crates/languages/src/python.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+edit("crates/languages/src/python.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+
 print("zed-src-fixup applied", file=sys.stderr)
