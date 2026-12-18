@@ -215,27 +215,28 @@ if [ -s fail ]; then
 fi
 echo "=== $name: every ELF resolves inside /nix/store ===" >&2
 
-# --- run check: zed --version reaches main and prints a version -----------------------------
-# LD_BIND_NOW binds every symbol at startup, so a missing symbol fails HERE.  --version never
-# opens a display, so it runs with no Wayland/Vulkan and must exit 0 with a version string.
+# --- run check: zed --system-specs reaches main and prints the version ----------------------
+# zed 1.25.3's CLI has no --version flag; --system-specs is the equivalent non-GUI probe: it runs
+# main, prints "Zed: v1.25.3+..." and the OS, and exits 0 without opening a display.  LD_BIND_NOW
+# binds every symbol at startup, so a missing symbol fails HERE.
 runok() {
   local o="$W/solnix-check/zed-version.txt" rc=0
   mkdir -p "$W/solnix-check"
   (cd "$W"; unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
     export XDG_RUNTIME_DIR="$W/home" LD_BIND_NOW=1 HOME="$W/home"
     # The sandbox runs as root; Zed refuses to start as root (util::fail_if_running_as_root) unless
-    # ZED_ALLOW_ROOT is set.  --version never touches a user profile, so allow it for the probe.
+    # ZED_ALLOW_ROOT is set.  --system-specs opens no user profile, so allow it for the probe.
     export ZED_ALLOW_ROOT=true
     exec /usr/bin/ctrun -l child -o noorphan /usr/bin/bash -c 'timeout 30 "$@" </dev/null; echo $? > "$0"' \
-      "$o.rc" "$out/bin/zed" --version) >"$o" 2>&1 || rc=$?
+      "$o.rc" "$out/bin/zed" --system-specs) >"$o" 2>&1 || rc=$?
   [ -s "$o.rc" ] && rc=$(cat "$o.rc")
   echo "rc=$rc" >>"$o"
   if grep -Eq 'ld\.so\.1: .*fatal|relocation error|symbol not found' "$o"; then
-    echo "FATAL: zed --version ld.so error (rc=$rc):" >&2; head -20 "$o" >&2; exit 1
+    echo "FATAL: zed --system-specs ld.so error (rc=$rc):" >&2; head -20 "$o" >&2; exit 1
   fi
-  echo "run check zed --version: rc=$rc: $(head -c 200 "$o" | tr '\n' ' ')" >&2
-  [ "$rc" = 0 ] || { echo "FATAL: zed --version did not exit 0 (rc=$rc)" >&2; head -20 "$o" >&2; exit 1; }
-  grep -Eq '[0-9]+\.[0-9]+\.[0-9]+' "$o" || { echo "FATAL: zed --version printed no version" >&2; exit 1; }
+  echo "run check zed --system-specs: rc=$rc: $(head -c 200 "$o" | tr '\n' ' ')" >&2
+  [ "$rc" = 0 ] || { echo "FATAL: zed --system-specs did not exit 0 (rc=$rc)" >&2; head -20 "$o" >&2; exit 1; }
+  grep -Eq '[0-9]+\.[0-9]+\.[0-9]+' "$o" || { echo "FATAL: zed --system-specs printed no version" >&2; exit 1; }
 }
 runok
-echo "=== $name: zed --version runs ===" >&2
+echo "=== $name: zed --system-specs runs ===" >&2
