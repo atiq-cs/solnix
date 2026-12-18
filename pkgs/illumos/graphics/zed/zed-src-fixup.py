@@ -340,4 +340,30 @@ edit("crates/gpui/src/gpui.rs",
      '#[expect(missing_docs)]\n'
      'pub mod queue;')
 
+# 13. gpui_linux dispatcher spawn_realtime(): calls libc::pthread_setschedparam to raise a thread
+# to SCHED_FIFO.  illumos libc exports pthread_setschedparam (verified in libc.so.1), but the Rust
+# libc crate has no solarish binding for it, so the call fails E0425.  Declare the extern locally
+# on illumos+solaris (libc already provides pthread_t and sched_param for solarish) and use it;
+# other targets keep the libc:: path.  The result is already best-effort (a non-zero return only
+# logs a warning), so this preserves behaviour.
+edit("crates/gpui_linux/src/linux/dispatcher.rs",
+     '            // SAFETY: sched_param is a valid initialized structure\n'
+     '            let result = unsafe { libc::pthread_setschedparam(thread_id, policy, &sched_param) };',
+     '            // SAFETY: sched_param is a valid initialized structure\n'
+     '            #[cfg(not(any(target_os = "illumos", target_os = "solaris")))]\n'
+     '            let result = unsafe { libc::pthread_setschedparam(thread_id, policy, &sched_param) };\n'
+     '            // illumos libc exports pthread_setschedparam but the libc crate has no solarish\n'
+     '            // binding; declare it directly (same signature POSIX defines).\n'
+     '            #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '            let result = {\n'
+     '                unsafe extern "C" {\n'
+     '                    fn pthread_setschedparam(\n'
+     '                        target_thread: libc::pthread_t,\n'
+     '                        policy: libc::c_int,\n'
+     '                        param: *const libc::sched_param,\n'
+     '                    ) -> libc::c_int;\n'
+     '                }\n'
+     '                unsafe { pthread_setschedparam(thread_id, policy, &sched_param) }\n'
+     '            };')
+
 print("zed-src-fixup applied", file=sys.stderr)
