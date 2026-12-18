@@ -187,6 +187,18 @@ let
   # the closure to libc + the world. localstatedir=/var puts the drift file at
   # /var/db/ntpd.drift (openntpd's DRIFTFILE is compile-time, LOCALSTATEDIR/db/
   # ntpd.drift, not a config directive).
+  #
+  # ac_cv_header_sys_sensors_h=no forces off the optional hardware-sensor time
+  # source. OpenNTPD gates it on the presence of <sys/sensors.h>: when found it
+  # builds sensors.c, otherwise fake-sensors.c (empty stubs). There is no
+  # --disable-sensors flag; the header check is the only switch (configure.ac
+  # AC_CHECK_HEADERS([sys/sensors.h], AM_CONDITIONAL(HAVE_SENSORS,...))). Illumos
+  # does ship a /usr/include/sys/sensors.h (the ksensor framework), so the check
+  # wrongly turns the feature on by name collision, then sensors.c fails because
+  # it also needs OpenBSD's <sys/sysctl.h>/<sys/device.h>, which illumos lacks.
+  # Pre-setting the autoconf cache var to no selects the fake-sensors.c stub
+  # path. Network NTP (all we need; illumos has no OpenBSD sensor framework) is
+  # unaffected.
   openntpd = mkSrcPkg {
     pname = "openntpd"; version = "6.8p1";
     src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenNTPD/openntpd-6.8p1.tar.gz";
@@ -194,6 +206,7 @@ let
     deps = [ needWorld ];
     nativeTools = hostTools;
     build = ''
+      ac_cv_header_sys_sensors_h=no \
       ./configure --prefix="$out" --sysconfdir=/etc/inet --localstatedir=/var \
         --with-privsep-path=/var/empty --with-privsep-user=ntp \
         --disable-https-constraint --without-rpath
