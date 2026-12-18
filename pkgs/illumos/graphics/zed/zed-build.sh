@@ -223,6 +223,9 @@ runok() {
   mkdir -p "$W/solnix-check"
   (cd "$W"; unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
     export XDG_RUNTIME_DIR="$W/home" LD_BIND_NOW=1 HOME="$W/home"
+    # The sandbox runs as root; Zed refuses to start as root (util::fail_if_running_as_root) unless
+    # ZED_ALLOW_ROOT is set.  --version never touches a user profile, so allow it for the probe.
+    export ZED_ALLOW_ROOT=true
     exec /usr/bin/ctrun -l child -o noorphan /usr/bin/bash -c 'timeout 30 "$@" </dev/null; echo $? > "$0"' \
       "$o.rc" "$out/bin/zed" --version) >"$o" 2>&1 || rc=$?
   [ -s "$o.rc" ] && rc=$(cat "$o.rc")
