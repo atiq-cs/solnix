@@ -78,6 +78,12 @@ cd srctree
 python3 "$fixups/zed-widen-freebsd.py" "$PWD"
 python3 "$fixups/zed-src-fixup.py" "$PWD"
 
+# Replace the crashes crate with a no-op facade on illumos: it pulls minidumper -> crash-context
+# + minidumper's socket IPC + minidump-writer, none of which have an illumos backend.  The facade
+# keeps the crate's public API (so the zed crate compiles and links) and drops the unsupported
+# dependencies in its Cargo.toml.  Edits Zed's own crate, so no checksum re-stamp.
+python3 "$fixups/zed-crashes-illumos.py" "$PWD"
+
 # --- vendor dir ------------------------------------------------------------------------------
 cp -r "$vendor" vendor
 chmod -R u+w vendor
