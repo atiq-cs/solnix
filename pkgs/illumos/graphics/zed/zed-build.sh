@@ -123,6 +123,15 @@ python3 "$fixups/restamp-checksum.py" "vendor/zed-scap"
 python3 "$waylandBackendFixup" "vendor/wayland-backend"
 python3 "$fixups/restamp-checksum.py" "vendor/wayland-backend"
 
+# stub the vendored minidump-writer crate for illumos: it has crash-dump backends only for
+# linux/android/windows/macos (lib.rs cfg_if, no other arm), so on illumos its always-compiled
+# process_reader.rs/module_reader.rs reference undefined ProcessReader/CopyFromProcessError.  The
+# fixup adds a no-op backend (read() returns unsupported); zed's crashes/minidumper gate their
+# real minidump_writer use to the four supported OSes, so the crate only needs to compile here.
+# Re-stamp after the edit (new files are added, so a full re-stamp, not per-file).
+python3 "$fixups/zed-minidump-illumos.py" "$PWD/vendor"
+python3 "$fixups/restamp-checksum.py" "vendor/minidump-writer"
+
 mkdir -p .cargo
 cp vendor/.cargo-config.toml .cargo/config.toml
 grep -q 'directory = "vendor"' .cargo/config.toml || { echo "FATAL: cargo vendor config" >&2; exit 1; }
