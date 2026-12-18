@@ -278,4 +278,20 @@ edit("crates/client/src/telemetry.rs",
      '        format!("illumos {}", gpui::guess_compositor())\n'
      '    }\n')
 
+# 10. crates/call/src/call_impl/diagnostics.rs: compute_remote_audio_stats and extract_metrics
+# each have a stub arm (test/windows-gnu/freebsd) and a real arm (the negation) that uses
+# livekit_client::RtcStats variants (InboundRtp/CandidatePair/RemoteInboundRtp).  illumos takes the
+# mock livekit client (zed-src-fixup edit 3 puts it on freebsd's no-webrtc side), whose RtcStats
+# lacks those variants, but the cfg gates only name freebsd, so illumos falls on the REAL arm and
+# fails E0599.  Widen the windows-gnu/freebsd fragment (four occurrences: two stub arms, two real
+# arms) so illumos+solaris join freebsd on the stub side, matching edit 3.
+edit("crates/call/src/call_impl/diagnostics.rs",
+     '        all(target_os = "windows", target_env = "gnu"),\n'
+     '        target_os = "freebsd"',
+     '        all(target_os = "windows", target_env = "gnu"),\n'
+     '        target_os = "freebsd",\n'
+     '        target_os = "illumos",\n'
+     '        target_os = "solaris"',
+     count=4)
+
 print("zed-src-fixup applied", file=sys.stderr)
