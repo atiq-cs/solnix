@@ -57,4 +57,30 @@ edit("src/platform/unix/mod.rs",
      '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
      'const SCM_RIGHTS: c_int = 0x1010;')
 
+# 3. mio and tempfile are unconditionally imported by the unix backend but their Cargo.toml target
+# gates name only linux/openbsd/freebsd, so on illumos they are not pulled (E0432).  Widen the two
+# gates (sc is #[cfg(memfd, linux)]-gated in code, so illumos does not need it and its gate is left
+# alone).  Target each by its .dependencies.<crate> suffix so only those two move.
+edit("Cargo.toml",
+     '[target.\'cfg(any(target_os = "linux", target_os = "openbsd", target_os = "freebsd"))\'.dependencies.mio]',
+     '[target.\'cfg(any(target_os = "linux", target_os = "openbsd", target_os = "freebsd", '
+     'target_os = "illumos", target_os = "solaris"))\'.dependencies.mio]')
+edit("Cargo.toml",
+     '[target.\'cfg(any(target_os = "linux", target_os = "openbsd", target_os = "freebsd"))\'.dependencies.tempfile]',
+     '[target.\'cfg(any(target_os = "linux", target_os = "openbsd", target_os = "freebsd", '
+     'target_os = "illumos", target_os = "solaris"))\'.dependencies.tempfile]')
+
+# 4. POLLRDHUP: a Linux poll(2) extension (libc::POLLRDHUP on linux, a hardcoded 0x4000 on freebsd).
+# illumos poll(2) has no POLLRDHUP (not in sys/poll.h or the libc crate), so request 0 there: the
+# peer-half-close detection POLLRDHUP adds is lost, but POLLHUP still fires and passing an undefined
+# poll bit risks POLLNVAL.  Add an illumos+solaris arm defining POLLRDHUP as 0.
+edit("src/platform/unix/mod.rs",
+     '                #[cfg(target_os = "freebsd")]\n'
+     '                const POLLRDHUP: libc::c_short = 0x4000;\n',
+     '                #[cfg(target_os = "freebsd")]\n'
+     '                const POLLRDHUP: libc::c_short = 0x4000;\n'
+     '                // illumos poll(2) has no POLLRDHUP; do not request it (POLLHUP still fires).\n'
+     '                #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '                const POLLRDHUP: libc::c_short = 0;\n')
+
 print("zed-ipc-channel-illumos applied", file=sys.stderr)
