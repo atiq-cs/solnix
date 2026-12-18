@@ -22,28 +22,36 @@ import sys
 SRC = sys.argv[1]
 CRATE = f"{SRC}/crates/crashes"
 
-# Drop crash-handler + minidumper on illumos/solaris: move them from the always-on [dependencies]
-# to a cfg(any(known-OS)) target so they are pulled only where they compile.  The facade below
-# uses neither.
+# Drop crash-handler + minidumper on illumos/solaris: move them out of the always-on
+# [dependencies] into a cfg(any(known-OS)) target so they are pulled only where they compile.  The
+# facade below uses neither.  Two edits: strip the two dep lines from [dependencies] (leaving the
+# rest, which the facade still uses, unconditional), then add the target block before [lints] so
+# it does not capture the following deps.
 CARGO = f"{CRATE}/Cargo.toml"
 cargo = open(CARGO, encoding="utf-8").read()
-old_deps = ("[dependencies]\n"
-            "crash-handler.workspace = true\n"
-            "log.workspace = true\n"
-            "minidumper.workspace = true\n")
-new_deps = ("[dependencies]\n"
-            "log.workspace = true\n"
-            "\n"
-            "# crash-handler/minidumper (and their crash-context + minidump-writer deps) have no\n"
-            "# illumos backend; pull them only on the platforms that support them.  illumos builds\n"
-            "# the no-op facade in src/crashes.rs instead.\n"
-            '[target.\'cfg(any(target_os = "linux", target_os = "android", target_os = "windows", '
-            'target_os = "macos"))\'.dependencies]\n'
-            "crash-handler.workspace = true\n"
-            "minidumper.workspace = true\n")
-if cargo.count(old_deps) != 1:
+strip = ("[dependencies]\n"
+         "crash-handler.workspace = true\n"
+         "log.workspace = true\n"
+         "minidumper.workspace = true\n")
+keep = ("[dependencies]\n"
+        "log.workspace = true\n")
+if cargo.count(strip) != 1:
     sys.exit("FATAL: zed-crashes-illumos: crashes/Cargo.toml [dependencies] anchor not found")
-open(CARGO, "w", encoding="utf-8").write(cargo.replace(old_deps, new_deps))
+cargo = cargo.replace(strip, keep)
+# Insert the gated target block before [lints] (a stable section that follows all [dependencies]).
+lints = "[lints]\n"
+if cargo.count(lints) != 1:
+    sys.exit("FATAL: zed-crashes-illumos: crashes/Cargo.toml [lints] anchor not found")
+gated = ('# crash-handler/minidumper (and their crash-context + minidump-writer deps) have no illumos\n'
+         '# backend; pull them only on the platforms that support them.  illumos builds the no-op\n'
+         '# facade in src/crashes.rs instead.\n'
+         '[target.\'cfg(any(target_os = "linux", target_os = "android", target_os = "windows", '
+         'target_os = "macos"))\'.dependencies]\n'
+         'crash-handler.workspace = true\n'
+         'minidumper.workspace = true\n'
+         '\n')
+cargo = cargo.replace(lints, gated + lints)
+open(CARGO, "w", encoding="utf-8").write(cargo)
 print("zed-crashes-illumos: crashes/Cargo.toml deps gated", file=sys.stderr)
 
 # The facade.  It replaces crashes.rs wholesale for this (illumos) build; the real implementation
