@@ -117,8 +117,32 @@ def edit_wgpu_build():
     stamp(d, rel)
     print("zed-wgpu30 wgpu/build.rs: vulkan + gles widened", file=sys.stderr)
 
+# wgpu-core-deps-linux-android-bsd/Cargo.toml: this target-dep crate is what actually pulls
+# wgpu-hal with default-features (vulkan + gles) on the unix-desktop targets, and it carries its
+# OWN cfg(any(linux, android, freebsd, netbsd)) gate that does NOT list illumos.  Without widening
+# it, wgpu-hal builds on illumos with neither feature, so wgpu-hal's #[cfg(vulkan)]/#[cfg(gles)]
+# re-exports (hal::api::Vulkan / ::Gles) are configured out and wgpu-core fails E0425.  (edit_alias
+# and edit_core_cargo above set the cfg aliases and the solnix deps-crate gate, but this crate's
+# internal target gate is the one that turns the wgpu-hal features on.)
+def edit_core_deps():
+    crate, rel = "wgpu-core-deps-linux-android-bsd", "Cargo.toml"
+    d = os.path.join(V, crate)
+    p = os.path.join(d, rel)
+    s = open(p, encoding="utf-8").read()
+    anchor = ('[target.\'cfg(any(target_os = "linux", target_os = "android", '
+              'target_os = "freebsd", target_os = "netbsd"))\'.dependencies.wgpu-hal]')
+    if s.count(anchor) != 1:
+        sys.exit("FATAL: zed-wgpu30: wgpu-core-deps-linux-android-bsd target anchor not unique")
+    new = ('[target.\'cfg(any(target_os = "linux", target_os = "android", '
+           'target_os = "freebsd", target_os = "netbsd", target_os = "illumos", '
+           'target_os = "solaris"))\'.dependencies.wgpu-hal]')
+    open(p, "w", encoding="utf-8").write(s.replace(anchor, new))
+    stamp(d, rel)
+    print("zed-wgpu30 wgpu-core-deps-linux-android-bsd/Cargo.toml: target widened", file=sys.stderr)
+
 
 edit_alias()
 edit_core_cargo()
+edit_core_deps()
 edit_wgpu_build()
 print("zed-wgpu30 illumos fixup applied", file=sys.stderr)

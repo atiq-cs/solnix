@@ -194,4 +194,232 @@ edit("crates/gpui/src/platform.rs",
      '))]\n'
      'pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;')
 
+# 7. crates/fs/src/fs.rs: the FileHandle::current_path trait method is implemented for
+# std::fs::File with one body per OS (macos, linux, freebsd, windows), so on illumos the impl is
+# empty and E0046 "missing current_path" fires.  illumos exposes an open fd's path through
+# /proc/self/path/<fd> (a symlink to the real file, the illumos analogue of Linux's
+# /proc/self/fd/<fd>), so add an illumos+solaris arm mirroring the Linux one (read_link the proc
+# path, reject a " (deleted)" target).  Inserted after the linux arm.
+edit("crates/fs/src/fs.rs",
+     '    #[cfg(target_os = "linux")]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/fd/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n',
+     '    #[cfg(target_os = "linux")]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/fd/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n'
+     '\n'
+     '    // illumos/Solaris expose an open fd\'s path via /proc/self/path/<fd> (a symlink to the\n'
+     '    // file), the analogue of Linux\'s /proc/self/fd/<fd>.\n'
+     '    #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '    fn current_path(&self, _: &Arc<dyn Fs>) -> Result<PathBuf> {\n'
+     '        let fd = self.as_fd();\n'
+     '        let fd_path = format!("/proc/self/path/{}", fd.as_raw_fd());\n'
+     '        let new_path = std::fs::read_link(fd_path)?;\n'
+     '        if new_path\n'
+     '            .file_name()\n'
+     '            .is_some_and(|f| f.to_string_lossy().ends_with(" (deleted)"))\n'
+     '        {\n'
+     '            anyhow::bail!("file was deleted")\n'
+     '        };\n'
+     '\n'
+     '        Ok(new_path)\n'
+     '    }\n')
+
+# 8. crates/settings/src/vscode_import.rs: the `platform` string used to read VSCode's
+# terminal.integrated.env.<platform> / <platform>Exec settings is defined once per OS
+# (windows/linux/osx/freebsd), so on illumos it is undefined and the two uses fail E0425.  illumos
+# is a Linux-equivalent unix desktop for terminal settings here (VSCode has no illumos key, so the
+# value only needs to be a sensible string), so add an illumos+solaris arm using "linux".
+edit("crates/settings/src/vscode_import.rs",
+     '        #[cfg(target_os = "freebsd")]\n'
+     '        let platform = "freebsd";\n',
+     '        #[cfg(target_os = "freebsd")]\n'
+     '        let platform = "freebsd";\n'
+     '        #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '        let platform = "linux";\n')
+
+# 9. crates/client/src/telemetry.rs: os_name() -> String is a chain of per-OS #[cfg] blocks
+# (macos/linux/freebsd/windows), so on illumos the body is empty and returns () (E0308).  Add an
+# illumos+solaris arm mirroring the linux/freebsd ones ("illumos <compositor>").  (os_version()
+# just below uses any(linux, freebsd), which zed-widen-freebsd.py already widens to illumos.)
+edit("crates/client/src/telemetry.rs",
+     '    #[cfg(target_os = "freebsd")]\n'
+     '    {\n'
+     '        format!("FreeBSD {}", gpui::guess_compositor())\n'
+     '    }\n',
+     '    #[cfg(target_os = "freebsd")]\n'
+     '    {\n'
+     '        format!("FreeBSD {}", gpui::guess_compositor())\n'
+     '    }\n'
+     '    #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '    {\n'
+     '        format!("illumos {}", gpui::guess_compositor())\n'
+     '    }\n')
+
+# 10. crates/call/src/call_impl/diagnostics.rs: compute_remote_audio_stats and extract_metrics
+# each have a stub arm (test/windows-gnu/freebsd) and a real arm (the negation) that uses
+# livekit_client::RtcStats variants (InboundRtp/CandidatePair/RemoteInboundRtp).  illumos takes the
+# mock livekit client (zed-src-fixup edit 3 puts it on freebsd's no-webrtc side), whose RtcStats
+# lacks those variants, but the cfg gates only name freebsd, so illumos falls on the REAL arm and
+# fails E0599.  Widen the windows-gnu/freebsd fragment (four occurrences: two stub arms, two real
+# arms) so illumos+solaris join freebsd on the stub side, matching edit 3.
+edit("crates/call/src/call_impl/diagnostics.rs",
+     '        all(target_os = "windows", target_env = "gnu"),\n'
+     '        target_os = "freebsd"',
+     '        all(target_os = "windows", target_env = "gnu"),\n'
+     '        target_os = "freebsd",\n'
+     '        target_os = "illumos",\n'
+     '        target_os = "solaris"',
+     count=4)
+
+# 11. gpui crate: gpui_linux (the Wayland backend, which illumos uses via the widened platform
+# gates) imports PriorityQueueReceiver/Sender, the layer_shell module and the WindowKind::LayerShell
+# variant from gpui, but gpui gates all of those to linux (+windows/wasm for the queue), so on
+# illumos they are configured out and gpui_linux fails E0432/E0599.  Widen the gates to include
+# illumos+solaris: the priority-queue export, and the three all(linux, wayland) layer-shell gates
+# (the module, the set_exclusive_edge default method, and the WindowKind variant).
+edit("crates/gpui/src/gpui.rs",
+     '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\n'
+     'pub use queue::{PriorityQueueReceiver, PriorityQueueSender};',
+     '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "illumos", '
+     'target_os = "solaris", target_family = "wasm"))]\n'
+     'pub use queue::{PriorityQueueReceiver, PriorityQueueSender};')
+edit("crates/gpui/src/platform.rs",
+     '#[cfg(all(target_os = "linux", feature = "wayland"))]',
+     '#[cfg(all(any(target_os = "linux", target_os = "illumos", target_os = "solaris"), '
+     'feature = "wayland"))]',
+     count=3)
+
+# 12. gpui mod queue: widening the priority-queue re-export (edit 11) requires the queue module
+# itself to be declared on illumos.  Its #[cfg(any(...))] gate names windows/linux/wasm (plus the
+# test/bench features) but not illumos, so the re-export failed E0432 "unresolved import queue".
+# Add illumos+solaris to the mod gate so the module compiles where the re-export now needs it.
+edit("crates/gpui/src/gpui.rs",
+     '#[cfg(any(\n'
+     '    test,\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_family = "wasm",\n'
+     '    feature = "test-support",\n'
+     '    feature = "bench-support"\n'
+     '))]\n'
+     '#[expect(missing_docs)]\n'
+     'pub mod queue;',
+     '#[cfg(any(\n'
+     '    test,\n'
+     '    target_os = "windows",\n'
+     '    target_os = "linux",\n'
+     '    target_os = "illumos",\n'
+     '    target_os = "solaris",\n'
+     '    target_family = "wasm",\n'
+     '    feature = "test-support",\n'
+     '    feature = "bench-support"\n'
+     '))]\n'
+     '#[expect(missing_docs)]\n'
+     'pub mod queue;')
+
+# 13. gpui_linux dispatcher spawn_realtime(): calls libc::pthread_setschedparam to raise a thread
+# to SCHED_FIFO.  illumos libc exports pthread_setschedparam (verified in libc.so.1), but the Rust
+# libc crate has no solarish binding for it, so the call fails E0425.  Declare the extern locally
+# on illumos+solaris (libc already provides pthread_t and sched_param for solarish) and use it;
+# other targets keep the libc:: path.  The result is already best-effort (a non-zero return only
+# logs a warning), so this preserves behaviour.
+edit("crates/gpui_linux/src/linux/dispatcher.rs",
+     '            // SAFETY: sched_param is a valid initialized structure\n'
+     '            let result = unsafe { libc::pthread_setschedparam(thread_id, policy, &sched_param) };',
+     '            // SAFETY: sched_param is a valid initialized structure\n'
+     '            #[cfg(not(any(target_os = "illumos", target_os = "solaris")))]\n'
+     '            let result = unsafe { libc::pthread_setschedparam(thread_id, policy, &sched_param) };\n'
+     '            // illumos libc exports pthread_setschedparam but the libc crate has no solarish\n'
+     '            // binding; declare it directly (same signature POSIX defines).\n'
+     '            #[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     '            let result = {\n'
+     '                unsafe extern "C" {\n'
+     '                    fn pthread_setschedparam(\n'
+     '                        target_thread: libc::pthread_t,\n'
+     '                        policy: libc::c_int,\n'
+     '                        param: *const libc::sched_param,\n'
+     '                    ) -> libc::c_int;\n'
+     '                }\n'
+     '                unsafe { pthread_setschedparam(thread_id, policy, &sched_param) }\n'
+     '            };')
+
+# 14. crates/languages: the Rust/Ty/Ruff LSP adapters define GITHUB_ASSET_KIND and ARCH_SERVER_NAME
+# in per-OS impl blocks (macos/linux/freebsd/windows) used to pick the prebuilt language-server
+# binary to download from GitHub.  illumos matches none, so the consts are undefined and the
+# languages crate fails E0599.  Add an illumos+solaris impl mirroring the freebsd arm
+# ("unknown-illumos", same AssetKind); the download would 404 (no illumos server release), but the
+# adapter still compiles and an illumos user points Zed at a local server.  One edit per adapter,
+# anchored on its freebsd impl block.
+edit("crates/languages/src/rust.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl RustLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::Gz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+edit("crates/languages/src/python.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl TyLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+edit("crates/languages/src/python.rs",
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}',
+     '#[cfg(target_os = "freebsd")]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-freebsd";\n'
+     '}\n'
+     '#[cfg(any(target_os = "illumos", target_os = "solaris"))]\n'
+     'impl RuffLspAdapter {\n'
+     '    const GITHUB_ASSET_KIND: AssetKind = AssetKind::TarGz;\n'
+     '    const ARCH_SERVER_NAME: &str = "unknown-illumos";\n'
+     '}')
+
 print("zed-src-fixup applied", file=sys.stderr)

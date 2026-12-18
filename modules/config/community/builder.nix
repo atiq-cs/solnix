@@ -211,6 +211,13 @@ in
         CURL_CA_BUNDLE = "${s.nixChain.cacert}/etc/ssl/certs/ca-bundle.crt";
         BUILDER_STATE = st;
         BUILDER_SYSTEM = solnixSystem;
+        # Build in /var/tmp (ZFS), not the default /tmp.  On solnix /tmp is swap-backed tmpfs
+        # (RAM): a C-heavy build (chromium blink, llvm, zstd-sys) writes large compiler temp
+        # files there and overflows the few GB of tmpfs with "No space left on device", and
+        # pressures memory.  nix-daemon already sets this (nix.nix); setting it on the builder
+        # service too covers a build the drainer runs outside the daemon (an eval-anchored or
+        # single-user build) and makes the requirement visible at the builder layer.
+        TMPDIR = "/var/tmp";
       };
       start.exec = "mkdir -p -m 0700 ${st} && /usr/bin/newtask -p solnix-builder /usr/bin/ksh93 ${./solnix-builder.sh} &";
       stop.exec = ":kill";

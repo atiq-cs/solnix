@@ -78,6 +78,12 @@ cd srctree
 python3 "$fixups/zed-widen-freebsd.py" "$PWD"
 python3 "$fixups/zed-src-fixup.py" "$PWD"
 
+# Replace the crashes crate with a no-op facade on illumos: it pulls minidumper -> crash-context
+# + minidumper's socket IPC + minidump-writer, none of which have an illumos backend.  The facade
+# keeps the crate's public API (so the zed crate compiles and links) and drops the unsupported
+# dependencies in its Cargo.toml.  Edits Zed's own crate, so no checksum re-stamp.
+python3 "$fixups/zed-crashes-illumos.py" "$PWD"
+
 # --- vendor dir ------------------------------------------------------------------------------
 cp -r "$vendor" vendor
 chmod -R u+w vendor
@@ -113,6 +119,32 @@ python3 "$fixups/zed-wgpu30-illumos.py" "$PWD/vendor"
 # checksum map (restamp-checksum.py) after the edit, as vfixpatch does for the wayland patches.
 python3 "$fixups/zed-scap-illumos.py" "$PWD/vendor"
 python3 "$fixups/restamp-checksum.py" "vendor/zed-scap"
+
+# illumos port of wayland-backend's pure-Rust SERVER backend (src/rs/server_impl): upstream has
+# only epoll (linux) and kqueue (bsd/macos) readiness backends, so on illumos three bindings
+# (poll_fd, ret, dispatch_all_clients) exist in no cfg arm and socket.rs uses the absent
+# RecvFlags::CMSG_CLOEXEC.  The shared cli/rust-fixups script adds an illumos/solaris arm at each
+# site (poll(2) readiness + post-recvmsg CLOEXEC).  gpui's wayland path pulls this crate's server
+# feature; re-stamp the vendored crate after the edit.
+python3 "$waylandBackendFixup" "vendor/wayland-backend"
+python3 "$fixups/restamp-checksum.py" "vendor/wayland-backend"
+
+# stub the vendored minidump-writer crate for illumos: it has crash-dump backends only for
+# linux/android/windows/macos (lib.rs cfg_if, no other arm), so on illumos its always-compiled
+# process_reader.rs/module_reader.rs reference undefined ProcessReader/CopyFromProcessError.  The
+# fixup adds a no-op backend (read() returns unsupported); zed's crashes/minidumper gate their
+# real minidump_writer use to the four supported OSes, so the crate only needs to compile here.
+# Re-stamp after the edit (new files are added, so a full re-stamp, not per-file).
+python3 "$fixups/zed-minidump-illumos.py" "$PWD/vendor"
+python3 "$fixups/restamp-checksum.py" "vendor/minidump-writer"
+
+# let the vendored ipc-channel crate build + work on illumos: its OS backend selector
+# (src/platform/mod.rs) covers unix(linux/openbsd/freebsd), macos, windows and an in-process
+# fallback, but not illumos, so the os module is undefined (E0432).  illumos runs the same
+# AF_UNIX/SOCK_SEQPACKET/shm_open unix backend freebsd uses; add it to the two unix gates, and fix
+# the hardcoded SCM_RIGHTS (0x01 on BSD, 0x1010 on illumos) so fd passing is correct.  Re-stamp.
+python3 "$fixups/zed-ipc-channel-illumos.py" "$PWD/vendor"
+python3 "$fixups/restamp-checksum.py" "vendor/ipc-channel"
 
 mkdir -p .cargo
 cp vendor/.cargo-config.toml .cargo/config.toml
@@ -183,24 +215,28 @@ if [ -s fail ]; then
 fi
 echo "=== $name: every ELF resolves inside /nix/store ===" >&2
 
-# --- run check: zed --version reaches main and prints a version -----------------------------
-# LD_BIND_NOW binds every symbol at startup, so a missing symbol fails HERE.  --version never
-# opens a display, so it runs with no Wayland/Vulkan and must exit 0 with a version string.
+# --- run check: zed --system-specs reaches main and prints the version ----------------------
+# zed 1.25.3's CLI has no --version flag; --system-specs is the equivalent non-GUI probe: it runs
+# main, prints "Zed: v1.25.3+..." and the OS, and exits 0 without opening a display.  LD_BIND_NOW
+# binds every symbol at startup, so a missing symbol fails HERE.
 runok() {
   local o="$W/solnix-check/zed-version.txt" rc=0
   mkdir -p "$W/solnix-check"
   (cd "$W"; unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
     export XDG_RUNTIME_DIR="$W/home" LD_BIND_NOW=1 HOME="$W/home"
+    # The sandbox runs as root; Zed refuses to start as root (util::fail_if_running_as_root) unless
+    # ZED_ALLOW_ROOT is set.  --system-specs opens no user profile, so allow it for the probe.
+    export ZED_ALLOW_ROOT=true
     exec /usr/bin/ctrun -l child -o noorphan /usr/bin/bash -c 'timeout 30 "$@" </dev/null; echo $? > "$0"' \
-      "$o.rc" "$out/bin/zed" --version) >"$o" 2>&1 || rc=$?
+      "$o.rc" "$out/bin/zed" --system-specs) >"$o" 2>&1 || rc=$?
   [ -s "$o.rc" ] && rc=$(cat "$o.rc")
   echo "rc=$rc" >>"$o"
   if grep -Eq 'ld\.so\.1: .*fatal|relocation error|symbol not found' "$o"; then
-    echo "FATAL: zed --version ld.so error (rc=$rc):" >&2; head -20 "$o" >&2; exit 1
+    echo "FATAL: zed --system-specs ld.so error (rc=$rc):" >&2; head -20 "$o" >&2; exit 1
   fi
-  echo "run check zed --version: rc=$rc: $(head -c 200 "$o" | tr '\n' ' ')" >&2
-  [ "$rc" = 0 ] || { echo "FATAL: zed --version did not exit 0 (rc=$rc)" >&2; head -20 "$o" >&2; exit 1; }
-  grep -Eq '[0-9]+\.[0-9]+\.[0-9]+' "$o" || { echo "FATAL: zed --version printed no version" >&2; exit 1; }
+  echo "run check zed --system-specs: rc=$rc: $(head -c 200 "$o" | tr '\n' ' ')" >&2
+  [ "$rc" = 0 ] || { echo "FATAL: zed --system-specs did not exit 0 (rc=$rc)" >&2; head -20 "$o" >&2; exit 1; }
+  grep -Eq '[0-9]+\.[0-9]+\.[0-9]+' "$o" || { echo "FATAL: zed --system-specs printed no version" >&2; exit 1; }
 }
 runok
-echo "=== $name: zed --version runs ===" >&2
+echo "=== $name: zed --system-specs runs ===" >&2
