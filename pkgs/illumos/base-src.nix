@@ -211,7 +211,13 @@ let
         --with-privsep-path=/var/empty --with-privsep-user=ntp \
         --disable-https-constraint --without-rpath
       gmake -j6
-      gmake install
+      # configure sets the RUNTIME sysconfdir to /etc/inet (where ntpd reads its
+      # config), but openntpd's install-exec-hook writes a sample ntpd.conf into
+      # that absolute path, which the build sandbox cannot create. Redirect
+      # sysconfdir into $out for the install step only: the sample lands under
+      # $out and the runtime path stays /etc/inet, where solnix's ntp.nix module
+      # installs the real ntp.conf at activation.
+      gmake install sysconfdir="$out/etc/inet"
       [ -x "$out/sbin/ntpd" ] || { echo "FATAL: openntpd built no sbin/ntpd" >&2; exit 1; }
     '';
   };
