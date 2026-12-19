@@ -135,5 +135,14 @@ in {
   # nixpkgs.  vendorHash computed from `go mod vendor` on go 1.26.10 (goPkg's go_1_26).
   sops = pkg { pname = "sops"; version = "3.13.3"; src = gh "getsops/sops" "refs/tags/v3.13.3" "49811c5ed80f6b4d4e98cef98e3f7378406aa692fd773dfb72ad1b4dfb940448";
     vendorHash = "sha256-8D86X6DiHgtCCkJkJIx/OyyQptICqF0l5B3gwedRot8="; subPkgs = "./cmd/sops"; ldflags = "-s -w -X github.com/getsops/sops/v3/version.Version=3.13.3";
+    # GetPipe (the exec-env/exec-file FIFO) calls syscall.Mkfifo, which Go's stdlib
+    # syscall does not define on GOOS=illumos. mknod(path, S_IFIFO|mode, 0) is what
+    # Mkfifo is on the platforms that have it, and syscall.Mknod + S_IFIFO DO exist
+    # on illumos, so this is a stdlib-only swap (no new import, no vendorHash change).
+    prep = ''
+      f=cmd/sops/subcommand/exec/exec_unix.go
+      grep -q 'syscall.Mkfifo(tmpfn, 0600)' $f || { echo "FATAL: sops Mkfifo anchor moved" >&2; exit 1; }
+      sed -i 's#syscall.Mkfifo(tmpfn, 0600)#syscall.Mknod(tmpfn, 0600|syscall.S_IFIFO, 0)#' $f
+    '';
     check = chk ''"$out/bin/sops" --version'' "sops 3\\.13\\.3"; };
 }
