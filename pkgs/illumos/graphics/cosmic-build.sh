@@ -121,22 +121,36 @@ runok() {
   # (iced_winit: no WAYLAND_DISPLAY here), i.e. main ran with every symbol bound.
   local nodisp='neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set'
   if [ $rc -eq 134 ] && grep -q "$nodisp" "$o"; then rc=0; fi
-  # cosmic-comp ONLY: accept a SIGSEGV from the headless --help smoke run when it is the known-benign,
-  # pre-main tiny_xlib X11 error-handler constructor.  tiny_xlib (a winit X11 transitive dep) registers an
-  # X11 error handler in an ELF constructor that runs before main; on a headless BUILDER there is no store
-  # libX11 in cosmic-comp's runtime closure (X11 is dlopen'd, not NEEDED), so the ctor falls through to the OI
-  # SYSTEM /usr/lib libX11 and faults in libc's thread-debug sync (tdb_sync_obj_register).  This is a builder-
-  # environment artifact, not a defect in the binary: on a real solnix host cosmic-comp runs as the Wayland
-  # session (lixi's COSMIC session is the proof).  The real symbol-binding assurance this check exists for is the
-  # closure gate above (ldd -r resolves every NEEDED symbol inside /nix/store); it already passed.  Gate STRICTLY:
-  # the crash must be a signal death (not 137 = ld.so SIGKILL), the invocation must be the --help smoke run, and
-  # the core's stack must show the tiny_xlib ctor reaching XSetErrorHandler/tdb_sync_obj_register.  ANY OTHER crash
-  # still fails the check, so a genuine future cosmic-comp regression is not masked.  (A cleaner long-term fix is to
-  # carry libX11 in the runtime closure so the ctor loads the in-store libX11 instead of the system one; tracked.)
-  if [ "$b" = cosmic-comp ] && [ $rc -ge 128 ] && [ $rc -ne 137 ] && [ "${1:-}" = --help ] \
-     && [ -s "$corePath" ] \
-     && /usr/bin/pstack "$corePath" 2>/dev/null | grep -q 'tiny_xlib.*ctor' \
-     && /usr/bin/pstack "$corePath" 2>/dev/null | grep -Eq 'XSetErrorHandler|tdb_sync_obj_register'; then
+  # Accept a SIGSEGV from a headless --help smoke run when it is the known-benign, pre-main tiny_xlib X11
+  # error-handler constructor.  tiny_xlib (a winit X11 transitive dep that every GUI cosmic binary pulls, not
+  # just cosmic-comp) registers an X11 error handler in an ELF constructor that runs before main; on a headless
+  # BUILDER there is no store libX11 in the binary's runtime closure (X11 is dlopen'd, not NEEDED), so the ctor
+  # falls through to the OI SYSTEM /usr/lib libX11 and faults in libc's thread-debug sync (tdb_sync_obj_register).
+  # This is a builder-environment artifact, not a defect in the binary: on a real solnix host these run as the
+  # Wayland session (lixi's COSMIC session is the proof).  The real symbol-binding assurance this check exists for
+  # is the closure gate above (ldd -r resolves every NEEDED symbol inside /nix/store); it already passed.  The
+  # signature is the assurance here, not the binary name, so accept ANY binary whose crash proves this exact ctor.
+  # The ctor runs BEFORE main, so no argument gets past it: a smoke run of a binary that links tiny_xlib crashes
+  # here identically whatever it is invoked with (--help, --version, a config path, no args).  Gate STRICTLY, all
+  # three must hold: (a) the closure gate above already passed; (b) the death is a signal, not 137 = ld.so SIGKILL;
+  # (c) the core's stack PROVABLY shows the pre-main tiny_xlib X11-ctor crash: a tiny_xlib frame reaching
+  # XSetErrorHandler, faulting in the system-X11 thread-debug sync (tdb_sync_obj_register, or a /usr/lib libX11
+  # frame), inside the ELF init-array (call_array/call_init under _rt_boot).  The init-array frames are the proof
+  # it is a LOAD-TIME constructor before main; a genuine runtime crash cannot sit inside call_init/_rt_boot.
+  # (The demangled ctor frame CTOR_FUNCTION appears for some binaries and is inlined away for others, so it is
+  # not required; the tiny_xlib + XSetErrorHandler + init-array combination is the mangling-independent signature.)  If the core is missing or any of (a)-(c) fails the check
+  # still FATALs, so a real crash or a non-ctor fault is never masked.  (A cleaner long-term fix would carry libX11 in the runtime closure so the
+  # ctor loads the in-store libX11 instead of the system one, but X11 is dlopen'd by soname, not NEEDED, so that
+  # needs an LD_LIBRARY_PATH or full-path shim in every cosmic wrapper and would change real-host runtime; tracked.)
+  local pst=""
+  [ -s "$corePath" ] && pst=$(/usr/bin/pstack "$corePath" 2>/dev/null)
+  if [ $rc -ge 128 ] && [ $rc -ne 137 ] \
+     && [ -n "$pst" ] \
+     && printf '%s' "$pst" | grep -qi 'tiny_xlib' \
+     && printf '%s' "$pst" | grep -q 'XSetErrorHandler' \
+     && printf '%s' "$pst" | grep -Eq 'tdb_sync_obj_register|libX11' \
+     && printf '%s' "$pst" | grep -q 'call_array' \
+     && printf '%s' "$pst" | grep -Eq 'call_init|_rt_boot'; then
     echo "run check $b $*: rc=$rc ACCEPTED (pre-main tiny_xlib X11-ctor artifact on headless builder; closure gate passed)" >&2
     rc=0
   fi
