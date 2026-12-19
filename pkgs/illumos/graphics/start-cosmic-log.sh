@@ -26,3 +26,14 @@ if mkdir -p "$d" 2>/dev/null && [ -w "$d" ]; then
       done ) < /dev/null > /dev/null 2>&1 &
 fi
 export RUST_BACKTRACE="${RUST_BACKTRACE:-1}"   # a panic prints where it happened
+# solnix: raise cosmic-comp's log level so the KMS/DRM surface path is diagnosable from the session
+# log above (there is no journald, and the compositor otherwise logs at warn in this release build).
+# The external-monitor "Enable display" failure lands in cosmic_comp::backend::kms (connector_added,
+# apply_config_for_outputs -> initialize_output) and smithay::backend::drm (DrmCompositor::new,
+# find_supported_format), so those two targets at debug capture why a secondary head fails to bind a
+# CRTC+framebuffer.  Use the module-qualified target cosmic_comp::backend, not bare cosmic_comp: the
+# compositor's logger (src/logger/mod.rs) reads RUST_LOG, then add_directive(cosmic_comp=warn), and
+# tracing-subscriber's EnvFilter replaces an equal-specificity directive (DirectiveSet::add orders by
+# target length, not level), so a bare `cosmic_comp=debug` would be overridden back to warn; a longer
+# target is more specific and survives.  A default (:=), so a hand-set RUST_LOG still wins.
+export RUST_LOG="${RUST_LOG:-cosmic_comp::backend=debug,smithay::backend::drm=debug}"
