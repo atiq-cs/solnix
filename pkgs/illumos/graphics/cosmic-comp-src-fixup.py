@@ -266,6 +266,65 @@ env_fix = (
 if es.count(env_anchor) != 1: sys.exit("FATAL: env.rs device-path anchor x%d (want 1)" % es.count(env_anchor))
 es = es.replace(env_anchor, env_fix)
 open(e, "w").write(es)
+
+# (7) cosmicsurface1 (REAL fix, illumos-guarded): let a nouveau secondary head build its DrmCompositor.
+#
+# On lixi the external HDMI monitor hangs on the dGPU (card1/nouveau).  With cosmicgpu4 + cosmiccrtc1
+# in place, display_configuration now returns Some(crtc) for HDMI-A-1, so connector_added spawns a
+# surface (output stays Enabled).  The surface's DrmCompositor is built lazily when the user enables
+# the display: apply_config_for_outputs' "reconfigure existing" loop calls drm.initialize_output on
+# the fresh surface.  If that fails, apply_config_for_outputs returns Err and the handler
+# (wayland/handlers/output_configuration.rs) rolls the config back -- which is exactly the observed
+# "Enable display toggle reverts, CRTCs stay fb=0".
+#
+# Just before initialize_output, cosmic-comp drops a card's overlay planes for a QUIRK keyed on the
+# driver name "nvidia": an overlay plane breaks the nvidia display controller.  lixi's dGPU is the
+# SAME nvidia silicon driven by nouveau, which reports the driver name "nouveau", so the quirk never
+# fires and the external head keeps its overlay planes -- the one difference from an nvidia-driven
+# head that reaches this path.  Extend the match to "nouveau" on illumos so the dGPU head drops its
+# overlay planes like the proprietary driver's would.  This is the smallest change that removes the
+# nouveau-specific divergence in the surface-bind path; it only disables a direct-scanout
+# optimization, never changes correctness.
+#
+# NB this is log-gated: Task 1 (RUST_LOG) makes the real initialize_output error readable in the
+# session log.  If that error is NOT an overlay-plane/atomic failure but a format/modifier one
+# (FrameError::NoSupportedPlaneFormat / NoSupportedRendererFormat from smithay find_supported_format,
+# i.e. card1's nouveau DRM plane modifiers and its NVK-EGL render-format modifiers do not intersect
+# for any of the four color formats and smithay's implicit-modifier retry cannot resolve it), the
+# alternate fix is to pass a modifier-tolerant render_formats for the nouveau secondary device in
+# Device::new (kms/device.rs) or to force the implicit (Invalid) modifier path there; see the lane
+# HANDOFF for the ranked candidates.  This item is the strongest driver-divergence candidate and is
+# safe regardless of which one the log confirms.
+m = open(k).read()
+ovl_anchor = (
+    "                        // QUIRK: Using an overlay plane on a nvidia card breaks the display controller (wtf...)\n"
+    "                        if driver.as_ref().is_some_and(|driver| {\n"
+    "                            driver\n"
+    "                                .name()\n"
+    "                                .to_string_lossy()\n"
+    "                                .to_lowercase()\n"
+    "                                .contains(\"nvidia\")\n"
+    "                        }) {\n"
+    "                            planes.overlay = vec![];\n"
+    "                        }\n"
+)
+ovl_fix = (
+    "                        // QUIRK: Using an overlay plane on a nvidia card breaks the display controller (wtf...)\n"
+    "                        // solnix: lixi's dGPU is the same nvidia silicon driven by nouveau, which\n"
+    "                        // reports the driver name \"nouveau\"; drop its overlay planes too so the\n"
+    "                        // external head on the secondary GPU builds its DrmCompositor (cosmicsurface1).\n"
+    "                        if driver.as_ref().is_some_and(|driver| {\n"
+    "                            let name = driver.name().to_string_lossy().to_lowercase();\n"
+    "                            name.contains(\"nvidia\")\n"
+    "                                || (cfg!(target_os = \"illumos\") && name.contains(\"nouveau\"))\n"
+    "                        }) {\n"
+    "                            planes.overlay = vec![];\n"
+    "                        }\n"
+)
+if m.count(ovl_anchor) != 1: sys.exit("FATAL: cosmicsurface1 overlay-quirk anchor x%d (want 1) in kms/mod.rs" % m.count(ovl_anchor))
+m = m.replace(ovl_anchor, ovl_fix)
+open(k, "w").write(m)
+
 shutil.copy(os.path.join(here, "illumos_input.rs"), os.path.join(root, "src/backend/kms/illumos_input.rs"))
 shutil.copy(os.path.join(here, "hid2evdev.rs"), os.path.join(root, "src/backend/kms/hid2evdev.rs"))
 print("cosmic-comp illumos source fixup: kms/mod.rs + illumos_input.rs + hid2evdev.rs", file=sys.stderr)
