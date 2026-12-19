@@ -37,3 +37,33 @@ export RUST_BACKTRACE="${RUST_BACKTRACE:-1}"   # a panic prints where it happene
 # target length, not level), so a bare `cosmic_comp=debug` would be overridden back to warn; a longer
 # target is more specific and survives.  A default (:=), so a hand-set RUST_LOG still wins.
 export RUST_LOG="${RUST_LOG:-cosmic_comp::backend=debug,smithay::backend::drm=debug}"
+
+# solnix: publish the session bus at the well-known path $XDG_RUNTIME_DIR/bus, as NixOS's systemd
+# user instance does, instead of the ephemeral /tmp/dbus-<random> that the upstream start-cosmic's
+# `dbus-run-session` creates.  illumos has no systemd user session and no pam-created session bus, so
+# session daemons that cannot inherit this process's environment have no way to find the bus: the
+# ProtonMail Bridge autostart (a nix-config .desktop whose wrapper re-execs with a clean env) could
+# not reach gnome-keyring's Secret Service and never unlocked its vault, and the lx-apps launcher
+# already looks for exactly $XDG_RUNTIME_DIR/bus (modules/config/lx-app-helper.sh) and silently ran
+# without the bus because nothing created it.  Start a session dbus-daemon bound to that path and
+# export DBUS_SESSION_BUS_ADDRESS; the upstream tail below then runs cosmic-session directly on this
+# bus (its `[ -z DBUS_SESSION_BUS_ADDRESS ]` check skips dbus-run-session), so the whole session
+# tree and every session service share one discoverable bus.  Guarded so it is a no-op when a bus is
+# already set (a nested or re-entered session) or XDG_RUNTIME_DIR is missing.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] \
+    && command -v dbus-daemon >/dev/null 2>&1; then
+    bus_sock="$XDG_RUNTIME_DIR/bus"
+    # A stale socket from a crashed session: dbus-daemon refuses to bind over it, so clear it first.
+    [ -S "$bus_sock" ] && rm -f "$bus_sock" 2>/dev/null
+    # --fork daemonizes (the parent returns at once) and --print-address writes the address before
+    # forking, so the daemon lives for the session (reparented to init, not killed when this shell
+    # execs cosmic-session below) and exits on its own when the last client disconnects at session
+    # end.  Bind it to the well-known path so every session client finds the same bus.
+    if dbus-daemon --session --address="unix:path=$bus_sock" --fork --print-address >/dev/null 2>&1 \
+        && [ -S "$bus_sock" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_sock"
+        echo "start-cosmic: session bus at $bus_sock"
+    else
+        echo "start-cosmic: could not start a session bus at $bus_sock; falling back to dbus-run-session" >&2
+    fi
+fi
