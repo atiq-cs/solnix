@@ -325,6 +325,150 @@ if m.count(ovl_anchor) != 1: sys.exit("FATAL: cosmicsurface1 overlay-quirk ancho
 m = m.replace(ovl_anchor, ovl_fix)
 open(k, "w").write(m)
 
+# (8) cosmicdeadlock1 (REAL fix, illumos-guarded): bound the Surface cross-thread handshakes so a
+# dead or wedged surface thread can no longer freeze the whole compositor.
+#
+# Each KMS surface runs its own calloop thread (surface_thread, event_loop.run).  Four Surface
+# methods hand a command to that thread and then BLOCK on a std sync_channel reply with an unbounded
+# rx.recv(): add_node, remove_node, suspend, and adaptive_sync_support.  The reply only arrives when
+# the surface thread dispatches the command and sends on `sync`.  If the surface thread has exited
+# (an EventLoop::try_new().unwrap() panic, a crash logged as "Surface thread crashed", or any early
+# return before event_loop.run()), the send() fails silently (it is `let _ =`) and the unbounded
+# recv() then blocks FOREVER.
+#
+# On lixi this is the external-monitor-enable deadlock: enabling the dGPU head reaches
+# apply_config_for_outputs -> refresh_used_devices -> update_surface_nodes -> Surface::add_node, which
+# blocks the MAIN thread on recv() for a reply the surface thread never sends.  The main thread then
+# cannot process any Wayland event, so the entire compositor freezes (pstack: lwp1 parked in
+# mpmc::Receiver::recv under KmsGuard::apply_config; no thread in a DRM atomic commit; the only other
+# threads are idle notify-rs watchers; cosmic-comp S 0.0%CPU).  Upstream (Linux) never hits this
+# because the surface thread reliably reaches event_loop.run() and replies in microseconds.
+#
+# Fix: on illumos only, give each handshake a bounded recv_timeout.  A healthy surface thread replies
+# far inside the timeout, so behaviour is unchanged when it is alive; a dead or wedged thread degrades
+# to a logged error and the caller continues, keeping the compositor responsive.  The enable toggle
+# then reverts cleanly (one surface failed) instead of hanging the session.  Off illumos the code is
+# byte-for-byte upstream.  The timeout is generous (5 s) because it only ever elapses when the thread
+# is already gone.  This does NOT reintroduce a forever-blocking recv.
+surf = os.path.join(root, "src/backend/kms/surface/mod.rs")
+ss = open(surf).read()
+
+# add_node: NodeAdded handshake in the apply path (the live lixi deadlock site).
+add_anchor = (
+    "        let _ = self.thread_command.send(ThreadCommand::NodeAdded {\n"
+    "            node,\n"
+    "            gbm,\n"
+    "            egl,\n"
+    "            sync: tx,\n"
+    "        });\n"
+    "        let _ = rx.recv();\n"
+)
+add_fix = (
+    "        let _ = self.thread_command.send(ThreadCommand::NodeAdded {\n"
+    "            node,\n"
+    "            gbm,\n"
+    "            egl,\n"
+    "            sync: tx,\n"
+    "        });\n"
+    "        // solnix(cosmicdeadlock1): a dead surface thread must not freeze the compositor.\n"
+    "        #[cfg(target_os = \"illumos\")]\n"
+    "        if rx.recv_timeout(Duration::from_secs(5)).is_err() {\n"
+    "            error!(?node, \"surface thread did not ack NodeAdded; it is dead or wedged\");\n"
+    "        }\n"
+    "        #[cfg(not(target_os = \"illumos\"))]\n"
+    "        let _ = rx.recv();\n"
+)
+if ss.count(add_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 add_node anchor x%d (want 1) in surface/mod.rs" % ss.count(add_anchor))
+ss = ss.replace(add_anchor, add_fix)
+
+# remove_node: NodeRemoved handshake (udev device_removed path; a dead thread hangs here too).
+rm_anchor = (
+    "            .send(ThreadCommand::NodeRemoved { node, sync: tx });\n"
+    "        // Block so we can be sure the file descriptor is closed\n"
+    "        // (which is relevant for the udev device_removed callback).\n"
+    "        let _ = rx.recv();\n"
+)
+rm_fix = (
+    "            .send(ThreadCommand::NodeRemoved { node, sync: tx });\n"
+    "        // Block so we can be sure the file descriptor is closed\n"
+    "        // (which is relevant for the udev device_removed callback).\n"
+    "        // solnix(cosmicdeadlock1): bound the wait so a dead thread cannot freeze teardown.\n"
+    "        #[cfg(target_os = \"illumos\")]\n"
+    "        if rx.recv_timeout(Duration::from_secs(5)).is_err() {\n"
+    "            error!(?node, \"surface thread did not ack NodeRemoved; it is dead or wedged\");\n"
+    "        }\n"
+    "        #[cfg(not(target_os = \"illumos\"))]\n"
+    "        let _ = rx.recv();\n"
+)
+if ss.count(rm_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 remove_node anchor x%d (want 1) in surface/mod.rs" % ss.count(rm_anchor))
+ss = ss.replace(rm_anchor, rm_fix)
+
+# suspend: Suspend handshake (session deactivate; a dead thread hangs here too).
+sus_anchor = (
+    "        let _ = self.thread_command.send(ThreadCommand::Suspend(tx));\n"
+    "        let _ = rx.recv();\n"
+)
+sus_fix = (
+    "        let _ = self.thread_command.send(ThreadCommand::Suspend(tx));\n"
+    "        // solnix(cosmicdeadlock1): bound the wait so a dead thread cannot freeze suspend.\n"
+    "        #[cfg(target_os = \"illumos\")]\n"
+    "        if rx.recv_timeout(Duration::from_secs(5)).is_err() {\n"
+    "            error!(\"surface thread did not ack Suspend; it is dead or wedged\");\n"
+    "        }\n"
+    "        #[cfg(not(target_os = \"illumos\"))]\n"
+    "        let _ = rx.recv();\n"
+)
+if ss.count(sus_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 suspend anchor x%d (want 1) in surface/mod.rs" % ss.count(sus_anchor))
+ss = ss.replace(sus_anchor, sus_fix)
+
+# adaptive_sync_support: AdaptiveSyncAvailable handshake.  It already returns Result and maps a dead
+# thread to an Err, so a bounded wait here just reaches that existing error path sooner.
+vrr_anchor = (
+    "            .send(ThreadCommand::AdaptiveSyncAvailable(tx));\n"
+    "        rx.recv().context(\"Surface thread died\")?\n"
+)
+vrr_fix = (
+    "            .send(ThreadCommand::AdaptiveSyncAvailable(tx));\n"
+    "        // solnix(cosmicdeadlock1): bound the wait so a dead thread cannot freeze a VRR query.\n"
+    "        // recv()/recv_timeout() yield Result<Result<VrrSupport>, _>; ? strips the channel\n"
+    "        // layer and the inner Result<VrrSupport> is the method's tail expression.\n"
+    "        #[cfg(target_os = \"illumos\")]\n"
+    "        let received = rx\n"
+    "            .recv_timeout(Duration::from_secs(5))\n"
+    "            .context(\"Surface thread died\")?;\n"
+    "        #[cfg(not(target_os = \"illumos\"))]\n"
+    "        let received = rx.recv().context(\"Surface thread died\")?;\n"
+    "        received\n"
+)
+if ss.count(vrr_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 adaptive_sync anchor x%d (want 1) in surface/mod.rs" % ss.count(vrr_anchor))
+ss = ss.replace(vrr_anchor, vrr_fix)
+
+open(surf, "w").write(ss)
+
+# (9) cosmicdeadlock1 logging fix: cosmic-comp's Cargo.toml caps the STATIC tracing level at INFO in a
+# release build (release_max_level_info), so every debug!/trace! is compiled out and RUST_LOG=...=debug
+# has no effect at all (only INFO/WARN/ERROR ever emit).  cosmic-build.sh builds --release, so the
+# surface/apply debug this diagnosis needs is silently absent.  Promote the release cap to debug so the
+# session log's RUST_LOG directives (cosmic_comp::backend=debug, smithay::backend::drm=debug from
+# start-cosmic-log.sh) actually produce output.  max_level_debug (the debug-build cap) is unchanged.
+cargo_toml = os.path.join(root, "Cargo.toml")
+ct = open(cargo_toml).read()
+cargo_anchor = (
+    'tracing = { version = "0.1.44", features = [\n'
+    '    "max_level_debug",\n'
+    '    "release_max_level_info",\n'
+    "] }\n"
+)
+cargo_fix = (
+    'tracing = { version = "0.1.44", features = [\n'
+    '    "max_level_debug",\n'
+    '    "release_max_level_debug",\n'
+    "] }\n"
+)
+if ct.count(cargo_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 tracing-feature anchor x%d (want 1) in Cargo.toml" % ct.count(cargo_anchor))
+ct = ct.replace(cargo_anchor, cargo_fix)
+open(cargo_toml, "w").write(ct)
+
 shutil.copy(os.path.join(here, "illumos_input.rs"), os.path.join(root, "src/backend/kms/illumos_input.rs"))
 shutil.copy(os.path.join(here, "hid2evdev.rs"), os.path.join(root, "src/backend/kms/hid2evdev.rs"))
 print("cosmic-comp illumos source fixup: kms/mod.rs + illumos_input.rs + hid2evdev.rs", file=sys.stderr)
