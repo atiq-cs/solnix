@@ -629,6 +629,7 @@ let
     rust = rust199; inherit gcc libc world; gate = gate'; gccLib = gcc.lib;
     inherit (srcPkgs.nixChain) cacert; inherit graphics; inherit (srcPkgs) openssl;
     tools = hostfixTools; inherit (cliBase) python3;   # store tools (no OI host): unpack via Nix, python3/grep/timeout from the store
+    inherit (cli) libx11;   # the in-store libX11 on every cosmic binary's RUNPATH (tiny_xlib's ctor dlopens libX11.so.6); cli not cliBase (cliBase omits it), but libx11's closure carries no go/cargo
     inherit (srcPkgs) bash;   # the shipped wrappers' shebang (not $tools/bin/bash: tools is a build farm)
     libclang = if buildTools == [ ] then null else llvmPackages.clang;   # cosmic-greeter's bindgen; null: /usr/clang/21 on the OI bhost
     pipewire = if buildTools == [ ] then null else audio.pipewire;   # cosmic-settings-daemon's audio server (NixOS: pipewire in buildInputs)

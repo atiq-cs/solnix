@@ -2,9 +2,13 @@
 # derivations: rust199 + the from-source gcc + the graphics libs here. Same shape as
 # solnix-pkgs cosmic-term.nix (a cargo-vendor FOD + an offline build), without the
 # nixpkgs stdenv: the fork world it needs does not build (cosmic2/fork-world-blockers.md).
-{ rust, gcc, gate, libc, world, gccLib, cacert, graphics, openssl, tools, python3, bash, libclang ? null, inputStack ? null, pipewire ? null }:
+{ rust, gcc, gate, libc, world, gccLib, cacert, graphics, openssl, tools, python3, bash, libx11 ? null, libclang ? null, inputStack ? null, pipewire ? null }:
 let
-  rtLibs = [ libc world gcc.lib ];
+  # libx11: the in-store libX11.so.6 on every cosmic binary's RUNPATH + closure.  tiny_xlib (a winit X11
+  # transitive dep every GUI cosmic binary pulls) dlopens "libX11.so.6" from a #[ctor]; with the store lib on
+  # the RUNPATH the runtime linker resolves the dlopen to it, not the headless builder's system /usr/lib libX11
+  # (which faults in libc tdb sync at ctor-load and at fini-teardown).  null on the OI bhost path (libx11 unbuilt).
+  rtLibs = [ libc world gcc.lib ] ++ (if libx11 != null then [ libx11 ] else [ ]);
   fixupFiles = [ "cosmic-comp-vendor-fixup.sh" "cosmic-comp-udev-illumos.py" "cosmic-widen-linux.py" "cosmic-apps-src-fixup.py"
     "cosmic-data.sh" "cosmic-comp-src-fixup.py" "greetd-illumos.py" "pam-sys05-illumos.py" ];
   # the source tarball unpacked by Nix (libarchive), as cargo.nix's unpack: a solnix host's tar execs the absent gzcat.
