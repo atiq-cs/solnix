@@ -26,7 +26,12 @@ in
   '';
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ pkgs.solnix.gnome-keyring pkgs.solnix.gcr_3 ];
+    # libsecret ships secret-tool ($out/bin), the libsecret CLI for storing,
+    # looking up and clearing Secret Service items.  It is the headless way to
+    # test that the default collection is unlocked (docs/fingerprint-keyring-unlock.md's
+    # maintainer test calls it) and to debug a keyring from a text login, so it
+    # belongs on PATH wherever the Secret Service runs.
+    environment.systemPackages = [ pkgs.solnix.gnome-keyring pkgs.solnix.gcr_3 pkgs.solnix.libsecret ];
     environment.pathsToLink = [ "/share/dbus-1" ];
     xdg.portal.extraPortals = [ pkgs.solnix.gnome-keyring ];
     security.pam.services.greetd.enableGnomeKeyring = lib.mkDefault true;
