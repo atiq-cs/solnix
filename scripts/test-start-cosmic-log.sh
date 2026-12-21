@@ -1,11 +1,12 @@
 #!/bin/sh
 # scripts/test-start-cosmic-log.sh [snippet]: pkgs/illumos/graphics/start-cosmic-log.sh (spliced into start-cosmic) sends the
-# session's output to $XDG_STATE_HOME/cosmic-session/session-<time>.log, keeps the newest 5 and caps each one. Any POSIX sh (illumos /sbin/sh
-# too); no session needed. Negative control: the same steps without the snippet leave no log.
+# session's output to $XDG_STATE_HOME/cosmic-session/session-<time>.log, keeps the newest 5 and caps each one, and pins the
+# GNOME-keyring default collection to `login`. Any POSIX sh (illumos /sbin/sh
+# too); no session needed. Negative control: the same steps without the snippet leave no log and write no keyring pointer.
 set -u
 S=${1:-$(dirname "$0")/../pkgs/illumos/graphics/start-cosmic-log.sh}
 T=$(mktemp -d) || exit 1; fails=0
-trap 'rm -f "$T"/state*/cosmic-session/* "$T"/empty.sh "$T"/nocap.sh; rmdir "$T"/state*/cosmic-session "$T"/state* "$T" 2>/dev/null' EXIT
+trap 'rm -f "$T"/state*/cosmic-session/* "$T"/empty.sh "$T"/nocap.sh "$T"/pin-neg.sh; rm -rf "$T"/.local "$T"/pinneg; rmdir "$T"/state*/cosmic-session "$T"/state* "$T" 2>/dev/null' EXIT
 ok() { echo "ok   $*"; }; no() { echo "FAIL $*"; fails=$((fails + 1)); }
 run() { XDG_STATE_HOME=$2 HOME=$T sh -c ". \"$1\"; echo marker-out; echo marker-err >&2; echo bt=\$RUST_BACKTRACE"; }
 o=$(run "$S" "$T/state"); D=$T/state/cosmic-session
@@ -14,6 +15,24 @@ l=$(ls "$D"/session-*.log 2>/dev/null | head -1)
 [ -n "$l" ] && grep -q '^start-cosmic: ' "$l" && grep -q marker-out "$l" && grep -q marker-err "$l" &&
     ok "stdout+stderr in ${l#$T/}" || no "no log with both streams"
 grep -q '^bt=1$' "$l" 2>/dev/null && ok "RUST_BACKTRACE=1" || no "RUST_BACKTRACE not set"
+# keyring default-collection pin: the first run (HOME=$T) must leave the pointer naming `login`.
+kd=$T/.local/share/keyrings
+[ "$(cat "$kd/default" 2>/dev/null)" = login ] && ok "keyring default pinned to login" || no "keyring default not pinned ($(cat "$kd/default" 2>/dev/null))"
+# a stale pointer (a migration's flip) is rewritten to login and the old value is kept as a backup.
+printf Default_keyring > "$kd/default"
+run "$S" "$T/state" > /dev/null
+[ "$(cat "$kd/default" 2>/dev/null)" = login ] && ok "stale default rewritten to login" || no "stale default not rewritten"
+ls "$kd"/default.start-cosmic-bak-* >/dev/null 2>&1 &&
+    grep -q '^Default_keyring$' "$kd"/default.start-cosmic-bak-* 2>/dev/null &&
+    ok "old default backed up" || no "old default not backed up"
+# idempotent: a run with the pointer already `login` writes no new backup.
+rm -f "$kd"/default.start-cosmic-bak-*
+run "$S" "$T/state" > /dev/null
+ls "$kd"/default.start-cosmic-bak-* >/dev/null 2>&1 && no "re-pinned an already-login default" || ok "idempotent: no backup when already login"
+# NEG: without the snippet nothing writes the pointer (the check can fail).
+: > "$T/pin-neg.sh"
+HOME=$T/pinneg XDG_STATE_HOME=$T/state sh -c ". \"$T/pin-neg.sh\"" 2>/dev/null
+[ ! -e "$T/pinneg/.local/share/keyrings/default" ] && ok "NEG: no snippet, no pin" || no "NEG: pin happened without the snippet"
 # rotation: 7 old logs + this login -> 5 left, the newest ones
 i=1; while [ $i -le 7 ]; do : > "$D/session-2026010${i}T000000.log"; touch -t 20260101000$i "$D/session-2026010${i}T000000.log"; i=$((i + 1)); done
 sleep 1; run "$S" "$T/state" > /dev/null
