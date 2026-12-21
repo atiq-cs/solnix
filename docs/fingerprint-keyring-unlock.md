@@ -1,9 +1,11 @@
 # GNOME keyring auto-unlock on a fingerprint login
 
-**Status:** the solnix side is already wired for this; the remaining step is
-per-user keyring state (2026-12-17).  Two things must be true, not one: the
-`login` keyring must have an empty password, AND it must be the Secret-Service
-default collection that apps store into.
+**Status:** the solnix side is wired for this, and start-cosmic now pins the
+default collection to `login` every session (2026-12-21); the remaining
+per-user step is the `login` keyring's empty password.  Two things must be true,
+not one: the `login` keyring must have an empty password, AND it must be the
+Secret-Service default collection that apps store into.  solnix now guarantees
+the second automatically; the first is the maintainer's one-time action below.
 
 ## What the maintainer wants
 
@@ -101,17 +103,27 @@ the default collection again.
 
 ## The fix: make `login` the empty-password default collection
 
-Two per-user changes under `~/.local/share/keyrings/`, both the standard
-Linux/GNOME state for a fingerprint-only laptop.  No solnix module change and
-no BE rebuild: the PAM/daemon/Secret-Service wiring is already in place.
+The default-collection pointer is now handled by solnix: start-cosmic
+(`pkgs/illumos/graphics/start-cosmic-log.sh`, spliced into the session's
+start-cosmic) writes `login` into `$XDG_DATA_HOME/keyrings/default` every
+session start, before `gnome-keyring-daemon --start` and before any app
+resolves the default alias.  A gnome-keyring kr2 migration can still rewrite
+that pointer (on lixi, 2026-12-17 08:58, one flipped it from `login` back to
+`Default_keyring`, which sent the ProtonMail Bridge's vault key to a collection
+pam did not unlock and cost the Bridge its vault), but start-cosmic rewrites it
+back on the next login, so the flip cannot persist.  This leaves one per-user
+step for the maintainer, the standard Linux/GNOME state for a fingerprint-only
+laptop:
 
-1. **Point the default collection at `login`.**  Write `login` into
-   `~/.local/share/keyrings/default` (replacing `Default_keyring`).  Now the
-   keyring Chrome and the bridge store into is the one `auto_start` unlocks.
+1. **The default collection points at `login`.**  Done by start-cosmic (above);
+   nothing to do by hand.  Now the keyring Chrome and the bridge store into is
+   the one `auto_start` unlocks.
 
 2. **Give `login` an empty password.**  Then the `auto_start` unlock succeeds
    on every login path, fingerprint included.  This is the GNOME-documented
-   behavior for passwordless/auto-login and fingerprint-only setups.
+   behavior for passwordless/auto-login and fingerprint-only setups.  This step
+   is per-user state (a keyring's password is its own content); solnix never
+   reads or sets it.
 
 The secrets previously in `Default_keyring` do not move: gnome-keyring has no
 headless way to migrate items between collections, and we deliberately never
@@ -166,7 +178,10 @@ keyring files open (or run this from a text login).
        python3 /var/tmp/keyring-inspect.py login.keyring
        python3 /var/tmp/keyring-inspect.py Default_keyring
 
-2. Point the default collection at `login`, backing up the old pointer:
+2. The default collection pointer is pinned to `login` by start-cosmic on every
+   login (above), so there is nothing to set by hand.  To apply it before the
+   next login (e.g. from a text login), write it directly, backing up the old
+   pointer:
 
        cd ~/.local/share/keyrings
        ts=$(date +%Y%m%d-%H%M%S)

@@ -67,3 +67,33 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ 
         echo "start-cosmic: could not start a session bus at $bus_sock; falling back to dbus-run-session" >&2
     fi
 fi
+
+# solnix: pin the GNOME-keyring default collection to `login` every session, before the
+# upstream tail below runs `gnome-keyring-daemon --start --components=...,secrets,...` and
+# before any app resolves the Secret Service "default" alias.
+#
+# Why this is here and not left to per-user state: the Secret Service's default collection
+# (the keyring an app stores into when it names none) is chosen by the one-line pointer file
+# $XDG_DATA_HOME/keyrings/default.  pam_gnome_keyring's auto_start unlocks the `login` keyring
+# (./pam.nix), so `login` must BE the default for a fingerprint login to leave the apps'
+# keyring unlocked (docs/fingerprint-keyring-unlock.md).  A gnome-keyring kr2 migration can
+# rewrite that pointer: on lixi (2026-12-17 08:58) a migration flipped it from `login` back to
+# `Default_keyring`, so the ProtonMail Bridge's libsecret helper then stored and read its vault
+# key in a collection pam did not unlock; a startup that read the wrong collection could not
+# decrypt vault.enc, the Bridge wiped the vault, the account was lost, and every Hylki login got
+# "no such user".  Rewriting the pointer at each session start makes `login` the deterministic
+# default no migration can undo, so a pointer flip can never again send the Bridge to the wrong
+# collection.  This touches only WHICH collection is default, never a keyring's contents.
+keyringdir="${XDG_DATA_HOME:-$HOME/.local/share}/keyrings"
+if [ -n "${HOME:-}" ] && mkdir -p "$keyringdir" 2>/dev/null && [ -w "$keyringdir" ]; then
+    want=login
+    cur=$(cat "$keyringdir/default" 2>/dev/null) || cur=
+    if [ "$cur" != "$want" ]; then
+        # Keep the pointer we are replacing (first change of a session) so the maintainer can
+        # see what it was and revert by hand if a future default ever needs to differ.
+        [ -f "$keyringdir/default" ] \
+            && cp -p "$keyringdir/default" "$keyringdir/default.start-cosmic-bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null
+        printf '%s' "$want" > "$keyringdir/default" \
+            && echo "start-cosmic: pinned keyring default collection to '$want' (was '${cur:-unset}')"
+    fi
+fi

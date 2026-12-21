@@ -31,6 +31,7 @@ in {
         -e "/^export XDG_CURRENT_DESKTOP=/r ${./start-cosmic-log.sh}" data/start-cosmic > "$out/bin/start-cosmic"
       chmod 0755 "$out/bin/start-cosmic"; grep -q "$out/bin/cosmic-session" "$out/bin/start-cosmic"
       grep -q "cosmic-session/session-" "$out/bin/start-cosmic" || { echo "FATAL: start-cosmic lacks the session log" >&2; exit 1; }
+      grep -q "pinned keyring default collection to" "$out/bin/start-cosmic" || { echo "FATAL: start-cosmic lacks the keyring default-collection pin" >&2; exit 1; }
       [ "$(head -1 "$out/bin/start-cosmic")" != "#!/bin/bash" ] || { echo "FATAL: start-cosmic keeps #!/bin/bash" >&2; exit 1; }
       sed "s|/usr/bin/start-cosmic|$out/bin/start-cosmic|" data/cosmic.desktop > cosmic.desktop
       install -Dm0644 cosmic.desktop "$out/share/wayland-sessions/cosmic.desktop"
