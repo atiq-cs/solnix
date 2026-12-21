@@ -469,6 +469,69 @@ if ct.count(cargo_anchor) != 1: sys.exit("FATAL: cosmicdeadlock1 tracing-feature
 ct = ct.replace(cargo_anchor, cargo_fix)
 open(cargo_toml, "w").write(ct)
 
+# (10) cosmicfb1 (REAL fix, illumos+nouveau-guarded): make nouveau's drmModeAddFB2 accept the scanout
+# framebuffer by constraining the secondary device's render formats to LINEAR.
+#
+# On lixi the external HDMI monitor is wired to the dGPU (card1/nouveau).  With the deadlock, surface,
+# crtc and connector layers fixed (items 7, 8 plus the cosmicgpu4/cosmiccrtc1 probes and the nouveau
+# PRIME self-import kernel patch), the on-hardware DEBUG log shows the one remaining failure: smithay's
+# DrmCompositor cannot create the card1 scanout surface because drmModeAddFB2 returns EINVAL (errno 22)
+# for every color format (AB30, AR30, AB24, AR24), and the implicit-modifier and lower-bandwidth retries
+# also fail -> "Failed to create drm surface" -> the enable config is rolled back and the monitor stays
+# dark.  (The i915 internal panel on card0 takes the identical code path and works, so this is
+# nouveau-specific, not a cosmic or smithay bug.)
+#
+# Root cause (read from source): smithay's find_supported_format intersects the DRM plane's modifiers
+# with the renderer's (NVK/nouveau EGL) modifiers and picks the "best", which for nouveau is a
+# block-linear (tiled) modifier.  test_format then allocates a GBM scanout buffer with that tiled
+# modifier and calls add_framebuffer (ADDFB2-with-modifiers).  The illumos nouveau DRM port advertises
+# DRM_FORMAT_MOD_LINEAR among its plane modifiers and accepts it, but its tiled/block-linear addfb path
+# rejects the buffer the GBM allocator produced (tile-mode / block-linear size validation), so every
+# tiled modifier EINVALs.  smithay's "trying implicit modifiers" retry cannot save it either, because
+# its linear-forcing special case requires the plane to expose NO implicit (Invalid) modifier, while
+# nouveau's plane format list DOES include Invalid -- so the special case never fires and the implicit
+# retry falls back to a tiled buffer again.
+#
+# The fix is cosmic-side and needs no kernel rebuild: for the nouveau device on illumos, keep only the
+# render formats whose modifier is LINEAR before handing them to the DrmOutputManager.  The
+# plane/renderer modifier intersection then resolves to LINEAR, the scanout buffer is allocated linear,
+# and nouveau's addfb accepts it (LINEAR is a modifier nouveau's addfb explicitly supports).  Guarded to
+# illumos + driver name "nouveau" (via cfg!(target_os="illumos") and get_driver(), exactly the item-7
+# overlay-quirk pattern), so card0/i915 and every non-illumos build are byte-for-byte upstream.  Dropping
+# the implicit (Invalid) modifier too is deliberate: an implicit nouveau SCANOUT allocation picks a tiled
+# layout, the exact case that EINVALs; LINEAR-only forces the explicit, accepted path.
+d2 = os.path.join(root, "src/backend/kms/device.rs")
+t2 = open(d2).read()
+rf_anchor = "            let render_formats = egl.context.dmabuf_render_formats().clone();\n"
+rf_fix = (
+    "            let render_formats = egl.context.dmabuf_render_formats().clone();\n"
+    "            // solnix: nouveau's drmModeAddFB2 rejects tiled modifiers for the scanout buffer\n"
+    "            // smithay picks from the plane/renderer modifier intersection; constrain that\n"
+    "            // intersection to LINEAR (which nouveau's addfb accepts) by dropping every tiled\n"
+    "            // and implicit render format on the nouveau secondary.  illumos + driver \"nouveau\" only.\n"
+    "            let render_formats = if cfg!(target_os = \"illumos\")\n"
+    "                && drm.get_driver().ok().is_some_and(|driver| {\n"
+    "                    driver\n"
+    "                        .name()\n"
+    "                        .to_string_lossy()\n"
+    "                        .to_lowercase()\n"
+    "                        .contains(\"nouveau\")\n"
+    "                }) {\n"
+    "                render_formats\n"
+    "                    .iter()\n"
+    "                    .copied()\n"
+    "                    .filter(|format| {\n"
+    "                        format.modifier == smithay::backend::allocator::Modifier::Linear\n"
+    "                    })\n"
+    "                    .collect::<FormatSet>()\n"
+    "            } else {\n"
+    "                render_formats\n"
+    "            };\n"
+)
+if t2.count(rf_anchor) != 1: sys.exit("FATAL: cosmicfb1 render-formats anchor x%d (want 1) in kms/device.rs" % t2.count(rf_anchor))
+t2 = t2.replace(rf_anchor, rf_fix)
+open(d2, "w").write(t2)
+
 shutil.copy(os.path.join(here, "illumos_input.rs"), os.path.join(root, "src/backend/kms/illumos_input.rs"))
 shutil.copy(os.path.join(here, "hid2evdev.rs"), os.path.join(root, "src/backend/kms/hid2evdev.rs"))
 print("cosmic-comp illumos source fixup: kms/mod.rs + illumos_input.rs + hid2evdev.rs", file=sys.stderr)
