@@ -44,4 +44,6 @@ TPROG
   h = { inherit base world graphics cli gtk inputStack mkSrcPkg hostTools pkgconf chk anchor tprog autoreconfTools autoreconf mesonTools mesonBuild
     giNative giSh; };
 in
-import ./x11.nix h // import ./gtk3.nix h // import ./gtk4.nix h // import ./weston.nix h
+let gtk3Apps = import ./gtk3.nix h;
+in
+import ./x11.nix h // gtk3Apps // import ./gtk4.nix h // import ./weston.nix h // import ./meld.nix (h // { inherit gtk3Apps; })
