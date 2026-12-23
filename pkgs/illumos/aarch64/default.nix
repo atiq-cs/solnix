@@ -583,6 +583,9 @@ withSlices (homePkgs // (if stage == "seed" then { } else final // {
   gate = gate';
   inherit libc rtld ld sys systemPath gcc srcPkgs;
   inherit (srcPkgs) zlib openssl nixChain git tree ncurses less nano nvi htop top wget gateLibs bsdfetch gccWrapper readline bash;
+  # OpenNTPD, exposed as the x86 world does (pkgs/illumos/default.nix): cloud-ec2-aarch64
+  # enables modules/config/ntp.nix, which reads pkgs.solnix.openntpd.
+  inherit (srcPkgs) openntpd;
   nix = srcPkgs.nixChain.nix;
   nixSrc = srcPkgs.nixChain.nix;
   inherit (srcPkgs.nixChain) curl xz;

@@ -208,6 +208,36 @@ rec {
   db1 = import ../db1.nix { inherit mkSrcPkg; };
   nvi = import ../nvi2.nix { inherit mkSrcPkg ncurses db1 libiconv; };
 
+  # OpenNTPD, the NTP daemon modules/config/ntp.nix wires into svc:/network/ntp;
+  # cloud-ec2-aarch64 enables it, so the aarch64 world must expose it as the x86
+  # world does (../base-src.nix). Same source and configure as x86 (6.8p1,
+  # --disable-https-constraint keeps the closure to libc + a few gate libs,
+  # ac_cv_header_sys_sensors_h=no selects the fake-sensors stub because illumos
+  # ships an unrelated <sys/sensors.h>). The x86 recipe links the whole world;
+  # the world-free aarch64 set instead links a focused gate-lib set for the two
+  # libraries ntpd NEEDs beyond libc: libsocket (NTP over UDP) and libnsl
+  # (getaddrinfo), copied from the proto with their NEEDED closure (as wget's).
+  openntpdWorld = mkGateLibs "illumos-gate-libs-openntpd" "libsocket.so.1 libnsl.so.1";
+  openntpd = mkSrcPkg {
+    pname = "openntpd"; version = "6.8p1";
+    src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenNTPD/openntpd-6.8p1.tar.gz";
+            sha256 = "8582db838a399153d4a17f2a76518b638cc3020f58028575bf54127518f55a46"; };
+    deps = [ openntpdWorld ];
+    build = ''
+      ac_cv_header_sys_sensors_h=no \
+      ./configure --prefix="$out" --sysconfdir=/etc/inet --localstatedir=/var \
+        --with-privsep-path=/var/empty --with-privsep-user=ntp \
+        --disable-https-constraint --without-rpath
+      gmake -j6
+      # install-exec-hook writes a sample ntpd.conf into the runtime sysconfdir
+      # (/etc/inet), which the build sandbox cannot create. Redirect sysconfdir
+      # into $out for the install step only: the sample lands under $out and the
+      # runtime path stays /etc/inet, where ntp.nix installs the real config.
+      gmake install sysconfdir="$out/etc/inet"
+      [ -x "$out/sbin/ntpd" ] || { echo "FATAL: openntpd built no sbin/ntpd" >&2; exit 1; }
+    '';
+  };
+
   # gate libs htop (libkstat, libproc) and wget (libuuid) NEED, copied from the proto with their
   # NEEDED closure (measured on the aarch64 proto), RUNPATH -> itself + the libc slice.
   # mkGateLibs name roots: the roots' NEEDED closure from the proto (aarch64/home.nix uses it as the
