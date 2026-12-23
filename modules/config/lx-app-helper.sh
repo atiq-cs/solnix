@@ -18,7 +18,8 @@
 # arguments reach the app only as quoted arguments.
 # Zone-side setup it does once per zone boot: /dev/shm as tmpfs (lxinit runs no Linux init, so the zone's fstab is never
 # applied, and GTK 4's shm_open fallback for the missing memfd_create needs it), and a zone user with the caller's name and
-# uid. Per app, on its first launch: apt-get install of its `packages`, or flatpak install of its Flathub id.
+# uid. Per app, on its first launch: apt-get install of its `packages`, or an attempted flatpak install of its Flathub
+# id (which the lx kernel blocks today, see step 4 and docs/lx-apps.md).
 set -o pipefail
 export PATH=/usr/bin:/usr/sbin:/sbin
 TABLE='@TABLE@' ZONE='@ZONE@' FPRUN='@FPRUN@'
@@ -68,8 +69,12 @@ zl /bin/sh -c "mkdir -p /home/$user && chown $uid:$uid /home/$user" || die "fixi
 if [[ $kind == flatpak ]]; then
 	zl /bin/sh -c "command -v flatpak > /dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends flatpak ca-certificates; }" ||
 		die "installing flatpak in $ZONE"
+	# flatpak install fails on the lx kernel today: libglnx's statx check requires STATX_MNT_ID, which lx statx never
+	# reports, so the install aborts before it fetches anything (docs/lx-apps.md, frozen until the next kernel wave).
+	# A declared flatpak app therefore cannot self-install on first launch; name that cause rather than a bare
+	# "from Flathub", so the failure points at the kernel gap instead of looking like a network or Flathub problem.
 	zl /bin/sh -c "flatpak info $what > /dev/null 2>&1 || { flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install -y --noninteractive flathub $what; }" ||
-		die "installing $what from Flathub"
+		die "could not install $what: 'flatpak install' needs statx STATX_MNT_ID, which the lx kernel lacks (frozen, next wave; docs/lx-apps.md). Install it in a non-lx environment and run it through lx-flatpak-run, or use the app's web version meanwhile."
 	zl /bin/sh -c "cat > /usr/local/sbin/lx-flatpak-run && chmod 0755 /usr/local/sbin/lx-flatpak-run" < "$FPRUN" || die "lx-flatpak-run"
 elif [[ $kind == aptRepo ]]; then
 	# Vendor apt repo (an app in neither Debian nor Flathub). Trust boundary: the signing key is fetched over the

@@ -36,9 +36,16 @@ let
         description = "The program and its arguments, run in the zone (resolved on the zone's PATH). Empty: `flatpak` must be set."; };
       flatpak = lib.mkOption { type = t.nullOr t.str; default = null; example = "org.gnome.TextEditor";
         description = ''
-          A Flathub application id, installed in the zone on first launch and run WITHOUT bubblewrap (the lx brand has
-          no user or mount namespaces): solnix-lx-app lays out the runtime at /usr and the app at /app and chroots, so
-          the zone is the app's sandbox and the Flatpak permission model ([Context] in its metadata) is not enforced.
+          A Flathub application id, run WITHOUT bubblewrap (the lx brand has no user or mount namespaces):
+          solnix-lx-app lays out the runtime at /usr and the app at /app and chroots, so the zone is the app's
+          sandbox and the Flatpak permission model ([Context] in its metadata) is not enforced.
+
+          Install today is blocked on the lx kernel: `flatpak install` stops at libglnx's STATX_MNT_ID check, which lx
+          statx never reports (docs/lx-apps.md, frozen until the next kernel wave). So first launch cannot self-install
+          a flatpak app on lx yet; the flatpak must already be present in the zone (installed from a non-lx
+          environment). Until then a declared flatpak app shows a launcher entry but will not start; the app's web
+          version is the working path meanwhile. A `command`/`aptRepo` app (a Debian or vendor-repo binary) does
+          self-install on first launch and is the preferred form for anything available that way.
         ''; };
       aptRepo = lib.mkOption {
         type = t.nullOr (t.submodule {
