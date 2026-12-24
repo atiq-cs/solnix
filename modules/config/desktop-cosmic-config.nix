@@ -10,6 +10,20 @@ let
   sessionAllow = if (config.hardware.graphics.nvidia.extendDesktop || config.hardware.graphics.nvidia.extendDesktopNouveau) && cfg.drmAllowDevices != [ ]
     then lib.unique (cfg.drmAllowDevices ++ [ "card1" ]) else cfg.drmAllowDevices;
   greeter = s.cosmic-greeter;
+
+  # fprintd holds a device claim in process memory and releases it only on an explicit Release or when the
+  # claiming D-Bus connection drops.  cosmic-greeter loads pam_fprintd for the whole greeter session, so its
+  # claim survives a cancelled or failed verify until the greeter exits, and the next login attempt is refused
+  # "Device was already claimed" and falls back to the password (seen on the X1 Extreme Gen 5: the same fprintd
+  # process denied the greeter's Claim on two attempts 28 minutes apart).  Restarting fprintd clears the stale
+  # claim, so greetd's start method restarts it first and waits (bounded) for it to come back online, giving
+  # every greeter cycle a freshly unclaimed reader.  Guarded on services.fprintd.enable: with no fprintd there
+  # is no claim to clear and no svc:/site/fprintd to restart.  The paired `requires` dependency below makes
+  # fprintd online before greetd's method runs, so this restart always acts on a running daemon.
+  fprintdEnabled = config.services.fprintd.enable;
+  fprintdReset = lib.optionalString fprintdEnabled
+    "svcadm restart svc:/site/fprintd:default; i=0; while [ $i -lt 50 ]; do [ \"$(svcs -Ho state svc:/site/fprintd:default 2>/dev/null)\" = online ] && break; sleep 0.2; i=$((i+1)); done; ";
+
   # greetd.toml (NixOS services.greetd.settings): cosmic-greeter-start as the cosmic-greeter user.
   # PATH explicitly: a greetd session gets only the PAM environment (measured: no PATH).
   greetdToml = ''
@@ -177,8 +191,9 @@ in
       category = "application"; description = "greetd login manager running cosmic-greeter";
       # /tmp/.X11-unix + .ICE-unix: where Xwayland's listen socket (smithay binds /tmp/.X11-unix/X<n>, it makes no dir) and libICE's
       # go. NixOS gets both from systemd-tmpfiles' x11.conf (D 1777 root root); /tmp is a tmpfs here, so they are made at every boot.
-      start.exec = start "${lib.optionalString cfg.xwayland.enable "mkdir -p -m 1777 /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix && "}mkdir -p -m 0755 /run/cosmic-greeter /var/lib/cosmic-greeter && chown cosmic-greeter /run/cosmic-greeter /var/lib/cosmic-greeter && ${s.greetd}/bin/greetd --config /etc/greetd/config.toml &";
-      requires = [ "svc:/milestone/multi-user:default" "svc:/system/seatd:default" "svc:/application/cosmic-greeter-daemon:default" ];
+      start.exec = start "${fprintdReset}${lib.optionalString cfg.xwayland.enable "mkdir -p -m 1777 /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix && "}mkdir -p -m 0755 /run/cosmic-greeter /var/lib/cosmic-greeter && chown cosmic-greeter /run/cosmic-greeter /var/lib/cosmic-greeter && ${s.greetd}/bin/greetd --config /etc/greetd/config.toml &";
+      requires = [ "svc:/milestone/multi-user:default" "svc:/system/seatd:default" "svc:/application/cosmic-greeter-daemon:default" ]
+        ++ lib.optional fprintdEnabled "svc:/site/fprintd:default";
       # The user's session lives in greetd's contract: at logout cosmic-session SIGKILLs the panel and its applets
       # abort with cores (measured on the X1 Extreme Gen 5), which svc.startd took as greetd failing and restarted it (as ssh.xml).
       ignoreError = [ "core" "signal" ];
