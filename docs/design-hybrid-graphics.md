@@ -192,6 +192,19 @@ to the iGPU is a different physical wiring that bypasses the TB4 controller for
 video entirely.  On many Intel laptops some USB-C ports are DP-alt-to-iGPU and
 others are TB4/TBT-alt; which of lixi's ports are which is the open question.
 
+Prior art tempers the odds of a clean win.  Two earlier sessions (2026-12-12)
+plugged a USB-C monitor and found i915 saw NO external sink at all, not even on
+the Type-C connectors.  That does not settle the routing (the checks were not
+run as a systematic per-port plug/no-plug diff, and a dock in the path can mask
+what the IOM sees), but it means the likely outcome is one of two, not a
+guaranteed "it just works": either lixi's USB-C ports are NOT DP-alt-to-iGPU
+(TBT-alt only, so the external monitor needs the TB4 DP tunnel), or they are but
+the solnix i915 is not completing the Type-C detect because the TCSS cold
+power-well is not taken (docs/lixi-usbc-dpalt-i915-diagnosis.md note A, an
+in-tree fix).  The probe below distinguishes them by reading the TCSS_DDI_STATUS
+value: 0xffffffff on the plugged port means TCCOLD (the power-well fix), a valid
+value with ALT/READY clear means no DP-alt sink on that port (wiring).
+
 The probe that answers it is already written: run
 docs/lixi-usbc-dpalt-i915-diagnosis.md steps 0b, 1, 2 and 4 TWICE (nothing
 plugged, then the monitor on each USB-C port in turn), read-only, with the
