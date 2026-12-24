@@ -677,7 +677,23 @@ ucsi_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	us->us_notify_installed = B_TRUE;
 
-	(void) ucsi_probe_firmware(us);
+	/*
+	 * The connector-change Notify only reports a partner that attaches
+	 * after the handler is installed.  A monitor plugged in before boot is
+	 * already connected by the time the driver attaches, so no
+	 * connect-change Notify arrives for it and the worker would never run.
+	 * Scan the connectors once at attach, the way Linux ucsi_init scans
+	 * every port at registration, so an already-connected DisplayPort
+	 * partner enters alt mode without waiting for a replug.  The scan runs
+	 * only when the firmware probe round-tripped (otherwise the mailbox
+	 * state is unknown) and DP alt mode is enabled; the worker is the same
+	 * one the Notify path dispatches and is idempotent on an already-entered
+	 * or non-DP connector.
+	 */
+	if (ucsi_probe_firmware(us) == 0 && us->us_dp_enabled) {
+		(void) taskq_dispatch(us->us_tq, ucsi_connector_change, us,
+		    TQ_NOSLEEP);
+	}
 
 	ddi_report_dev(dip);
 	return (DDI_SUCCESS);

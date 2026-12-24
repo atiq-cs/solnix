@@ -13,8 +13,9 @@
 #   hardware.usbc.dpAltMode.enable   bind the ucsi driver at boot (its ACPI
 #       compatible name, pkgs.solnix.ucsiAliases) with a ucsi.conf that sets
 #       ucsi-dp-alt-mode=1, and lay kernel/drv/amd64/ucsi into the BE kernel
-#       tree.  On a connector-change Notify, if a DisplayPort-alt-mode partner
-#       is present, the driver issues SET_NEW_CAM to enter DP alt mode; i915
+#       tree.  On a connector-change Notify, or once at attach for a monitor
+#       already plugged in at boot, if a DisplayPort-alt-mode partner is
+#       present, the driver issues SET_NEW_CAM to enter DP alt mode; i915
 #       then surfaces the sink over its normal DP hotplug path.  Default off:
 #       the driver is new and the mux flip has to be proven on hardware
 #       (docs/usbc-dp-altmode-test.md), so a fresh install does not auto-bind
