@@ -81,4 +81,45 @@ want "extraDirs: /tmp mounted read-write" '^false$' \
 want "shareHomeFull supersedes shareHome subdirs" '^false$' \
   '(c.solnix.zones.lxapps.bindMounts ? "/home/u/Documents")' \
   "{ solnix.lxApps.ed.command = [ \"ed\" ]; solnix.lxAppsZone = { users = [ \"u\" ]; shareHome = [ \"Documents\" ]; shareHomeFull = true; }; users.users.u = { uid = 1000; home = \"/home/u\"; createHome = false; }; }"
+
+# debUrl install kind: a direct vendor .deb (Discord, Slack, 1Password) must evaluate (command + packages + debUrl),
+# pass the assertions, and generate a launcher desktop entry.  The install mechanism is grep-checked below.
+DEBURL='solnix.lxApps.disc = { command = [ "discord" "--no-sandbox" ]; packages = [ "discord" ]; debUrl = "https://discord.com/api/download?platform=linux&format=deb"; }; solnix.lxAppsZone.users = [ "u" ]; users.users.u = { uid = 1000; createHome = false; }'
+want "debUrl app evaluates and ships a launcher desktop set" 'solnix-lx-apps-desktop' \
+  '(builtins.map (p: p.name or "") c.environment.systemPackages)' "{ $DEBURL; }"
+
+# debUrl install branch + column: the helper must handle the debUrl kind, read the .deb URL from the table's column 9,
+# and apt-install the fetched file so dependencies are resolved (plain dpkg -i would not).
+if grep -q 'kind == debUrl' "$F/modules/config/lx-app-helper.sh"; then
+  ok "lx-app-helper.sh: handles the debUrl install kind"
+else
+  fail "lx-app-helper.sh: no debUrl install branch (direct .deb apps would be phantoms)"
+fi
+# shellcheck disable=SC2016  # literal grep pattern: match the helper's column-9 read verbatim, no expansion wanted
+if grep -q 'deburl=$(print -r -- "$row" | cut -f9)' "$F/modules/config/lx-app-helper.sh"; then
+  ok "lx-app-helper.sh: reads the .deb URL from table column 9"
+else
+  fail "lx-app-helper.sh: does not read deburl from column 9"
+fi
+
+# The shell-bug fix: the aptRepo key-verification and the debUrl install scripts reach the zone shell on STDIN (piped
+# into `zl /bin/sh`), never as `zl /bin/sh -c "<multiline nested-quoted script>"`.  zlogin re-joins its arguments and
+# the zone shell re-parses them, which destroyed the nested `trap '...'` and awk quoting (the 107 symptoms
+# `trap: rm: bad trap` and `next}: command not found`).
+if grep -q '| zl /bin/sh' "$F/modules/config/lx-app-helper.sh"; then
+  ok "lx-app-helper.sh: pipes the key-verify/.deb scripts to the zone shell on stdin"
+else
+  fail "lx-app-helper.sh: still passes a multiline script as a zl /bin/sh -c argument (zlogin re-parse bug)"
+fi
+# No trap-bearing line may ride inside a zl /bin/sh -c "..." argument (the exact re-parse regression).
+if grep 'trap ' "$F/modules/config/lx-app-helper.sh" | grep -q 'zl /bin/sh -c'; then
+  fail "lx-app-helper.sh: a trap is on a zl /bin/sh -c line (re-parse bug not fixed)"
+else
+  ok "lx-app-helper.sh: no trap on a zl /bin/sh -c line"
+fi
+
+# debUrl and aptRepo are mutually exclusive install sources (one command app, one source): the assertion must fire.
+BOTH='solnix.lxApps.x = { command = [ "x" ]; packages = [ "x" ]; debUrl = "https://e/x.deb"; aptRepo = { sourcesLine = "deb https://e/ s/"; keyUrl = "https://e/k"; keyFingerprint = "1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A"; }; }; solnix.lxAppsZone.users = [ "u" ]; users.users.u = { uid = 1000; createHome = false; }'
+want "debUrl excludes aptRepo (assertion present and false)" 'at most one of' \
+  '(builtins.head (builtins.filter (a: !a.assertion) c.assertions)).message' "{ $BOTH; }"
 exit $bad

@@ -18,8 +18,9 @@
 # arguments reach the app only as quoted arguments.
 # Zone-side setup it does once per zone boot: /dev/shm as tmpfs (lxinit runs no Linux init, so the zone's fstab is never
 # applied, and GTK 4's shm_open fallback for the missing memfd_create needs it), and a zone user with the caller's name and
-# uid. Per app, on its first launch: apt-get install of its `packages`, or an attempted flatpak install of its Flathub
-# id (which the lx kernel blocks today, see step 4 and docs/lx-apps.md).
+# uid. Per app, on its first launch: apt-get install of its `packages` (from Debian's repos, a vendor apt repo, or a
+# direct vendor .deb download), or an attempted flatpak install of its Flathub id (which the lx kernel blocks today, see
+# step 4 and docs/lx-apps.md).
 set -o pipefail
 export PATH=/usr/bin:/usr/sbin:/sbin
 TABLE='@TABLE@' ZONE='@ZONE@' FPRUN='@FPRUN@'
@@ -47,6 +48,7 @@ kind=$(print -r -- "$row" | cut -f2) what=$(print -r -- "$row" | cut -f3)
 pkgs=$(print -r -- "$row" | cut -f4 | tr ',' ' ') envs=$(print -r -- "$row" | cut -f5)
 sources=$(print -r -- "$row" | cut -f6) keyurl=$(print -r -- "$row" | cut -f7)
 fpr=$(print -r -- "$row" | cut -f8 | tr -d ' ' | tr 'a-f' 'A-F')
+deburl=$(print -r -- "$row" | cut -f9)
 
 # 3. The zone: running, /dev/shm mounted, the user present with the same uid.
 [[ $(zoneadm -z "$ZONE" list -p 2> /dev/null | cut -d: -f3) == running ]] || die "zone $ZONE is not running (svcs site/solnix-zones)"
@@ -92,7 +94,13 @@ elif [[ $kind == aptRepo ]]; then
 		# then dearmor into the keyring. gpg reads armored or binary; a 'fpr' line after a 'pub' line (not a 'sub') is a
 		# primary fingerprint. A key substituted at the URL will not carry the pinned fingerprint, so grep -qx rejects
 		# it and set -e aborts before the keyring or the repo is written.
-		zl /bin/sh -c "
+		#
+		# NB: feed this script to the zone shell on STDIN, not as `zl /bin/sh -c "..."`.  zlogin joins its arguments into
+		# one line that the zone's login shell parses AGAIN (see section 5's comment), which destroys the nested quoting
+		# of `trap '...'` and the awk program (the symptom was `trap: rm: bad trap` and `next}: command not found`).  A
+		# piped script is read by /bin/sh as a script file, with no second round of word splitting.  $keyurl, $fpr and
+		# $keyring are interpolated here, in this trusted helper (keyurl/fpr come from the pinned store table).
+		print -r -- "
 			set -e
 			tmp=\$(mktemp)
 			trap 'rm -f \"\$tmp\"' EXIT
@@ -104,12 +112,43 @@ elif [[ $kind == aptRepo ]]; then
 			gpg --dearmor < \"\$tmp\" > '$keyring.new'
 			mv '$keyring.new' '$keyring'
 			chmod 0644 '$keyring'
-		" || die "aptRepo '$NAME': signing key does not match fingerprint $fpr (refusing to add the repo)"
+		" | zl /bin/sh || die "aptRepo '$NAME': signing key does not match fingerprint $fpr (refusing to add the repo)"
 		# Write the repo with [signed-by] pointing at the key we just verified, then refresh and install.
 		zl /bin/sh -c "printf '%s\n' '${sources/deb /deb [signed-by=$keyring] }' > $list" || die "aptRepo '$NAME': writing $list"
 	fi
 	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
 		die "installing $pkgs from the $NAME vendor repo in $ZONE"
+elif [[ $kind == debUrl ]]; then
+	# Direct vendor .deb (an app Debian and Flathub lack and that ships no apt repo: Discord, Slack, 1Password). Trust
+	# boundary: the .deb is fetched over HTTPS from the vendor's own endpoint. Unlike aptRepo there is no fingerprint to
+	# pin, because these URLs serve a moving "latest" build; the vendor's TLS is the trust.
+	[[ -n $deburl ]] || die "debUrl '$NAME': empty .deb URL"
+	# Idempotency anchor: the app's own binary (command[0]).  `packages` lists only EXTRA apt deps the .deb omits (e.g.
+	# Slack needs libxkbfile1), never the .deb's own package, so it is never passed to apt as a repo name alongside the
+	# local file (apt would then look for it in a repo that does not serve it).  $what is the escaped command; its
+	# first word is the binary to probe.
+	bin=${what%% *}; bin=${bin#\'}; bin=${bin%\'}
+	[[ -n $bin ]] || die "debUrl '$NAME': no command to locate the installed binary"
+	# Install curl once for the fetch; harmless if already present.
+	zl /bin/sh -c 'command -v curl > /dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates; }' ||
+		die "installing curl in $ZONE"
+	# If the binary already resolves, this app is installed. Otherwise fetch the .deb and apt-install it: `apt-get
+	# install ./file.deb` runs dpkg and resolves the .deb's declared dependencies (what plain `dpkg -i` cannot do),
+	# then install any EXTRA packages the .deb does not declare. Piped on stdin, not `-c "..."`, for the same zlogin
+	# re-parse reason as the aptRepo block above.
+	if ! zl /bin/sh -c "command -v $bin > /dev/null 2>&1"; then
+		print -r -- "
+			set -e
+			tmp=\$(mktemp --suffix=.deb)
+			trap 'rm -f \"\$tmp\"' EXIT
+			curl -fsSL -o \"\$tmp\" '$deburl'
+			apt-get update
+			DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \"\$tmp\"
+		" | zl /bin/sh || die "debUrl '$NAME': fetching or installing the .deb from $deburl in $ZONE"
+		# Extra runtime libraries the .deb omits (apt is idempotent; nothing to do when $pkgs is empty).
+		[[ -z $pkgs ]] || zl /bin/sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs" ||
+			die "installing extra deps ($pkgs) for $NAME in $ZONE"
+	fi
 elif [[ -n $pkgs ]]; then
 	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
 		die "installing $pkgs in $ZONE"
