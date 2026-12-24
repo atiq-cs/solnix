@@ -13,6 +13,237 @@ repopulate fix) is already landed on separate lanes.  This plan places those in
 the roadmap and scopes the rest: the dGPU rendering the internal panel
 (reverse-PRIME), and the switch plus its power policy.
 
+## 0. The 2026-12-24 bring-up result, and what it changes (read this first)
+
+The original plan (sections 1-5, written 2026-12-15) sequenced the external
+monitor as phase 1 on the dGPU's own HDMI port (mode d), treating the dGPU's
+sustained thermals as "the single biggest unproven thermal question" but a
+question the thermal guard's SIGSTOP/kill/reboot ladder would hold.  A
+supervised bring-up on lixi on 2026-12-24 settled that question, and the answer
+changes the ranking: driving a single external head on the dGPU (the
+extendDesktopNouveau path, and the proprietary extendDesktop path BE 103/104
+used) HARD-POWERED-OFF the laptop the moment the monitor was enabled, and the
+laptop would not restart until it had cooled.  This was not the guard's
+orderly reboot at 93 C; it was the EC's own hard cut, and it fired faster than
+the GPU-junction-temperature ramp the guard was built to catch.
+
+This section characterizes why that happens, re-derives the three real options
+from the evidence, ranks them, and names the one cheap probe that decides the
+winner.  Sections 1-5 remain the detailed design and are accurate on topology,
+the dma-buf bridge, and the compositor seam; read section 0 as the correction
+to their phase ORDER and to their optimism about mode (d)'s thermal safety.
+
+### 0.1 The thermal root: the GA103 is a GSP-RM GPU, so nouveau cannot throttle it
+
+The decisive hardware fact, confirmed from the nouveau source this session:
+the GA103 is a GSP (GPU System Processor) GPU, and on GSP GPUs the firmware
+owns clock, voltage, power and thermal management, not the driver.  In the
+nouveau tree this is visible directly.  The per-chip subdev table for the GA103
+(nv173_chipset in
+src/drm-port/nouveau/linux/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c)
+wires .gsp = ga102_gsp_new but has NO .clk, NO .therm, NO .volt, NO .iccsense,
+and NO .pmu entry.  The clk subdev tops out at Pascal (clk/ ships gf100 through
+gp10b; there is no ga10x, ad10x, tu10x or gv100 clock driver), and the therm
+subdev tops out at gp100.  There is no perf subdev in the tree at all.
+
+So on this GPU nouveau physically cannot: set a clock, force a pstate, cap a
+voltage, read GPU power draw, or drive the fan.  Every one of those is a
+GSP-RM firmware operation.  The GSP RPC enumeration
+(nvkm/subdev/gsp/rm/r535/nvrm/rpcfn.h) does DEFINE the firmware calls that
+would set a limit (CTRL_PERF_LIMITS_SET_STATUS_V2 = 172, CTRL_PERF_BOOST = 92,
+CTRL_PERF_RATED_TDP_SET_CONTROL = 152), but stock nouveau NEVER INVOKES any of
+them: they appear only in the enum header, with no caller anywhere in the
+driver.  nouveau brings the GSP up with firmware defaults and lets it manage
+itself; it never asks the GSP to run at a lower limit.  (The thermal guard's
+own comment states this correctly: "GA103 under nouveau has no therm or clk
+subdev: the GSP firmware throttles by itself, as it does under nvidia's RM.")
+
+Two consequences follow, and they are the crux of the whole design:
+
+1. The dGPU's only two OS-reachable power states on this hardware are D3cold
+   (slot cut, 0 W, the tzmon/rtd3 park) and D0-GSP-managed (the GPU running at
+   whatever the GSP firmware's default limits allow).  There is no
+   OS-controllable in-between: no "D0 at a 300 MHz display clock with the 3D
+   engines gated."  The headless D3cold park works beautifully (kstat
+   nouveau:0:pm shows offs 12 / ons 11 / d3cold 1 this session; the GPU draws
+   nothing when no client holds it) precisely because it is the slot-cut path,
+   not a low-power-but-on path.
+
+2. GSP self-throttling targets the GPU JUNCTION temperature (RM's Linux target
+   on this exact chassis is 87 C, per nvidia-smi 2026-11-17), on the GPU's own
+   thermal time constant.  It does NOT know, and does not manage to, the
+   LAPTOP's shared power and skin-temperature budget.
+
+### 0.2 Why one external head shuts the laptop down when idle-D3cold is fine
+
+The hard power-off is not a GPU-overtemperature event on the junction sensor;
+if it were, the guard (sampling dgputemp:0:ec:gput_C at 1 Hz, with its
+88/91/93 C ladder below the ~95 C EC cut) would have caught the ramp.  It is a
+chassis-level trip by the embedded controller (EC), and three facts explain it:
+
+- The GA103 in D0 with its display engine lit is drawing tens of watts
+  CONTINUOUSLY (the display engine, the memory interface at full clock to feed
+  a 4K scanout, and the GSP, none of which the OS can downclock).  That load
+  stacks on top of an i9-12900H whose package alone can pull 45-115 W.  lixi
+  runs on AC this session (kstat acpi_drv:0:power "system power AC"), but the
+  X1E Gen5's chassis cooling and its EC power budget are sized for ONE of
+  {sustained CPU turbo, sustained dGPU}, not both at once plus a cold-start
+  display bring-up surge.
+
+- The EC enforces that shared budget itself, in firmware, with a hard cut.  The
+  OS cannot see the trip coming: there is NO skin-temperature, package-power,
+  or VRM-current kstat exposed on lixi (the only EC sensor the OS reads is
+  gput_C, the GPU junction temp, which reads -1/unreadable through a slot
+  power-cycle).  The guard was designed around a GRADUAL junction-temp ramp
+  (it measured ~4 C/min unmanaged, and 1.0-1.6 C/s after an RM shutdown); a
+  power/skin-budget trip is effectively instantaneous and junction-temp
+  independent, so the guard's ladder never gets a sample to act on.
+
+- GSP self-throttling cannot prevent it either: the GSP throttles to keep the
+  GPU junction under ~87 C on the GPU's own time constant, which is the wrong
+  variable and the wrong clock.  The chassis can trip on combined power or skin
+  temperature while the GPU junction is still well under 87 C.
+
+The honest conclusion: on the X1E Gen5, continuously powering the dGPU to scan
+out a display is a CHASSIS-POWER problem, not a GPU-junction-temperature
+problem, and neither the GSP nor any OS-side guard nouveau can build today has
+a lever that reaches it.  The one lever that would, a hard cap on the dGPU's
+sustained power (an RM CTRL_PERF_RATED_TDP_SET / CTRL_PERF_LIMITS_SET RPC to
+the GSP, forcing a low power state the moment the GPU comes up), is unbuilt and
+unvalidated code against undocumented NVIDIA control structures.  See option A.
+
+### 0.3 The three options, re-derived and ranked
+
+Three architectures can put pixels on an external monitor on this board.  Rank
+them by (thermal safety x achievability x effort):
+
+**Option A - dGPU scanout, power-capped via a new GSP RPC.**  Drive the
+external head on the dGPU (mode d), but force the GSP to hold the GPU at a low
+power/clock state for the whole session so the chassis budget is never
+exceeded.  THERMAL SAFETY: unknown and unlikely to be sufficient (even a
+power-capped GPU scanning out 4K draws more than D3cold's 0 W, and the surge at
+display bring-up is what tripped the EC; a cap set after the engine is already
+lit may be too late).  ACHIEVABILITY: requires writing and validating new GSP
+perf-limit RPC code (CTRL_PERF_RATED_TDP_SET_CONTROL /
+CTRL_PERF_LIMITS_SET_STATUS_V2) from scratch, against NVIDIA control structs
+nouveau does not currently marshal, with the only test rig being the daily
+driver that hard-cuts on error.  EFFORT: high and high-risk.  VERDICT: not
+achievable with the current nouveau port, and even if built, thermally
+unproven and possibly insufficient.  NOT recommended as a path to a working
+external monitor; it is at best a research spike.
+
+**Option B - reverse-PRIME, dGPU renders the internal panel (mode c).**  This
+is the maintainer's goal #2 and the subject of sections 2-4; it does NOT light
+an external monitor (the external port is on the dGPU and reverse-PRIME feeds
+the iGPU's eDP).  It carries the SAME chassis-power exposure as option A: the
+dGPU is powered and busy continuously for the session, rendering the whole
+desktop, which is a HEAVIER sustained load than option A's scanout-only.  So
+reverse-PRIME is thermally at least as dangerous as mode (d) and is gated on
+the same unsolved chassis-power problem.  It remains a worthwhile long-term
+goal (and the dma-buf bridge for it is already ported, section 2), but it is
+NOT the external-monitor answer and it is NOT safe to bring up until the
+chassis-power question is solved.  Deferred behind option C.
+
+**Option C - external monitor on the iGPU via USB-C DP-alt.**  If one of lixi's
+USB-C ports presents DisplayPort-alt-mode DIRECTLY to the Intel iGPU's Type-C
+DDI (the standard Intel ADL-P path, driven entirely by i915's own FIA/IOM MMIO
+handshake, no OS Thunderbolt driver involved in the video path), then the
+external head runs ENTIRELY on the iGPU.  THERMAL SAFETY: complete, the dGPU
+stays in D3cold the whole time, exactly as it does for the plain internal-only
+desktop today.  ACHIEVABILITY: depends on one unverified routing fact (0.4
+below); if DP-alt routes to the iGPU, the display path is i915 code that is
+already compiled and whose internal panel already works.  EFFORT: low if the
+routing is iGPU-sourced (at most an in-tree i915 power-well / connect-sequence
+fix; see docs/lixi-usbc-dpalt-i915-diagnosis.md note A); large if it is not
+(then the external monitor requires the TB4 DP-tunnel, a multi-week port).
+VERDICT: the ONLY thermally-safe external-monitor path, and cheap to pursue IF
+the routing cooperates.  This is the recommended path, gated on the 0.4 probe.
+
+Ranking: **C >> A, and C before B**.  C is the only option that is both
+thermally safe and potentially cheap; A is unsafe and expensive; B is a
+separate (non-external-monitor) goal that shares A's unsolved thermal problem.
+
+### 0.4 THE decider: does lixi's USB-C DP-alt route to the iGPU or the dGPU?
+
+Everything above hangs on one measured fact, and it is NOT yet measured.  The
+read-only i915 connector enumeration on lixi this session shows i915 DOES
+register the Type-C display outputs:
+
+    eDP-1       connected       (the internal panel)
+    HDMI-A-1    disconnected    (a VBT-declared combo port; the native HDMI
+                                 jack is dGPU-wired, so this i915 connector is
+                                 the phantom one)
+    DP-1 .. DP-4 disconnected   (the four ADL-P Type-C DDI ports, TC1-TC4)
+
+The presence of DP-1..DP-4 is the important new data: i915 has four Type-C DDI
+connectors ready, and the solnix i915 build already compiles the full ADL-P
+DP-alt path (intel_tc.c adlp_tc_phy_ops, the FIA ownership handshake, the TC
+HPD live-status reads; see docs/lixi-usbc-dpalt-i915-diagnosis.md).  On Intel
+ADL-P the DP-alt VIDEO path is driven by i915's own MMIO handshake with the
+on-SoC IOM; no OS Type-C/UCSI/TCPC/Thunderbolt driver takes part in it.  So IF
+a USB-C monitor's DP-alt lanes are wired to the iGPU's TC DDI, plugging it in
+flips one of DP-1..DP-4 to connected with no new driver at all.
+
+This is distinct from, and must not be confused with, the TB4-tunneled path
+that is blocked on the un-ported Maple Ridge controller
+(docs/design-usb4-thunderbolt-port.md).  That blockage is about USB DATA and
+TB4-TUNNELED DisplayPort, which do need the connection manager.  DP-alt-DIRECT
+to the iGPU is a different physical wiring that bypasses the TB4 controller for
+video entirely.  On many Intel laptops some USB-C ports are DP-alt-to-iGPU and
+others are TB4/TBT-alt; which of lixi's ports are which is the open question.
+
+The probe that answers it is already written: run
+docs/lixi-usbc-dpalt-i915-diagnosis.md steps 0b, 1, 2 and 4 TWICE (nothing
+plugged, then the monitor on each USB-C port in turn), read-only, with the
+maintainer at the machine, and diff:
+
+- A USB-C port that flips a DP-N connector to connected, OR sets a DP-alt HPD
+  live bit (GEN11_DE_HPD_ISR bit 16-19) / TCSS_DDI_STATUS READY+ALT, is
+  DP-alt-to-iGPU => OPTION C IS VIABLE and that port is the thermally-safe
+  external-monitor path.  If READY+ALT is set but the connector stays
+  disconnected, it is an in-tree i915 connect/EDID or power-well fix
+  (lixi-usbc-dpalt-i915-diagnosis.md note A), still cheap.
+- If NO USB-C port ever sets a DP-alt bit, and the monitor only ever appears as
+  TBT-alt (or not at all until the TB4 controller is driven), then DP-alt is
+  NOT iGPU-routed on this board, and the external monitor requires the TB4 DP
+  tunnel (option C collapses into the TB4 port, phase (e) of
+  docs/design-usb4-thunderbolt-port.md).
+
+This one plug/no-plug register diff is the highest-value next action in the
+whole hybrid-graphics effort: it is cheap, read-only, and it decides whether
+the external monitor is a near-term in-tree i915 fix (option C viable) or a
+multi-week TB4 port (option C collapses to the TB4 track).
+
+### 0.5 The recommended phased order (revising section 4's order)
+
+0. **Run the 0.4 DP-alt routing probe on lixi (with the maintainer).**  Cheap,
+   read-only, decides everything downstream.  Deliverable: which USB-C ports,
+   if any, are DP-alt-to-iGPU.
+1. **If C is viable: land the i915 USB-C DP-alt external monitor.**  Either it
+   already works on a forced probe (then wire HPD/connector-poll so it
+   auto-detects on hotplug) or it needs the in-tree TCSS power-well / connect
+   fix (note A).  Thermally safe, no dGPU.  This is the external-monitor
+   SOLUTION for the X1E Gen5 if the routing cooperates.
+2. **In parallel, run the TB4 SW-CM-vs-FW-CM go/no-go probe**
+   (docs/design-usb4-thunderbolt-port.md section 6).  It is needed for USB-C
+   ethernet/data regardless, and it becomes the external-monitor path too if
+   step 0 shows DP-alt is NOT iGPU-routed.  Scope is multi-week either way;
+   the probe sizes it within ~3-10x.
+3. **Defer the dGPU display entirely (options A and B) until the chassis-power
+   problem has an answer.**  Neither mode (d) nor reverse-PRIME is safe on this
+   chassis today, and nouveau has no power-cap lever to make them safe.  Treat
+   a GSP perf-limit RPC (option A) as a research spike, not a product path, and
+   only on an EXTERNAL (non-lixi) GSP GPU where a hard-cut does not cost the
+   daily driver.  Reverse-PRIME (option B / mode c) stays the long-term goal
+   its sections describe, bring it up only after the chassis-power question is
+   understood, on AC, supervised.
+
+What each step unblocks: step 0 unblocks the choice between a cheap i915 fix
+and the TB4 port; step 1 delivers the external monitor with zero dGPU thermal
+risk; step 2 delivers USB-C ethernet (and the external monitor, if step 0
+forces it); step 3 is the research track that could eventually make the dGPU
+display safe, but is not on the critical path for a working external monitor.
+
 ## 1. The topology: muxless, so "dGPU drives the internal panel" is not a mux
 
 lixi has no hardware display mux.  The internal eDP panel is physically wired to
@@ -204,6 +435,14 @@ power policy) and restarting the session, plus arming the dGPU power hold.  Do
 not design a kernel mux; there is nothing to mux.
 
 ## 4. The phased plan
+
+NB (2026-12-24): section 0.5 SUPERSEDES the phase ORDER below after the lixi
+bring-up.  The phases here remain accurate as descriptions of each piece of
+work, but mode (d) first (phase 1) is no longer the recommended order: driving
+the dGPU display hard-cut the laptop (section 0.2), so the external monitor now
+goes through the iGPU USB-C DP-alt path (option C, section 0.3-0.4) when the
+routing allows, and the dGPU-display phases below are deferred behind the
+chassis-power question (section 0.5 step 3).  Read sections 0 then 4.
 
 Each phase states what is done, what is needed, the illumos-specific risks, and
 a rough size.  Phases build on proven ground and are independently useful.
