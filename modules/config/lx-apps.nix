@@ -72,9 +72,27 @@ let
         default = null;
         description = ''
           A vendor apt repo for an app in neither Debian's repos nor Flathub (closed-source vendor repos such as
-          Sublime HQ or 1Password). On first launch the helper verifies the signing key's fingerprint against
-          `keyFingerprint` (fail closed), trusts it, adds the repo, then apt-installs `packages`. Set `command` and
-          `packages` alongside it (the binary the repo installs and the package name(s)).
+          Sublime HQ). On first launch the helper verifies the signing key's fingerprint against `keyFingerprint`
+          (fail closed), trusts it, adds the repo, then apt-installs `packages`. Set `command` and `packages`
+          alongside it (the binary the repo installs and the package name(s)). For a vendor that ships a direct
+          `.deb` download rather than an apt repo (Discord, Slack, 1Password), use `debUrl` instead.
+        '';
+      };
+      debUrl = lib.mkOption {
+        type = t.nullOr t.str;
+        default = null;
+        example = "https://discord.com/api/download?platform=linux&format=deb";
+        description = ''
+          A direct vendor `.deb` download URL for an app published as a standalone package rather than through an
+          apt repo or Flathub (Discord, Slack's desktop release, 1Password's standalone deb). On first launch, if the
+          app's binary (`command`'s first word) does not already resolve in the zone, the helper fetches the `.deb`
+          over HTTPS and installs it with `apt-get install ./file.deb`, which pulls the package's declared
+          dependencies and runs its maintainer scripts. The TLS endpoint is the trust boundary (there is no
+          fingerprint to pin against a "latest" download). Set `command` alongside it (the binary to run and the
+          install idempotency anchor). `packages` here lists only EXTRA apt packages the `.deb` does not declare but
+          the app needs at run time (e.g. Slack omits `libxkbfile1`); leave it empty when the `.deb` is
+          self-contained (Discord, 1Password). Do NOT list the `.deb`'s own package in `packages`. Mutually
+          exclusive with `flatpak` and `aptRepo`.
         '';
       };
       packages = lib.mkOption { type = t.listOf t.str; default = [ ];
@@ -106,16 +124,17 @@ let
   # The helper zlogin runs as root, through pfexec. Its arguments come from an unprivileged caller, so it trusts none of
   # them beyond an app name it looks up in the generation's app table; the user is the caller's own (pfexec keeps the
   # real uid), and the environment it passes in is rebuilt from that user's runtime dir.
-  # Table columns (TAB-separated): name, kind (flatpak|cmd|aptRepo), what (flatpak id, or the escaped command for
-  # cmd/aptRepo), packages (comma-joined), env (space-joined k=v), then for aptRepo three trailing columns: the apt
-  # sources line, the signing-key URL, and the expected key fingerprint (empty for other kinds). None of these three
-  # can contain a tab, so each is its own column.
-  appKind = a: if a.flatpak != null then "flatpak" else if a.aptRepo != null then "aptRepo" else "cmd";
+  # Table columns (TAB-separated): name, kind (flatpak|cmd|aptRepo|debUrl), what (flatpak id, or the escaped command
+  # for cmd/aptRepo/debUrl), packages (comma-joined), env (space-joined k=v), then three aptRepo columns (the apt
+  # sources line, the signing-key URL, the expected key fingerprint; empty for other kinds), then the debUrl column
+  # (the direct .deb download URL; empty for other kinds). None of these can contain a tab, so each is its own column.
+  appKind = a: if a.flatpak != null then "flatpak" else if a.aptRepo != null then "aptRepo" else if a.debUrl != null then "debUrl" else "cmd";
   aptRepoCols = a: if a.aptRepo == null then "\t\t" else
     "${a.aptRepo.sourcesLine}\t${a.aptRepo.keyUrl}\t${a.aptRepo.keyFingerprint}";
   appTable = pkgs.writeText "solnix-lx-apps.tsv" (lib.concatStrings (lib.mapAttrsToList (n: a:
     "${n}\t${appKind a}\t${if a.flatpak != null then a.flatpak else lib.escapeShellArgs a.command}\t${
-      lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\t${aptRepoCols a}\n") cfg));
+      lib.concatStringsSep "," a.packages}\t${lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${v}") a.env)}\t${aptRepoCols a}\t${
+      if a.debUrl != null then a.debUrl else ""}\n") cfg));
   helper = pkgs.writeTextFile {
     name = "solnix-lx-app-helper";
     executable = true;
@@ -224,13 +243,17 @@ in
 
   config = lib.mkIf on {
     assertions = [
-      # Each app is exactly one kind: a Flathub id, or a command (optionally backed by a vendor apt repo). flatpak and
-      # command are mutually exclusive; aptRepo is an install source for a command app, so it requires command and
-      # cannot pair with flatpak.
+      # Each app is exactly one kind: a Flathub id, or a command (optionally backed by a vendor apt repo or a direct
+      # .deb download). flatpak and command are mutually exclusive; aptRepo and debUrl are install sources for a
+      # command app, so each requires command and cannot pair with flatpak or with each other.
       { assertion = lib.all (a: (a.command != [ ]) != (a.flatpak != null)) (lib.attrValues cfg);
         message = "solnix.lxApps.<name>: set exactly one of `command` and `flatpak`."; }
       { assertion = lib.all (a: a.aptRepo == null || (a.command != [ ] && a.packages != [ ])) (lib.attrValues cfg);
         message = "solnix.lxApps.<name>: `aptRepo` needs `command` (the binary to run) and `packages` (what to apt-install)."; }
+      { assertion = lib.all (a: a.debUrl == null || a.command != [ ]) (lib.attrValues cfg);
+        message = "solnix.lxApps.<name>: `debUrl` needs `command` (the binary to run and the install idempotency anchor); `packages` is optional (extra apt deps the .deb omits)."; }
+      { assertion = lib.all (a: a.aptRepo == null || a.debUrl == null) (lib.attrValues cfg);
+        message = "solnix.lxApps.<name>: set at most one of `aptRepo` and `debUrl` (two install sources for one command app)."; }
       { assertion = lib.all (a: a.aptRepo == null || builtins.match "[0-9A-Fa-f]{40}" a.aptRepo.keyFingerprint != null)
           (lib.attrValues cfg);
         message = "solnix.lxApps.<name>.aptRepo.keyFingerprint: a 40-hex-character OpenPGP v4 fingerprint."; }

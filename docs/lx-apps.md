@@ -21,6 +21,30 @@ solnix.lxApps.text-editor = { flatpak = "org.gnome.TextEditor"; };   # blocked t
 - The launcher path: an unprivileged host user runs the desktop entry. The app is apt-installed on its first launch, then
   runs as the same-named, same-uid user in the zone.
 
+## Install kinds
+
+Each `solnix.lxApps.<name>` is one of four kinds, chosen by which option is set. On the app's first launch the helper
+installs it (idempotently, by its `dpkg -s`/`flatpak info` state), then runs `command` (or the Flatpak).
+
+- `command` + `packages`: a plain Debian-repo app. `apt-get install` of `packages`.
+- `aptRepo` (a vendor apt repo for an app in neither Debian nor Flathub, such as Sublime Merge): the helper fetches the
+  signing key, verifies its primary fingerprint against `keyFingerprint` and fails closed on a mismatch, adds the repo
+  with `[signed-by=]`, then `apt-get install`s `packages`. Set `command` and `packages` alongside it.
+- `debUrl` (a direct vendor `.deb` download, such as Discord, Slack, or 1Password): the helper fetches the `.deb` over
+  HTTPS and installs it with `apt-get install ./file.deb`, which resolves and installs the package's declared
+  dependencies. Idempotency is by the app's own binary (`command`'s first word); `packages` here lists only extra
+  runtime libraries the `.deb` omits (Slack needs `libxkbfile1`), not the `.deb`'s own package. The vendor's TLS
+  endpoint is the trust boundary; there is no fingerprint to pin, because these URLs serve a moving "latest" build
+  (Slack is the exception, with only versioned URLs, so its `debUrl` pins a version). Use `debUrl` rather than
+  `aptRepo` for a vendor whose `.deb` postinst writes its own apt source: 1Password's does (a `1password.sources`
+  file), so an `aptRepo` entry for it collides on a duplicate Signed-By and apt refuses to update.
+- `flatpak` (a Flathub id): installed on first launch and run through lx-flatpak-run. Blocked today, see "Flatpak" below.
+
+The helper feeds its multi-step install scripts (the aptRepo key verification and the debUrl fetch+install) to the zone
+shell on stdin, not as a `zl /bin/sh -c "..."` argument: zlogin joins its arguments and the zone shell parses the result
+again, which breaks the nested quoting of a `trap` or an `awk` program (the symptom was `trap: rm: bad trap` and
+`next}: command not found`).
+
 ## The sandbox boundary
 
 The zone is the boundary. Apps in it see, from the host, only: the session runtime dirs (/var/run/user, which carries the
