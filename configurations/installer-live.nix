@@ -55,6 +55,4 @@
   # No perl on the live ramdisk (NixOS's profiles/minimal.nix empties defaultPackages the same way): its 58 MB
   # would push the closure past make-installer-image.sh's ramdisk cap.  The installed system keeps it.
   environment.defaultPackages = lib.mkForce [ ];
-  # So no /var/tmp aging either (solnix-tmp-age is a perl script); the ramdisk's /var/tmp is gone at power-off.
-  solnix.varTmp.prune.enable = false;
 }

@@ -257,6 +257,11 @@ in
   nix.settings.min-free = 0;
   nix.settings.max-free = 0;
 
+  # No /var/tmp aging on install media.  The operator's work lives there (solnix-generate-config --dir
+  # /var/tmp/cfg, the build logs solnix-install reads back), and a machine that boots with its clock in
+  # the past and then corrects it would see those files as a month old 15 minutes later.
+  solnix.varTmp.prune.enable = false;
+
   # CPU power management on the media (svc:/system/power is on: solnix.
   # powerManagement.enable). The stock power.conf has `cpupm enable` (cpupm_default_
   # mode = event: the kernel's elastic P-state policy, falling back to polling where
