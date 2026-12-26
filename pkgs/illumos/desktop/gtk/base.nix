@@ -61,8 +61,9 @@ rec {
     deps = [ pcre2 libffi zlib ];
     # libgio/libglib's DWARF names $out (GIO_MODULE_DIR, the charset.alias dir): split-debug-od.sh keeps those .debug files
     # uncompressed, or --check DIFFERS in -debug only (Nix cannot rewrite the scratch out hash inside zlib; glibdbg 2026-11-11)
+    # With introspection glib runs g-ir-scanner itself: HOME as giEnv, appended to a line so that glib0's text does not move.
     build = ''
-      ${tools.path}
+      ${tools.path}${if giTool == null then "" else "\nexport HOME=\"$W\""}
       patch -p1 < ${./patches/glib-2.88.1-illumos-ipv6-check.patch}
       patch -p1 < ${./patches/glib-2.88.1-illumos-iconv-close.patch}
       ${m "-Dxattr=false -Dselinux=disabled -Dlibmount=disabled -Ddtrace=disabled -Dsystemtap=disabled -Dsysprof=disabled -Dintrospection=${if giTool == null then "disabled" else "enabled"} -Dman-pages=disabled -Ddocumentation=false -Dtests=false -Dglib_debug=disabled -Dlibelf=disabled -Dnls=enabled -Dbsymbolic_functions=false '-Dc_link_args=-lsocket -lnsl'"}
@@ -102,6 +103,7 @@ rec {
     nativeTools = [ g giTools.flex giTools.bison python3 ];
     build = ''
       ${tools.path}
+      export HOME="$W"   # g-ir-scanner writes under ~ (giEnv)
       patch -p1 < ${./patches/gobject-introspection-1.86.0-illumos-no-as-needed.patch}
       patch -p1 < ${./patches/gobject-introspection-1.86.0-absolute-shlib-path.patch}
       ST=${giTools.setuptools}/lib/python3.13/site-packages
