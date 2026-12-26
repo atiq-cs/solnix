@@ -8,7 +8,7 @@ c0L5=6447 c1L5=0 c0L6=0 c1L6=0 c0L7=0 c1L7=0
 ## stream
 stream 1 rc=255 03:37:23
 NETLOAD_DONE
-## after (two panics: 03:35:28 cpu0, 03:36:04 cpu1)
+## after (the instance went down as the stream began, with no panic record; the two recorded panics, 03:35:28 cpu0 and 03:36:04 cpu1, are the next two boots)
 03:38:29 03:38:29    up 2 min(s) cpu=Neoverse-V1 panics=2
 conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,8;
 8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil8 8195:ena_io_intr:pil8 8196:ena_io_intr:pil8 

@@ -39,7 +39,7 @@ property table, read with mdb.
 | 0xC8     | 0xC0 | ena handler level 6 -> 7 with mdb -kw        | 1.05M interrupts, no panic      |
 | 0xC8     | 0xC8 | the same boot, level put back to 6           | panic within seconds of load    |
 | 0xC0     | 0xC0 | ena at PIL 7 through ena.conf                | 887k interrupts, no panic       |
-| 0xB8     | 0xB8 | ena at PIL 8 through ena.conf                | panic after 26 s, PIL 8         |
+| 0xB8     | 0xB8 | ena at PIL 8 through ena.conf                | down as the stream began (no record), panics on the next two boots; the dump shows PIL 8 |
 | 0xD0     | 0xD0 | stock: nvme at PIL 5                         | 619k interrupts, no panic       |
 | 0xD0     | 0xD8 | nvme handler level 5 -> 4 with mdb -kw       | panic, PIL 4 (see note)         |
 
