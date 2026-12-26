@@ -34,9 +34,15 @@ the roadmap and scopes the rest: the dGPU rendering the internal panel
 >   the monitor (connected, output disabled) for 19 minutes with no alarm: GPUT 55 to 64 C,
 >   THM0 64 to 69 C once on `balanced`.
 >
-> So what is established: powering the dGPU on a machine already idling near 95 C trips the
-> EC's CPU-zone alarm within seconds, and tzmon then powers off, as designed.  What is NOT
-> established: that the dGPU driving a head overheats anything.  Nobody has enabled the
+> - That same boot spent its first 10 minutes with the dGPU powered on the `performance`
+>   profile, THM0 at 96 C, and raised no alarm either.  It was a cold start after hours
+>   powered off.  Both alarms of 2026-12-22 came on warm reboots, seconds apart.
+>
+> So what is established: both power-offs were tzmon acting on the EC's CPU-zone alarm,
+> within 12 and 27 s of the dGPU powering on, on a machine that was already hot.  A hot CPU
+> plus a powered dGPU does not always raise it (the cold start above), so what the EC's
+> alarm level actually keys on is not known.  What is NOT established: that the dGPU
+> driving a head overheats anything.  Nobody has enabled the
 > HDMI output with the CPU cool.  That supervised test comes before the GSP power-limit
 > work (option A below), and may make it unnecessary.  The facts in 0.1 about what nouveau
 > can and cannot control on a GSP GPU stand; the "EC hard cut" account and the urgency
