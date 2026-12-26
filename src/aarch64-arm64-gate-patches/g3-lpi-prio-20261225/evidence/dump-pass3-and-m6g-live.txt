@@ -1,0 +1,58 @@
+===== dump 0
+t_preempt = '\002'
+t_preempt_lk = '\0'
+t_pil = 0x6
+t_flag = 0x809
+t_intr = 0xffff800434d1bbc0
+gc_pri32 = 0x1
+gc_lpi_prop = 0xffff80042940e000
+ffff80042940e000:  d1 d1 c9 c9 c9 00 00 00  00 00 00 00 00 00 00 00
+{     kpc_idle = 0x2     kpc_intr = 0x487     kpc_clock = 0x426     kpc_blocked = 0x2dc     kpc_notonproc = 0x8e     kpc_inswtch = 0x47     kpc_prilevel = 0x5     kpc_apreempt = 0xaa1     kpc_spreempt = 0x733 } 
+===== dump 1
+t_preempt = '\002'
+t_preempt_lk = '\0'
+t_pil = 0x6
+t_flag = 0x809
+t_intr = 0xffff80042ddddc00
+gc_pri32 = 0x1
+gc_lpi_prop = 0xffff80042940e000
+ffff80042940e000:  d1 d1 c9 c9 c9 00 00 00  00 00 00 00 00 00 00 00
+{     kpc_idle = 0xd     kpc_intr = 0x60c     kpc_clock = 0x567     kpc_blocked = 0x2b0     kpc_notonproc = 0x8c     kpc_inswtch = 0x42     kpc_prilevel = 0x4     kpc_apreempt = 0xb88     kpc_spreempt = 0x757 } 
+===== dump 2
+t_preempt = '\002'
+t_preempt_lk = '\0'
+t_pil = 0x6
+t_flag = 0x809
+t_intr = 0xffff800430e19040
+gc_pri32 = 0x1
+gc_lpi_prop = 0xffff8004293fa000
+ffff8004293fa000:  d1 d1 c9 c9 c9 00 00 00  00 00 00 00 00 00 00 00
+{     kpc_idle = 0x9     kpc_intr = 0x2c5     kpc_clock = 0x276     kpc_blocked = 0x2cf     kpc_notonproc = 0x94     kpc_inswtch = 0x3f     kpc_prilevel = 0x6     kpc_apreempt = 0xa48     kpc_spreempt = 0x9c5 } 
+===== LIVE m6g
+	ARM Neoverse-N1 @ 2500 MHz
+gc_pri32 = 0x1
+gc_gicd_typer = 0x7a3003
+ffff8004262bf000:  d1 d1 c9 c9 c9 00 00 00  00 00 00 00 00 00 00 00
+8192      LPI       edge      5         nvme_intr                     nvme#0
+8193      LPI       edge      5         nvme_intr                     nvme#0
+8194      LPI       edge      6         ena_admin_intr                ena#0
+8195      LPI       edge      6         ena_io_intr                   ena#0
+8196      LPI       edge      6         ena_io_intr                   ena#0
+== gicv3_intr_enter (what PMR gets)
+gicv3_intr_enter:               sub sp, sp, #0x40
+gicv3_intr_enter+0x18:          mov w20, w1
+gicv3_intr_enter+0x3c:          mov w0, w20
+gicv3_intr_enter+0x48:          ldr w0, [sp, #4]
+gicv3_intr_enter+0x50:          ldr w2, [x19, #60]
+gicv3_intr_enter+0x54:          mov w1, #0xf8
+gicv3_intr_enter+0x58:          sub w1, w1, w0, lsl #3
+gicv3_intr_enter+0x5c:          mov w3, #0xf0
+gicv3_intr_enter+0x60:          sub w0, w3, w0, lsl #4
+gicv3_intr_enter+0x68:          csel w0, w0, w1, eq
+gicv3_intr_enter+0x70:          msr s3_0_c4_c6_0, x0
+gicv3_intr_enter+0x74:          ldr w0, [sp, #4]
+gicv3_intr_enter+0x88:          subs x3, x3, x2
+gicv3_intr_enter+0xa4:          mov w5, #0x4fd
+== ena conf
+/etc/driver/drv: No such file or directory
+-r--r--r--   1 root     root        1073 Jan  1  1970 /kernel/drv/ena.conf

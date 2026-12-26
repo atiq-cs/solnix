@@ -1,0 +1,19 @@
+# E-c on m7g.large (control for E-b): same boot, ena autovect level put back 7 -> 6 at 02:46:2xZ, same network stream started 02:46:27Z
+stream 1 rc=255 02:47:02
+NETLOAD_DONE
+## after reboot
+error] reboot after panic: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+bounds
+vmdump.0
+vmdump.1
+vmdump.2
+vmdump.3
+vmdump.4
+vmdump.5
+vmdump.6
+02:49:14    up 2 min(s),  0 users,  load average: 0.24, 0.14, 0.05
+10
+Dec 26 02:30:45 solnix ^Mpanic[cpu0]/thread=ffff8000
+Dec 26 02:31:25 ip-PRIVATE ^Mpanic[cpu0]/threa
+Dec 26 02:46:27 solnix ^Mpanic[cpu1]/thread=ffff8000
+Dec 26 02:47:16 ip-PRIVATE ^Mpanic[cpu0]/threa

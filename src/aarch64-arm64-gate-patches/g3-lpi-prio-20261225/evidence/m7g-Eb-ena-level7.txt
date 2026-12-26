@@ -1,0 +1,19 @@
+# E-b on m7g.large: ena autovect level 6 -> 7 (PMR 0xC0 during the handler; LPI priority byte still 0xC9), then 4 x 150 s network stream
+## before
+02:33:26    up 2 min(s),  0 users,  load average: 0.29, 0.16, 0.06
+cpu:0:intrstat:level-6-count	0
+cpu:0:intrstat:level-7-count	0
+cpu:0:intrstat:level-5-count	14400
+8
+## after
+02:46:21    up 15 min(s),  0 users,  load average: 0.01, 0.08, 0.08
+cpu:1:intrstat:level-6-count	309
+cpu:1:intrstat:level-7-count	1048876
+cpu:0:intrstat:level-5-count	14565
+8
+## streams
+stream 1 rc=137 02:35:56
+stream 2 rc=137 02:38:26
+stream 3 rc=137 02:40:56
+stream 4 rc=137 02:43:26
+NETLOAD_DONE

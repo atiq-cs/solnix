@@ -1,0 +1,43 @@
+--- a/usr/src/uts/armv8/io/gicv3_its.c	2026-12-25 23:40:34.997998911 -0500
++++ b/usr/src/uts/armv8/io/gicv3_its.c	2026-12-25 23:40:35.015027122 -0500
+@@ -147,6 +147,15 @@
+ #define	GITS_CMD_MAPI			0x0b
+ #define	GITS_CMD_INV			0x0c
+ #define	GITS_CMD_INVALL			0x0d
++
++/*
++ * The priority programmed for an LPI at a given IPL.  Some platforms (AWS
++ * Graviton3 guests) compare an LPI's priority against ICC_PMR_EL1 at 16
++ * levels although the CPU interface reports 32, so a priority with bit 3
++ * set is not masked by a PMR of the same value.  Use the priority of the
++ * odd IPL at or below this one, which is always a multiple of 16.
++ */
++#define	ITS_LPI_PRIO(ipl)		GIC_IPL_TO_PRIO(((ipl) - 1) | 1)
+ #define	GITS_CMD_DISCARD		0x0f
+ 
+ /*
+@@ -985,13 +994,13 @@
+ 
+ 	/* Enable LPI in PROPBASER: set priority and enable */
+ 	sc->its_ops->ipo_lpi_set_config(sc->its_ops_ctx, lpi,
+-	    GIC_IPL_TO_PRIO(hdlp->ih_pri), B_TRUE);
++	    ITS_LPI_PRIO(hdlp->ih_pri), B_TRUE);
+ 
+ 	/* Program ITS translation: EventID -> (LPI, Collection) */
+ 	if (gicv3_its_do_mapti(sc, devid, eventid, lpi,
+ 	    (uint16_t)target_cpu, target_cpu) != 0) {
+ 		sc->its_ops->ipo_lpi_set_config(sc->its_ops_ctx, lpi,
+-		    GIC_IPL_TO_PRIO(hdlp->ih_pri), B_FALSE);
++		    ITS_LPI_PRIO(hdlp->ih_pri), B_FALSE);
+ 		rem_avintr((void *)hdlp, hdlp->ih_pri,
+ 		    hdlp->ih_cb_func, lpi);
+ 		return (DDI_FAILURE);
+@@ -1068,7 +1077,7 @@
+ 
+ 	/* Disable LPI in PROPBASER */
+ 	sc->its_ops->ipo_lpi_set_config(sc->its_ops_ctx, lpi,
+-	    GIC_IPL_TO_PRIO(hdlp->ih_pri), B_FALSE);
++	    ITS_LPI_PRIO(hdlp->ih_pri), B_FALSE);
+ 
+ 	/*
+ 	 * Mark the vector disabled and re-read target_cpu under the

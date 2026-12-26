@@ -1,0 +1,145 @@
+== dump 1: panic regs sp and thread stack top
+              x4             2004
+             x19 fffffffffe13ba18
+             x20              101
+             x21 fffffffffe13b9d8
+             x22 ffff80004f0cbaa0
+             x23        93eafb64d
+             x24                6
+             x25 fffffffffe9d7960
+             x26           433c60
+             x27                6
+             x28               25
+             x29 ffff80004f0cb950
+             x30 fffffffffe0a6a68
+              sp ffff80004f0cb850
+              pc fffffffffe074550
+sp=ffff80004f0cb850 stk=0xffff80004f0cbc20
+== stack words (address: value as symbol)
+0xffff80004f0cb850:             
+0xffff80004f0cb850:             0xffff80004f0cb950 
+0xffff80004f0cb858:             0xfffffffffe0a6a68 
+0xffff80004f0cb860:             0xfffffffffe8fda78 
+0xffff80004f0cb868:             0xffff80004f0cb900 
+0xffff80004f0cb870:             0xffff80004f0cb9b0 
+0xffff80004f0cb878:             0x101              
+0xffff80004f0cb880:             0x2004             
+0xffff80004f0cb888:             0                  
+0xffff80004f0cb890:             0                  
+0xffff80004f0cb898:             1                  
+0xffff80004f0cb8a0:             0                  
+0xffff80004f0cb8a8:             0x60000245         
+0xffff80004f0cb8b0:             2                  
+0xffff80004f0cb8b8:             0x101010101010101  
+0xffff80004f0cb8c0:             0x30               
+0xffff80004f0cb8c8:             0                  
+0xffff80004f0cb8d0:             0                  
+0xffff80004f0cb8d8:             0x1b59             
+0xffff80004f0cb8e0:             0xffff80004f0cbbe0 
+0xffff80004f0cb8e8:             dispatch_hardint+0x34
+0xffff80004f0cb8f0:             0xffff80004f0cb950 
+0xffff80004f0cb8f8:             ts_setrun+0x1a8    
+0xffff80004f0cb900:             0xffff80004f0cb9b0 
+0xffff80004f0cb908:             0xffff80004f0cb9b0 
+0xffff80004f0cb910:             0xffff80004f0cb970 
+0xffff80004f0cb918:             0xffffffc8         
+0xffff80004f0cb920:             2                  
+0xffff80004f0cb928:             0xffff80004f0cb9b0 
+0xffff80004f0cb930:             0xffff80004f0cb9b0 
+0xffff80004f0cb938:             0xffff80004f0cb970 
+0xffff80004f0cb940:             0xffffffc8         
+0xffff80004f0cb948:             0x9fbe0e842e4053f4 
+0xffff80004f0cb950:             0x15               
+0xffff80004f0cb958:             0xfffffffffe7b30ec 
+0xffff80004f0cb960:             0xfffffffffe8fda78 
+0xffff80004f0cb968:             cpu0_disp          
+0xffff80004f0cb970:             0xffff80042ddddfa8 
+0xffff80004f0cb978:             0xfffffffffe13ba18 
+0xffff80004f0cb980:             0xfffffffffe13b9d8 
+0xffff80004f0cb988:             0x101              
+0xffff80004f0cb990:             0x2004             
+0xffff80004f0cb998:             0                  
+0xffff80004f0cb9a0:             0                  
+0xffff80004f0cb9a8:             1                  
+0xffff80004f0cb9b0:             0xffff80004f0cb9f0 
+0xffff80004f0cb9b8:             intr_thread_prolog+0x164
+0xffff80004f0cb9c0:             0xfffffffffe13ba18 
+0xffff80004f0cb9c8:             0xfffffffffe13b9d8 
+0xffff80004f0cb9d0:             0x101              
+0xffff80004f0cb9d8:             cpus               
+0xffff80004f0cb9e0:             6                  
+0xffff80004f0cb9e8:             0x40               
+0xffff80004f0cb9f0:             0xffff80004f0cba50 
+0xffff80004f0cb9f8:             do_interrupt+0x120 
+0xffff80004f0cba00:             cpus               
+0xffff80004f0cba08:             0xffff80004f0cbaa0 
+0xffff80004f0cba10:             6                  
+0xffff80004f0cba18:             cpus               
+0xffff80004f0cba20:             0x2004             
+0xffff80004f0cba28:             6                  
+0xffff80004f0cba30:             0x2004             
+0xffff80004f0cba38:             0xffff80004f0cbaa0 
+0xffff80004f0cba40:             0x2004             
+0xffff80004f0cba48:             cpus               
+0xffff80004f0cba50:             0xffff80004f0cbbe0 
+0xffff80004f0cba58:             from_current_el_irq_handler+0x8c
+0xffff80004f0cba60:             0xffff80004f0cbaa0 
+0xffff80004f0cba68:             0x2003             
+0xffff80004f0cba70:             0                  
+0xffff80004f0cba78:             cpus               
+0xffff80004f0cba80:             0x2003             
+0xffff80004f0cba88:             0xffff80005023bd20 
+0xffff80004f0cba90:             0                  
+0xffff80004f0cba98:             0xf00              
+0xffff80004f0cbaa0:             0xffff80004f0cbbe0 
+0xffff80004f0cbaa8:             dispatch_hardint+0x34
+0xffff80004f0cbab0:             0x2003             
+0xffff80004f0cbab8:             0x2c0              
+0xffff80004f0cbac0:             gicv3_ack_to_vector
+0xffff80004f0cbac8:             0xffff80004f0cbc20 
+0xffff80004f0cbad0:             0x2003             
+0xffff80004f0cbad8:             0                  
+0xffff80004f0cbae0:             0                  
+0xffff80004f0cbae8:             1                  
+0xffff80004f0cbaf0:             0                  
+0xffff80004f0cbaf8:             0x20000045         
+0xffff80004f0cbb00:             2                  
+0xffff80004f0cbb08:             0x101010101010101  
+0xffff80004f0cbb10:             0x30               
+0xffff80004f0cbb18:             0                  
+0xffff80004f0cbb20:             0                  
+0xffff80004f0cbb28:             0x1b59             
+0xffff80004f0cbb30:             0xffff80005023be60 
+0xffff80004f0cbb38:             syscall_mstate+0x58
+0xffff80004f0cbb40:             0x15               
+0xffff80004f0cbb48:             0x2003             
+0xffff80004f0cbb50:             0                  
+0xffff80004f0cbb58:             cpus               
+0xffff80004f0cbb60:             0x2003             
+0xffff80004f0cbb68:             0xffff80005023bd20 
+0xffff80004f0cbb70:             0                  
+0xffff80004f0cbb78:             zone0              
+0xffff80004f0cbb80:             0x433c60           
+0xffff80004f0cbb88:             6                  
+0xffff80004f0cbb90:             0x25               
+0xffff80004f0cbb98:             0xffff80004f0cbbe0 
+0xffff80004f0cbba0:             dispatch_hardint+0x20
+0xffff80004f0cbba8:             0xffff80004f0cbbe0 
+0xffff80004f0cbbb0:             dispatch_hardint+0x34
+0xffff80004f0cbbb8:             0x60000245         
+0xffff80004f0cbbc0:             0xffff80004f0cbc20 
+0xffff80004f0cbbc8:             0x560000f2         
+0xffff80004f0cbbd0:             0x22bb000          
+0xffff80004f0cbbd8:             0x15               
+0xffff80004f0cbbe0:             0xffff80005023bcc0 
+0xffff80004f0cbbe8:             switch_sp_and_call+0x10
+0xffff80004f0cbbf0:             0x2003             
+0xffff80004f0cbbf8:             0                  
+0xffff80004f0cbc00:             cpus               
+0xffff80004f0cbc08:             0x2003             
+0xffff80004f0cbc10:             6                  
+0xffff80004f0cbc18:             0                  
+0xffff80004f0cbc20:             0xffff80004f0c2c20 
+0xffff80004f0cbc28:             0xffff80004f0cbc20 
+0xffff80004f0cbc30:             unix`thread_create_intr
+0xffff80004f0cbc38:             cpus               

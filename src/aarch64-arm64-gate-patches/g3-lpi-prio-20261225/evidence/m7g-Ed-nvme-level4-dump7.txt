@@ -1,0 +1,36 @@
+wrote 3 entries
+== panic lines since 02:58
+289472512 Dec 26 02:32 vmdump.4
+305201152 Dec 26 02:47 vmdump.5
+316014592 Dec 26 02:47 vmdump.6
+358612992 Dec 26 02:59 vmdump.7
+354418688 Dec 26 03:00 vmdump.8
+295501824 Dec 26 03:02 vmdump.9
+== dump 7
+image uuid: 37ea3689-9148-4af1-9ae1-2bd9e1b3a298
+panic message: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+             cpu                0
+          thread ffff80004f0cbc20
+              x4             2001
+             x24                4
+t_flag = 0x809
+t_pil = 0x4
+t_intr = 0xffff800431fc2ba0
+cpu_id = 0 cpu_intr_actv = 0x10 cpu_base_spl = 0 cpu_m.mcpu_pri = 0xc cpu_id = 0x1 cpu_intr_actv = 0x18000 cpu_base_spl = 0 cpu_m.mcpu_pri = 0xe 
+8192      LPI       edge      5         nvme_intr                     nvme#0
+8193      LPI       edge      5         nvme_intr                     nvme#0
+8194      LPI       edge      6         ena_admin_intr                ena#0
+8195      LPI       edge      6         ena_io_intr                   ena#0
+8196      LPI       edge      6         ena_io_intr                   ena#0
+== frames
+dispatch_hardint+0x34 intr_thread_prolog+0x164 do_interrupt+0x120 from_current_el_irq_handler+0x8c dispatch_hardint+0x34 dispatch_hardint+0x20 dispatch_hardint+0x34 switch_sp_and_call+0x10 
+== intr_thread_prolog frame (fp lr cpu rp pil x19 intid newipl iar rp)
+0xffff80004f0cba50 do_interrupt+0x120 cpus 0xffff80004f0cbaa0 4 cpus 0x2001 4 0x2001 0xffff80004f0cbaa0 
+dump7 running-handler frame (lr ack oldipl):
+switch_sp_and_call+0x10 0x2000 0 
+03:17:23 03:17:23    up 16 min(s) cpu=Neoverse-V1 panics=0
+conf: 0 line(s): 
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil6 8195:ena_io_intr:pil6 8196:ena_io_intr:pil6 
+ffff8004293fa000:  d1 d1 c9 c9 c9 00 00 00  00 00 00 00 00 00 00 00
+c0L5=21018 c1L5=0 c0L6=0 c1L6=1252 c0L7=0 c1L7=693 
+pci-class-priorities=0x20000,0xff0000,7;
