@@ -1,9 +1,14 @@
 #!/bin/sh
-# Test modules/config/tmp-age.pl on a scratch directory.  Each rule has a case,
-# and a negative control: the same case run against a copy of the script with
-# the rule's "# guard:<name>" line deleted must come out the other way.
-# Run from the repo root: sh scripts/test-tmp-age.sh
-S=${TMP_AGE:-modules/config/tmp-age.pl}
+# test-tmp-age.sh [repo]: /var/tmp aging (modules/config/tmp-age.{nix,pl}).  Each rule of the walker has a
+# case on a scratch directory and a negative control: the same case against a copy of the script with
+# the rule's "# guard:<name>" line deleted must come out the other way.  --now shifts the clock, since
+# ctime cannot be set back.  POSIX sh and perl; runs on illumos and Linux.  The eval checks need nix
+# with flakes and a committed tree, and are skipped with TMP_AGE_NO_EVAL=1.
+#
+#   sh scripts/test-tmp-age.sh       # exits 0 on pass, 1 on any FAIL
+# shellcheck disable=SC2015,SC2016,SC2086 # `a && ok || no` reports either way; perl keeps its $VARs; the epochs are digits
+set -u
+F=${1:-$(cd "$(dirname "$0")/.." && pwd)}; S=$F/modules/config/tmp-age.pl
 T=$(mktemp -d) || exit 1
 trap 'chmod -R u+rwx "$T"; rm -r "$T"' EXIT
 bad=0
@@ -17,7 +22,7 @@ OLD=$(perl -e 'print time - 40 * 86400')
 # stamp <a|m> <epoch> <file>: set one timestamp, portably (no touch -d on illumos)
 stamp() { perl -e '($w,$t,$f)=@ARGV; @s=lstat $f; utime($w eq "a" ? $t : $s[8], $w eq "m" ? $t : $s[9], $f) or die' "$@"; }
 fresh() { [ -d "$T/d" ] && { chmod -R u+rwx "$T/d"; rm -r "$T/d"; }; mkdir "$T/d"; }
-age() { perl "$1" --now "$2" "$T/d" $AGE > "$T/log" 2>&1; }
+age() { perl "$1" --now "$2" "$T/d" "$AGE" > "$T/log" 2>&1; }
 mutant() { grep -v "guard:$1\$" "$S" > "$T/mutant.pl"; cmp -s "$S" "$T/mutant.pl" && no "no guard:$1 line in $S"; }
 gone() { [ ! -e "$T/d/$1" ] && [ ! -L "$T/d/$1" ]; }
 kept() { [ -e "$T/d/$1" ] || [ -L "$T/d/$1" ]; }
@@ -32,12 +37,12 @@ for g in atime mtime ctime; do
 		ctime) stamp a $OLD "$T/d/young"; stamp m $OLD "$T/d/young"; stamp a $OLD "$T/d/old"; stamp m $OLD "$T/d/old"; when=$NOW ;;
 		esac
 		if [ "$s" = mutant ]; then
-			mutant $g; age "$T/mutant.pl" $when
+			mutant "$g"; age "$T/mutant.pl" "$when"
 			gone young && ok "NEG without guard:$g: the file young by $g alone is removed" || no "NEG without guard:$g: still kept"
 		else
-			age "$s" $when
+			age "$s" "$when"
 			kept young && ok "a file young by $g alone is kept" || no "a file young by $g alone was removed"
-			[ $g = ctime ] || { gone old && ok "a file old by all three times is removed ($g run)" || no "old file kept ($g run)"; }
+			[ "$g" = ctime ] || { gone old && ok "a file old by all three times is removed ($g run)" || no "old file kept ($g run)"; }
 		fi
 	done
 done
@@ -107,7 +112,7 @@ for g in type sticky; do
 		sticky) : > "$T/d/keep"; chmod 1644 "$T/d/keep" ;;
 		esac
 		if [ "$s" = mutant ]; then
-			mutant $g; age "$T/mutant.pl" $LATER
+			mutant "$g"; age "$T/mutant.pl" $LATER
 			gone keep && ok "NEG without guard:$g: it is removed" || no "NEG without guard:$g: still kept"
 		else
 			age "$s" $LATER
@@ -153,5 +158,23 @@ cmp -s "$T/outside.before" "$T/outside.after" && ok "nothing outside the aged di
 : > "$T/outside/extra"; manifest "$T/outside" > "$T/outside.after"
 cmp -s "$T/outside.before" "$T/outside.after" && no "NEG: the outside comparison misses a change" || ok "NEG: the outside comparison sees a change"
 
-[ $bad = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+# --- the module ---
+if [ "${TMP_AGE_NO_EVAL:-0}" != 1 ]; then
+ev() { nix eval --json --impure --expr "let f = builtins.getFlake \"git+file://$F\";
+  c = (f.lib.solnixSystem { system = \"x86_64-solaris\"; pkgs = f.lib.mkPkgs { };
+    modules = [ ($2) ]; }).config; in $1" 2>&1; }
+want() { # want <name> <expect-regex> <expr> <module>
+  out=$(ev "$3" "$4" | tail -1)
+  if echo "$out" | grep -qE "$2"; then ok "$1"; else no "$1: got: $(echo "$out" | cut -c1-300)"; fi; }
+P='/nix/store/[a-z0-9]{32}-perl-[0-9.]+/bin/perl /nix/store/[a-z0-9]{32}-tmp-age.pl --delay 900 --every 86400 /var/tmp'
+want "on by default: a contract loop, 15 minutes after start then daily, 30 days" "^\\[\"$P 2592000 &\",\":kill\",\"contract\",\"svc:/site/solnix-tmp-age:default\"\\]\$" \
+  'with c.smf.services.solnix-tmp-age; [ start.exec stop.exec model fmri ]' "$F/configurations/base.nix"
+want "maxAgeDays sets the age" "^\"$P 604800 &\"\$" 'c.smf.services.solnix-tmp-age.start.exec' "{ imports = [ $F/configurations/base.nix ]; solnix.varTmp.prune.maxAgeDays = 7; }"
+want "enable = false: no service" '^false$' 'c.smf.services ? solnix-tmp-age' "{ imports = [ $F/configurations/base.nix ]; solnix.varTmp.prune.enable = false; }"
+ev 'c.smf.services.solnix-tmp-age.start.exec' "{ imports = [ $F/configurations/base.nix ]; solnix.varTmp.prune.maxAgeDays = 0; }" | grep -q 'solnix.varTmp.prune.maxAgeDays.* is not of type' \
+  && ok "NEG maxAgeDays = 0 is refused" || no "NEG maxAgeDays = 0 is accepted"
+want "the live installer, which has no perl, has no service" '^false$' 'c.smf.services ? solnix-tmp-age' "$F/configurations/installer-live.nix"
+fi
+
+[ $bad = 0 ] && echo "PASS test-tmp-age" || echo "FAILED test-tmp-age"
 exit $bad

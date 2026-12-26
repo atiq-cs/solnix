@@ -74,6 +74,7 @@
   ./config/shell-environment.nix
   ./config/nix.nix
   ./config/nix-gc.nix
+  ./config/tmp-age.nix
   ./config/community/options.nix
   ./config/community/census.nix
   ./config/community/cache-proxy.nix

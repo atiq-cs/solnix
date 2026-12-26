@@ -1,21 +1,37 @@
 #!/usr/bin/env perl
-# Age out old files under a world-writable directory, as systemd-tmpfiles does
-# for /var/tmp on NixOS.  The walk changes into each real subdirectory, checks
-# where it landed, and removes entries by single names, so a local user cannot
-# steer it out of the directory.
+# tmp-age: age out a world-writable directory the way systemd-tmpfiles ages
+# /var/tmp on NixOS (modules/config/tmp-age.nix runs it as an SMF service).
+#
+#   tmp-age.pl [-n] [-v] [--now <epoch>] [--delay <s> --every <s>] <dir> <age-seconds>
+#
+# Rules, each as systemd v261 src/tmpfiles/tmpfiles.c dir_cleanup() has it:
+# - a regular file, symlink, or FIFO is removed when its atime, mtime, and
+#   ctime are all older than the age; a symlink is judged and unlinked as
+#   itself and never followed;
+# - a directory is removed when it is empty after the pass and was old before;
+# - a file another process holds a BSD lock on is kept, a file that is only
+#   open is not; sticky-bit files, sockets, doors, and device nodes are kept;
+# - nothing on another file system is entered or removed.
+#
+# It runs as root in a directory any user can write to, so it must not be led
+# out of it: illumos find -delete reopens each entry by its full path, and a
+# user who swaps a directory for a symlink at the right moment redirects the
+# unlink.  Here the walk changes into each real subdirectory, checks where it
+# landed, and removes entries by single names relative to that directory.
+#
+# -n prints what would go and removes nothing; --now sets the clock (tests).
 use strict;
 use warnings;
 use Fcntl qw(:DEFAULT :mode :flock);
 use Getopt::Long;
 
-my ($dry, $verbose, $now) = (0, 0, time);
-GetOptions('n' => \$dry, 'v' => \$verbose, 'now=i' => \$now)
-    or die "usage: tmp-age.pl [-n] [-v] [--now <epoch>] <dir> <age-seconds>\n";
+my $usage = "usage: tmp-age.pl [-n] [-v] [--now <epoch>] [--delay <s> --every <s>] <dir> <age-seconds>\n";
+my ($dry, $verbose, $now, $delay, $every) = (0, 0, undef, 0, undef);
+GetOptions('n' => \$dry, 'v' => \$verbose, 'now=i' => \$now, 'delay=i' => \$delay, 'every=i' => \$every)
+    or die $usage;
 my ($top, $age) = @ARGV;
-die "usage: tmp-age.pl [-n] [-v] [--now <epoch>] <dir> <age-seconds>\n"
-    unless defined $top && defined $age && $age =~ /^\d+$/ && $age > 0;
-my $cutoff = $now - $age;
-my $topdev;
+die $usage unless defined $top && $top =~ m{^/} && defined $age && $age =~ /^\d+$/ && $age > 0;
+my ($cutoff, $topdev, $files, $dirs);
 
 sub note { print "@_\n" if $verbose || $dry; }
 
@@ -64,7 +80,7 @@ sub walk {
             next if $st[9] >= $cutoff || $st[10] >= $cutoff;    # guard:dirage
             note("rmdir $path$name (if empty)");
             next if $dry;
-            rmdir($name) or $!{ENOTEMPTY} or $!{EEXIST} or warn "tmp-age: rmdir $path$name: $!\n";
+            rmdir($name) ? $dirs++ : $!{ENOTEMPTY} || $!{EEXIST} || warn "tmp-age: rmdir $path$name: $!\n";
             next;
         }
         # Only regular files, symlinks, and FIFOs are aged.  Sockets, doors,
@@ -78,11 +94,24 @@ sub walk {
         next if S_ISREG($st[2]) && locked($name, \@st);    # guard:lock
         note("unlink $path$name");
         next if $dry;
-        unlink($name) or warn "tmp-age: unlink $path$name: $!\n";
+        unlink($name) ? $files++ : warn "tmp-age: unlink $path$name: $!\n";
     }
     closedir($dh);
 }
 
-chdir($top) or die "tmp-age: chdir $top: $!\n";
-$topdev = (stat('.'))[0];
-walk("$top/", 0);
+# One pass over $top.  The age is measured from the start of the pass.
+sub pass {
+    ($cutoff, $files, $dirs) = (($now // time) - $age, 0, 0);
+    chdir($top) or do { warn "tmp-age: chdir $top: $!\n"; return; };
+    $topdev = (stat('.'))[0];
+    walk("$top/", 0);
+    chdir('/');
+    print "tmp-age: $top: removed $files files and $dirs directories older than $age s\n" unless $dry;
+}
+
+# Without --every: one pass.  With it (the SMF service): wait --delay seconds,
+# then a pass every --every seconds, counted from the end of the last one.
+$| = 1;
+if (!defined $every) { pass(); exit 0; }
+sleep($delay);
+while (1) { pass(); sleep($every); }
