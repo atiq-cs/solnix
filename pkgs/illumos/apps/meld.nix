@@ -19,6 +19,7 @@
 { base, world, graphics, cli, gtk, mkSrcPkg, hostTools, pkgconf, chk, anchor, mesonTools, mesonBuild, giNative, giSh, gtk3Apps, ... }:
 let
   inherit (base) zlib libxml2 gettext;
+  inherit (base.nixChain) bzip2 brotli;
   inherit (gtk3Apps) gsettings-desktop-schemas desktop-file-utils;
   inherit (gtk) glib pcre2 libpng libjpeg-turbo freetype fontconfig fribidi harfbuzz cairo pango gdk-pixbuf libepoxy
     at-spi2-core gtk3 gobject-introspection;
@@ -29,7 +30,7 @@ let
   fetch = url: sha256: { inherit url sha256; };
   gnome = path: fetch "https://download.gnome.org/sources/${path}";
   # .pc Requires.private walk through gtk3/pango/gdk-pixbuf (headers and link time only, as apps/gtk3.nix).
-  pcPriv = [ pcre2 libffi zlib libpng libjpeg-turbo expat pixman libdrm wayland-protocols ];
+  pcPriv = [ pcre2 libffi zlib libpng libjpeg-turbo bzip2 brotli expat pixman libdrm wayland-protocols ];
   # the GTK 3 run-time deps a gtk3 program links (as apps/gtk3.nix gtkDeps).
   gtkDeps = [ glib gtk3 cairo pango gdk-pixbuf harfbuzz fribidi fontconfig freetype at-spi2-core libepoxy wayland libxkbcommon mesa dbus ];
   # NixOS's glib setup hook (apps/gtk3.nix): a package's schemas go to share/gsettings-schemas/<name>/glib-2.0/schemas so two
@@ -51,33 +52,33 @@ rec {
     pname = "pycairo"; version = "1.29.2";
     src = fetch "https://github.com/pygobject/pycairo/releases/download/v1.29.2/pycairo-1.29.2.tar.gz"
       "3e69fff74fe64f5ba2dfa31f67c6bdf26413342574047437d2ac520d35e9a489";
-    deps = [ cairo ]; linkDeps = pcPriv;
+    deps = [ cairo freetype fontconfig ]; linkDeps = pcPriv;
     nativeTools = [ python3 pkgconf ] ++ mesonTools;
     build = ''
       export PYTHONDONTWRITEBYTECODE=1
-      ${mesonBuild "-Dpython=${py} -Dtests=disabled"}
-      [ -f "$out/${site}/cairo/_cairo.so" ] || { echo "FATAL: pycairo: no _cairo.so" >&2; exit 1; }
+      ${mesonBuild "-Dpython=${py} -Dtests=false"}
+      [ -f "$out/${site}/cairo/_cairo.cpython-313.so" ] || { echo "FATAL: pycairo: no _cairo.so" >&2; exit 1; }
       [ -f "$out/lib/amd64/pkgconfig/py3cairo.pc" ] || { echo "FATAL: pycairo: no py3cairo.pc" >&2; exit 1; }
-      ${chk ''PYTHONPATH="$out/${site}" ${py} -c "import cairo; s=cairo.ImageSurface(cairo.FORMAT_ARGB32,8,8); cairo.Context(s); print('pycairo', cairo.version)"'' "^pycairo 1\\.29\\.2$"}
+      ${chk ''PYTHONPATH="$out/${site}" ${py} -P -c "import cairo; s=cairo.ImageSurface(cairo.FORMAT_ARGB32,8,8); cairo.Context(s); print('pycairo', cairo.version)"'' "^pycairo 1\\.29\\.2$"}
     '';
   };
 
-  # PyGObject 3.50.0 (LGPL-2.1-or-later): the `gi` Python module -- the bridge from Python to GObject-introspection typelibs,
+  # PyGObject 3.56.3 (LGPL-2.1-or-later; nixpkgs' version): the `gi` Python module -- the bridge from Python to GObject-introspection typelibs,
   # which is what makes `from gi.repository import Gtk` work. Needs gobject-introspection (libgirepository) and pycairo (the
   # gi.repository.cairo integration) at build. meson installs the module directly. The check loads a typelib through gi.
   pygobject3 = mkSrcPkg {
-    pname = "pygobject"; version = "3.50.0";
-    src = gnome "pygobject/3.50/pygobject-3.50.0.tar.xz"
-      "8d836e75b5a881d457ee1622cae4a32bcdba28a0ba562193adb3bbb472472212";
-    deps = [ glib gobject-introspection libffi cairo pycairo ]; linkDeps = pcPriv;
+    pname = "pygobject"; version = "3.56.3";
+    src = gnome "pygobject/3.56/pygobject-3.56.3.tar.gz"
+      "12760e4a0e3d04b6eb95e06f7a27e362c826d567ea613373a92c003b6c70d2d6";
+    deps = [ glib gobject-introspection libffi cairo freetype fontconfig pycairo ]; linkDeps = pcPriv;
     nativeTools = [ python3 pkgconf glib ] ++ mesonTools ++ giNative;
     build = ''
       export PYTHONDONTWRITEBYTECODE=1 CHARSET=UTF-8
       export PYTHONPATH="${pycairo}/${site}''${PYTHONPATH:+:$PYTHONPATH}"
       ${mesonBuild "-Dpython=${py} -Dpycairo=enabled -Dtests=false"}
-      [ -f "$out/${site}/gi/_gi.so" ] || { echo "FATAL: pygobject: no _gi.so" >&2; exit 1; }
+      [ -f "$out/${site}/gi/_gi.cpython-313.so" ] || { echo "FATAL: pygobject: no _gi.so" >&2; exit 1; }
       # load GLib through gi to prove the typelib path works at import time (GLib-2.0.typelib comes from glib's gi build).
-      ${chk ''GI_TYPELIB_PATH=${typelibDir glib} PYTHONPATH="$out/${site}:${pycairo}/${site}" ${py} -c "import gi; gi.require_version('GLib','2.0'); from gi.repository import GLib; print('pygobject', gi.__version__)"'' "^pygobject 3\\.50\\.0$"}
+      ${chk ''GI_TYPELIB_PATH=${typelibDir glib} PYTHONPATH="$out/${site}:${pycairo}/${site}" ${py} -P -c "import gi; gi.require_version('GLib','2.0'); from gi.repository import GLib; print('pygobject', gi.__version__)"'' "^pygobject 3\\.56\\.3$"}
     '';
   };
 
@@ -92,14 +93,14 @@ rec {
     nativeTools = [ glib gettext libxml2 ] ++ mesonTools ++ giNative;
     build = ''
       export CHARSET=UTF-8${giSh}
-      ${mesonBuild "-Dgir=true -Dvapi=false -Dglade_catalog=disabled -Dgtk_doc=false"}
+      ${mesonBuild "-Dgir=true -Dvapi=false -Dglade_catalog=false -Dgtk_doc=false"}
       [ -f "$out/lib/amd64/girepository-1.0/GtkSource-4.typelib" ] || { echo "FATAL: gtksourceview4: no GtkSource-4.typelib" >&2; exit 1; }
       [ -f "$out/lib/amd64/pkgconfig/gtksourceview-4.pc" ] || { echo "FATAL: gtksourceview4: no gtksourceview-4.pc" >&2; exit 1; }
     '';
   };
 
   # Meld 3.22.3 (GPL-2.0-or-later): the diff/merge tool. Pure Python + PyGObject; meson installs the Python package, the
-  # GSettings schema, the desktop/appdata entries, the icons and the help. The deps carry the typelibs the launcher names on
+  # GSettings schema, the desktop/appdata entries and the icons (the help is not built: no itstool). The deps carry the typelibs the launcher names on
   # GI_TYPELIB_PATH; pygobject3 + pycairo carry the Python modules it names on PYTHONPATH. The launcher is nixpkgs'
   # wrapGAppsHook3 for a PyGObject app: GI_TYPELIB_PATH (every dep's girepository-1.0), PYTHONPATH (gi, cairo and meld's own
   # package), XDG_DATA_DIRS (Meld's own schema, gsettings-desktop-schemas, GtkSourceView's style schemes and gtk3's share),
@@ -109,12 +110,15 @@ rec {
     src = gnome "meld/3.22/meld-3.22.3.tar.xz"
       "37f7f29eb1ff0fec4d8b088d5483c556de1089f6d018fe6d481993caf2499d84";
     deps = [ glib gtk3 gtksourceview4 pango gdk-pixbuf cairo pygobject3 pycairo gsettings-desktop-schemas ] ++ gtkDeps;
-    linkDeps = pcPriv ++ giNative;
+    # meson.build asks pkg-config for python3 and gtksourceview-4 (which Requires libxml-2.0); nothing links them.
+    linkDeps = pcPriv ++ giNative ++ [ python3 libxml2 ];
     # meson_post_install.py runs glib-compile-schemas, gtk-update-icon-cache and update-desktop-database against $out/share
     # (no DESTDIR), so those tools must be on PATH; python3 compiles the installed sources.
     nativeTools = [ python3 glib gettext gtk3 desktop-file-utils ] ++ mesonTools;
     build = ''
       export CHARSET=UTF-8 PYTHONDONTWRITEBYTECODE=1
+      # the help pages are built with itstool, which solnix lacks (as appstream, apps/gtk4.nix), and there is no yelp to show them.
+      sed -i "/^subdir(.help.)$/d" meson.build
       ${mesonBuild "-Dbyte-compile=false"}
       ${dropCaches}
       ${moveSchemas "meld-3.22.3"}
@@ -123,7 +127,7 @@ rec {
       [ -f "$out/${site}/meld/meldapp.py" ] || { echo "FATAL: meld: python package not installed" >&2; exit 1; }
       mv "$out/bin/meld" "$out/bin/.meld-wrapped"
       sed -i "1s@.*@#!${py}@" "$out/bin/.meld-wrapped"
-      tl="${typelibDir glib}:${typelibDir gtk3}:${typelibDir pango}:${typelibDir gdk-pixbuf}:${typelibDir at-spi2-core}:${typelibDir harfbuzz}:${typelibDir gtksourceview4}"
+      tl="${typelibDir glib}:${typelibDir gtk3}:${typelibDir pango}:${typelibDir gdk-pixbuf}:${typelibDir at-spi2-core}:${typelibDir harfbuzz}:${typelibDir gtksourceview4}:${typelibDir gobject-introspection}"
       pp="$out/${site}:${pygobject3}/${site}:${pycairo}/${site}"
       xd="$out/share/gsettings-schemas/meld-3.22.3:${gsettings-desktop-schemas}/share/gsettings-schemas/gsettings-desktop-schemas-50.1:${gtksourceview4}/share:${gtk3}/share:$out/share"
       printf '%s\n' '#!/usr/bin/bash' \
@@ -136,12 +140,13 @@ rec {
       # the wrapper must carry GtkSource's typelib dir (the one solnix added for Meld) and pygobject on PYTHONPATH.
       grep -q "girepository-1.0:${gtksourceview4}" "$out/bin/meld" || { echo "FATAL: meld wrapper lacks GtkSource typelib" >&2; exit 1; }
       grep -q "${pygobject3}/${site}" "$out/bin/meld" || { echo "FATAL: meld wrapper lacks pygobject" >&2; exit 1; }
-      ${anchor ''"$out/share/applications/org.gnome.meld.desktop"'' 1 "Exec=meld"}
+      ${anchor ''"$out/share/applications/org.gnome.Meld.desktop"'' 1 "Exec=meld"}
       # import Meld's entry module through the full GI/Python env, headless: proves every typelib and Python module resolves
       # (the usual "GTK app won't start" failure is a missing typelib at this import, not at first window).
+      # GLib.unix_signal_add is what bin/meld calls at start; glib 2.88 moved it to GLibUnix and PyGObject maps the old name.
       env -i HOME="$W" CHARSET=UTF-8 \
         GI_TYPELIB_PATH="$tl" PYTHONPATH="$pp" GSETTINGS_BACKEND=memory \
-        ${py} -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('GtkSource','4'); from gi.repository import Gtk, GtkSource, Gio, GdkPixbuf, Pango; import meld.conf; print('meld', meld.conf.__version__)" \
+        ${py} -P -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('GtkSource','4'); from gi.repository import GLib, Gtk, GtkSource, Gio, GdkPixbuf, Pango; GLib.unix_signal_add; import meld.conf; print('meld', meld.conf.__version__)" \
         > "$W/meld.chk" 2>&1 || { echo "FATAL: meld import check failed:" >&2; head -20 "$W/meld.chk" >&2; exit 1; }
       grep -qx "meld 3.22.3" "$W/meld.chk" || { echo "FATAL: meld import check: unexpected output:" >&2; head -20 "$W/meld.chk" >&2; exit 1; }
       echo "CHECK-OK: meld 3.22.3 GI import" >&2
