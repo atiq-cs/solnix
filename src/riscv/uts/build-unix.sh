@@ -27,7 +27,7 @@ LOG="${LOG:-unix-qemu-boot.log}"
 # fpsave.S (fsd/fld, needs the F/D extensions to assemble) for the per-process
 # FP context switch, and the embedded userland (fptest/newlibtest) is hard-float
 # lp64d — the kernel ABI must match. zifencei: ld.so.1's I-cache coherence
-# (fence.i) on the first-map path. Mirrors build-all.sh / build-scanout.sh.
+# (fence.i) on the first-map path. Mirrors build-scanout.sh.
 # -ffile-prefix-map: no build-host path (home directory) in the DWARF of what we ship.
 SRCROOT="$(cd ../../.. && pwd)"
 CFLAGS="-march=rv64gc_zifencei -mabi=lp64d -mcmodel=medany \
@@ -90,7 +90,7 @@ echo "== compile (freestanding, $TC) =="
 # (not uts/); uproc.c calls fb_open/fb_close/fb_ioctl/fb_mmap and startup.c
 # calls virtio_gpu_init/fb_init/fb_selftest, so BOTH must be linked or the
 # kernel has undefined fb_*/virtio_gpu_* symbols. -DGPU_IDENTITY_MAP: the uts
-# kernel reaches device MMIO through the identity/direct map (same as build-all).
+# kernel reaches device MMIO through the identity/direct map.
 RP64="$(cd "$(dirname "$0")/../../riscv-port/rp64/kernel" && pwd)"
 "$CC" $CFLAGS -DGPU_IDENTITY_MAP -I. -I"$RP64" -c "$RP64/virtio_gpu.c" -o virtio_gpu.o
 "$CC" $CFLAGS -DGPU_IDENTITY_MAP -I. -I"$RP64" -c "$RP64/fb.c"         -o fb.o
