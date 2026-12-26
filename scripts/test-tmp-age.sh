@@ -42,5 +42,66 @@ for g in atime mtime ctime; do
 	done
 done
 
+# A tree outside the aged directory that no run of the unmodified script may change.
+mkdir "$T/outside" "$T/outside/sub"; : > "$T/outside/f"; : > "$T/outside/sub/g"
+manifest() { (cd "$1" && find . | sort | perl -ne 'chomp; @s = lstat $_; print "$_ $s[1] $s[2] $s[7] $s[9]\n"'); }
+manifest "$T/outside" > "$T/outside.before"
+
+# 2. directories: removed only when empty and old by the times read before the descent
+for s in "$S" mutant; do
+	fresh; mkdir -p "$T/d/empty" "$T/d/a/b/c" "$T/d/full" "$T/d/youngdir"
+	: > "$T/d/full/old"; : > "$T/d/full/keep"; stamp m $LATER "$T/d/full/keep"; stamp m $LATER "$T/d/youngdir"
+	if [ "$s" = mutant ]; then
+		mutant dirage; age "$T/mutant.pl" $LATER
+		gone youngdir && ok "NEG without guard:dirage: the young empty directory is removed" || no "NEG without guard:dirage: still kept"
+	else
+		age "$s" $LATER
+		gone empty && ok "an empty old directory is removed" || no "empty old directory kept"
+		gone a && ok "nested empty old directories go in one pass" || no "nested empty directories kept"
+		kept full/keep && gone full/old && ok "a non-empty directory stays, its old file goes" || no "non-empty directory: wrong result"
+		kept youngdir && ok "an empty directory with a young mtime is kept" || no "young empty directory removed"
+		fresh; mkdir "$T/d/newdir"; stamp m $OLD "$T/d/newdir"; age "$s" $NOW
+		kept newdir && ok "an empty directory with an old mtime and a young ctime is kept" || no "directory young by ctime removed"
+	fi
+done
+
+# 3. symlinks are aged and unlinked as themselves, never followed
+for s in "$S" mutant; do
+	fresh; mkdir "$T/victim"; : > "$T/victim/f"
+	ln -s "$T/victim" "$T/d/vlink"
+	if [ "$s" = mutant ]; then
+		sed 's/= lstat(\$name)/= stat($name)/' "$S" > "$T/mutant.pl"; cmp -s "$S" "$T/mutant.pl" && no "no lstat to replace in $S"
+		age "$T/mutant.pl" $LATER
+		[ ! -e "$T/victim/f" ] && ok "NEG with stat for lstat: a file behind a directory symlink is removed" || no "NEG with stat for lstat: target survived"
+	else
+		ln -s "$T/outside/f" "$T/d/flink"; ln -s "$T/outside" "$T/d/dlink"; ln -s /nonexistent "$T/d/dangling"
+		age "$s" $LATER
+		gone flink && gone dlink && gone vlink && gone dangling && ok "old symlinks (to a file, to a directory, dangling) are unlinked" || no "an old symlink was kept"
+		[ -e "$T/victim/f" ] && ok "the directory a symlink points to is not entered" || no "symlink target removed"
+	fi
+	rm -r "$T/victim"
+done
+
+# 4. a directory replaced by a symlink between the lstat and the chdir is not acted in
+for g in "" cwd; do
+	fresh; mkdir "$T/d/sub" "$T/victim"; : > "$T/d/sub/f"; : > "$T/victim/f"
+	sed "s|^ *# test:swap.*|rename(\$name, \"\$name.real\") \\&\\& symlink(\"$T/victim\", \$name) or die;|" "$S" > "$T/swap.pl"
+	cmp -s "$S" "$T/swap.pl" && no "no test:swap line in $S"
+	[ -n "$g" ] && { grep -v "guard:$g\$" "$T/swap.pl" > "$T/mutant.pl"; mv "$T/mutant.pl" "$T/swap.pl"; }
+	age "$T/swap.pl" $LATER
+	[ -L "$T/d/sub" ] || no "the swap did not happen"
+	if [ -z "$g" ]; then
+		[ -e "$T/victim/f" ] && ok "swapped directory: nothing is removed where the symlink leads" || no "swapped directory: file outside removed"
+	else
+		[ ! -e "$T/victim/f" ] && ok "NEG without guard:cwd: the file where the symlink leads is removed" || no "NEG without guard:cwd: file survived"
+	fi
+	rm -r "$T/victim"
+done
+
+manifest "$T/outside" > "$T/outside.after"
+cmp -s "$T/outside.before" "$T/outside.after" && ok "nothing outside the aged directory changed" || no "the tree outside changed"
+: > "$T/outside/extra"; manifest "$T/outside" > "$T/outside.after"
+cmp -s "$T/outside.before" "$T/outside.after" && no "NEG: the outside comparison misses a change" || ok "NEG: the outside comparison sees a change"
+
 [ $bad = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $bad
