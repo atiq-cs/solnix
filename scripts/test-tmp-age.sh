@@ -98,6 +98,56 @@ for g in "" cwd; do
 	rm -r "$T/victim"
 done
 
+# 5. sockets and sticky-bit files are left alone however old
+for g in type sticky; do
+	for s in "$S" mutant; do
+		fresh
+		case $g in
+		type) perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0) && bind(S, sockaddr_un($ARGV[0])) or die "bind: $!"' "$T/d/keep" ;;
+		sticky) : > "$T/d/keep"; chmod 1644 "$T/d/keep" ;;
+		esac
+		if [ "$s" = mutant ]; then
+			mutant $g; age "$T/mutant.pl" $LATER
+			gone keep && ok "NEG without guard:$g: it is removed" || no "NEG without guard:$g: still kept"
+		else
+			age "$s" $LATER
+			kept keep && ok "an old entry protected by guard:$g (socket / sticky file) is kept" || no "guard:$g: entry removed"
+		fi
+	done
+done
+fresh; mkfifo "$T/d/fifo"; age "$S" $LATER
+gone fifo && ok "an old FIFO is removed" || no "old FIFO kept"
+
+# 6. a file under a BSD lock is kept; a file that is only held open is not
+for s in "$S" mutant; do
+	fresh; : > "$T/d/locked"; : > "$T/d/open"
+	perl -e 'use Fcntl ":flock"; open(F, "+<", $ARGV[0]) && flock(F, LOCK_EX) or die; open(G, "<", $ARGV[1]) or die; print "held\n"; $| = 1; sleep 60' \
+		"$T/d/locked" "$T/d/open" > "$T/held" & holder=$!
+	while [ ! -s "$T/held" ]; do sleep 1; done
+	if [ "$s" = mutant ]; then
+		mutant lock; age "$T/mutant.pl" $LATER
+		gone locked && ok "NEG without guard:lock: the locked file is removed" || no "NEG without guard:lock: still kept"
+	else
+		age "$s" $LATER
+		kept locked && ok "an old file under a BSD lock is kept" || no "locked file removed"
+		gone open && ok "an old file that is only held open is removed" || no "open file kept"
+	fi
+	kill $holder; wait $holder 2>/dev/null; rm "$T/held"
+done
+
+# 7. another file system mounted below the directory is not entered.  Needs the right to mount:
+# root on illumos, or `unshare -Urm sh scripts/test-tmp-age.sh` on Linux; skipped otherwise.
+fresh; mkdir "$T/d/mnt"
+if mount -F tmpfs swap "$T/d/mnt" 2> /dev/null || mount -t tmpfs none "$T/d/mnt" 2> /dev/null; then
+	: > "$T/d/mnt/f"; age "$S" $LATER
+	kept mnt/f && ok "an old file on a file system mounted below is kept" || no "file on the mounted file system removed"
+	mutant mount; age "$T/mutant.pl" $LATER
+	gone mnt/f && ok "NEG without guard:mount: it is removed" || no "NEG without guard:mount: still kept"
+	umount "$T/d/mnt"
+else
+	echo "skip the mount case: cannot mount here"
+fi
+
 manifest "$T/outside" > "$T/outside.after"
 cmp -s "$T/outside.before" "$T/outside.after" && ok "nothing outside the aged directory changed" || no "the tree outside changed"
 : > "$T/outside/extra"; manifest "$T/outside" > "$T/outside.after"
