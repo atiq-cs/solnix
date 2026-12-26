@@ -73,6 +73,7 @@
   ./config/pam.nix
   ./config/shell-environment.nix
   ./config/nix.nix
+  ./config/nix-gc.nix
   ./config/community/options.nix
   ./config/community/census.nix
   ./config/community/cache-proxy.nix
