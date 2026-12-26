@@ -35,6 +35,12 @@ loader's "Booting..." on a Nitro VM; the v4 objects carry the fixes (src/aarch64
 and the patch dirs it builds on; kernel.nix names them).  kmods-v4 is a fixed-output input pinned by sha256
 (0fc6626c85f0616c717ffe9ae44a25a07049951cb9c0613ee4713b34cd8b4d9e), like the proto itself, and is not hosted yet.
 
+kernel.nix also appends `pci-class-priorities=0x20000,0xff0000,7;` to `kernel/drv/ena.conf`, which runs ena's
+interrupts at level 7 instead of 6.  On Graviton3 (m7g) an MSI-X interrupt at an even level can interrupt its own
+handler, and the stock image panicked within seconds of network traffic (`cpu_intr_actv`, armv8/os/intr.c:257);
+Graviton2 is not affected.  The line is a stopgap for a gicv3_its fix that is written but not built
+(src/aarch64-arm64-gate-patches/g3-lpi-prio-20261225); it goes away with kmods-v4.
+
 The exit is a from-source aarch64 kernel: the aarch64 twin of pkgs/illumos/kernel-nd.nix, building the arm64-gate tree
 at the proto's rev 6cd2521c1e with those patch dirs turned into patch files, under a cross toolchain that is itself a
 store input.  When it lands, kernel.nix uses its output instead of kmods-v4, and the image is boot-tested on a Graviton

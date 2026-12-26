@@ -1,12 +1,14 @@
 # aarch64/kernel.nix -- the aarch64 kernel slice a solnix system boots (pkgs.solnix.kernel on aarch64; x86 builds its
 # kernel from source, ../kernel-nd.nix).
 #
-# Two parts:
+# Three parts:
 #   * the gate proto's kernel trees: kernel/, usr/kernel/, platform/ (armv8 and the QEMU/RPi4 platform dirs bootadm's
 #     filelist names), and boot/ (loader64.efi, forth, fonts, bootadm's create_ramdisk and extract_boot_filelist);
 #   * kmods-v4 laid over them: nine kernel objects (unix genunix wc ena rootnex nvme gicv3_its ecam pcierc) that the
 #     September proto lacks fixes for.  Without them a Graviton VM stops after the loader's "Booting..." and metal
-#     loses ena0 on the first reboot.
+#     loses ena0 on the first reboot;
+#   * one line appended to kernel/drv/ena.conf, which moves ena from interrupt level 6 to 7 (the Graviton3 stopgap
+#     below).
 #
 # XXX kmods-v4 is a binary stopgap, a fixed-output input pinned by sha256 like the proto itself, until the aarch64
 # kernel builds from source here (docs/aarch64-ec2-image.md, "The kernel").  Provenance: built 2026-10-30 by the
@@ -48,6 +50,17 @@ derivation {
       cp "$W/$f" "$out/$f"; n=$((n+1))
     done
     [ "$n" = 9 ] || { echo "FATAL: kmods-v4 laid $n objects, want 9" >&2; exit 1; }
+    # XXX Graviton3 stopgap.  A Graviton3 (m7g) does not hold off an MSI-X interrupt (LPI) whose priority has bit 3 set
+    # with a priority mask of the same value; Graviton2 does.  The kernel's priority, 0xF8 - 8 * level, sets that bit
+    # at every even level, and ena runs at 6 (the PCI network class default), so under network traffic ena's handler
+    # is re-entered at its own level and the kernel panics (cpu_intr_actv, armv8/os/intr.c:257).  Level 7 has the bit
+    # clear.  The property is ena.conf's because ena's are the only MSI-X interrupts at an even level on an EC2 instance
+    # (nvme runs at 5).  Drop the line when gicv3_its itself picks a safe LPI priority (the p14 patch,
+    # src/aarch64-arm64-gate-patches/g3-lpi-prio-20261225).  NB: scripts/solnix-mtu.sh rewrites this file and keeps
+    # every line that does not start with "mtu".
+    C="$out/kernel/drv/ena.conf"
+    [ -f "$C" ] || { echo "FATAL: the proto ships no kernel/drv/ena.conf" >&2; exit 1; }
+    echo 'pci-class-priorities=0x20000,0xff0000,7;' >> "$C"
     # bootadm runs these two as root; their #!/bin/ksh -p becomes #!/usr/bin/env ksh, as ../kernel-nd.nix does.
     B="$out/boot/solaris/bin"
     for f in create_ramdisk extract_boot_filelist; do
