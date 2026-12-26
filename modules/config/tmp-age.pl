@@ -64,6 +64,7 @@ sub locked {
 # Walk the current directory, which the caller has verified.  Every name used
 # in a system call is a single component relative to it; $path is for messages.
 sub walk {
+    no warnings 'recursion';
     my ($path, $depth) = @_;
     opendir(my $dh, '.') or do { warn "tmp-age: opendir $path: $!\n"; return; };
     my @names = grep { $_ ne '.' && $_ ne '..' } readdir($dh);
@@ -72,7 +73,7 @@ sub walk {
         # Never cross into another file system mounted below the directory.
         next if $st[0] != $topdev;    # guard:mount
         if (S_ISDIR($st[2])) {
-            next if $depth >= 256;
+            next if $depth >= 256;    # as systemd; each level holds one open directory
             walk("$path$name/", $depth + 1) if entered($name, \@st);
             chdir($dh) or die "tmp-age: cannot return to $path: $!\n";
             # A directory goes only when empty, and old by the times read
