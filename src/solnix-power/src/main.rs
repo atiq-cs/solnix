@@ -1,7 +1,8 @@
 //! solnix-power: org.freedesktop.UPower (battery, AC, display device) and org.freedesktop.UPower.PowerProfiles for
 //! COSMIC 1.11 (Settings > Power, the battery applet, cosmic-settings-daemon, cosmic-idle), over illumos acpi_drv
-//! kstats and /etc/power.conf. What COSMIC reads and why: docs/solnix-power.md. Read-only until a client sets
-//! ActiveProfile, which only root or a member of the seat group may do (may_change). MIT. Runs as root under SMF.
+//! kstats and /etc/power.conf. What COSMIC reads and why: docs/solnix-power.md. At start it puts power.conf in the
+//! stored profile (balanced with none stored: restore); after that it writes only when a client sets ActiveProfile,
+//! which only root or a member of the seat group may do (may_change). MIT. Runs as root under SMF.
 //! On a ThinkPad with tphkey's keyboard light it also serves org.freedesktop.UPower.KbdBacklight (kbd.rs).
 mod kbd;
 mod sys;
@@ -35,12 +36,15 @@ pub trait Backend: Send + Sync {
     fn read_conf(&self) -> Option<String>;
     /// Write power.conf and apply it (pmconfig). Only called for an allowed caller's profile change.
     fn apply_conf<'a>(&'a self, conf: &'a str) -> Fut<'a, bool>;
+    /// The profile chosen last, kept in /var/lib, which every boot environment shares (docs/design-var-state.md).
+    fn load_profile(&self) -> Option<String>;
+    fn store_profile(&self, profile: &str);
     fn caller_uid<'a>(&'a self, conn: &'a Connection, sender: &'a str) -> Fut<'a, fdo::Result<u32>>;
     fn lid_present(&self) -> bool;
     fn user_in_group(&self, uid: u32, gid: u32) -> bool;
 }
 
-pub struct Real { pub conf: std::path::PathBuf }
+pub struct Real { pub conf: std::path::PathBuf, pub state: std::path::PathBuf }
 impl Backend for Real {
     fn read_power(&self) -> Fut<'_, sys::Power> { Box::pin(sys::read_power()) }
     fn read_conf(&self) -> Option<String> { std::fs::read_to_string(&self.conf).ok() }
@@ -54,6 +58,11 @@ impl Backend for Real {
             if std::fs::rename(&tmp, &self.conf).is_err() { let _ = std::fs::remove_file(&tmp); return false; }
             sys::run(&["pmconfig"], 30).await.is_some()
         })
+    }
+    fn load_profile(&self) -> Option<String> { std::fs::read_to_string(&self.state).ok() }
+    fn store_profile(&self, profile: &str) {
+        if let Some(d) = self.state.parent() { let _ = std::fs::create_dir_all(d); }
+        if let Err(e) = std::fs::write(&self.state, format!("{profile}\n")) { eprintln!("solnix-power: cannot store the profile in {}: {e}", self.state.display()); }
     }
     fn caller_uid<'a>(&'a self, conn: &'a Connection, sender: &'a str) -> Fut<'a, fdo::Result<u32>> {
         Box::pin(async move {
@@ -190,9 +199,11 @@ impl Profiles {
         may_change(&self.0, hdr.as_ref().ok_or_else(|| fdo::Error::Failed("no header".into()))?).await?;
         if !sys::PROFILES.contains(&profile.as_str()) { return Err(fdo::Error::InvalidArgs(format!("no profile {profile}"))); }
         let conf = self.0.be.read_conf().ok_or_else(|| fdo::Error::Failed("cannot read /etc/power.conf".into()))?;
-        if sys::profile_of(&conf) == profile { *self.0.profile.lock().await = profile; return Ok(()); }
-        let new = sys::set_profile(&conf, &profile).ok_or_else(|| fdo::Error::InvalidArgs(profile.clone()))?;
-        if !self.0.be.apply_conf(&new).await { return Err(fdo::Error::Failed("pmconfig failed (power.conf kept the new line; see svcs -x power)".into())); }
+        if sys::profile_of(&conf) != profile {
+            let new = sys::set_profile(&conf, &profile).ok_or_else(|| fdo::Error::InvalidArgs(profile.clone()))?;
+            if !self.0.be.apply_conf(&new).await { return Err(fdo::Error::Failed("pmconfig failed (power.conf kept the new line; see svcs -x power)".into())); }
+        }
+        self.0.be.store_profile(&profile);
         *self.0.profile.lock().await = profile;
         Ok(())
     }
@@ -246,13 +257,24 @@ async fn poll(ctx: &Arc<Ctx>) {
     }
 }
 
+/// Start in the stored profile, or in balanced with none stored, as power-profiles-daemon does: this boot environment's
+/// power.conf is its own copy, so it is made to say so when it says otherwise. Returns what power.conf says after.
+async fn restore(be: &dyn Backend) -> String {
+    let want = sys::start_profile(be.load_profile().as_deref());
+    if let Some(new) = be.read_conf().filter(|c| sys::profile_of(c) != want).and_then(|c| sys::set_profile(&c, want)) {
+        if !be.apply_conf(&new).await { eprintln!("solnix-power: could not start in the {want} profile (see svcs -x power)"); }
+    }
+    be.read_conf().map(|c| sys::profile_of(&c).to_string()).unwrap_or("balanced".into())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = std::env::args().any(|a| a == "--session");
     let conn = if session { zbus::connection::Builder::session()? } else { zbus::connection::Builder::system()? }.build().await?;
-    let be = Real { conf: std::env::var("SOLNIX_POWER_CONF").unwrap_or("/etc/power.conf".into()).into() };
+    let be = Real { conf: std::env::var("SOLNIX_POWER_CONF").unwrap_or("/etc/power.conf".into()).into(),
+                    state: std::env::var("SOLNIX_POWER_STATE").unwrap_or("/var/lib/solnix-power/profile".into()).into() };
     let power = be.read_power().await;
-    let profile = be.read_conf().map(|c| sys::profile_of(&c).to_string()).unwrap_or("balanced".into());
+    let profile = restore(&be).await;
     let n = power.batteries.len();
     let ctx = Arc::new(Ctx { p: Mutex::new(power), profile: Mutex::new(profile), conn: conn.clone(), be: Box::new(be),
                              console_gid: group_gid(&std::env::var("SOLNIX_POWER_GROUP").unwrap_or("seat".into())) });

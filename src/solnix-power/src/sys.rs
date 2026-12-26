@@ -131,6 +131,12 @@ pub fn set_profile(conf: &str, profile: &str) -> Option<String> {
     Some(out.join("\n") + "\n")
 }
 
+/// The profile to start in: the stored choice, else balanced. power-profiles-daemon does the same with the Profile key
+/// of /var/lib/power-profiles-daemon/state.ini (apply_configuration(); active_profile starts as balanced).
+pub fn start_profile(stored: Option<&str>) -> &'static str {
+    PROFILES.into_iter().find(|p| Some(*p) == stored.map(str::trim)).unwrap_or("balanced")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +183,12 @@ acpi_drv:0:battery BST0:bst_voltage\t16227\nacpi_drv:0:power:supported_battery_c
         assert_eq!(set_profile(&set_profile(stock, "performance").unwrap(), "balanced").unwrap(), stock);
         assert!(set_profile(stock, "turbo").is_none());
         assert_eq!(profile_of(&set_profile("autopm default\n", "performance").unwrap()), "performance");   // no cpupm line: appended
+    }
+    #[test]
+    fn stored_choice_else_balanced() {
+        assert_eq!(start_profile(Some("performance\n")), "performance");
+        assert_eq!(start_profile(Some("power-saver")), "power-saver");
+        // nothing stored, an empty or torn file, a name that is not a profile: balanced
+        for s in [None, Some(""), Some("perform"), Some("turbo\n"), Some("performance balanced\n")] { assert_eq!(start_profile(s), "balanced", "{s:?}"); }
     }
 }
