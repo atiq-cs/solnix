@@ -53,12 +53,14 @@ sub entered {
 # A file that is merely open is not protected.  The open cannot follow a
 # symlink or block on a FIFO swapped in after the lstat, and the handle must be
 # the file lstat saw.  A file that cannot be opened counts as not locked.
+# illumos grants flock(LOCK_EX) on a read-only descriptor (F_FLOCK goes through
+# ofdlock(), which checks the open mode only for F_OFD_SETLK), as Linux does.
 sub locked {
     my ($name, $st) = @_;
     sysopen(my $fh, $name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or return 0;
     my @in = stat($fh);
     return 1 unless @in && $in[0] == $st->[0] && $in[1] == $st->[1];
-    return !flock($fh, LOCK_SH | LOCK_NB);
+    return !flock($fh, LOCK_EX | LOCK_NB);
 }
 
 # Walk the current directory, which the caller has verified.  Every name used

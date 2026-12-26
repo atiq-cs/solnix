@@ -10,7 +10,7 @@
 set -u
 F=${1:-$(cd "$(dirname "$0")/.." && pwd)}; S=$F/modules/config/tmp-age.pl
 T=$(mktemp -d) || exit 1
-trap 'chmod -R u+rwx "$T"; rm -r "$T"' EXIT
+trap 'rm -r "$T"' EXIT
 bad=0
 ok() { echo "ok   $*"; }
 no() { echo "FAIL $*"; bad=1; }
@@ -21,7 +21,7 @@ LATER=$((NOW + 40 * DAY))     # seen from here, everything made now is 40 days o
 OLD=$(perl -e 'print time - 40 * 86400')
 # stamp <a|m> <epoch> <file>: set one timestamp, portably (no touch -d on illumos)
 stamp() { perl -e '($w,$t,$f)=@ARGV; @s=lstat $f; utime($w eq "a" ? $t : $s[8], $w eq "m" ? $t : $s[9], $f) or die' "$@"; }
-fresh() { [ -d "$T/d" ] && { chmod -R u+rwx "$T/d"; rm -r "$T/d"; }; mkdir "$T/d"; }
+fresh() { [ -d "$T/d" ] && rm -r "$T/d"; mkdir "$T/d"; }
 age() { perl "$1" --now "$2" "$T/d" "$AGE" > "$T/log" 2>&1; }
 mutant() { grep -v "guard:$1\$" "$S" > "$T/mutant.pl"; cmp -s "$S" "$T/mutant.pl" && no "no guard:$1 line in $S"; }
 gone() { [ ! -e "$T/d/$1" ] && [ ! -L "$T/d/$1" ]; }
@@ -125,9 +125,10 @@ gone fifo && ok "an old FIFO is removed" || no "old FIFO kept"
 
 # 6. a file under a BSD lock is kept; a file that is only held open is not
 for s in "$S" mutant; do
-	fresh; : > "$T/d/locked"; : > "$T/d/open"
-	perl -e 'use Fcntl ":flock"; open(F, "+<", $ARGV[0]) && flock(F, LOCK_EX) or die; open(G, "<", $ARGV[1]) or die; print "held\n"; $| = 1; sleep 60' \
-		"$T/d/locked" "$T/d/open" > "$T/held" & holder=$!
+	fresh; : > "$T/d/locked"; : > "$T/d/open"; : > "$T/d/shared"
+	perl -e 'use Fcntl ":flock"; open(F, "+<", $ARGV[0]) && flock(F, LOCK_EX) or die; open(G, "<", $ARGV[1]) or die;
+		open(H, "<", $ARGV[2]) && flock(H, LOCK_SH) or die; print "held\n"; $| = 1; sleep 60' \
+		"$T/d/locked" "$T/d/open" "$T/d/shared" > "$T/held" & holder=$!
 	while [ ! -s "$T/held" ]; do sleep 1; done
 	if [ "$s" = mutant ]; then
 		mutant lock; age "$T/mutant.pl" $LATER
@@ -135,7 +136,11 @@ for s in "$S" mutant; do
 	else
 		age "$s" $LATER
 		kept locked && ok "an old file under a BSD lock is kept" || no "locked file removed"
+		kept shared && ok "an old file under a shared lock, taken on a read-only descriptor, is kept" || no "file under a shared lock removed"
 		gone open && ok "an old file that is only held open is removed" || no "open file kept"
+		sed 's/LOCK_EX | LOCK_NB/LOCK_SH | LOCK_NB/' "$S" > "$T/mutant.pl"; cmp -s "$S" "$T/mutant.pl" && no "no LOCK_EX probe in $S"
+		: > "$T/d/locked"; age "$T/mutant.pl" $LATER
+		kept locked && gone shared && ok "NEG probing with a shared lock: the file under a shared lock is removed" || no "NEG probing with a shared lock: wrong result"
 	fi
 	kill $holder; wait $holder 2>/dev/null; rm "$T/held"
 done

@@ -58,9 +58,6 @@ To keep something in `/var/tmp`, hold a lock on it, or put it somewhere else.
   solnix default, listing never did).
 - Every socket is kept.  systemd keeps only those listed as live in `/proc/net/unix`; illumos
   has no such list.
-- The lock probe takes a shared lock where systemd takes an exclusive one, because illumos
-  refuses an exclusive `flock()` on a descriptor opened read-only.  A file whose holder has
-  only a shared lock is therefore not seen as locked.
 - The pass runs at normal I/O priority; systemd runs it in the idle I/O class.
 
 ## Why a perl script and not find
