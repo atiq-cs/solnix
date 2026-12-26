@@ -421,6 +421,15 @@ let
       beadm list 2>&1 || true
     }
 
+    # NixOS drops the boot entries of deleted generations whenever it installs the bootloader; here that
+    # is their BEs (reap-be.sh).  NB: BEFORE do_boot, never after it.  do_boot moves the boot default to
+    # the new BE, and reap-be must have seen the old default while it still carried the flag, to keep it
+    # as the BE to go back to (measured without: `beadm activate <old default>` found it gone).
+    # Not fatal: a BE too many is no reason to refuse a new generation.
+    reap_bes() { /sbin/sh ${reapBe} || echo "WARNING: reap-be failed (above)" >&2; }
+    # After do_boot: the new BE gets its GC root.  This destroys nothing.
+    root_bes() { /sbin/sh ${reapBe} roots || echo "WARNING: reap-be roots failed (above)" >&2; }
+
     # switch and test end in set_current_system; refuse a bad target before
     # activating it, not after.
     case "$action" in switch|test) require_system_toplevel "$target" ;; esac
@@ -429,7 +438,9 @@ let
       switch)
         do_activate "$target"
         set_current_system "$target"
+        reap_bes
         do_boot "$target"
+        root_bes
         # SMF services and swap reconcile live (do_activate); users, /etc, the
         # hostname and /etc/project are staged into the new BE and apply at the
         # next boot, not now.  Say so rather than claim the whole generation is live.
@@ -444,7 +455,9 @@ let
         echo "==   users, /etc, the hostname and /etc/project are NOT applied by test (no new BE) =="
         ;;
       boot)
+        reap_bes
         do_boot "$target"
+        root_bes
         ;;
       list-generations|list)
         list_generations
@@ -731,6 +744,8 @@ let
   # install-be (IFACE-1): populate a BE from this toplevel. One script, called by
   # lib/make-be.nix, scripts/solnix-install and do_boot below.
   installBe = pkgs.writeScript "solnix-install-be" (builtins.readFile ./install-be.sh);
+  # Destroys the BE of a deleted generation and roots what the remaining BEs need (./reap-be.sh).
+  reapBe = pkgs.writeScript "reap-be" (builtins.readFile ./reap-be.sh);
   # The declared SMF state (every smf.services instance and its enable) and the step that makes it win over the
   # repository's (./smf-declared.sh), for activate and for install-be on a cloned BE.
   smfDeclaredList = pkgs.writeText "solnix-smf-declared" (concatStringsSep "" (mapAttrsToList (_: svc:
@@ -817,6 +832,7 @@ let
     ln -s ${solnixRebuild}                            $out/bin/solnix-rebuild
     ln -s ${solnixInstall}                            $out/bin/solnix-install
     ln -s ${installBe}                                $out/bin/install-be
+    ln -s ${reapBe}                                   $out/bin/reap-be
     ln -s ${smfDeclared}                              $out/bin/smf-declared
     ln -s ${smfDeclaredList}                          $out/smf-declared
     # kernel + platform: stable-named entrypoints into systemPath (the closure
@@ -986,6 +1002,20 @@ in
       type = types.package;
       description = "The solnix-generate-config tool (nixos-generate-config analog).";
     };
+  };
+
+  # reap-be destroys only a BE that had no flag when the machine booted.  This writes that record, on
+  # tmpfs, as soon as the local file systems are there; milestone/multi-user waits for it, and reap-be
+  # writes no record once that milestone is online, when the default may have been moved by hand.
+  config.smf.services.solnix-be-record = {
+    enable = true;
+    category = "site";
+    description = "solnix record of the boot environments at boot (reap-be)";
+    model = "transient";
+    requires = [ "svc:/system/filesystem/local:default" ];
+    dependents = [ "svc:/milestone/multi-user:default" ];
+    start = { exec = "/sbin/sh ${reapBe} note"; timeoutSeconds = 60; };
+    stop.exec = ":true";
   };
 
   config.system.build = {
