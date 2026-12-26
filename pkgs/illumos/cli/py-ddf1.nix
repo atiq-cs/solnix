@@ -136,6 +136,6 @@ in rec {
     dependencies = [ filelock fsspec httpx packaging pyyaml tqdm typer typing-extensions ];
     pythonImportsCheck = [ "huggingface_hub" ];
     # The CLI reports its version without network or auth.
-    check = chk ''"$out/bin/hf" version'' "1\\.16\\.0";
+    check = chk ''HOME="$W" "$out/bin/hf" version'' "1\\.16\\.0";
   };
 }
