@@ -31,7 +31,7 @@ let
     samu -C _b install
   '';
   # GObject introspection, as desktop/gtk and apps/ build glib, pango and gtk4: the GIRs of every dep on XDG_DATA_DIRS
-  giSh = ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
+  giSh = ''export HOME="$W" XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
   # .pc Requires.private chains (glib -> pcre2/libffi, freetype -> png/bz2/brotli): link-time lookups only
   pcPriv = [ pcre2 libffi zlib libpng libjpeg-turbo bzip2 base.nixChain.brotli expat graphics.pixman ];
   # gst-launch/gst-inspect over this build's plugins only: GST_PLUGIN_SYSTEM_PATH_1_0 is the deps' plugin dirs and ours, the

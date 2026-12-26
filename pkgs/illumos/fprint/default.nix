@@ -40,7 +40,7 @@ let
     samu -C _b install
   '';
   # GObject introspection: g-ir-scanner on PATH and the deps' GIRs on XDG_DATA_DIRS (desktop/gtk/base.nix giEnv)
-  giSh = ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
+  giSh = ''export HOME="$W" XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
   # .pc Requires.private chains (glib -> pcre2/libffi, cairo -> png/freetype/fontconfig/pixman, freetype -> brotli/bz2)
   pcPriv = [ pcre2 libffi zlib gtk.libpng gtk.freetype gtk.fontconfig graphics.pixman graphics.expat
              base.nixChain.brotli base.nixChain.bzip2 ];

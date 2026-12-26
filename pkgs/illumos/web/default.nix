@@ -31,7 +31,7 @@ TPROG
   '';
   # GObject introspection, as apps/default.nix: g-ir-scanner on PATH and the deps' GIRs on XDG_DATA_DIRS
   giNative = [ gtk.gobject-introspection ];
-  giSh = "\n" + ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
+  giSh = "\n" + ''export HOME="$W" XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
   fetch = url: sha256: { inherit url sha256; };
   # a patch or data file, fetched once by Nix (a builtin:fetchurl FOD), by sha256
   fetchFile = url: sha256: import <nix/fetchurl.nix> { inherit url sha256; };

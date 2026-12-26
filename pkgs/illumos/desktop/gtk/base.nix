@@ -23,7 +23,9 @@ rec {
   giBool = if gi then "true" else "false";
   # The shell line a GIR-building recipe runs: g-ir-scanner and g-ir-compiler find the GIRs of the recipe's deps (glib's
   # GLib-2.0, harfbuzz's HarfBuzz-0.0, ...) through XDG_DATA_DIRS, as NixOS's gobject-introspection setup hook sets it.
-  giEnv = ''export XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
+  # HOME is the build directory: g-ir-scanner makes ~/.cache/g-ir-scanner and ~/.local/share, and a builder running as root
+  # with no sandbox would create Nix's /homeless-shelter there, after which nix refuses every build.
+  giEnv = ''export HOME="$W" XDG_DATA_DIRS="$(for d in $depsArg $linkDepsArg; do printf '%s/share:' "$d"; done)"'';
   # freetype2.pc Requires.private zlib/libpng/libbrotlidec: pkg-config needs them to answer at all (link time only)
   ftPriv = [ zlib libpng nixChain.brotli nixChain.bzip2 ];
 
