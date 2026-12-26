@@ -1,0 +1,59 @@
+# E8 on m7g.large: ena PIL set to 8 through ena.conf (LPI priority 0xB8, PMR at its own level 0xB8), reboot, one network stream started 03:35:02Z
+## before load
+03:34:39 03:34:39    up 1 min(s) cpu=Neoverse-V1 panics=0
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,8;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil8 8195:ena_io_intr:pil8 8196:ena_io_intr:pil8 
+ffff8004293fa000:  d1 d1 b9 b9 b9 00 00 00  00 00 00 00 00 00 00 00
+c0L5=6447 c1L5=0 c0L6=0 c1L6=0 c0L7=0 c1L7=0 
+## stream
+stream 1 rc=255 03:37:23
+NETLOAD_DONE
+## after (two panics: 03:35:28 cpu0, 03:36:04 cpu1)
+03:38:29 03:38:29    up 2 min(s) cpu=Neoverse-V1 panics=2
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,8;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil8 8195:ena_io_intr:pil8 8196:ena_io_intr:pil8 
+ffff8004293fa000:  d1 d1 b9 b9 b9 00 00 00  00 00 00 00 00 00 00 00
+c0L5=14587 c1L5=0 c0L6=0 c1L6=0 c0L7=0 c1L7=0 
+Dec 26 03:35:57 solnix savecore: [ID 570001 auth.error] reboot after panic: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+Dec 26 03:36:04 solnix ^Mpanic[cpu1]/thread=ffff80004f91ec20: 
+Dec 26 03:36:04 solnix genunix: [ID 403854 kern.notice] assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+Dec 26 03:36:35 solnix savecore: [ID 570001 auth.error] reboot after panic: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+    358612992 Dec 26 02:59 vmdump.7
+    354418688 Dec 26 03:00 vmdump.8
+    295501824 Dec 26 03:02 vmdump.9
+## newest dump (vmdump.10)
+wrote 3 entries
+latest dump: 10
+ipool/var/crash       9.20G  2.87G      3.07G    49%    /var/crash
+wrote 0 entries
+== panic lines since 02:58
+Dec 26 03:35:28 solnix ^Mpanic[cpu0]/thread=ffff8000
+Dec 26 03:36:04 solnix ^Mpanic[cpu1]/thread=ffff8000
+289472512 Dec 26 02:32 vmdump.4
+305201152 Dec 26 02:47 vmdump.5
+316014592 Dec 26 02:47 vmdump.6
+358612992 Dec 26 02:59 vmdump.7
+354418688 Dec 26 03:00 vmdump.8
+295501824 Dec 26 03:02 vmdump.9
+== dump 10
+image uuid: f4563a0a-c57f-478d-9e5c-e0b2be03fcb1
+panic message: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+             cpu                1
+          thread ffff80004f91ec20
+              x4             2003
+             x24                8
+t_flag = 0x809
+t_pil = 0x8
+t_intr = 0xffff80043318cc20
+cpu_id = 0 cpu_intr_actv = 0x18000 cpu_base_spl = 0 cpu_m.mcpu_pri = 0xe cpu_id = 0x1 cpu_intr_actv = 0x100 cpu_base_spl = 0 cpu_m.mcpu_pri = 0xc 
+8192      LPI       edge      5         nvme_intr                     nvme#0
+8193      LPI       edge      5         nvme_intr                     nvme#0
+8194      LPI       edge      8         ena_admin_intr                ena#0
+8195      LPI       edge      8         ena_io_intr                   ena#0
+8196      LPI       edge      8         ena_io_intr                   ena#0
+== frames
+dispatch_hardint+0x34 intr_thread_prolog+0x164 do_interrupt+0x120 from_current_el_irq_handler+0x8c dispatch_hardint+0x34 dispatch_hardint+0x20 dispatch_hardint+0x34 switch_sp_and_call+0x10 
+== intr_thread_prolog frame (fp lr cpu rp pil x19 intid newipl iar rp)
+0xffff80004f91ea50 do_interrupt+0x120 0xffff800430293800 0xffff80004f91eaa0 8 0xffff800430293800 0x2003 8 0x2003 0xffff80004f91eaa0 
+running-handler frame (lr ack oldipl):
+switch_sp_and_call+0x10 0x2004 0 

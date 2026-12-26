@@ -1,0 +1,10 @@
+# rate test of the config stopgap on m7g.large: ena PIL 7 through ena.conf; 8 x (reboot, 60 s network stream)
+# pre = time, uptime, cpu, panic lines in the current messages file (2 = the E8 ones, from before this test), ena levels, vmdump count; post = uptime, level-7 interrupt count this boot, vmdump count
+run 1 | pre: 03:46:08 03:46:08    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:47:10    up 1 min(s) L7=94693 11 
+run 2 | pre: 03:48:11 03:48:11    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:49:12    up 1 min(s) L7=83896 11 
+run 3 | pre: 03:50:13 03:50:13    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:51:15    up 1 min(s) L7=95712 11 
+run 4 | pre: 03:52:15 03:52:15    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:53:16    up 1 min(s) L7=92526 11 
+run 5 | pre: 03:54:17 03:54:17    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:55:18    up 1 min(s) L7=88157 11 
+run 6 | pre: 03:56:20 03:56:20    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:57:21    up 1 min(s) L7=88265 11 
+run 7 | pre: 03:58:23 03:58:23    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 03:59:24    up 1 min(s) L7=81288 11 
+run 8 | pre: 04:00:24 04:00:24    up 0 min(s) cpu=Neoverse-V1 panics=2 ena=pil7x3  11  | stream rc=137 | post: 04:01:25    up 1 min(s) L7=96592 11 
