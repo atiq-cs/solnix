@@ -103,9 +103,9 @@ pub async fn read_power() -> Power {
 pub fn lid_present() -> bool { Path::new("/devices/pseudo/acpi_drv@0:lid").exists() }
 
 // ---- power profiles over /etc/power.conf --------------------------------------------------------------------------
-// performance: `cpupm disable` (full clock); balanced: `cpupm enable` (the stock event mode); power-saver:
-// `cpupm enable poll-mode` with `cpu-threshold 1s` (the stock threshold; poll-mode lowers clocks on a timer rather
-// than on events). pmconfig(8) applies the file.
+// performance: `cpupm disable` (every core held at its top P-state, idle or not: docs/solnix-power.md); balanced:
+// `cpupm enable` (the stock event mode); power-saver: `cpupm enable poll-mode` with `cpu-threshold 1s` (the stock
+// threshold; poll-mode lowers clocks on a timer rather than on events). pmconfig(8) applies the file.
 pub const PROFILES: [&str; 3] = ["power-saver", "balanced", "performance"];
 
 pub fn profile_of(conf: &str) -> &'static str {

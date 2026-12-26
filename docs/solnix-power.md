@@ -64,6 +64,48 @@ in balanced the first time this version runs.
 A boot environment whose generation predates the stored profile runs its own, older solnix-power, which reads only
 that boot environment's power.conf.  A rollback into one gets whatever its cpupm line says.
 
+## What performance does to an idle machine
+
+`cpupm disable` reaches the kernel as PM_STOP_CPUPM (cmd/power/handlers.c).  From event mode that is
+cpupm_set_policy(CPUPM_POLICY_DISABLED) (uts/common/io/pm.c, uts/common/os/cpu_pm.c): every CPU of every active power
+domain is moved to its fastest P-state (the first in the firmware's `_PSS`, or the one `_PPC` caps it at), and from
+then on cpupm_utilization_event() returns at once, so nothing lowers a CPU that goes idle.  A boot that finds
+`cpupm disable` in power.conf never leaves that policy, which is the kernel's initial one.  `cpupm enable` is the
+elastic policy in the same file: a domain goes to its fastest P-state when a thread starts to run in it and to its
+slowest when it goes idle.  After four bursts in a row shorter than 400 us it stops raising the domain, until a
+thread runs to the end of its time slice or four bursts in a row last longer.  power.conf has nothing between the
+two: handlers.c knows `disable`, `enable`, `enable event-mode` and `enable poll-mode`.  The 400 us is the kernel
+variable cpupm_tw_gov_interval, read once, when event mode first starts; at 0 the rule never applies and every burst
+is raised.  It is one setting for every profile (/etc/system), not something a profile can switch.  The files named
+here are the same at the gate revision solnix builds (pkgs/illumos/gate.nix).
+
+One session on the X1 Extreme Gen 5 (2026-12-25, on AC, 93% idle, 20 CPUs): under performance the CPU package read
+92 to 98 C, the fan ran at 3960 rpm and every CPU's current_clock_Hz was 2500 or 2901 MHz.  From 30 s after a change
+to balanced, eight of nine samples over three minutes read 63 to 67 C (one read 76 C), the fan fell to 2280 rpm and
+15 to 19 CPUs were at 400 MHz.  Three hours later, on balanced at load 4.4, it read 80 to 93 C, which the policy
+predicts: a busy domain runs at its fastest P-state under both.  current_clock_Hz is the P-state last asked for
+(speedstep.c sets it at each transition), not a measured clock.
+
+power-profiles-daemon never holds the clock up.  Its performance profile sets the firmware's platform profile where
+there is one (src/ppd-driver-platform-profile.c) and, on Intel, the energy-performance preference or bias, leaving
+the governor on `powersave` (src/ppd-driver-intel-pstate.c).  A machine with neither gets no performance profile at
+all (the placeholder driver).  illumos has no such knob at run time: cpupm_intel.c writes IA32_ENERGY_PERF_BIAS once
+per CPU, at start, from cpupm_iepb_policy, which is 0, the value power-profiles-daemon uses for performance (its
+balanced on AC is 6).
+
+The mapping is unchanged, because what would replace it is the balanced line, and whether that loses anything is not
+measured.  Not yet measured on hardware (an EC2 guest has no P-states):
+
+- whether performance finishes any work sooner than balanced: time one job of short bursts (the case the 400 us
+  rule slows) and one that keeps a CPU busy, under each, several times in turn.  If it does not, drop the profile, as
+  power-profiles-daemon does where it has no driver for it.  If only the bursts lose, try balanced with
+  `set cpupm_tw_gov_interval = 0`;
+- how deep idle CPUs sleep under each: `kstat -p cpu_info:::supported_max_cstates cpu_info:::current_cstate`, and the
+  time per C-state from the sdt probe `idle-state-transition` (what powertop(8) reads).  If they stop at C1, the idle
+  heat may be the C-states' to fix and not the profile's.  That is a guess until this is read;
+- the watts: `kstat -p 'acpi_drv:0:battery BST0:bst_rate'` on battery, idle, five minutes per profile;
+- whether `set cpupm_iepb_policy = 6` in /etc/system cools the loaded case, which no profile changes today.
+
 ## Not in this version
 
 The lid state (LidIsClosed is always false; the lid node is acpi_drv's ioctl, not a kstat), charge thresholds,
