@@ -364,7 +364,12 @@
         # the native sparcv9 set (pkgs/illumos/sparcv9: lixu, sun's zone), for drv_for on lixu: the libc slice and the seed zlib so far
         sparcv9-solaris = pkgMeta.withMetaSet (lib.filterAttrs (_: v: let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
           (import ./pkgs/illumos/sparcv9 { system = "sparcv9-solaris"; }));
-      } // lib.genAttrs buildSystems (_buildSystem: {
+      } // lib.genAttrs buildSystems (buildSystem: {
+        # The RISC-V port's kernel, cross-built from src/riscv/uts with the host nixpkgs' gcc.
+        riscv64Kernel = import ./pkgs/illumos/riscv64/kernel.nix {
+          pkgs = nixpkgs-host.legacyPackages.${buildSystem};
+        };
+
         # the full system closure (T2.8); realise on the illumos host.
         baseToplevel = self.solnixConfigurations.base.config.system.build.toplevel;
         cloudEc2Toplevel = self.solnixConfigurations.cloud-ec2.config.system.build.toplevel;
@@ -394,7 +399,15 @@
         pgfarmSetup = self.solnixConfigurations.pgfarm.config.solnix.pgfarm.setup;
       });
 
-      # devShells: the build/ops toolchain used to DRIVE solnix builds from a
+      # The RISC-V kernel's qemu boot test, and the negative control that shows the test can fail.
+      # NB: it boots one hart.  SMP is not covered and is not healthy; see the note in
+      # pkgs/illumos/riscv64/kernel.nix.
+      checks = lib.genAttrs buildSystems (buildSystem:
+        let tests = self.packages.${buildSystem}.riscv64Kernel.tests; in {
+          riscv64KernelBootSmp1 = tests.bootSmp1;
+          riscv64KernelBootSmp1Negative = tests.bootSmp1Negative;
+        });
+
       # flake-capable host (this is what `.envrc`'s `use flake` loads). Not the
       # target userland (that's x86_64-solaris) — just host-side tools: nix,
       # git, plus the cache publish/verify deps (sops, awscli2) and ISO tooling.
