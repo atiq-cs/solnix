@@ -158,6 +158,12 @@ What remains for solnix to boot + run COSMIC on the REAL Milk-V Jupiter.
      cross so COSMIC/llvmpipe can be built for riscv64 (G).
 
 ## Reproducibility clarification (orchestrator)
+> **Correction, 2026-12-26.**  This clarification was wrong, and the follow-up it asks for was
+> never met.  `src/riscv/uts` is a buildable kernel, but it is not the R-P63 kernel, and the
+> R-P63 and R-P64 claims in this file cannot be reproduced from git.  The `build-all.sh` written
+> afterwards did not build and has been removed.  What builds and boots today, and what does
+> not, is recorded at the top of `src/riscv/STATUS.md`.
+
 The R-P64 agent flagged "R-P63 not reproducible from git" -- but that assessed only the SPARSE phase-delta
 dir src/riscv-port/rp63/ (10 files, the K1 delta). The AUTHORITATIVE full RISC-V tree is src/riscv/ (330
 .c/.S in git, incl src/riscv/uts/ = 116 files = the full kernel: locore/SMP/virtio_blk/sdhci/dwmmc/etc.).
