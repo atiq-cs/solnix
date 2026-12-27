@@ -351,12 +351,17 @@ let
     }
 
     do_boot() {   # $1 = toplevel
+      # A BE may already have the name this generation gets.  be-name.sh says what to do about it, or
+      # refuses.  Asked before the generation is registered, so that a refusal leaves the profile as it
+      # was when nothing registered it earlier (solnix-rebuild does, after asking be-name itself).
+      _v=$(/sbin/sh ${beName} "$1") || exit 1
       register_generation "$1"
       be="solnix-$gen"
+      case "$_v" in none|"keep $be"|"recreate $be") ;; *) echo "FATAL: be-name answered '$_v', but the generation is $gen" >&2; exit 1 ;; esac
       ensure_menu
       # generation N is BE solnix-N. The running BE already is this generation
       # when <toplevel> is the running one (nix-env added nothing): only make it
-      # the boot default. Any other BE of that name is stale and is re-created.
+      # the boot default. For any other BE of that name $_v holds be-name.sh's verdict.
       running_be=$(beadm list -H 2>/dev/null | awk -F';' '$3 ~ /N/ {print $1}' | head -1)
       if [ "$be" = "$running_be" ]; then
         [ "$(_readlink /run/current-system)" = "$1" ] \
@@ -365,13 +370,24 @@ let
         echo "== generation $gen (running BE $be) is the boot default =="
         return
       fi
+      if [ "$_v" = "keep $be" ]; then
+        # The BE of this generation is the boot default or boots once: it is not made again.
+        beadm activate "$be" || { echo "FATAL: beadm activate $be failed" >&2; exit 1; }
+        echo "== generation $gen (BE $be, kept as it is) is the boot default =="
+        return
+      fi
       echo "== creating boot environment $be for generation $gen =="
       # A BE still mounted at $BEROOT_MP (a `boot` that failed before discard_be existed) makes beadm mount fail.
       for _o in $(beadm list -H 2>/dev/null | awk -F';' -v m="$BEROOT_MP" '$4 == m {print $1}'); do
         echo "unmounting BE $_o, left mounted at $BEROOT_MP by an earlier boot"
         beadm unmount "$_o" || { echo "FATAL: BE $_o is mounted at $BEROOT_MP and will not unmount" >&2; exit 1; }
       done
-      beadm list "$be" >/dev/null 2>&1 && { echo "BE $be exists; destroying to re-create"; beadm destroy -f -F "$be" 2>/dev/null || true; }
+      if [ "$_v" = "recreate $be" ]; then
+        # Never -f or -s: libbe then refuses a BE that is mounted or has a snapshot, and that is fatal.
+        echo "BE $be of this generation exists without a flag; destroying to re-create"
+        beadm destroy -F "$be" \
+          || { echo "FATAL: $be was not destroyed (above). Unmount it, or rename or destroy it by hand, then run this again" >&2; exit 1; }
+      fi
       beadm create "$be" || { echo "FATAL: beadm create $be failed" >&2; exit 1; }
 
       # mount the new BE and lay the target closure into ITS /nix/store, set its
@@ -629,6 +645,9 @@ let
         || { echo "FATAL: building $flake failed" >&2; exit 1; }
       [ -x "$out/bin/switch-to-configuration" ] || { echo "FATAL: $out is not a solnix toplevel" >&2; exit 1; }
       if [ "$action" != test ]; then
+        # A BE that has the name this generation gets and holds another system ends this here, before
+        # the generation is registered (be-name.sh).  do_boot asks again and acts on the answer.
+        /sbin/sh ${beName} "$out" > /dev/null || exit 1
         nix-env -p "$PROFILES/system" --set "$out" || { echo "FATAL: nix-env --set $out failed" >&2; exit 1; }
       fi
       # the NEW generation's own switch-to-configuration, as nixos-rebuild runs
@@ -746,6 +765,8 @@ let
   installBe = pkgs.writeScript "solnix-install-be" (builtins.readFile ./install-be.sh);
   # Destroys the BE of a deleted generation and roots what the remaining BEs need (./reap-be.sh).
   reapBe = pkgs.writeScript "reap-be" (builtins.readFile ./reap-be.sh);
+  # What do_boot may do with a BE that already has the name of the generation it registers (./be-name.sh).
+  beName = pkgs.writeScript "be-name" (builtins.readFile ./be-name.sh);
   # The declared SMF state (every smf.services instance and its enable) and the step that makes it win over the
   # repository's (./smf-declared.sh), for activate and for install-be on a cloned BE.
   smfDeclaredList = pkgs.writeText "solnix-smf-declared" (concatStringsSep "" (mapAttrsToList (_: svc:
