@@ -1025,20 +1025,6 @@ in
     };
   };
 
-  # reap-be destroys only a BE that had no flag when the machine booted.  This writes that record, on
-  # tmpfs, as soon as the local file systems are there; milestone/multi-user waits for it, and reap-be
-  # writes no record once that milestone is online, when the default may have been moved by hand.
-  config.smf.services.solnix-be-record = {
-    enable = true;
-    category = "site";
-    description = "solnix record of the boot environments at boot (reap-be)";
-    model = "transient";
-    requires = [ "svc:/system/filesystem/local:default" ];
-    dependents = [ "svc:/milestone/multi-user:default" ];
-    start = { exec = "/sbin/sh ${reapBe} note"; timeoutSeconds = 60; };
-    stop.exec = ":true";
-  };
-
   config.system.build = {
     inherit toplevel activate etc switchToConfiguration solnixRebuild solnixInstall solnixGenerateConfig;
     smfSiteProfile = siteProfile;

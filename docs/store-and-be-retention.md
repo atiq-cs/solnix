@@ -50,10 +50,12 @@ is what NixOS does with boot menu entries when it installs the bootloader; solni
 it right after a collection, because a BE holds disk space and a menu entry does not.
 
 It destroys a BE only if that BE existed, with no flag in `beadm list`, when the machine
-booted.  A service records the list at boot (`svc:/site/solnix-be-record`, in
-`/etc/svc/volatile/solnix-be-at-boot`).  The flags alone are not enough: every rebuild makes
-its new BE the boot default, and the BE that was the default until then shows no flag,
-although it is the one to go back to.  So it never destroys:
+booted.  init records the list before it starts SMF (the `be::sysinit` line install-be puts in
+every BE's inittab runs `reap-be note`, which writes `/etc/svc/volatile/solnix-be-at-boot`),
+when no service runs and nobody is logged in; run at any later time `reap-be note` writes
+nothing.  The flags alone are not enough: every rebuild makes its new BE the boot default, and
+the BE that was the default until then shows no flag, although it is the one to go back to.
+So it never destroys:
 
 - the running BE (`N`), the boot default (`R`), or a BE staged for the next boot only (`T`,
   from `beadm activate -t`), whatever happened to their generations;
@@ -65,8 +67,9 @@ although it is the one to go back to.  So it never destroys:
 - anything at all when the system profile is missing (the store dataset is not mounted) or
   `beadm list` does not show exactly one running BE and one boot default.
 
-With no record of the boot environments at boot (the machine booted a generation older than
-this feature, or the file was removed), nothing is destroyed until the next boot.
+With no record of the boot environments at boot (the machine booted a BE laid before its inittab
+had that line, `beadm list` had not answered after 20 seconds, at which point the boot goes on
+without it, or the file was removed), nothing is destroyed until the next boot.
 
 `reap-be -n` prints what it would destroy and changes nothing.
 

@@ -80,8 +80,7 @@ want() { # want <name> <expect-regex> <expr> <module>
   out=$(ev "$3" "$4" | tail -1)
   if echo "$out" | grep -qE "$2"; then ok "$1"; else no "$1: got: $(echo "$out" | cut -c1-300)"; fi; }
 want "off by default: no service" '^false$' 'c.smf.services ? nix-gc' '{ }'
-want "the record reap-be needs is made at boot, before multi-user, by default" '^\["/sbin/sh /nix/store/[a-z0-9]{32}-reap-be note","transient",\["svc:/milestone/multi-user:default"\],true\]$' \
-  'with c.smf.services.solnix-be-record; [ start.exec model dependents enable ]' '{ }'
+want "the record reap-be needs costs no service (init makes it: install-be.sh, be::sysinit)" '^false$' 'c.smf.services ? solnix-be-record' '{ }'
 want "automatic: a contract loop, svc:/system/nix-gc, default 03:15" '^\["/sbin/sh /nix/store/[a-z0-9]{32}-nix-gc.sh &",":kill","contract","svc:/system/nix-gc:default","d:11700"\]$' \
   'with c.smf.services.nix-gc; [ start.exec stop.exec model fmri environment.NIX_GC_DATES ]' '{ nix.gc.automatic = true; }'
 want "every accepted form of dates" '^"w:1:0 w:6:16200 h m d:0 d:86340 w:7:0"$' 'c.smf.services.nix-gc.environment.NIX_GC_DATES' \

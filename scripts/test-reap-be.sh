@@ -1,7 +1,7 @@
 #!/bin/sh
 # test-reap-be.sh [reap-be.sh]: what modules/system/activation/reap-be.sh selects, roots and destroys.
 # shellcheck disable=SC2046,SC2005,SC2012,SC2086,SC2116,SC2015,SC2016 # short word lists are joined and split on purpose; ls is all the proto has
-# Pure POSIX sh; run anywhere.  beadm, zfs and svcs are fakes here (files of `beadm list -H` text and a
+# Pure POSIX sh; run anywhere.  beadm and zfs are fakes here (files of `beadm list -H` text and a
 # log of the destroy calls), so nothing touches a real boot environment, on an illumos host either.
 #
 #   sh scripts/test-reap-be.sh        # exits 0 on pass, 1 on any FAIL
@@ -49,6 +49,7 @@ cat > "$T/beadm" <<'EOF'
 case "$1" in
 list)
 	[ ! -f "$FAKE/list-fails" ] || exit 1
+	[ ! -f "$FAKE/list-sleeps" ] || { sleep "$(cat "$FAKE/list-sleeps")"; : > "$FAKE/listed"; }
 	n=$(cat "$FAKE/calls" 2>/dev/null); n=$((${n:-0} + 1)); echo "$n" > "$FAKE/calls"
 	if [ -f "$FAKE/switch-after" ] && [ "$n" -gt "$(cat "$FAKE/switch-after")" ]; then cat "$FAKE/list2"; else cat "$FAKE/list"; fi ;;
 destroy)
@@ -64,7 +65,7 @@ esac
 EOF
 # The fake zfs: the root dataset is tpool/ROOT/running; an origin is looked up in $FAKE/origins
 # ("<dataset> <origin>" lines) and is "-" when there is no such file; the snapshots of a dataset are
-# its lines of $FAKE/snaps.  The fake svcs prints the state in $FAKE/milestone (offline = booting).
+# its lines of $FAKE/snaps.  SMF has started when $FAKE/door (svc.configd's door) exists.
 cat > "$T/zfs" <<'EOF'
 #!/bin/sh
 case "$4 $5" in
@@ -79,10 +80,9 @@ case "$4 $5" in
 *) exit 9 ;;
 esac
 EOF
-printf '#!/bin/sh\ncat "$FAKE/milestone" 2>/dev/null || echo offline\n' > "$T/svcs"
-chmod +x "$T/beadm" "$T/zfs" "$T/svcs"
+chmod +x "$T/beadm" "$T/zfs"
 # fake <line>...: a fresh fake state.  The lines are `beadm list -H` as the machine booted: the record
-# is made from them the way the boot service makes it (`reap-be note`, when $R can do that).
+# is made from them the way init makes it before it starts SMF (`reap-be note`, when $R can do that).
 fake() {
 	FAKE=$T/f; export FAKE
 	[ ! -d "$FAKE" ] || rm -r "$FAKE"
@@ -90,8 +90,9 @@ fake() {
 	mkdir -p "$FAKE"; : > "$FAKE/log"; printf '%s\n' "$@" > "$FAKE/list"
 	reap note 2> /dev/null
 }
-reap() { REAP_RECORD=$T/record BEADM=$T/beadm ZFS=$T/zfs SVCS=$T/svcs REAP_PROFILES=$P REAP_ROOTS=$T/roots sh "$R" "$@"; }
+reap() { REAP_RECORD=$T/record BEADM=$T/beadm ZFS=$T/zfs REAP_SMF_DOOR=$T/f/door REAP_PROFILES=$P REAP_ROOTS=$T/roots sh "$R" "$@"; }
 now() { printf '%s\n' "$@" > "$FAKE/list"; }		# the BE list changes after boot
+left() { echo $(cd "$T" && ls -d record* 2> /dev/null); }	# the record and anything a note left beside it
 destroyed() { echo $(sed -n 's/^destroy -F //p' "$FAKE/log"); }	# "-s solnix-<N>" where -s was passed
 
 # cases <script>: run every case against <script>; one "FAILED <case>: ..." line per failing case.
@@ -178,15 +179,15 @@ cases() {
 
 	# --- the record, the GC roots and the destroy, against the fakes ---
 	[ ! -d "$T/roots" ] || rm -r "$T/roots"
-	# the boot service writes the record once, and only while the machine is booting
+	# init writes the record once, and only before SMF has started
 	profile "$P" 1 2
 	fake 'solnix-1;;;;1;static;1' 'solnix-2;;NR;/;1;static;2'
 	[ "$(cat "$T/record" 2>/dev/null)" = "$(cat "$FAKE/list")" ] || echo "FAILED note: the record is not the BE list at boot"
 	now 'solnix-1;;R;;1;static;1' 'solnix-2;;N;/;1;static;2'; reap note
 	grep '^solnix-1;;;' "$T/record" > /dev/null 2>&1 || echo "FAILED note-once: a second note rewrote the record"
-	# Started late (multi-user is online: a live switch, a restart; someone may have moved the default by
-	# hand by now): no record is made, and so nothing is destroyed until the next boot.
-	fake 'solnix-1;;;;1;static;1' 'solnix-2;;NR;/;1;static;2'; rm -f "$T/record"; echo online > "$FAKE/milestone"
+	# Run late (SMF has started: by hand, from a service, a live switch; someone may have moved the default
+	# by hand by now): no record is made, and so nothing is destroyed until the next boot.
+	fake 'solnix-1;;;;1;static;1' 'solnix-2;;NR;/;1;static;2'; rm -f "$T/record"; : > "$FAKE/door"
 	reap note 2> /dev/null; _rc=$?; rm -f "$P/system-1-link"; reap > "$T/out" 2>&1
 	[ "$_rc" = 0 ] && [ ! -f "$T/record" ] && [ -z "$(destroyed)" ] && grep 'no record of the boot environments' "$T/out" > /dev/null \
 		|| echo "FAILED note-late: rc $_rc, record $([ -f "$T/record" ] && echo written || echo absent), destroyed '$(destroyed)'"
@@ -194,7 +195,6 @@ cases() {
 	fake 'solnix-1;;;;1;static;1'; rm -f "$T/record"; : > "$FAKE/list-fails"
 	reap note 2> /dev/null; _rc=$?
 	[ "$_rc" = 0 ] && [ ! -f "$T/record" ] || echo "FAILED note-nolist: rc $_rc"
-
 	profile "$P" 1 2 3
 	fake 'solnix-1;;;;1;static;1' 'solnix-2;;R;;1;static;2' 'solnix-3;;N;/;1;static;3' 'openindiana;;;;1;static;0' '1;;;;1;static;0'
 	mkdir -p "$T/roots"; ln -s /nix/store/gone "$T/roots/solnix-9"		# a root whose BE is gone
@@ -306,24 +306,52 @@ cases() {
 
 	# -n changes nothing, the record included
 	profile "$P" 3
-	fake 'solnix-1;;;;1;static;1' 'solnix-3;;NR;/;1;static;3'; cp "$T/record" "$T/record.before"
+	fake 'solnix-1;;;;1;static;1' 'solnix-3;;NR;/;1;static;3'; cp "$T/record" "$T/before"
 	now 'solnix-1;;;;1;static;1' 'solnix-3;;N;/;1;static;3' 'solnix-4;;R;;1;static;4'
 	reap -n > "$T/out" 2>&1
-	grep 'would destroy solnix-1' "$T/out" > /dev/null && [ -z "$(destroyed)" ] && cmp -s "$T/record" "$T/record.before" \
+	grep 'would destroy solnix-1' "$T/out" > /dev/null && [ -z "$(destroyed)" ] && cmp -s "$T/record" "$T/before" \
 		|| echo "FAILED dry: destroyed '$(destroyed)'; $(head -1 "$T/out")"
 }
 
-fails=$(cases "$S")
+# notes <script>: what `reap-be note` does when beadm is slow.  These wait for real seconds, so they are kept
+# out of cases, which runs once for every tagged line.
+notes() {
+	# The bound is set by plain assignments to an exported variable: ksh93, which is illumos /sbin/sh, does not
+	# hand `VAR=value reap` on to what the function runs.  4 is what a copy that sits out the bound pays in fake.
+	R=$1; P=$T/p; REAP_NOTE_SECS=4; export REAP_NOTE_SECS
+	# beadm hangs (a pool whose I/O hangs).  Init waits for the note without bound, so the note gives up
+	# after $REAP_NOTE_SECS and leaves beadm behind: no record, and so nothing is destroyed until the next boot.
+	profile "$P" 2
+	fake 'solnix-1;;;;1;static;1' 'solnix-2;;NR;/;1;static;2'; rm -f "$T/record"; echo 3 > "$FAKE/list-sleeps"
+	REAP_NOTE_SECS=1; _s=$(date +%s); reap note 2> /dev/null; _rc=$?; _s=$(($(date +%s) - _s))
+	_w=$([ -f "$FAKE/listed" ] && echo 'waited for' || echo abandoned); reap > "$T/out" 2>&1
+	[ "$_rc" = 0 ] && [ "$_s" -le 2 ] && [ "$_w" = abandoned ] && [ ! -f "$T/record" ] && [ -z "$(destroyed)" ] \
+		&& grep 'no record of the boot environments' "$T/out" > /dev/null \
+		|| echo "FAILED note-bound: rc $_rc after $_s s, listing $_w, record $([ -f "$T/record" ] && echo written || echo absent), destroyed '$(destroyed)'"
+	# the abandoned listing ends later: its output becomes no record and is left nowhere
+	_n=0; while [ ! -f "$FAKE/listed" ] && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done; sleep 1
+	[ -f "$FAKE/listed" ] && [ -z "$(left)" ] || echo "FAILED note-abandoned: after the late listing: $(left)"
+	# a slow listing inside the bound is the record, and the note ends when the listing does, not at the bound
+	fake 'solnix-1;;;;1;static;1' 'solnix-2;;NR;/;1;static;2'; rm -f "$T/record" "$FAKE/listed"; echo 1 > "$FAKE/list-sleeps"
+	REAP_NOTE_SECS=5; _s=$(date +%s); reap note 2> /dev/null; _s=$(($(date +%s) - _s))
+	[ "$_s" -le 3 ] && [ "$(cat "$T/record" 2>/dev/null)" = "$(cat "$FAKE/list")" ] && [ "$(left)" = record ] \
+		|| echo "FAILED note-wakes: $_s s, record $([ -f "$T/record" ] && echo written || echo absent), left: $(left)"
+	# the record cannot be written at all: the note does not sit out the bound
+	_s=$(date +%s); REAP_RECORD=$T/nodir/record BEADM=$T/beadm REAP_SMF_DOOR=$FAKE/door REAP_NOTE_SECS=4 sh "$R" note 2> /dev/null; _rc=$?; _s=$(($(date +%s) - _s))
+	[ "$_rc" = 0 ] && [ "$_s" -le 2 ] || echo "FAILED note-nodir: rc $_rc after $_s s"
+}
+
+fails=$(cases "$S"; notes "$S")
 if [ -z "$fails" ]; then ok "all cases pass on $(basename "$S")"; else no "cases on the script:"; echo "$fails"; fi
 
 # NEG: delete one tagged line, and the case that exclusion exists for must fail.
-neg() {	# neg <tag> <case>
+neg() {	# neg <tag> <case> [notes]
 	grep -v "$1\$" "$S" > "$T/mutant.sh"
 	# illumos grep rejects an empty pattern, so count lines with wc
 	_cut=$(($(wc -l < "$S") - $(wc -l < "$T/mutant.sh")))
 	[ "$_cut" = 1 ] || { no "NEG $1: the tag marks $_cut lines, not 1"; return; }
 	sh -n "$T/mutant.sh" 2> /dev/null || { no "NEG $1: the copy without it does not parse"; return; }
-	_f=$(cases "$T/mutant.sh")
+	_f=$(${3:-cases} "$T/mutant.sh")
 	if echo "$_f" | grep "^FAILED $2:" > /dev/null; then ok "NEG without $1: case $2 fails ($(echo "$_f" | grep -c .) failing)"
 	else no "NEG without $1: case $2 still passes"; fi
 }
@@ -342,6 +370,7 @@ neg guard:fields fields
 neg guard:running norunning
 neg guard:default nodefault
 neg guard:atboot note-late
+neg guard:abandon note-abandoned notes
 neg guard:look handmove
 neg guard:roots-sane roots-sane
 neg root:write roots-write
@@ -352,6 +381,14 @@ neg guard:snapshot snapshot
 for c in excl:atboot:new excl:atboot:norecord excl:atboot:badrecord excl:atboot:stage excl:R:lixi-d; do
 	grep -v "${c%:*}\$" "$S" > "$T/mutant.sh"; _f=$(cases "$T/mutant.sh")
 	if echo "$_f" | grep "^FAILED ${c##*:}:" > /dev/null; then ok "NEG without ${c%:*}: case ${c##*:} fails"; else no "NEG without ${c%:*}: case ${c##*:} still passes"; fi
+done
+
+# The bound and the wake-up are not lines of their own (no \t in these: illumos sed has none).  A copy
+# that runs beadm in the foreground, as do_note did before, takes as long as beadm does; a copy whose listing
+# does not stop the timer pays the bound at every boot.
+for c in 's/ 2>&1 & } 3>/ 2>\&1; } 3>/:note-bound' 's/ && kill "\$_s" )/ )/:note-wakes' 's/ || kill "\$_s"$//:note-nodir'; do
+	sed "${c%:*}" "$S" > "$T/mutant.sh"; _f=$(notes "$T/mutant.sh")
+	if ! cmp -s "$S" "$T/mutant.sh" && echo "$_f" | grep "^FAILED ${c##*:}:" > /dev/null; then ok "NEG with ${c%:*}: case ${c##*:} fails"; else no "NEG with ${c%:*}: case ${c##*:} still passes"; fi
 done
 
 # The laptop's pattern on the copy without excl:atboot: say what it selects.

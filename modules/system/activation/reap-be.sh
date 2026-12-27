@@ -19,9 +19,9 @@
 # makes its new BE the default, and the BE that was the default until then shows no flag,
 # although it is the one to go back to.  So a BE is destroyed only if it was there, without a
 # flag, when the machine booted, and has shown none at any run since.  $REAP_RECORD is that
-# memory: the BE list as the boot service (`reap-be note`) found it, on tmpfs, plus a line for
-# every BE a later run saw flagged.  No record (a boot without the service, or the file
-# removed) means nothing is destroyed until the next boot.
+# memory: the BE list as init found it before it started SMF (`reap-be note`, from the BE's
+# inittab), on tmpfs, plus a line for every BE a later run saw flagged.  No record (a BE laid
+# without that inittab line, or the file removed) means nothing is destroyed until the next boot.
 #
 # A BE that a person marked is left alone: one with a snapshot whose name beadm did not give
 # it (its own, or its origin), a mounted one, and any name but solnix-<N>.
@@ -29,7 +29,7 @@
 #   reap-be            refresh the GC roots, then destroy the BEs of deleted generations
 #   reap-be -n         print what would be destroyed; change nothing
 #   reap-be roots      refresh the GC roots only (nix-gc runs this before it collects)
-#   reap-be note       write the record; a no-op unless the machine is still booting
+#   reap-be note       write the record; a no-op once SMF has started
 #   reap-be --select <profiles-dir> <record>   pure: `beadm list -H` on stdin, the BEs to destroy on stdout
 # Exit 2: refused to act (the profile or the BE list was not understood); nothing was changed.
 # Exit 1 (roots): a BE that boots next has neither a generation link nor a root.
@@ -43,8 +43,8 @@
 # shellcheck disable=SC2012,SC2010 # the proto has no readlink or find -printf; these names hold no odd characters
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:$PATH
-: "${BEADM:=beadm}" "${ZFS:=zfs}" "${SVCS:=svcs}" "${REAP_RECORD:=/etc/svc/volatile/solnix-be-at-boot}"
-: "${REAP_PROFILES:=/nix/var/nix/profiles}" "${REAP_ROOTS:=/nix/var/nix/gcroots/solnix-be}"
+: "${BEADM:=beadm}" "${ZFS:=zfs}" "${REAP_RECORD:=/etc/svc/volatile/solnix-be-at-boot}" "${REAP_SMF_DOOR:=/etc/svc/volatile/repository_door}"
+: "${REAP_PROFILES:=/nix/var/nix/profiles}" "${REAP_ROOTS:=/nix/var/nix/gcroots/solnix-be}" "${REAP_NOTE_SECS:=20}"
 
 # The proto has no readlink(1); derive the target from `ls -l` (as switch-to-configuration does).
 _readlink() { [ -h "$1" ] || return 1; ls -ld "$1" 2>/dev/null | sed -n 's/.* -> //p'; }
@@ -98,16 +98,25 @@ select_bes() {
 
 # do_note: write the record, once per boot.  It is only as good as it is early: made after someone
 # moved the default by hand it would show the old default without a flag.  So it is written only
-# while milestone/multi-user is offline, which is when the boot service runs (the milestone waits for
-# it); started later (a live switch to the first generation that has the service, a restart) it
-# writes nothing.  Never fails: the installer's live media has no BE list to record.
+# before SMF starts: init runs this from the BE's inittab (be::sysinit, install-be.sh) ahead of
+# svc.startd, when no service runs and nobody can be logged in.  svc.configd makes $REAP_SMF_DOOR as
+# it starts and nothing removes it before the reboot empties that tmpfs, so run at any later time (by
+# hand, from a service, by a live switch) this writes nothing.  Never fails: init ignores the status.
 do_note() {
 	[ ! -f "$REAP_RECORD" ] || return 0
-	case "$("$SVCS" -H -o state svc:/milestone/multi-user:default 2>/dev/null)" in
-		offline*) ;;
-		*) echo "reap-be: milestone/multi-user is not offline, so this is not the boot: no record made, nothing is destroyed until the next boot" >&2; return 0 ;;	# guard:atboot
-	esac
-	_l=$("$BEADM" list -H 2>/dev/null) || _l=''
+	[ ! -e "$REAP_SMF_DOOR" ] || { echo "reap-be: SMF has started, so this is not the start of the boot: no record made, nothing is destroyed until the next boot" >&2; return 0; }	# guard:atboot
+	# Init waits for this line without bound, so wait for a timer and never for beadm: one stuck in the
+	# kernel (a pool whose I/O hangs) may not die on a signal, and is left behind.  The listing goes to a
+	# file this shell opened, and once that name is removed the mv fails: a listing that ends late makes
+	# no file, stops no timer and is no record.
+	_t=$REAP_RECORD.$$
+	sleep "$REAP_NOTE_SECS" & _s=$!
+	# shellcheck disable=SC2094 # the name is moved, not read
+	{ ( { "$BEADM" list -H || echo failed; } >&3; mv "$_t.part" "$_t" && kill "$_s" ) < /dev/null > /dev/null 2>&1 & } 3> "$_t.part" || kill "$_s"
+	wait "$_s" 2> /dev/null
+	rm -f "$_t.part"	# guard:abandon
+	[ -f "$_t" ] || { echo "reap-be: no BE list within $REAP_NOTE_SECS s; no record made, nothing is destroyed until the next boot" >&2; return 0; }
+	_l=$(cat "$_t"); rm -f "$_t"
 	printf '%s\n' "$_l" | awk -F';' 'NF != 7 { bad = 1 } $3 ~ /N/ { n++ } END { exit (bad || n != 1) }' \
 		|| { echo "reap-be: no BE list with one running BE; no record made" >&2; return 0; }
 	printf '%s\n' "$_l" > "$REAP_RECORD.new" && mv "$REAP_RECORD.new" "$REAP_RECORD"
