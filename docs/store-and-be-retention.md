@@ -35,8 +35,9 @@ machine was off happens when it next starts.
 "Every profile" includes each user's profile and home-manager generations, as on NixOS.
 Prefer `--delete-older-than`: it always leaves the newest generation, so generation numbers
 are never used twice.  After `-d` on a profile that was rolled back, the next generation gets
-the number of a deleted one, and `solnix-rebuild` re-creates the BE of that number even if an
-older BE still carries the name.
+the number of a deleted one.  If a BE of that number still exists and holds another system,
+`solnix-rebuild` stops before it registers the generation and says so, with the ways out:
+register what that BE holds as its generation again, destroy the BE, or rename it (below).
 With `options = ""` no generation is ever deleted, so no BE is either: the store and the BEs
 are bounded only when `options` deletes generations.
 
@@ -90,6 +91,20 @@ pfexec mv /nix/var/nix/gcroots/solnix-be/solnix-62 /nix/var/nix/gcroots/solnix-b
 ```
 
 Do both: the root is found by the BE's name, and a root with no BE of its name is removed.
+
+`beadm rename` does not work on every BE (measured, three runs each, illumos 4a5822399e):
+
+| the BE is | `beadm rename` |
+|---|---|
+| not flagged, not mounted | works |
+| boot-once pending (`T`) | works; the flag follows the new name |
+| mounted | reports "Mount failed" (exit 179), yet the BE is renamed and left unmounted: check `beadm list` |
+| the boot default (`R`) while another BE runs | "Unmount failed" (exit 200), not renamed |
+| the running BE (`N`) | "Renaming the active BE is not supported" (exit 218) |
+
+To rename the boot default, make another BE the default first (`beadm activate <other>`),
+rename, and activate it again under its new name if it is to stay the default.  The running
+BE can be renamed only from another BE.
 
 A snapshot with a name of your own (`zfs snapshot rpool/ROOT/solnix-62@known-good`) also
 keeps the BE it is on, but it does not stay put: `beadm activate` promotes the activated BE,
