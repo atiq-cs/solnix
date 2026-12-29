@@ -4,6 +4,8 @@
 # PASS when a changed value refuses, an unchanged or one-sided name does not, and SOLNIX_NO_CHECK=1 lets a change
 # through.  The negative control deletes the script's guard line and expects the refusal case to fail.
 # usage: sh scripts/test-switch-inhibitors.sh   (CHECK=<file> tests another copy)
+# shellcheck disable=SC2015 # every `test && echo PASS || { echo FAIL; fail=1; }` here: the echo cannot fail
+# shellcheck disable=SC2016 # the sed and grep patterns name Nix's ${...}; they must not expand
 set -u
 C=${CHECK:-$(cd "$(dirname "$0")/.." && pwd)/modules/system/activation/switch-inhibitors.sh}
 T=$(mktemp -d "${TMPDIR:-/tmp}/swinh.XXXXXX"); trap 'rm -f "$T"/*/* "$T"/*.sh "$T"/*.txt 2>/dev/null; rmdir "$T"/* "$T" 2>/dev/null' EXIT

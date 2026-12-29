@@ -3,6 +3,10 @@
 # service that is running is restarted, except one the generation lists as restartIfChanged = false (greetd, seatd:
 # a restart ends the user's session), which gets one line saying so.  The loop is cut out of default.nix and run
 # with stub svcs and svcadm.  Pure POSIX sh; runs anywhere.  usage: sh scripts/test-activate-norestart.sh
+# shellcheck disable=SC2015 # every `test && ok ... || no ...` here: ok only echoes and cannot fail
+# shellcheck disable=SC2016 # the grep pattern names Nix's ${...}; it must not expand
+# shellcheck disable=SC2329 # the stubs in run() are called by the loop it sources from default.nix
+# shellcheck disable=SC1091 # run() sources a file it has just written
 set -u
 F=$(cd "$(dirname "$0")/.." && pwd); D=${CHECK:-$F/modules/system/activation/default.nix}
 T=$(mktemp -d "${TMPDIR:-/tmp}/norst.XXXXXX"); trap 'rm -f "$T"/* 2>/dev/null; rmdir "$T" 2>/dev/null' EXIT
