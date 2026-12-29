@@ -64,9 +64,15 @@
 # or not, means tzmon did not cut it: the guard reboots into the fallback. Later samples may see it on (the cold
 # attach, nvidia-oss patches/0003), with the off -> on grace and the limits above. Without EXPECT_OFF, RMWAIT is 1
 # and rm_up does not exist (no rtd3).
+# That first-sample rule holds at boot and at no other time.  SMF starts the guard again when a live switch changes
+# its manifest, or enables it for the first time, and by then the cold attach has long since powered the GPU: on
+# 2026-12-28 a switch that changed the guard's environment restarted it with the GPU on at 68 C under nouveau, and
+# the rule rebooted the laptop under its user.  So the rule applies only within BOOTWIN seconds of boot (default
+# 120; the guard starts about 10 s after the kernel banner).  A start later than that is not a boot: the rule is
+# skipped, and every limit below applies from the first sample.  Uptime that cannot be read counts as a boot.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin
-: "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}" \
+: "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${BOOTWIN:=120}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}" \
   "${DRIVER:=nvidia}" "${DRMNODES:=/dev/dri/card0 /dev/dri/renderD128}"
 [ "$EXPECT_OFF" = 1 ] && : "${RMWAIT:=5}"; : "${RMWAIT:=1}"; [ "$RMMAXT" -ge "$MAXT" ] || RMMAXT=$MAXT
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) solnix-nvidia-guard: $*" | tee -a "$LOG"; }
@@ -78,6 +84,8 @@ bail() {
   exit 1
 }
 read_k() { kstat -p "dgputemp:0:ec:$1" 2>/dev/null | awk '{print $2}'; }
+# Whole seconds since boot: a kstat's snaptime counts from boot and does not follow the wall clock.
+up() { kstat -p unix:0:system_misc:snaptime 2>/dev/null | awk '{print int($2)}'; }
 # NB: under nouveau the "rm_up" values in the log are gsp:managed's.
 case $DRIVER in
   nouveau) read_rm() { kstat -p nouveau:0:gsp:managed 2>/dev/null | awk '{print $2}'; } ;;
@@ -113,7 +121,10 @@ log "start: sensor dgputemp:0:ec:$SENSOR, limit ${MAXT} C and not falling with n
 RISE=15 n=0 off=0 grace=0 first=1 prev='' u=0 rm=0 b=0
 while :; do
   t=$(read_k "$SENSOR"); n=$((n + 1))
-  if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then
+  if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then up=$(up); fi
+  if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ] && [ "${up:-0}" -gt "$BOOTWIN" ]; then	# guard:notboot
+    log "started ${up} s after boot (a live switch, not a boot): not expecting the dGPU off at this start"
+  elif [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then	# guard:firstboot
     p=$(read_k psta); s=$(read_k pr3_sta)
     { [ "$p" = 0 ] && [ "$s" = 0 ] && case $t in ''|*[!0-9]*) true;; *) false;; esac; } \
       || bail "the dGPU is powered at the guard's start (GPUT '$t', psta '$p', pr3_sta '$s'), but tzmon should have powered it off at boot (EXPECT_OFF): check tzmon's solnix-dgpu-off line in /var/adm/messages"

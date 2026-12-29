@@ -27,6 +27,7 @@ s=\${2##*:}; T=$T
 if [ "\$s" = gput_C ] || [ "\$s" = tmp0_C ]; then f=\$T/temp; echo \$((\$(cat \$T/n 2>/dev/null || echo 0) + 1)) > \$T/n
 elif [ "\$s" = rm_up ]; then f=\$T/rm_up  # absent unless a test sets it (a kernel without nvidia-oss patches/0005)
 elif [ "\$s" = managed ]; then f=\$T/managed  # nouveau:0:gsp:managed, absent unless a test sets it
+elif [ "\$s" = snaptime ]; then t=\$(cat \$T/up 2>/dev/null || echo 10); [ "\$t" = none ] || printf '%s\\t%s.5\\n' "\$2" "\$t"; exit 0  # seconds since boot
 else f=\$T/\$s; [ -f \$f ] || [ -f \$T/seq.\$s ] || { printf '%s\\t1\\n' "\$2"; exit 0; }; fi
 n=\$(cat \$T/n 2>/dev/null || echo 1)
 if [ -f \$T/seq.\$s ]; then t=\$(sed -n "\${n}p" \$T/seq.\$s); [ -n "\$t" ] || t=\$(tail -1 \$T/seq.\$s)
@@ -91,6 +92,17 @@ off 1 0; run expect-off-psta-on    reboot -1 EXPECT_OFF=1
 off 0 1; run expect-off-pr3-on     reboot -1 EXPECT_OFF=1
 off "" 0; run expect-off-psta-unread reboot -1 EXPECT_OFF=1
 off 0 0; run expect-off-dryrun     would  45 EXPECT_OFF=1 DRYRUN=1
+# Not a boot (a live switch restarted the guard, or enabled it for the first time): the cold attach powered the GPU
+# long ago, so the first-sample rule does not apply.  The stub kstat answers snaptime from $T/up (default 10, a
+# boot).  2026-12-28, lixi: 68 C powered, 82000 s up, must not reboot.  The limits still apply from that first
+# sample: 94 C powered reboots.  At the edge of the window it is still a boot.  Unreadable uptime is a boot.
+echo 82000 > "$T/up"; off 1 1; run switch-powered-warm    ok     68 EXPECT_OFF=1
+echo 82000 > "$T/up"; off 1 1; run switch-powered-hot     reboot 94 EXPECT_OFF=1
+echo 120 > "$T/up";   off 1 1; run boot-window-edge       reboot 68 EXPECT_OFF=1
+echo 121 > "$T/up";   off 1 1; run boot-window-past       ok     68 EXPECT_OFF=1
+echo none > "$T/up";  off 1 1; run uptime-unreadable      reboot 68 EXPECT_OFF=1
+echo 30 > "$T/up";    off 1 1; run boot-window-own        ok     68 EXPECT_OFF=1 BOOTWIN=20
+rm -f "$T/up"
 rm -f "$T/psta" "$T/pr3_sta"
 # off at start, then the cold attach powers it on: grace, then a reading below COLDT
 printf '%s\n' -1 -1 -1 48 48 > "$T/seq.gput_C"; printf '%s\n' 0 0 1 1 1 > "$T/seq.psta"; cp "$T/seq.psta" "$T/seq.pr3_sta"
