@@ -179,6 +179,8 @@ in
       category = "system"; description = "seatd seat management daemon (libseat)";
       start.exec = start "${s.seatd}/bin/seatd -g seat &";
       requires = [ "svc:/system/filesystem/local:default" ];
+      # As NixOS's seatd.nix: the compositor holds its seat through this daemon.
+      restartIfChanged = false;
     };
     cosmic-greeter-daemon = {
       enable = true;
@@ -197,6 +199,8 @@ in
       # The user's session lives in greetd's contract: at logout cosmic-session SIGKILLs the panel and its applets
       # abort with cores (measured on the X1 Extreme Gen 5), which svc.startd took as greetd failing and restarted it (as ssh.xml).
       ignoreError = [ "core" "signal" ];
+      # NixOS greetd.nix: "Don't kill a user session when using nixos-rebuild".  The stop method kills the contract.
+      restartIfChanged = false;
     };
   };
 }

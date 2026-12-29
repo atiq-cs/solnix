@@ -164,7 +164,11 @@ let
       done
       return 1
     }
+    #    NixOS: restartIfChanged = false.  A service whose restart ends the user's session (greetd, seatd) keeps
+    #    running the old method; its changed manifest is imported above and applies at the next boot.
+    norestart="${concatStringsSep " " (mapAttrsToList (_: svc: svc.fmri) (filterAttrs (_: svc: !svc.restartIfChanged) config.smf.services))}"
     for f in $changed; do
+      case " $norestart " in *" $f "*) echo "not restarting $f (restartIfChanged = false; the change applies at the next boot)"; continue ;; esac	# guard:norestart
       if needs_absent_project "$f"; then
         echo "not restarting $f (its method needs a project /etc/project does not have yet; applies at reboot)"
         continue

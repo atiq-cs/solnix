@@ -135,6 +135,18 @@ let
           '';
         };
 
+        restartIfChanged = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Whether a live switch restarts the service when its manifest changed (NixOS:
+            systemd.services.<name>.restartIfChanged). Set it false for a service whose
+            restart ends the user's session, as NixOS does for greetd and seatd. The changed
+            manifest is still imported; the running processes keep the old start method and
+            environment until the next boot or a `svcadm restart`.
+          '';
+        };
+
         # --- methods --------------------------------------------------------
         start = mkOption {
           type = methodType;
