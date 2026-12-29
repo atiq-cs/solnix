@@ -488,6 +488,12 @@ in
   # from as early as SMF starts anything (a single-user dependent, like the early services that need no /nix
   # writes) and reboots at maxTempC or an unreadable sensor. The bring-up waits for the guard and the dump device,
   # so a first-attach panic leaves a dump.
+  # One PCI function binds one driver, and neither nvidia nor nouveau can attach while the other holds the dGPU.
+  # So the driver cannot change under a running system (system.switch.inhibitors): boot the new generation.
+  {
+    system.switch.inhibitors.dgpu-driver =
+      if nouveauBound then "nouveau" else if nvBound then "nvidia" else "none";
+  }
   (lib.mkIf (nvBound || nouveauBound) {
     smf.services.solnix-nvidia-guard = {
       enable = true;

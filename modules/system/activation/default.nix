@@ -450,6 +450,12 @@ let
     # activating it, not after.
     case "$action" in switch|test) require_system_toplevel "$target" ;; esac
 
+    # A component that cannot change under a running system (the dGPU's driver) ends a live switch here, before
+    # anything is activated or registered.  `boot` lays the generation for the next boot and is not checked.
+    case "$action" in switch|test)
+      /sbin/sh ${switchInhibitorsCheck} "$(_readlink /run/current-system 2>/dev/null)" "$target" || exit 1 ;;
+    esac
+
     case "$action" in
       switch)
         do_activate "$target"
@@ -645,6 +651,10 @@ let
         || { echo "FATAL: building $flake failed" >&2; exit 1; }
       [ -x "$out/bin/switch-to-configuration" ] || { echo "FATAL: $out is not a solnix toplevel" >&2; exit 1; }
       if [ "$action" != test ]; then
+        # A live switch that cannot happen (./switch-inhibitors.sh) ends here, with nothing registered.
+        if [ "$action" = switch ]; then
+          /sbin/sh ${switchInhibitorsCheck} "$(_readlink /run/current-system 2>/dev/null)" "$out" || exit 1
+        fi
         # A BE that has the name this generation gets and holds another system ends this here, before
         # the generation is registered (be-name.sh).  do_boot asks again and acts on the answer.
         /sbin/sh ${beName} "$out" > /dev/null || exit 1
@@ -698,6 +708,11 @@ let
       };
     };
   });
+  # What a live switch may not change (system.switch.inhibitors), as <toplevel>/switch-inhibitors:
+  # "name<TAB>value" per line.  ./switch-inhibitors.sh compares the running generation's file with the new one's.
+  switchInhibitors = pkgs.writeText "solnix-switch-inhibitors"
+    (lib.concatStrings (mapAttrsToList (n: v: "${n}\t${v}\n") config.system.switch.inhibitors));
+  switchInhibitorsCheck = pkgs.writeScript "solnix-switch-inhibitors-check" (builtins.readFile ./switch-inhibitors.sh);
   solnixGenerateConfig = pkgs.writeScript "solnix-generate-config" (builtins.replaceStrings
     [ "@solnixRevision@" "@solnixLock@" ]
     [ (if pinned then revision else "") (if pinned then "${generatedLock}" else "") ]
@@ -839,6 +854,7 @@ let
     ln -s ${config.system.build.smfManifests}/manifest/solnix $out/manifest/solnix 2>/dev/null || \
       { mkdir -p $out/manifest; ln -s ${config.system.build.smfManifests}/manifest/solnix $out/manifest/solnix; }
     ln -s ${activate}                                 $out/activate
+    ln -s ${switchInhibitors}                         $out/switch-inhibitors
     # svccfg apply of a profile that is not well-formed XML fails the WHOLE profile at boot, with only a warning in
     # manifest-import's log: every enable/disable in it is lost (2026-10-29: a "--" in a comment left hal, sendmail and
     # ssh enabled on the DP image). Fail the build instead.
@@ -891,6 +907,18 @@ in
 
   # The loader menu's top-left wordmark. "solnix": "Solnix" + the solnix logo (src/boot-brand). "illumos": the stock
   # illumos wordmark. The "powered by illumos" logo beside the menu is the same in both.
+  # NixOS: system.switch.inhibitors (switchable-system.nix).  Named values that a live switch may not change.
+  options.system.switch.inhibitors = mkOption {
+    # One line each: the file is "name<TAB>value" lines, and a value that spans two would hide a change.
+    type = types.attrsOf (types.strMatching "[^\t\n]*");
+    default = { };
+    description = ''
+      Named values that stop `switch-to-configuration switch` and `test` when they differ between the running
+      generation and the new one.  Such a change takes a reboot: use `solnix-rebuild boot`.  The switch can be
+      forced with SOLNIX_NO_CHECK=1.
+    '';
+  };
+
   options.boot.loader.brand = mkOption {
     type = types.enum [ "solnix" "illumos" ];
     default = "solnix";
