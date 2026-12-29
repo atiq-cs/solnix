@@ -70,6 +70,7 @@
 # the rule rebooted the laptop under its user.  So the rule applies only within BOOTWIN seconds of boot (default
 # 120; the guard starts about 10 s after the kernel banner).  A start later than that is not a boot: the rule is
 # skipped, and every limit below applies from the first sample.  Uptime that cannot be read counts as a boot.
+# Such a start may fall inside a power-on (powered, no reading yet), so it gets the off -> on grace.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin
 : "${SENSOR:=gput_C}" "${INTERVAL:=1}" "${DRYRUN:=0}" "${SAMPLES:=0}" "${OKFILE:=/var/run/solnix-nvidia-guard.ok}" "${GRACE:=30}" "${EXPECT_OFF:=0}" "${BOOTWIN:=120}" "${RMMAXT:=93}" "${HOLDT:=88}" "${RESUMET:=82}" "${KILLT:=91}" \
@@ -124,6 +125,7 @@ while :; do
   if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then up=$(up); fi
   if [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ] && [ "${up:-0}" -gt "$BOOTWIN" ]; then	# guard:notboot
     log "started ${up} s after boot (a live switch, not a boot): not expecting the dGPU off at this start"
+    grace=$GRACE	# guard:lategrace
   elif [ "$n" = 1 ] && [ "$EXPECT_OFF" = 1 ]; then	# guard:firstboot
     p=$(read_k psta); s=$(read_k pr3_sta)
     { [ "$p" = 0 ] && [ "$s" = 0 ] && case $t in ''|*[!0-9]*) true;; *) false;; esac; } \

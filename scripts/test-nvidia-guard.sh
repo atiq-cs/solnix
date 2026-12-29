@@ -102,6 +102,11 @@ echo 120 > "$T/up";   off 1 1; run boot-window-edge       reboot 68 EXPECT_OFF=1
 echo 121 > "$T/up";   off 1 1; run boot-window-past       ok     68 EXPECT_OFF=1
 echo none > "$T/up";  off 1 1; run uptime-unreadable      reboot 68 EXPECT_OFF=1
 echo 30 > "$T/up";    off 1 1; run boot-window-own        ok     68 EXPECT_OFF=1 BOOTWIN=20
+# A late start may fall inside a power-on: powered and no reading yet.  It gets the off -> on grace, and a sensor
+# that stays unreadable past the grace still reboots.
+echo 82000 > "$T/up"; off 1 1; printf '%s\n' -1 -1 -1 55 > "$T/seq.gput_C"; run switch-powering-on  ok     x EXPECT_OFF=1 SAMPLES=4 GRACE=5
+echo 82000 > "$T/up"; off 1 1; printf '%s\n' -1 > "$T/seq.gput_C";          run switch-stays-unread reboot x EXPECT_OFF=1 SAMPLES=8 GRACE=5
+rm -f "$T"/seq.*
 rm -f "$T/up"
 rm -f "$T/psta" "$T/pr3_sta"
 # off at start, then the cold attach powers it on: grace, then a reading below COLDT
