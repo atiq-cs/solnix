@@ -26,7 +26,7 @@
 # OUTPUT: $out/lib/python3.13/site-packages/nixos_rebuild (the module),
 #         $out/bin/solnix-rebuild-ng and $out/bin/nixos-rebuild-ng (the launchers,
 #         the second an alias as the Bash port aliases nixos-rebuild).
-{ python3, gnupatch, coreutils, system ? "x86_64-solaris"
+{ python3, gnupatch, coreutils, gnugrep, gnused, system ? "x86_64-solaris"
 , pythonFixup ? ./python-fixup.py
 , src ? builtins.path { path = ../../src/ports/solnix-rebuild-ng; name = "solnix-rebuild-ng-src";
     filter = path: type: baseNameOf path != "__pycache__"; }
@@ -39,9 +39,10 @@ derivation {
   patch = "${gnupatch}/bin/patch";
   fixup = pythonFixup;
   builder = "/usr/bin/bash";
-  # coreutils for cp/mkdir/chmod/install; the native python3 and gnupatch for
-  # the patch + byte-compile.  No host /usr/gnu is read.
-  PATH = "${coreutils}/bin:${python3}/bin:${gnupatch}/bin:/usr/bin";
+  # coreutils for mktemp/cp/mkdir/chmod/rm/cat, gnugrep and gnused for the
+  # constants.py substitution and the self-check; the native python3 and
+  # gnupatch for the patch + byte-compile.  Store tools only (gate A1).
+  PATH = "${coreutils}/bin:${gnugrep}/bin:${gnused}/bin:${python3}/bin:${gnupatch}/bin";
   SOURCE_DATE_EPOCH = "315532800";   # as mk-src-pkg: reproducible pyc timestamps
   args = [ "-c" ''
     set -eu

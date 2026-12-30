@@ -979,7 +979,7 @@ let
   # applies its one solnix delta.  modules/system/activation/default.nix puts it on PATH.
   solnix-rebuild-ng = import ./solnix-rebuild-ng.nix {
     inherit (cliBase) python3 gnupatch;
-    inherit (srcPkgs) coreutils;
+    inherit (srcPkgs) coreutils gnugrep gnused;
   };
 
   # wpa-pmk on the system PATH: a bin/-shaped view of iwm-driver's

@@ -595,10 +595,11 @@ withSlices (homePkgs // (if stage == "seed" then { } else final // {
   # which modules/system/activation/default.nix puts on every toplevel's PATH.  The
   # x86 set defines it the same way; the aarch64 module-system toplevel
   # (solnixConfigurations.cloud-ec2-aarch64) needs it too, wired to this set's
-  # python3, gnupatch and coreutils.  Pure stdlib at runtime, so the native 3.13 runs it.
+  # python3, gnupatch, coreutils, gnugrep and gnused.  Pure stdlib at runtime, so the native
+  # 3.13 runs it.
   solnix-rebuild-ng = import ../solnix-rebuild-ng.nix {
     inherit (homePkgs.cliSet) python3;
-    inherit (homePkgs) gnupatch coreutils;
+    inherit (homePkgs) gnupatch coreutils gnugrep gnused;
     inherit system;
   };
   # minimal /run/current-system for the aarch64 image (./system.nix; not the module toplevel).
