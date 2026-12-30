@@ -18,12 +18,6 @@
   # IMDS first-boot keypair fetch: ON (the whole point of a loginnable public AMI).
   solnix.cloud.ec2.firstBootAuthKeys = true;
 
-  # The published-AMI edition label. Without this, solnix.release defaults to
-  # "unstable" and /etc/solnix-release reports RELEASE=unstable even though the
-  # AMI is named "Solnix 2026.11 (DP)" -- the mismatch that shipped on the first
-  # (stale) build. Pin the DP edition so a clean-HEAD build is self-consistent.
-  solnix.release = "26.11";
-
   # Grow the root pool onto whatever EBS size the launcher picked (NixOS amazon-image.nix sets the same).
   services.zfs.expandOnBoot = "all";
   # No channel copy in the first public cloud image: the repo source it carries still names LAN hosts in ~42 comments,
