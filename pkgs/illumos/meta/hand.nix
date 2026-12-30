@@ -101,7 +101,7 @@ in
     license = [ mit licenses.asl20 ];
     description = "The OpenIndiana rustc 1.97.1 tree that stage0 of solnix's Rust bootstrap starts from";
   };
-  illumos-src-patched = gate // { description = "The illumos-gate source with the kernel's patches applied, for out-of-tree modules"; };
+  illumos-src-patched = gate // { description = "The illumos-gate kernel source (usr/src/uts, usr/src/common) with the kernel's patches applied, for out-of-tree modules"; };
   illumos-aarch64-gate-proto = gate // { description = "The aarch64 illumos-gate build proto: headers and link-time libraries"; };
   illumos-gate-hwdata = gate // { description = "The PCI and USB id databases from illumos-gate"; };
   # The aarch64 set's slices of gate libraries, each the NEEDED closure of a few roots a recipe links.

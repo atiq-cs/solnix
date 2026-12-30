@@ -1,5 +1,5 @@
-# kernel-src-patched.nix -- the illumos-gate source kernelNd is built from, WITH kernelNd's patches applied: the
-# header tree every out-of-tree kernel module compiles against.
+# kernel-src-patched.nix -- the kernel's part (usr/src/uts, usr/src/common) of the illumos-gate source kernelNd is built
+# from, WITH kernelNd's patches applied: the header tree every out-of-tree kernel module compiles against.
 #
 # kernel-nd.nix applies scripts/patches inside its own build, so kernelNd.src is the bare tarball.  A module built
 # against that tree sees the unpatched structs: 0015 (the lx brand) grows vnode_t, proc_t, klwp_t, user_t, zone_t
@@ -29,9 +29,15 @@ derivation {
   args = [ "-c" ''
     set -eu
     export PATH="$gcc/bin:$PATH"
-    cp -a "$src/." "$out/"; chmod -R u+w "$out"; cd "$out"
+    # Patch the whole tree (the patches reach outside the kernel), then keep the kernel's source alone: usr/src/uts, and
+    # usr/src/common, which uts includes (sys/hotplug/pci/pcie_hp.h takes common/pci/pci_strings.h). That is the part
+    # every module reads, as NixOS ships a kernel's dev output and not its source. The rest (tests, tools, commands)
+    # holds scripts and text for an OpenIndiana host, which the content gate refuses in anything published
+    # (docs/build-only-inputs.md). The whole tree is staged inside $out, on disk: the build dir may be a tmpfs, and the
+    # tree is 850 MB.
+    w="$out/.whole"; mkdir -p "$w" "$out/usr/src"; cp -a "$src/." "$w/"; chmod -R u+w "$w"; cd "$w"
     for p in $patches; do echo "=== patch $p"; patch -p1 --fuzz=0 -s < "$p"; done
-    cd /
+    cd /; for d in uts common; do mv "$w/usr/src/$d" "$out/usr/src/$d"; done; rm -rf "$w"
     export GATE_INC="$gate/usr/include"
     # libctf dlopen()s zlib for the kernel's compressed CTF, from /usr/lib unless this names one (ctfdump is 32-bit).
     export LIBCTF_DECOMPRESSOR="$zlib/lib/libz.so.1"
