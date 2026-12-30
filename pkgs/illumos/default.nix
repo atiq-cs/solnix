@@ -1109,11 +1109,7 @@ let
     gate = gate';
     solnixDev = null;
     # store tools, as the other out-of-gate modules: gcc 15 (-msave-args), GNU make, binutils-ld (the RM pre-links)
-    kmodDev = buildEnv {
-      name = "solnix-kmod-dev";
-      paths = [ gcc15Wrapper srcPkgs.binutils-ld srcPkgs.gnumake ];
-      pathsToLink = [ "/bin" ];
-    };
+    kmodDev = map (p: "${p}/bin") [ gcc15Wrapper srcPkgs.binutils-ld srcPkgs.gnumake ];
     inherit ld kmodPath; pathGate = kmodGate;
     xz = srcPkgs.nixChain.xz;
   };
@@ -1134,11 +1130,7 @@ let
     nvidiaModules = nvidia-oss-modules;
     inherit (nvidia-oss-modules) rmSrc;
     inherit (i915-driver) obsdDrm;
-    kmodDev = buildEnv {
-      name = "solnix-kmod-dev-drm";
-      paths = [ gcc15Wrapper srcPkgs.binutils srcPkgs.gnumake cliBase.gnupatch ];
-      pathsToLink = [ "/bin" ];
-    };
+    kmodDev = map (p: "${p}/bin") [ gcc15Wrapper srcPkgs.binutils srcPkgs.gnumake cliBase.gnupatch ];
   };
   # nvidia-gsp-firmware 615.71.09 (GSP + ucodes for TU10X/GA10X), unfree,
   # redistributable for open-source kernels; gated on the explicit opt-in.

@@ -63,11 +63,13 @@
   # nvidia-oss-modules' tools, all from the store (no OpenIndiana host): the
   # kernel C flags carry -msave-args (illumos amd64 ABI, for mdb/DTrace
   # argument recovery), which the store gcc 15 has (its illumos patch series,
-  # gcc15-src.nix) and gcc 14.3.0 lacks. kmodDev = that gcc's wrapper + GNU
-  # make + binutils-ld (gld/gobjcopy for the RM's pre-links, see below);
+  # gcc15-src.nix) and gcc 14.3.0 lacks. kmodDev = the bin dirs of that gcc's
+  # wrapper, GNU make and binutils-ld (gld/gobjcopy for the RM's pre-links, see
+  # below), each a served out: a merged profile of them would be one more
+  # build-only out to publish (docs/build-only-inputs.md);
   # ld = the illumos link-editor for the .kmod links; kmodPath = the store
   # coreutils/sed/grep/patch + the world's illumos tools (nm elfdump awk).
-, kmodDev ? null
+, kmodDev ? [ ]
 , ld ? null
 , xz ? null
 , kmodPath ? null
@@ -198,7 +200,8 @@ let
     else derivation ({
       name = if uvm then "nvidia-oss-cuda-modules-615.71.09" else "nvidia-oss-modules-615.71.09";
       pname = if uvm then "nvidia-oss-cuda-modules" else "nvidia-oss-modules"; version = "615.71.09";
-      inherit system illumosSrc kernel gate rmSrc kmodDev ld xz;
+      inherit system illumosSrc kernel gate rmSrc ld xz;
+      kmodDev = builtins.concatStringsSep ":" kmodDev;
       nvossSrc = nvossSrc;
       # the modules are object code: no store path in them (the __FILE__ and
       # DWARF paths are mapped below), so a BE does not pull the sources in.
@@ -220,7 +223,7 @@ let
         # `gld -r --format=binary` + `gobjcopy --rename-section .data=.rodata`.
         # The illumos ld has no linker scripts, --gc-sections or binary input.
         # The three .kmod links are the illumos ld (-ztype=kmod), LD= below.
-        export PATH="$kmodDev/bin:$xz/bin:$ld/usr/bin:$ld/bin:$PATH"
+        export PATH="$kmodDev:$xz/bin:$ld/usr/bin:$ld/bin:$PATH"
         [ -z "$pathGate" ] || PATH_GATE_ALLOW="" /usr/bin/bash "$pathGate"
         for t in gcc g++ gmake gld gobjcopy patch xz nm elfdump awk; do
           command -v $t >/dev/null || { echo "FATAL: no $t on PATH" >&2; exit 1; }

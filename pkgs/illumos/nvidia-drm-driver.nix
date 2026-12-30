@@ -56,7 +56,8 @@
 
 derivation {
   name = "nvidia-drm-driver-615.71.09"; pname = "nvidia-drm-driver"; version = "615.71.09";
-  inherit system gate kernelNd ld kmodDev nvidiaModules rmSrc obsdDrm portSrc;
+  inherit system gate kernelNd ld nvidiaModules rmSrc obsdDrm portSrc;
+  kmodDev = builtins.concatStringsSep ":" kmodDev;   # the tools' bin dirs (default.nix)
   allowedReferences = [ ];
   builder = "/usr/bin/bash";
   PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
@@ -64,7 +65,7 @@ derivation {
   args = [ "-c" ''
     set -eu
     export LC_ALL=C   # sort and comm below must collate alike
-    export PATH="$kmodDev/bin:$ld/usr/bin:$ld/bin:$PATH"
+    export PATH="$kmodDev:$ld/usr/bin:$ld/bin:$PATH"
     [ -z "$pathGate" ] || PATH_GATE_ALLOW="" /usr/bin/bash "$pathGate"
     for t in gcc gmake gnm gobjdump patch nm elfdump awk; do
       command -v $t >/dev/null || { echo "FATAL: no $t on PATH" >&2; exit 1; }
