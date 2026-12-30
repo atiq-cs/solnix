@@ -51,6 +51,16 @@
         --without-webp --without-imagemagick --without-mailutils --disable-build-details \
         MAKEINFO=no
       gmake -j''${NIX_BUILD_CORES:-4}; gmake install
+      # emacs records its source directory itself, where no compiler flag reaches: as a C string in
+      # the binary (PATH_DUMPLOADSEARCH; temacs loads lisp/ from it to dump, so it must be the real
+      # directory until then) and as dump-time state in the pdmp (source-directory, the directories
+      # temacs ran in).  Map the build dir to /build there too, as the prefix map does for compiler
+      # output (gate B8); nixpkgs' emacs says /build/source/ the same way.  The replacement is as
+      # long as the original because the pdmp holds each string by offset and size.  The checks
+      # below then run the rewritten pair.
+      LC_ALL=C sed -i 's|/var/tmp/srcpkg-|/build/./srcpkg-|g' \
+        "$out/bin/emacs-30.2" "$out"/libexec/emacs/30.2/*/emacs-*.pdmp
+      if grep -rlaF "$W" "$out"; then echo "FATAL: the files above still name $W" >&2; exit 1; fi
       # the TTY emacs loads its own pdmp and runs a trivial batch form to prove the dump is good
       ${chk ''"$out/bin/emacs" --version'' "^GNU Emacs 30\\.2"}
       ${chk ''"$out/bin/emacs" -Q --batch --eval '(princ (+ 40 2))' '' "^42$"}
