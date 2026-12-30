@@ -545,16 +545,17 @@ WARN_ONLY = (b"/usr/local/",)
 UPSTREAM_DEFAULTS = {b"/usr/gnu/include"}
 # Upstream template TEXT shipped as data (not run on this platform): an exact line of libtool.m4's sysv5*/SCO/UnixWare
 # branch (libtool.m4:3168), which every libtool's share/aclocal/libtool.m4 and share/libtool/configure carry, the served
-# x86 6f1im3pn included. Matched as the whole literal assignment, only in those two files; any other /usr/gnu text FAILs.
+# x86 6f1im3pn included. Matched as the whole literal text, only in the file named; any other /usr/gnu text FAILs.
 UPSTREAM_TEXT = {
     ("share/aclocal/libtool.m4", b"sys_lib_search_path_spec='/usr/local/lib /usr/gnu/lib /usr/ccs/lib /usr/lib /lib'"),
     ("share/libtool/configure", b"sys_lib_search_path_spec='/usr/local/lib /usr/gnu/lib /usr/ccs/lib /usr/lib /lib'"),
+    # golang.org/x/sys's constant generator, its solaris branch, in a vendored Go source tree (typescript-7.0.2-tsc 5n4ydclv)
+    ("vendor/golang.org/x/sys/unix/mkerrors.sh", b"# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\n"),
 }
 def upstream_text(rel, data, at):
     for f, t in UPSTREAM_TEXT:
         if rel.endswith(f):
-            i = data.rfind(b"sys_lib_search_path_spec=", 0, at + 1)
-            if i >= 0 and data[i:i + len(t)] == t and i <= at < i + len(t): return True
+            if data.find(t, max(0, at - len(t) + 1), at + len(t)) >= 0: return True   # the whole text, with the hit inside it
     return False
 def upstream_default(data, at):
     a = data.rfind(b"\0", 0, at) + 1; b = data.find(b"\0", at); b = len(data) if b < 0 else b
@@ -2353,6 +2354,13 @@ def selftest_out():
         ("S3 not hit: V8's tick processor JS rec2.internalFuncName (node bin/node)", mut("lib/node/tickprocessor.mjs", R(b"      (rec2.internalFuncName < rec1.internalFuncName ? -1 : 1));\n")), True, None),
         ("S3 not hit: a word that ends in ec2.internals", mut("share/doc/t", R(b"see spec2.internals.md\n")), True, None),
         ("S3 not hit: rec2.internal as a JS property at the end of an expression", mut("share/x.js", R(b"return rec2.internal;\n")), True, None),
+        # B13 upstream text (pubgate1 2026-12-30): golang.org/x/sys's mkerrors.sh, vendored as source in typescript-7.0.2-tsc
+        # (5n4ydclv, its one FAIL): the generator's solaris branch, text no build of ours runs. That file, those two lines.
+        ("B13 x/sys's vendored mkerrors.sh, its solaris PATH line: WARN, out PASSes", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n", True)), True, "WARN B13-hostpath"),
+        ("NEG B13 the same two lines in another script", mut("tree/build.sh", R(b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n", True)), False, "FAIL B13-hostpath"),
+        ("NEG B13 mkerrors.sh: the PATH line without its comment", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"#!/usr/bin/env bash\n\texport PATH=/usr/gnu/bin:$PATH\n", True)), False, "FAIL B13-hostpath"),
+        ("NEG B13 mkerrors.sh: the upstream lines, then a tool path", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n" + b"CC=/usr/gnu/bin/gcc\n", True)), False, "FAIL B13-hostpath"),
+        ("NEG B13 mkerrors.sh's lines inside an ELF", mut("bin/mk", R(b"\x7fELF\0" + b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n" + b"\0", True)), False, "FAIL B13-hostpath"),
         ("S4 host name dixi as a word", mut("etc/conf", R(b"built on dixi by gburd")), False, "FAIL S4-hostname"),
         # compressed debug sections are scanned DECOMPRESSED, and their zlib bytes are not (wave6t: 'lixi' in a seed binutils .debug)
         ("S4 a host name inside a zlib-compressed .debug_str (SHF_COMPRESSED)", mut("lib/debug/a.debug", R(mk_elf_zsec(b"src\0/home/x on dixi build\0"))), False, "FAIL S4-hostname"),
