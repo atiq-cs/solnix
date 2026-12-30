@@ -10,7 +10,7 @@ There are two ways an out reaches cache.solnix.io, and they ask different things
 
 **The row path** (a reviewed recipes.tsv row names the out).  infra's `authority-build.py` main() (lines 246 to
 297) anchors the out to its row, then walks the RUNTIME closure from the staged narinfo's references: every
-reference must already be published (lines 276 to 297).  It never looks at the derivation's inputs.  Our side
+reference must already be published (lines 277 to 297).  It never looks at the derivation's inputs.  Our side
 agrees: `scripts/pre-submit-check.sh --leaf` runs step 8 (lines 121 to 130, references served or earlier in the
 batch) and skips step 8b.
 
@@ -20,7 +20,7 @@ derivation, and only the outputs the leaf takes from it (`root_outs`), must be p
 `batch_outs`, or be the leaf.  `batch_outs` (eval-anchored.sql lines 448 to 453) is the leaf of every other
 eval submission by the same builder at the same commit that has reached `finalizing` or later.  A batch member
 is a submission of its own: it needs an attr, a queued job with its pname and version, and it faces the content
-gate.  There is no "rebuilt here" case.  Fixed-output inputs are skipped (line 187).
+gate.  There is no "rebuilt here" case.  Fixed-output inputs are skipped (lines 186 to 187).
 
 Our side of the eval path is stricter than infra's in two ways:
 
