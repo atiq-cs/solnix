@@ -799,7 +799,7 @@ class TextScan:
     it starts in. over: a B16 finding when the text was not read whole (budget, NUL-free run). zbad: a B16 finding when a section
     is not exactly its header's size of one whole zlib stream."""
     def __init__(self, rel, data):
-        self.rel, self.dlen = rel, len(data)
+        self.rel, self.dlen, self.elf = rel, len(data), data[:4] == b"\x7fELF"
         self.marker = self.s3 = self.s4 = self.b8 = self.run_dir = self.b13c = self.over = self.zbad = None
         self.b8_stop, self.mapped, self.b19, self.b19_seen = False, 0, [], set()
     def feed(self, buf, pos, end, base):
@@ -810,7 +810,7 @@ class TextScan:
         if self.s4 is None:
             for m in HOSTNAME_RE.finditer(buf, pos):
                 if m.start() >= end: break
-                if s4_upstream(self.rel, buf, m): continue
+                if not self.elf and s4_upstream(self.rel, buf, m): continue
                 self.s4 = (m.group(0), buf[max(0, m.start() - 20):m.end() + 20]); break
         if not self.b8_stop:
             for m in BUILD_STR.finditer(buf, pos):
@@ -2361,6 +2361,8 @@ def selftest_out():
         ("NEG B13 mkerrors.sh: the PATH line without its comment", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"#!/usr/bin/env bash\n\texport PATH=/usr/gnu/bin:$PATH\n", True)), False, "FAIL B13-hostpath"),
         ("NEG B13 mkerrors.sh: the upstream lines, then a tool path", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n" + b"CC=/usr/gnu/bin/gcc\n", True)), False, "FAIL B13-hostpath"),
         ("NEG B13 mkerrors.sh's lines inside an ELF", mut("bin/mk", R(b"\x7fELF\0" + b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n" + b"\0", True)), False, "FAIL B13-hostpath"),
+        ("NEG B13 an ELF at mkerrors.sh's path with its lines", mut("tree/vendor/golang.org/x/sys/unix/mkerrors.sh", R(b"\x7fELF\0" + b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n" + b"\0")), False, "FAIL B13-hostpath"),
+        ("NEG B13 the script on PATH (bin/mkerrors.sh)", mut("bin/mkerrors.sh", R(b"#!/usr/bin/env bash\nif [[ \"$GOOS\" = \"solaris\" ]]; then\n\t# Assumes GNU versions of utilities in PATH.\n\texport PATH=/usr/gnu/bin:$PATH\nfi\n", True)), False, "FAIL B13-hostpath"),
         ("S4 host name dixi as a word", mut("etc/conf", R(b"built on dixi by gburd")), False, "FAIL S4-hostname"),
         # compressed debug sections are scanned DECOMPRESSED, and their zlib bytes are not (wave6t: 'lixi' in a seed binutils .debug)
         ("S4 a host name inside a zlib-compressed .debug_str (SHF_COMPRESSED)", mut("lib/debug/a.debug", R(mk_elf_zsec(b"src\0/home/x on dixi build\0"))), False, "FAIL S4-hostname"),
@@ -2393,6 +2395,7 @@ def selftest_out():
         ("NEG S4 ZIRANMA.elc: a host name that is not one of its keys", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(#1# . "lixi") (#2# . "floki")')), False, "FAIL S4-hostname"),
         ("NEG S4 ZIRANMA.elc: a key, then the host in a build banner", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(#1# . "lixi") ;; built on lixi at 2026-12-30')), False, "FAIL S4-hostname"),
         ("NEG S4 ZIRANMA.elc: the quoted name as a value, not a key", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(setq system-name "lixi" x 1)')), False, "FAIL S4-hostname"),
+        ("NEG S4 ZIRANMA.elc: an ELF at that path with a key's cell", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'\x7fELF\0(#27167# . #27168="lixi")\0')), False, "FAIL S4-hostname"),
         # B15: config records (LOOPHOLES class 2: perl Configure recorded -L/usr/gnu/lib; served perl-5.42.0 fwpxqmsj)
         ("B15 perl Config_heavy.pl lddlflags -L/usr/gnu/lib", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl config\nlddlflags='-shared -m64 -L/usr/gnu/lib'\nperl5='/usr/bin/perl'\n")), False, "FAIL B15-config"),
         ("B15 perl glibpth with host dirs", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nglibpth='/usr/shlib /usr/lib /usr/ccs/lib'\n")), False, "FAIL B15-config"),
