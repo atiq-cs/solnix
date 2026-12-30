@@ -1,0 +1,230 @@
+solnix: ksensor: let any global-zone user read a sensor.
+
+SYMPTOM: btm's Temperatures widget and cosmic-monitor's CPU temperature show
+no CPU or package temperature for a desktop user.  sysinfo's illumos backend
+reads /dev/sensors/temperature/cpu/* (coretemp, through ksensor), and every
+open fails for a user who is not root, so there are no CPU components.  On
+Linux the same programs read hwmon, which any user may read (its files are
+0444).  As root on the X1 Extreme Gen 5 the same programs list all 15 coretemp
+sensors.
+
+MECHANISM: two layers refuse.  The nodes are 0600 root sys (system-ksensor.p5m
+declares no perms, so add_drv's default), and ksensor_open()
+(uts/common/io/ksensor/ksensor_drv.c) returns EPERM unless drv_priv(cr) == 0,
+i.e., PRIV_SYS_DEVICES.  Opening up the node mode alone changes nothing, and
+dropping the privilege check alone changes nothing either.
+
+THE CHANGE: ksensor_open() keeps the global-zone check and the existing flag
+check (FWRITE, FEXCL, FNDELAY and FNONBLOCK are EINVAL, so a sensor can only
+ever be opened read-only), and drops the drv_priv() check.  Both ioctls
+(SENSOR_IOCTL_KIND, SENSOR_IOCTL_SCALAR) only copy a reading out and already
+require FREAD.  Who may read is then the node's permission, set in the
+package: driver name=ksensor perms="* 0444 root sys".  ksensor.4d says so.
+The zone check stays: sensors are global-zone hardware, and a zone would not
+see /dev/sensors anyway.
+
+TEST: os-tests ksensor_user.{32,64}, run as nobody after ksensor_init
+(ksensor_test's sensors): an O_RDONLY open, SENSOR_IOCTL_KIND (== TEMPERATURE)
+and SENSOR_IOCTL_SCALAR succeed; O_RDWR and O_WRONLY still fail.  solnix ships
+no os-tests, so scripts/test-ksensor-user.sh runs the same checks on a booted
+host (perl, as nobody) against ksensor_test's sensors.  NEG: on a kernel
+without this patch the O_RDONLY open fails with EPERM once the node is 0444,
+and with EACCES while it is 0600.
+
+solnix side: kernel-nd.nix takes this patch (it touches no header, so gate.nix
+and the proto do not), and pkgs/illumos/data/gate-drivers.txt's "driver
+name=ksensor" line takes the same perms, regenerated into data/drivers/minor_perm.
+
+diff -ruN a/usr/src/man/man4d/ksensor.4d b/usr/src/man/man4d/ksensor.4d
+--- a/usr/src/man/man4d/ksensor.4d	2026-11-21 11:33:58.432973939 -0500
++++ b/usr/src/man/man4d/ksensor.4d	2026-11-21 11:35:25.465709834 -0500
+@@ -11,7 +11,7 @@
+ .\"
+ .\" Copyright 2024 Oxide Computer Company
+ .\"
+-.Dd May 23, 2024
++.Dd November 21, 2026
+ .Dt KSENSOR 4D
+ .Os
+ .Sh NAME
+@@ -36,6 +36,8 @@
+ driver are considered
+ .Sy Volatile ,
+ subject to change without notice, and should not be used directly.
++Any user in the global zone may open a sensor for reading; sensors cannot be
++opened for writing, and they cannot be opened from a non-global zone.
+ Sensor information can be dumped through the FMA developer utility
+ .Sy fmtopo .
+ .Sh SEE ALSO
+diff -ruN a/usr/src/pkg/manifests/system-ksensor.p5m b/usr/src/pkg/manifests/system-ksensor.p5m
+--- a/usr/src/pkg/manifests/system-ksensor.p5m	2026-11-21 11:33:58.431973957 -0500
++++ b/usr/src/pkg/manifests/system-ksensor.p5m	2026-11-21 11:35:17.604589328 -0500
+@@ -32,5 +32,5 @@
+ dir  path=usr/share/man
+ dir  path=usr/share/man/man4d
+ file path=usr/share/man/man4d/ksensor.4d
+-driver name=ksensor
++driver name=ksensor perms="* 0444 root sys"
+ license lic_CDDL license=lic_CDDL
+diff -ruN a/usr/src/pkg/manifests/system-test-ostest.p5m b/usr/src/pkg/manifests/system-test-ostest.p5m
+--- a/usr/src/pkg/manifests/system-test-ostest.p5m	2026-11-21 11:33:58.562073429 -0500
++++ b/usr/src/pkg/manifests/system-test-ostest.p5m	2026-11-21 11:35:56.174768940 -0500
+@@ -172,6 +172,8 @@
+ file path=opt/os-tests/tests/ksensor/ksensor_sread.64 mode=0555
+ file path=opt/os-tests/tests/ksensor/ksensor_stress mode=0555
+ file path=opt/os-tests/tests/ksensor/ksensor_unload mode=0555
++file path=opt/os-tests/tests/ksensor/ksensor_user.32 mode=0555
++file path=opt/os-tests/tests/ksensor/ksensor_user.64 mode=0555
+ dir  path=opt/os-tests/tests/ksid
+ file path=opt/os-tests/tests/ksid/ksid.32 mode=0555
+ file path=opt/os-tests/tests/ksid/ksid.64 mode=0555
+diff -ruN a/usr/src/test/os-tests/runfiles/default.run b/usr/src/test/os-tests/runfiles/default.run
+--- a/usr/src/test/os-tests/runfiles/default.run	2026-11-21 11:33:58.471294790 -0500
++++ b/usr/src/test/os-tests/runfiles/default.run	2026-11-21 11:35:56.174895221 -0500
+@@ -184,6 +184,20 @@
+     'ksensor_err.64' ]
+ post = ksensor_fini
+ 
++[/opt/os-tests/tests/ksensor/ksensor_user.32]
++pre = ksensor_init
++pre_user = root
++user = nobody
++post = ksensor_fini
++post_user = root
++
++[/opt/os-tests/tests/ksensor/ksensor_user.64]
++pre = ksensor_init
++pre_user = root
++user = nobody
++post = ksensor_fini
++post_user = root
++
+ [/opt/os-tests/tests/stackalign]
+ tests = ['stackalign.32', 'stackalign.64']
+ 
+diff -ruN a/usr/src/test/os-tests/tests/ksensor/ksensor_user.c b/usr/src/test/os-tests/tests/ksensor/ksensor_user.c
+--- a/usr/src/test/os-tests/tests/ksensor/ksensor_user.c	1969-12-31 19:00:00.000000000 -0500
++++ b/usr/src/test/os-tests/tests/ksensor/ksensor_user.c	2026-11-21 11:35:56.159909714 -0500
+@@ -0,0 +1,86 @@
++/*
++ * This file and its contents are supplied under the terms of the
++ * Common Development and Distribution License ("CDDL"), version 1.0.
++ * You may only use this file in accordance with the terms of version
++ * 1.0 of the CDDL.
++ *
++ * A full copy of the text of the CDDL should have accompanied this
++ * source.  A copy of the CDDL is also available via the Internet at
++ * http://www.illumos.org/license/CDDL.
++ */
++
++/*
++ * Copyright 2026 Greg Burd
++ */
++
++/*
++ * Check that an unprivileged user may read a sensor but not open it for
++ * writing. The test runs as a non-root user (see the run file) against the
++ * ksensor_test driver that ksensor_init loads.
++ */
++
++#include <sys/types.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <inttypes.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <err.h>
++#include <sys/sensors.h>
++#include <unistd.h>
++#include <errno.h>
++#include <string.h>
++#include <sys/sysmacros.h>
++
++static const char *user_sensor = "/dev/sensors/test/test.temp.0.1";
++
++int
++main(void)
++{
++	int i, fd, ret = EXIT_SUCCESS;
++	int flags[] = { O_RDWR, O_WRONLY };
++	sensor_ioctl_kind_t kind;
++	sensor_ioctl_scalar_t scalar;
++
++	if (geteuid() == 0) {
++		errx(EXIT_FAILURE, "TEST FAILED: must run as a non-root user");
++	}
++
++	fd = open(user_sensor, O_RDONLY);
++	if (fd < 0) {
++		err(EXIT_FAILURE, "TEST FAILED: unprivileged open of %s",
++		    user_sensor);
++	}
++
++	bzero(&kind, sizeof (kind));
++	if (ioctl(fd, SENSOR_IOCTL_KIND, &kind) != 0) {
++		warn("TEST FAILED: SENSOR_IOCTL_KIND as a user");
++		ret = EXIT_FAILURE;
++	} else if (kind.sik_kind != SENSOR_KIND_TEMPERATURE) {
++		warnx("TEST FAILED: got kind %" PRIu64 ", expected %u",
++		    kind.sik_kind, SENSOR_KIND_TEMPERATURE);
++		ret = EXIT_FAILURE;
++	}
++
++	bzero(&scalar, sizeof (scalar));
++	if (ioctl(fd, SENSOR_IOCTL_SCALAR, &scalar) != 0) {
++		warn("TEST FAILED: SENSOR_IOCTL_SCALAR as a user");
++		ret = EXIT_FAILURE;
++	}
++	(void) close(fd);
++
++	for (i = 0; i < ARRAY_SIZE(flags); i++) {
++		fd = open(user_sensor, flags[i]);
++		if (fd >= 0) {
++			warnx("TEST FAILED: user opened a sensor with flags "
++			    "0x%x, expected failure", flags[i]);
++			ret = EXIT_FAILURE;
++			(void) close(fd);
++		}
++	}
++
++	if (ret == EXIT_SUCCESS) {
++		(void) printf("All tests passed successfully\n");
++	}
++	return (ret);
++}
+diff -ruN a/usr/src/test/os-tests/tests/ksensor/Makefile b/usr/src/test/os-tests/tests/ksensor/Makefile
+--- a/usr/src/test/os-tests/tests/ksensor/Makefile	2026-11-21 11:33:58.433973921 -0500
++++ b/usr/src/test/os-tests/tests/ksensor/Makefile	2026-11-21 11:35:56.174593039 -0500
+@@ -16,7 +16,8 @@
+ PROGS = \
+ 	ksensor_basic \
+ 	ksensor_err \
+-	ksensor_sread
++	ksensor_sread \
++	ksensor_user
+ 
+ SCRIPTS = \
+ 	ksensor_init \
+diff -ruN a/usr/src/uts/common/io/ksensor/ksensor_drv.c b/usr/src/uts/common/io/ksensor/ksensor_drv.c
+--- a/usr/src/uts/common/io/ksensor/ksensor_drv.c	2026-11-21 11:33:58.430973976 -0500
++++ b/usr/src/uts/common/io/ksensor/ksensor_drv.c	2026-11-21 11:35:17.604421878 -0500
+@@ -54,10 +54,18 @@
+ 	ddi_remove_minor_node(ksensor_dip, (char *)name);
+ }
+ 
++/*
++ * A sensor minor is read-only: open(9E) refuses FWRITE (and the other flags
++ * below) and both ioctls only copy a reading out. Reading a temperature,
++ * voltage, or current needs no privilege, so any user in the global zone may
++ * open one for reading, as hwmon allows on other systems; who may do so is
++ * left to the node's permissions (the package's minor_perm). Non-global
++ * zones still cannot open sensors: the hardware belongs to the global zone.
++ */
+ static int
+ ksensor_open(dev_t *devp, int flags, int otype, cred_t *credp)
+ {
+-	if (crgetzoneid(credp) != GLOBAL_ZONEID || drv_priv(credp) != 0) {
++	if (crgetzoneid(credp) != GLOBAL_ZONEID) {
+ 		return (EPERM);
+ 	}
+ 

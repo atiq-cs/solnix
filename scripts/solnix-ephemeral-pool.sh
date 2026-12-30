@@ -40,7 +40,8 @@ else
     run zpool import -o cachefile=none -d $L "$POOL"; rc=$?
     rm -f $L/*; rmdir $L; [ $rc -eq 0 ] || exit 1
   elif [ $nb -eq $n ]; then
-    run zpool create -f -o cachefile=none -o autoexpand=on -O compression=lz4 -O atime=off \
+    # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+    run zpool create -f -o cachefile=none -o autoexpand=on -o autotrim=off -O compression=lz4 -O atime=off \
       -O mountpoint=none "$POOL" $DISKS || exit 1
   else
     echo "REFUSE: $POOL not created or imported ($no/$n ours, $nb/$n blank):$why"; exit 1
@@ -50,7 +51,7 @@ while IFS='	' read -r ds mp own mode; do
   [ -n "$ds" ] || continue
   zfs list -H -o name "$POOL/$ds" >/dev/null 2>&1 || run zfs create -p -o mountpoint="$mp" "$POOL/$ds" || exit 1
   # A dataset whose mountpoint directory already holds files does not mount (zfs refuses a non-empty dir), and the
-  # chown below would then fix the ROOT disk's directory instead: what happened to dixi's /var/tmp/big after a switch
+  # chown below would then fix the ROOT disk's directory instead: what happened to the solnix host's /var/tmp/big after a switch
   # (builds wrote it on spool before data existed). Move the stray contents aside, then mount; never delete them.
   if [ "$(zfs get -H -o value mounted "$POOL/$ds")" != yes ]; then
     if [ -d "$mp" ] && [ -n "$(ls -A "$mp" 2>/dev/null)" ]; then

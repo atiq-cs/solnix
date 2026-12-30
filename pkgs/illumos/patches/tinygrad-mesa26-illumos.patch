@@ -1,0 +1,76 @@
+diff -ru a/tinygrad/renderer/nir.py b/tinygrad/renderer/nir.py
+--- a/tinygrad/renderer/nir.py	2026-11-19 20:14:56.068725684 -0500
++++ b/tinygrad/renderer/nir.py	2026-11-19 20:14:56.082725427 -0500
+@@ -58,7 +58,10 @@
+     return wrapper
+   return dec
+ 
+-@nir_instr(nc=1, bs=lambda src: src.bit_size, exact=lambda b:b.exact, fp_fast_math=lambda b:b.fp_fast_math)
++# mesa >= 26.1 folds the builder's and the ALU instr's exact + fp_fast_math into one fp_math_ctrl
++_FPM = {"fp_math_ctrl": lambda b: b.fp_math_ctrl} if hasattr(mesa.nir_builder, "fp_math_ctrl") else \
++  {"exact": lambda b: b.exact, "fp_fast_math": lambda b: b.fp_fast_math}
++@nir_instr(nc=1, bs=lambda src: src.bit_size, **_FPM)
+ def nchannel(b:mesa.nir_builder, src:mesa.nir_def, c:int):
+   alu_src = mesa.nir_alu_src(src=nsrc(src))
+   alu_src.swizzle[0] = c
+@@ -67,7 +70,9 @@
+   return mov
+ 
+ def nimm_set(imm:mesa.nir_def, x, dtype:DType):
+-  instr = ctypes.cast(imm.parent_instr, ctypes.POINTER(mesa.nir_load_const_instr))
++  # mesa >= 26.1 dropped nir_def.parent_instr; nir_def_instr() finds the instr from the def's fixed offset
++  parent = imm.parent_instr if hasattr(imm, "parent_instr") else mesa.nir_def_instr_noninline(ctypes.pointer(imm))
++  instr = ctypes.cast(parent, ctypes.POINTER(mesa.nir_load_const_instr))
+   struct.pack_into(unwrap(dtype.fmt), (ctypes.c_ubyte * dtype.itemsize).from_address(ctypes.addressof(instr.contents.value)), 0, truncate[dtype](x))
+ 
+ @nir_instr(nc=1, bs=lambda dtype: dtype.bitsize)
+@@ -230,7 +235,8 @@
+         self.r[u] = d
+     self.postrender(uops)
+ 
+-    mesa.nir_validate_shader(self.b.shader, b"after render")
++    # a release (NDEBUG) mesa compiles nir_validate_shader out
++    if hasattr(mesa.dll, "nir_validate_shader"): mesa.nir_validate_shader(self.b.shader, b"after render")
+     if DEBUG >= 4: mesa.nir_print_shader(self.b.shader, ctypes.POINTER(mesa.struct__IO_FILE).in_dll(libc.dll, "__stdoutp" if OSX else "stdout"))
+     mesa.nir_serialize(blob:=mesa.struct_blob(), self.b.shader, False)
+     ret = base64.b64encode(ctypes.string_at(blob.data, blob.size)).decode()
+diff -ru a/tinygrad/runtime/autogen/__init__.py b/tinygrad/runtime/autogen/__init__.py
+--- a/tinygrad/runtime/autogen/__init__.py	2026-11-19 20:14:56.081725445 -0500
++++ b/tinygrad/runtime/autogen/__init__.py	2026-11-19 20:14:56.089467280 -0500
+@@ -161,8 +161,8 @@
+           *["python3 src/freedreno/registers/gen_header.py --rnn src/freedreno/registers/ --xml " +
+             f"src/freedreno/registers/adreno/{s}.xml c-defines > gen/{s}.xml.h" for s in ["a6xx", "adreno_pm4", "a6xx_enums", "a6xx_descriptors"]],
+           *[f"python3 src/compiler/{s}_h.py > gen/{s.split('/')[-1]}.h" for s in ["nir/nir_opcodes", "nir/nir_builder_opcodes"]],
+-          *[f"python3 src/compiler/nir/nir_{s}_h.py --outdir gen" for s in ["intrinsics", "intrinsics_indices"]]]), cwd=path, shell=True, check=True),
+-  srcs="https://gitlab.freedesktop.org/mesa/mesa/-/archive/mesa-25.2.7/mesa-25.2.7.tar.gz",
++          *[f"python3 src/compiler/nir/nir_{s}_h.py --out gen/nir_{s}.h" for s in ["intrinsics", "intrinsics_indices"]]]), cwd=path, shell=True, check=True),
++  srcs="https://gitlab.freedesktop.org/mesa/mesa/-/archive/mesa-26.3.1/mesa-26.3.1.tar.gz",
+   dll=f"'tinymesa_cpu' if DEV.renderer == 'LVP' else 'tinymesa', {tinymesa_path}, emsg='pip install tinymesa==25.2.7.2'",
+   prolog=["from tinygrad.helpers import DEV", "import gzip, base64, sysconfig, os"],
+   epilog=lambda path: [system(f"{root}/extra/mesa/lvp_nir_options.sh {path}")])
+diff -ru a/tinygrad/runtime/ops_cpu.py b/tinygrad/runtime/ops_cpu.py
+--- a/tinygrad/runtime/ops_cpu.py	2026-11-19 20:14:56.077725518 -0500
++++ b/tinygrad/runtime/ops_cpu.py	2026-11-19 20:14:56.084725390 -0500
+@@ -67,7 +67,7 @@
+     if len(parts:=device.split(':')) == 3:
+       self.remote = RemotePCIDevice("CPU", f"remote:{device[4:]}:0", RemotePCIDevice.connect(parts[1], int(parts[2])))
+     super().__init__(device, HostAllocator(self), CPUProgram,
+-      arch={'amd64':'x86_64', 'aarch64':'arm64'}.get(m:=platform.machine().lower(), m)+",native")
++      arch={'amd64':'x86_64', 'i86pc':'x86_64', 'aarch64':'arm64'}.get(m:=platform.machine().lower(), m)+",native")
+     if self.remote is not None: self.peer_group = self.remote.peer_group
+ 
+   def synchronize(self, timeout:int|None=None):
+diff -ru a/tinygrad/runtime/support/compiler_mesa.py b/tinygrad/runtime/support/compiler_mesa.py
+--- a/tinygrad/runtime/support/compiler_mesa.py	2026-11-19 20:14:56.072725610 -0500
++++ b/tinygrad/runtime/support/compiler_mesa.py	2026-11-19 20:14:56.083725408 -0500
+@@ -67,7 +67,9 @@
+   def compile(self, src) -> bytes:
+     shader = deserialize(src, self.nir_options)
+     mesa.nak_preprocess_nir(shader, self.cc)
+-    ret = bytes((out:=mesa.nak_compile_shader(shader, False, self.cc, 0, None).contents).info) + ctypes.string_at(out.code, out.code_size)
++    # mesa >= 26.1 adds has_task_shader (False: a compute shader)
++    extra = (False,) if "has_task_shader" in mesa.nak_compile_shader.__annotations__ else ()
++    ret = bytes((out:=mesa.nak_compile_shader(shader, False, self.cc, 0, None, *extra).contents).info) + ctypes.string_at(out.code, out.code_size)
+     mesa.nak_shader_bin_destroy(out)
+     mesa.ralloc_free(shader)
+     return ret

@@ -82,7 +82,8 @@ is cheaply rebuildable, or the artifact must be snapshotted.
   MACH silently falls back to the native i386 and the whole build goes -m32) →
   re-apply `src/aarch64-arm64-gate-patches/a6-mem-plus-gcc14-build-fixes.patch`
   (gcc-14 CERRWARN + the stale 0-byte assym.h regeneration).
-- **RISC-V**: `src/riscv/build-all.sh` with `RISCV_GCC` pointing at a riscv64 gcc
-  (nixpkgs `pkgsCross.riscv64-embedded.stdenv.cc` works and is cache-fetched, so
-  this one is genuinely cheap to re-establish). The solnix riscv64-solaris cross
+- **RISC-V**: `nix build .#riscv64Kernel` on a Linux host (pkgs/illumos/riscv64/kernel.nix; it runs
+  `src/riscv/uts/build-unix.sh` with the pinned nixpkgs' riscv64 gcc,
+  `pkgsCross.riscv64-embedded.stdenv.cc`, which is cache-fetched, so this one is
+  cheap to re-establish). The solnix riscv64-solaris cross
   gcc is the expensive variant — snapshot it when built.

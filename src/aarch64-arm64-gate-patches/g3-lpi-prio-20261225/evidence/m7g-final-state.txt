@@ -1,0 +1,26 @@
+04:00:07 04:00:07    up 0 min(s) cpu=Neoverse-V1 panics=2
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,7;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil7 8195:ena_io_intr:pil7 8196:ena_io_intr:pil7 
+ffff8004293fa000:  d1 d1 c1 c1 c1 00 00 00  00 00 00 00 00 00 00 00
+c0L5=5670 c1L5=0 c0L6=0 c1L6=0 c0L7=153 c1L7=0 
+== all panic lines, both message files
+Dec 26 01:04:29 ip-PRIVATE ^Mpanic[cpu0]
+Dec 26 01:05:04 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 01:05:39 ip-PRIVATE ^Mpanic[cpu0]
+Dec 26 01:06:19 ip-PRIVATE ^Mpanic[cpu1]
+Dec 26 01:07:07 ip-PRIVATE ^Mpanic[cpu0]
+Dec 26 01:12:01 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 02:30:45 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 02:31:25 ip-PRIVATE ^Mpanic[cpu0]
+Dec 26 02:46:27 solnix ^Mpanic[cpu1]/thread=ff
+Dec 26 02:47:16 ip-PRIVATE ^Mpanic[cpu0]
+Dec 26 02:58:55 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 02:59:42 solnix ^Mpanic[cpu1]/thread=ff
+Dec 26 03:00:42 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 03:01:20 solnix ^Mpanic[cpu1]/thread=ff
+Dec 26 03:35:28 solnix ^Mpanic[cpu0]/thread=ff
+Dec 26 03:36:04 solnix ^Mpanic[cpu1]/thread=ff
+== redistributor 0: PPI/SGI priority bytes as the platform stores them (GICR_IPRIORITYR0, R6)
+sgi_base=0xffff8003c0020000
+0xffff8003c0020400:             
+0xffff8003c0020418:             

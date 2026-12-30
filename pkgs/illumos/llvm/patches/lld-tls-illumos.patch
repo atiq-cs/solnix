@@ -1,0 +1,20 @@
+illumos ld.so.1 places an executable's static TLS block at TP - roundup(p_memsz, 16) on x86_64 (8 on i386),
+whatever p_align is (usr/src/cmd/sgs/rtld/common/tls.c, M_TLSSTATALIGN); GNU ld's sol2 emulations agree.
+lld's generic variant-2 rule pads to p_align and modulo p_vaddr, so local-exec offsets disagree whenever
+p_memsz is not a multiple of 16 or p_align > 16.  Applies to 21.1.8 and 23.1.4.
+
+--- a/lld/ELF/InputSection.cpp
++++ b/lld/ELF/InputSection.cpp
+@@ -792,6 +792,12 @@ static int64_t getTlsTpOffset(Ctx &ctx, const Symbol &s) {
+   case EM_SPARCV9:
+   case EM_386:
+   case EM_X86_64:
++    // illumos's ld.so.1 places an executable's static TLS block at TP minus
++    // p_memsz rounded up to 16 (8 on i386), whatever p_align is, as GNU ld's
++    // sol2 emulations assume (rtld tls.c, M_TLSSTATALIGN).
++    if (ctx.arg.osabi == ELFOSABI_SOLARIS)
++      return s.getVA(ctx, 0) -
++             alignToPowerOf2(tls->p_memsz, ctx.arg.is64 ? 16 : 8);
+     return s.getVA(ctx, 0) - tls->p_memsz -
+            ((-tls->p_vaddr - tls->p_memsz) & (tls->p_align - 1));
+   default:

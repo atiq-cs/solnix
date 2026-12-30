@@ -1,0 +1,165 @@
+Subject: illumos: scan the environment of running processes for GC roots
+
+On Linux findRuntimeRoots() scans /proc/<pid>/environ for store paths. That
+is what keeps the packages of a `nix-shell`, `nix shell` or `nix develop`
+session: the session's shell names them in PATH and other variables and has
+none of them open or mapped until it runs one. illumos has no
+/proc/<pid>/environ, and 0007 left the environment out, so a collection
+deleted those paths under the session (measured on a solnix instance: a path
+named only in a running process's environment was deleted, while paths held
+as executable, working directory or open file were kept).
+
+Read it from the address space instead, as pargs(1) does. exec(2) lays the
+initial stack out as: argument vector, environment vector (its address is
+psinfo's pr_envp), aux vector, then the argument strings, the environment
+strings and the aux strings, up to the top of the stack. Read /proc/<pid>/as
+from pr_envp until the read ends at the first unmapped page, find the lowest
+string the vector points to, and scan from there with the same regex the
+Linux code uses. The argument strings lie below that point and stay out, as
+on Linux: `nix-store --delete <path>` names the path it is to delete.
+
+As on Linux this is the environment the process was started with, not what
+it set later, and a collection run by a user other than root sees only that
+user's own processes.
+
+The target keeps running while it is read, so nothing here may end the
+collection: any error reading one process (it exited, it ran a set-id
+program, EACCES, a short read) skips that process. The read is bounded at
+4 MB (twice NCARGS64) and ends at the first unmapped page. The vector is
+read with the target's pointer size (pr_dmodel), and an entry that points
+outside what was read is ignored.
+
+Unlike the Linux code this does not hand the whole block to the regex.
+libstdc++ recurses once per matched character, and illumos lets one
+environment string take all of NCARGS: a process started with
+X=/nix/store/aaaa... (1.5 MB) made `nix-store --gc` die of SIGSEGV when
+the block was matched whole (measured). Each occurrence of the store
+directory is matched within the longest name a store path can have.
+
+Known limit: a process that calls exec between the read of psinfo and the
+read of its address space is scanned at the old image's addresses and can
+be missed for that one collection.
+
+--- a/src/libstore/gc.cc
++++ b/src/libstore/gc.cc
+@@ -31,6 +31,10 @@
+ #endif
+ #include <sys/types.h>
+ #include <unistd.h>
++#if __sun
++#  include <cstring>
++#  include <procfs.h>
++#endif
+ 
+ namespace nix {
+ 
+@@ -350,6 +354,92 @@
+ }
+ #endif
+ 
++#if __sun
++/* illumos has no /proc/<pid>/environ. The environment a process was started
++   with is in its address space, /proc/<pid>/as: exec(2) puts the environment
++   vector (psinfo's pr_envp is its address), the aux vector, and then the
++   argument, environment and aux strings at the top of the stack, in that
++   order. Read from the vector to the top of the stack and scan from the lowest
++   string the vector names. That leaves the arguments out, as on Linux:
++   `nix-store --delete <path>` names the path it is to delete. Like environ on
++   Linux this is the environment at exec, not what the process set later. */
++static void readProcEnviron(const std::string & pid, const std::string & storeDir,
++    const std::regex & storePathRegex, UncheckedRoots & roots)
++{
++    psinfo_t psinfo;
++    auto psinfoFile = fmt("/proc/%s/psinfo", pid);
++    AutoCloseFD fd{open(psinfoFile.c_str(), O_RDONLY | O_CLOEXEC)};
++    if (!fd)
++        throw SysError("opening %1%", psinfoFile);
++    auto got = pread(fd.get(), &psinfo, sizeof(psinfo), 0);
++    if (got == -1)
++        throw SysError("reading %1%", psinfoFile);
++    if ((size_t) got != sizeof(psinfo))
++        throw Error("read %1% bytes of '%2%', expected %3%", got, psinfoFile, sizeof(psinfo));
++    /* System processes and zombies have no environment. */
++    if (!psinfo.pr_envp)
++        return;
++
++    auto asFile = fmt("/proc/%s/as", pid);
++    fd = AutoCloseFD{open(asFile.c_str(), O_RDONLY | O_CLOEXEC)};
++    if (!fd)
++        throw SysError("opening %1%", asFile);
++
++    /* A read of `as` ends at the first unmapped page, here the top of the
++       stack. The bound is twice NCARGS64, the most exec(2) puts there. */
++    std::string stack;
++    char buf[64 * 1024];
++    while (stack.size() < 4 * 1024 * 1024) {
++        auto n = pread(fd.get(), buf, sizeof(buf), (off_t) (psinfo.pr_envp + stack.size()));
++        if (n == -1) {
++            /* The process has run a set-id program since the open: procfs
++               invalidates the descriptor. Its old image is gone. */
++            if (errno == EAGAIN)
++                return;
++            throw SysError("reading %1%", asFile);
++        }
++        if (n == 0)
++            break;
++        stack.append(buf, n);
++    }
++
++    /* The vector's entries are pointers of the target's size, ended by a null. */
++    size_t ptrSize = psinfo.pr_dmodel == PR_MODEL_ILP32 ? 4 : 8;
++    size_t first = stack.size();
++    for (size_t i = 0; i + ptrSize <= stack.size(); i += ptrSize) {
++        uint32_t p32;
++        uint64_t p;
++        if (ptrSize == 4) {
++            memcpy(&p32, stack.data() + i, 4);
++            p = p32;
++        } else
++            memcpy(&p, stack.data() + i, 8);
++        if (!p)
++            break;
++        if (p >= psinfo.pr_envp && p - psinfo.pr_envp < first)
++            first = p - psinfo.pr_envp;
++    }
++
++    /* Match at each occurrence of the store directory, and only as far as the
++       longest name a store path can have. libstdc++'s regex recurses once per
++       character it matches, and illumos lets a single environment string
++       take all of NCARGS (2 MB): matched whole, one such value overflows the
++       collector's stack. */
++    auto storePrefix = storeDir + "/";
++    size_t window = storePrefix.size() + 255;
++    for (size_t pos = first; (pos = stack.find(storePrefix, pos)) != std::string::npos; ) {
++        std::smatch match;
++        auto begin = stack.cbegin() + pos;
++        auto end = stack.cbegin() + std::min(stack.size(), pos + window);
++        if (std::regex_search(begin, end, match, storePathRegex, std::regex_constants::match_continuous)) {
++            roots[match.str()].emplace(asFile);
++            pos += match.length();
++        } else
++            pos += storePrefix.size();
++    }
++}
++#endif
++
+ void LocalStore::findRuntimeRoots(Roots & roots, bool censor)
+ {
+     UncheckedRoots unchecked;
+@@ -386,6 +476,16 @@
+                             continue;
+                         throw SysError("iterating %1%", pathStr);
+                     }
++
++                    /* The environment is read from the memory of a process
++                       that keeps running. Whatever goes wrong with one
++                       process (it exited, it ran a set-id program, a read came
++                       back short), skip it, and never stop the collection. */
++                    try {
++                        readProcEnviron(ent->d_name, storeDir, storePathRegex, unchecked);
++                    } catch (Error & e) {
++                        debug("not scanning the environment of process %s: %s", ent->d_name, e.msg());
++                    }
+ #else
+                     readProcLink(fmt("/proc/%s/exe" ,ent->d_name), unchecked);
+                     readProcLink(fmt("/proc/%s/cwd", ent->d_name), unchecked);

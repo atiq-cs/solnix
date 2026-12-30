@@ -255,7 +255,7 @@ elif [ -z "${SOLNIX_NO_MEDIA_STORE:-}" ]; then
     exit 1
   fi
   STORE_CACHE="${STORE_CACHE:-https://cache.solnix.io}"
-  STORE_KEY="${STORE_KEY:-cache.solnix.io-1:5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk=}"
+  STORE_KEY="${STORE_KEY:-cache.solnix.io-1:8UNrVAOSOrI9PGHc8/pD2Yqp265ZeYb3OId+gv4+wm8=}"
   # The base-closure roots. Default: the x86_64-solaris published store paths for the
   # pnames configurations/base.nix's system.build.toplevel references (its
   # systemPackages starter set) + the common starter set the brief names. Passed as
@@ -421,6 +421,9 @@ grep -q 'Welcome to solnix' "$ISOROOT/boot/forth/menu.4th" 2>/dev/null || \
   { echo "FATAL: boot/forth/menu.4th lacks 'Welcome to solnix'" >&2; exit 1; }
 grep -q '^loader_brand="solnix"' "$ISOROOT/boot/loader.conf" || \
   { echo "FATAL: loader.conf lacks loader_brand=solnix" >&2; exit 1; }
+# loader_brand=solnix makes brand.4th include forth/brand-solnix.4th; without it the loader draws no brand at all.
+[ -s "$ISOROOT/boot/forth/brand-solnix.4th" ] && [ -s "$ISOROOT/boot/solnix-brand.png" ] || \
+  { echo "FATAL: loader_brand=solnix but boot/forth/brand-solnix.4th or boot/solnix-brand.png is missing (toplevel has no boot-brand)" >&2; exit 1; }
 echo "branding gate OK: menu.4th + loader.conf both say solnix"
 
 log "DONE: $ISO + $USB"

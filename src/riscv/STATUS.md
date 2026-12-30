@@ -1,5 +1,26 @@
 # RISC-V (riscv64) port -- STATUS
 
+> **Correction, 2026-12-26.  What follows is history, not the state of the tree.**  The phases
+> below were built by hand on hosts that no longer exist.  Measured on 2026-12-26 from a clean
+> checkout, with the riscv64 gcc, qemu 11.1.1 and OpenSBI 1.8.1 of the nixpkgs the flake pins:
+>
+> - `src/riscv/uts/build-unix.sh` is the only script here that builds a kernel.  It is now a
+>   derivation, `packages.x86_64-linux.riscv64Kernel` (pkgs/illumos/riscv64/kernel.nix).
+> - That kernel boots on one hart to `solnix-riscv login:` and prints nine gate PASS lines,
+>   1020 times of 1020.  `checks.x86_64-linux.riscv64KernelBootSmp1` asserts those lines.
+>   Every boot also prints `[ufs] model selftest: FAIL`, which nobody has looked into.
+> - SMP is not healthy.  Under qemu's multi-threaded TCG, 8 of 94 boots at `-smp 4` and
+>   `-smp 8` did not reach the prompt within 60 to 600 s: the icachetest gate goes slow when
+>   its process is not moved between harts (one such boot finished after 540 s), and
+>   occasionally a parent is never resumed after its child exits.  With single-threaded TCG at
+>   `-smp 4`, 2 of 460 boots failed a gate (fptest once, icachetest once).
+> - The kernels described under `src/riscv-port/rp62` to `rp64` cannot be rebuilt from git:
+>   rp63's build script compiles 32 kernel sources, of which 28 are not in that directory,
+>   and it reads `/root/...` paths.  The boot log cited for "484 PASS"
+>   (`rp63/qemu-boot.log`) was never committed, and no script asserts that count.
+> - `uts/user_elfs.h` is a committed build output and is stale: 9 of its 13 programs predate
+>   the 2026-12-04 change to `libc.c`.  A kernel with regenerated userland booted 10 of 10.
+
 **Phase reached: R-P56** (complete, boot-verified qemu-system-riscv64 -machine
 virt -smp 2; 256 PASS / 0 real FAIL).  R-P56 makes a REAL BOOTABLE IMAGE that
 boots with `-bios fw_payload.elf` ONLY (NO `-kernel`) -- how real RISC-V

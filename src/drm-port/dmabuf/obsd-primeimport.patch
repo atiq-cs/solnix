@@ -1,0 +1,38 @@
+drm_prime.c, i915_gem_dmabuf.c: a foreign dma-buf import is EOPNOTSUPP, not OpenBSD's notyet panic (illumos)
+
+--- a/drm_prime.c
++++ b/drm_prime.c
+@@ -1058,8 +1058,13 @@
+ 
+ 	return ERR_PTR(ret);
+ #else
+-	ret = 0;
+-	panic(__func__);
++	/*
++	 * illumos: the attach above is the stub (NULL), so a dma-buf of
++	 * another driver (misc/dmabuf hands those to every registered
++	 * driver) has no pages to import here: refuse it.
++	 */
++	ret = -EOPNOTSUPP;
++	return ERR_PTR(ret);
+ #endif
+ }
+ EXPORT_SYMBOL(drm_gem_prime_import_dev);
+--- a/i915/gem/i915_gem_dmabuf.c
++++ b/i915/gem/i915_gem_dmabuf.c
+@@ -353,8 +353,13 @@
+ 
+ 	return ERR_PTR(ret);
+ #else
+-	ret = 0;
+-	panic(__func__);
++	/*
++	 * illumos: the attach above is the stub (NULL), so a dma-buf of
++	 * another driver (misc/dmabuf hands those to every registered
++	 * driver) has no pages to import here: refuse it.
++	 */
++	ret = -EOPNOTSUPP;
++	return ERR_PTR(ret);
+ #endif
+ }
+ 

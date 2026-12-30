@@ -35,6 +35,7 @@
 
 #include "sbi.h"
 #include "riscv_regs.h"
+#include "mmio.h"
 
 #define	PLIC_PRIORITY(src)	(PLIC_BASE + 0x000000UL + (src) * 4UL)
 #define	PLIC_ENABLE(ctx, src)	\
@@ -62,12 +63,12 @@ plic_set_context(unsigned long boot_hartid)
 static inline unsigned int
 mmio_rd32(unsigned long a)
 {
-	return (*(volatile unsigned int *)a);
+	return (mmio_read32(a));
 }
 static inline void
 mmio_wr32(unsigned long a, unsigned int v)
 {
-	*(volatile unsigned int *)a = v;
+	mmio_write32(a, v);
 }
 
 /*
@@ -88,12 +89,12 @@ mmio_wr32(unsigned long a, unsigned int v)
 static inline unsigned char
 uart_rd8(unsigned long a)
 {
-	return (*(volatile unsigned char *)a);
+	return (mmio_read8(a));
 }
 static inline void
 uart_wr8(unsigned long a, unsigned char v)
 {
-	*(volatile unsigned char *)a = v;
+	mmio_write8(a, v);
 }
 
 static volatile int plic_claimed_count = 0;

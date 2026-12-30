@@ -48,7 +48,7 @@
   # fetch the tarball instead (the standalone analog of fetchFromGitHub; this
   # expression uses plain `derivation`, not nixpkgs stdenv, to match the rest of
   # pkgs/illumos and to iterate against the host's Nix directly).
-  rev ? "ac45d71fc2b04a5422e72a14b54dd1e746e7be07"
+  rev ? "4a5822399e3fef44493aeafd9551614e8530b2e8"
 , srcHash ? null          # sha256 of the source tarball. null => srcDir required,
                           # since an unpinned network fetch is not reproducible.
 , srcDir ? null           # local illumos-gate checkout to build from
@@ -69,9 +69,41 @@
   # no build at all. protoUrl is the banked proto tarball, protoTarHash its flat
   # sha256, protoHash the NAR hash of the unpacked tree (fetch-tarball.nix, the
   # nixpkgs fetchzip shape).
-, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-ac45d71fc2-20260914/proto-root_i386-gate-ac45d71fc2.tar.gz"
-, protoTarHash ? "2abbfda8ebcfd755dfad0b8065499f1b11a7957497a49c05679ce03af6da7325"
-, protoHash ? "0f0jr9xlrc1a0xkpn4fqc4xsl9l2fhqmpxkwyl7pqf6yfvr3zn8x"
+, protoUrl ? "https://s3.solnix.io/solnix-cache/proto/x86_64-gate-4a5822399e-w13-20261129/proto-root_i386-gate-4a5822399e-w13.tar.gz"   # 4a5822399e + the 24 patches below (w13); URL proposed to infra, not yet served (the URL is not in any out path)
+, protoTarHash ? "71833f3fc0e24f0cbed3fa9b28f48cfcf4910888fcbcf2567430c47bfb49f904"
+, protoHash ? "1fndh12yb1k26yrir1j9rzpnik0gmz5r93imha3rzfqjb4zjpsq6"
+  # patches: applied to the pinned source (patch -p1 --fuzz=0) by the BUILD variant only; the prebuilt proto above was
+  # built from exactly this list: kernel-nd.nix's (0001..0016, no 0004/0013), 0011 (libld, userland), 0017, 0019, 0020, and
+  # the libumem series 0024..0027 (userland, plus 0026's uts hunk, which kernel-nd takes on its own), and 0034 (sed).
+  # 0017 is userland (lx_brand.so.1, lxinit, libc's private hooks, the zone tools), and it needs 0015's kernel headers
+  # (sys/zone.h, sys/brand.h) under it, and 0016's Makefile rows beside it. 0019 and 0020 are userland too (libc and the
+  # libraries that open helper modules; ld.so.1), so kernel-nd does not take them.  0032 and 0033 (usbvc poll and V4L2
+  # frame enumeration) are kernel patches that kernel-nd takes too; the proto takes them for 0033's sys/videodev2.h,
+  # which userland V4L2 software (PipeWire, GStreamer) builds against.
+, patches ? [ ../../scripts/patches/0001-tscc_pit-default-pit_is_broken.patch
+              ../../scripts/patches/0002-tzmon-thinkpad-hkey-enable.patch
+              ../../scripts/patches/0003-usbecm-usb-pipe-xopen.patch
+              ../../scripts/patches/0005-tzmon-thinkpad-dgpu-off.patch
+              ../../scripts/patches/0006-xhci-ss-warm-reset.patch
+              ../../scripts/patches/0007-usbecm-link-state-on-disconnect.patch
+              ../../scripts/patches/0008-xhci-readdress-after-port-reset.patch
+              ../../scripts/patches/0009-zfs-seek-hole-flush-mmap.patch
+              ../../scripts/patches/0010-opteron-pcbe-probe-perfevtsel.patch
+              ../../scripts/patches/0011-libld-reloc-sort-symndx.patch
+              ../../scripts/patches/0012-poll-nested-wake.patch
+              ../../scripts/patches/0014-blkdev-trim-wait-18615.patch
+              ../../scripts/patches/0015-lx-kernel-support.patch
+              ../../scripts/patches/0016-lx-brand-modules.patch
+              ../../scripts/patches/0017-lx-userland.patch
+              ../../scripts/patches/0019-store-relative-module-paths.patch
+              ../../scripts/patches/0020-rtld-one-libc-per-link-map.patch
+              ../../scripts/patches/0024-libumem-x86-guard-ptc.patch
+              ../../scripts/patches/0025-umem-free-null.patch
+              ../../scripts/patches/0026-vmem-create-shift.patch
+              ../../scripts/patches/0027-libumem-small-magazines.patch
+              ../../scripts/patches/0032-usbvc-chpoll.patch
+              ../../scripts/patches/0033-usbvc-v4l2-frame-enum.patch
+              ../../scripts/patches/0034-sed-inplace-s_isreg.patch ]
 , onbld ? "/opt/onbld"
 , gcc ? "/usr/gcc/10"     # primary compiler (the gate's own default at this rev)
 , javac ? "/usr/java/bin/javac"
@@ -157,6 +189,7 @@ derivation ({
 
   inherit src rev onbld gcc javac perlVersion perlVariant buildRoot;
   keepLog = if keepLog then "1" else "";
+  patches = builtins.concatStringsSep " " (map (p: "${p}") patches);
 
   args = [ "-c" ''
     set -eu
@@ -215,6 +248,38 @@ derivation ({
     cp -a "$src/." "$GATE/"
     chmod -R u+w "$GATE"
     cd "$GATE"
+    for p in $patches; do echo "=== patch $p"; patch -p1 --fuzz=0 < "$p"; done
+    # the lx userland (0017): lx_brand.so.1's source and libc's zone_get_nroot(). Bare 4a5822399e fails both.
+    case " $patches " in *-lx-userland.patch*)
+      [ -f usr/src/lib/brand/lx/lx_brand/common/lx_brand.c ] && grep -q '^zone_get_nroot()' usr/src/lib/libc/port/sys/zone.c \
+        || { echo "FATAL: lx userland (0017) not applied" >&2; exit 1; } ;;
+    esac
+    # 0019/0020: modules relative to the library that opens them, and one libc per link-map list.
+    case " $patches " in *-store-relative-module-paths.patch*)
+      grep -q 'selfpath_resolve' usr/src/lib/libc/port/gen/iconv.c \
+        || { echo "FATAL: store-relative module paths (0019) not applied" >&2; exit 1; } ;;
+    esac
+    case " $patches " in *-usbvc-v4l2-frame-enum.patch*)
+      grep -q 'VIDIOC_ENUM_FRAMESIZES' usr/src/uts/common/sys/videodev2.h \
+        || { echo "FATAL: videodev2.h frame enumeration (0033) not applied" >&2; exit 1; } ;;
+    esac
+    case " $patches " in *-rtld-one-libc-per-link-map.patch*)
+      grep -q 'A process has one libc per link-map list' usr/src/cmd/sgs/rtld/common/analyze.c \
+        || { echo "FATAL: one libc per link-map (0020) not applied" >&2; exit 1; } ;;
+    esac
+    # 0024..0027: the libumem series (the _x86 guard, umem_free(NULL, size), the vmem_create shift, cr magazines).
+    case " $patches " in *-libumem-small-magazines.patch*)
+      grep -q '^#if !defined(__x86)' usr/src/lib/libumem/common/malloc.c \
+        && grep -q '^	if (buf == NULL)$' usr/src/lib/libumem/common/umem.c \
+        && grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/lib/libumem/common/vmem.c \
+        && grep -q '{ 3,	16,	1024,	32768	}' usr/src/lib/libumem/common/umem.c \
+        || { echo "FATAL: libumem series (0024..0027) not applied" >&2; exit 1; } ;;
+    esac
+    # 0034: sed -i refuses a symbolic link (S_ISREG, not the S_IFREG bit).
+    case " $patches " in *-sed-inplace-s_isreg.patch*)
+      grep -q 'if (!S_ISREG(sb.st_mode))' usr/src/cmd/sed/main.c \
+        || { echo "FATAL: sed in-place S_ISREG patch (0034) not applied" >&2; exit 1; } ;;
+    esac
 
     echo "=== env file: solnix.sh (the oi-gate-build.sh recipe) ==="
     cp usr/src/tools/env/illumos.sh solnix.sh
@@ -261,6 +326,12 @@ derivation ({
     # describe-derived version carries --dirty state and whatever refs the local clone
     # happens to have, which is per-machine. This string lands in `uname -v`.
     printf 'export VERSION=solnix-%s\n' "$(echo "$rev" | cut -c1-12)" >> solnix.sh
+    # `dtrace -G` records the BUILD HOST's uname(2) (nodename solnix-builder-build, `uname -v`) in every USDT object's DOF
+    # (libdtrace dt_open.c uname(&dt_uts); dt_dof.c adds DOF_SECT_UTSNAME + DOF_SECT_COMMENTS unless DTRACE_D_STRIP), and libc,
+    # libzpool, mountd, nfsmapid, isnsd, libfksmbsrv ship it. solnix.io policy: no build-host facts in a NAR (exception E1).
+    # -xstrip drops only those two unloadable sections; probes register and fire the same (measured, pii1 dofx.sh on the OI build host).
+    sed -i 's@^DTRACE=\([[:space:]]*\)/usr/sbin/dtrace -xnolibs$@DTRACE=\1/usr/sbin/dtrace -xnolibs -xstrip@' usr/src/Makefile.master
+    grep -q '^DTRACE=.*/usr/sbin/dtrace -xnolibs -xstrip$' usr/src/Makefile.master || { echo "FATAL: DTRACE -xstrip not applied" >&2; exit 1; }
     # No `git clean`: the store src is pristine by construction (that is what
     # pinning it buys), so the interrupted-run reset the imperative script needs
     # is moot here.
@@ -310,6 +381,11 @@ derivation ({
     check_elf platform/i86pc/kernel/amd64/unix "the kernel"
     check_elf kernel/amd64/genunix            "the generic kernel module"
     check_elf lib/amd64/libc.so.1             "libc"
+    case " $patches " in *-lx-userland.patch*)
+      check_elf usr/lib/amd64/lx_brand.so.1   "the lx brand library (0017)"
+      check_elf usr/lib/brand/lx/amd64/lx_vdso.so.1 "the lx vDSO (0017)"
+      [ -x "$PROTO/usr/lib/brand/lx/lxinit" ] || { echo "FATAL: proto missing usr/lib/brand/lx/lxinit (0017)" >&2; fail=1; } ;;
+    esac
     [ -d "$PROTO/usr/include" ] || { echo "FATAL: proto has no usr/include (headers)" >&2; fail=1; }
     [ "$fail" = 0 ] || { echo "FATAL: proto assertions FAILED -- refusing to install a broken proto" >&2; exit 1; }
 
@@ -320,12 +396,9 @@ derivation ({
     # and no fixup: this is illumos ELF and Linux ELF fixup would corrupt it.
     cp -a "$PROTO/." "$out/"
 
+    # the nightly log records `uname -a`, the build host's name and /root dot-files: kept in the build log, never in $out.
     if [ -n "$keepLog" ] && [ -d "$GATE/log" ]; then
-      mkdir -p "$out/.nightly-log"
-      # log/latest is a symlink into log/<date>; -L copies the real contents.
-      cp -aL "$GATE/log/latest/." "$out/.nightly-log/" 2>/dev/null || true
-      # the build's own mail spool is pure noise and embeds the hostname.
-      rm -f "$out/.nightly-log/mail_msg" 2>/dev/null || true
+      cat "$GATE/log/latest/nightly.log" >&2 2>/dev/null || true
     fi
 
     echo "=== gate proto installed: $(find "$out" -type f | wc -l | tr -d ' ') files ==="

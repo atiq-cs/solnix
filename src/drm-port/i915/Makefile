@@ -85,10 +85,96 @@ test-console:
 	 else echo "negative control (same-mode callback assumed to repaint): FAILS as required"; \
 	    grep ^FAIL test/test_console_tem_neg.out; fi
 
+# test-kref: linux/kref.h + linux/refcount.h as the build patches them
+# (obsd-norcu.patch, obsd-refcount.patch): the vmdump.4 over-release
+# sequence must release once and report. The negative control (without
+# obsd-refcount.patch) releases twice and must fail.
+test-kref: test/test_kref.c obsd-norcu.patch obsd-refcount.patch
+	for v in a b; do mkdir -p test/kref/$$v/include/linux test/kref/$$v/inc/linux test/kref/$$v/inc/sys; \
+	  cp $(OBSD)/include/linux/kref.h $(OBSD)/include/linux/refcount.h test/kref/$$v/include/linux/; \
+	  for h in linux/atomic.h linux/spinlock.h sys/rwlock.h; do : > test/kref/$$v/inc/$$h; done; done
+	cd test/kref/a && sed -n '/^--- a\/include\/linux\/kref.h/,$$p' ../../../obsd-norcu.patch | patch -s -p1 -F0
+	cd test/kref/b && sed -n '/^--- a\/include\/linux\/kref.h/,$$p' ../../../obsd-norcu.patch | patch -s -p1 -F0
+	cd test/kref/a && patch -s -p1 -F0 < ../../../obsd-refcount.patch
+	for v in a b; do cp test/kref/$$v/include/linux/kref.h test/kref/$$v/include/linux/refcount.h test/kref/$$v/inc/linux/; done
+	$(CC) -m64 -O2 -Wall -Werror -Wno-pointer-sign -Itest/kref/a/inc -o test/test_kref test/test_kref.c
+	$(CC) -m64 -O2 -Wall -Werror -Wno-pointer-sign -Itest/kref/b/inc -o test/test_kref_neg test/test_kref.c
+	./test/test_kref
+	@if ./test/test_kref_neg > test/kref/neg.out; then echo "NEGATIVE CONTROL (kref) DID NOT FAIL"; exit 1; \
+	 else echo "negative control (no obsd-refcount.patch) FAILS as required:"; grep ^FAIL test/kref/neg.out; fi
+
+# test-idr: the idr/xarray section of drm_linux.c (OBSD = the pinned OpenBSD
+# tree) under threads that share drm files, as drm ioctls run here with
+# KERNEL_LOCK a no-op. With obsd-idrlock.patch it must pass every run; the
+# negative control, the same section without the patch, must fail every run.
+# IDR_RUNS runs of IDR_SECS seconds each.
+IDR_RUNS ?= 8
+IDR_SECS ?= 3
+# from the idr_cmp prototype to sg_alloc_table, less its return-type line
+IDR_CUT = awk '/^sg_alloc_table/ && p {exit} p {print prev} {prev = $$0} /^int idr_cmp\(struct idr_entry \*, struct idr_entry \*\);/ {p = 1}'
+test-idr: test/test_idr_race.c obsd-idrlock.patch
+	mkdir -p test/idr/a test/idr/sys
+	: > test/idr/sys/_null.h
+	cp $(OBSD)/drm_linux.c test/idr/a/drm_linux.c
+	cd test/idr/a && patch -s -p1 -F0 < ../../../obsd-idrlock.patch
+	$(IDR_CUT) test/idr/a/drm_linux.c > test/idr/fixed.c
+	$(IDR_CUT) $(OBSD)/drm_linux.c > test/idr/orig.c
+	@test "`awk '/mtx_enter\(&obsd_idr_mtx\)/{n++} END{print n+0}' test/idr/fixed.c`" -ge 20 || { echo "FAIL: no idr lock in the cut"; exit 1; }
+	@test "`awk '/^(idr_alloc|__xa_load|idr_find)\(/{n++} END{print n+0}' test/idr/orig.c`" -eq 3 || { echo "FAIL: the region cut moved"; exit 1; }
+	$(CC) $(UFLAGS) -Itest/idr -Wno-unused-function '-DIDR_REGION="idr/fixed.c"' -o test/test_idr test/test_idr_race.c -lpthread
+	$(CC) $(UFLAGS) -Itest/idr -Wno-unused-function '-DIDR_REGION="idr/orig.c"' -o test/test_idr_neg test/test_idr_race.c -lpthread
+	@i=0; while [ $$i -lt $(IDR_RUNS) ]; do i=$$((i+1)); \
+	  IDR_SECS=$(IDR_SECS) ./test/test_idr || { echo "FAIL: run $$i of $(IDR_RUNS)"; exit 1; }; done
+	@i=0; neg=0; while [ $$i -lt $(IDR_RUNS) ]; do i=$$((i+1)); \
+	  if IDR_SECS=$(IDR_SECS) ./test/test_idr_neg > test/idr/neg$$i.out 2>&1; then :; else neg=$$((neg+1)); fi; done; \
+	  echo "negative control (no obsd-idrlock.patch): $$neg of $(IDR_RUNS) runs FAIL"; \
+	  cat test/idr/neg*.out | grep '^FAIL' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -8; \
+	  test $$neg -eq $(IDR_RUNS) || { echo "NEGATIVE CONTROL DID NOT FAIL EVERY RUN"; exit 1; }
+
+# test-declock: atomic_dec_and_lock from linux/spinlock.h (OBSD = the pinned
+# tree) under threads that acquire and release one i915_active, as an execbuf
+# and a fence callback do (lixi vmdump.5). With obsd-declock.patch it must pass
+# every run; the negative control, the unpatched header, must fail every run.
+DECLOCK_RUNS ?= 8
+DECLOCK_SECS ?= 3
+DECLOCK_CUT = awk '/^atomic_dec_and_lock\(/ {p = 1; print "static inline int"} p {print} p && /^}/ {exit}'
+test-declock: test/test_declock_race.c obsd-declock.patch
+	mkdir -p test/declock/a/include/linux
+	cp $(OBSD)/include/linux/spinlock.h test/declock/a/include/linux/
+	cd test/declock/a && patch -s -p1 -F0 < ../../../obsd-declock.patch
+	$(DECLOCK_CUT) test/declock/a/include/linux/spinlock.h > test/declock/fixed.c
+	$(DECLOCK_CUT) $(OBSD)/include/linux/spinlock.h > test/declock/orig.c
+	@test "`awk '/atomic_add_unless\(v, -1, 1\)/{n++} END{print n+0}' test/declock/fixed.c`" -eq 1 || { echo "FAIL: the fix is not in the cut"; exit 1; }
+	@test "`awk '/^atomic_dec_and_lock\(/{n++} /if \(\*v != 1\)/{n++} END{print n+0}' test/declock/orig.c`" -eq 2 || { echo "FAIL: the region cut moved"; exit 1; }
+	$(CC) $(UFLAGS) -Itest/declock '-DDECLOCK_FN="declock/fixed.c"' -o test/test_declock test/test_declock_race.c -lpthread
+	$(CC) $(UFLAGS) -Itest/declock '-DDECLOCK_FN="declock/orig.c"' -o test/test_declock_neg test/test_declock_race.c -lpthread
+	@i=0; while [ $$i -lt $(DECLOCK_RUNS) ]; do i=$$((i+1)); \
+	  DECLOCK_SECS=$(DECLOCK_SECS) ./test/test_declock || { echo "FAIL: run $$i of $(DECLOCK_RUNS)"; exit 1; }; done
+	@i=0; neg=0; while [ $$i -lt $(DECLOCK_RUNS) ]; do i=$$((i+1)); \
+	  if DECLOCK_SECS=$(DECLOCK_SECS) ./test/test_declock_neg > test/declock/neg$$i.out 2>&1; then :; else neg=$$((neg+1)); fi; done; \
+	  echo "negative control (no obsd-declock.patch): $$neg of $(DECLOCK_RUNS) runs FAIL"; \
+	  cat test/declock/neg*.out | grep '^FAIL' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -6; \
+	  test $$neg -eq $(DECLOCK_RUNS) || { echo "NEGATIVE CONTROL DID NOT FAIL EVERY RUN"; exit 1; }
+
 clean:
 	rm -f $(OBJS) test_pciid test_pciid_neg test_pciid_neg.out \
 	    test_pciid_neg2 test_pciid_neg2.out \
 	    test/test_console test/test_console_neg test/test_console_neg.out \
-	    test/test_console_tem_neg test/test_console_tem_neg.out
+	    test/test_console_tem_neg test/test_console_tem_neg.out \
+	    test/test_kref test/test_kref_neg test/kref/neg.out \
+	    test/test_idr test/test_idr_neg test/idr/*.c test/idr/*.out test/idr/a/* test/idr/sys/_null.h \
+	    test/test_declock test/test_declock_neg test/declock/*.c test/declock/*.out
 
-.PHONY: obj test test-ioc test-console probe clean
+# test-backlight: the backlight nodes' text (i915_backlight.h: Linux sysfs
+# brightness read/write). The negative control (a value above max accepted)
+# must FAIL.
+test-backlight: test/test_backlight.c i915_backlight.h
+	$(CC) $(UFLAGS) -Wextra -o test/test_backlight test/test_backlight.c
+	./test/test_backlight
+	$(CC) $(UFLAGS) -Wextra -DI915_BL_SABOTAGE -o test/test_backlight_neg test/test_backlight.c
+	@if ./test/test_backlight_neg > test/test_backlight_neg.out; then \
+	    echo "NEGATIVE CONTROL (backlight) DID NOT FAIL"; exit 1; \
+	 else echo "negative control (above max accepted): FAILS as required:"; \
+	    grep ^FAIL test/test_backlight_neg.out; fi
+
+.PHONY: obj test test-backlight test-ioc test-console test-kref test-idr test-declock probe clean

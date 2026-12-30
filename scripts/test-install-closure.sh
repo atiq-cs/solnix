@@ -77,6 +77,8 @@ install-be)
     # (the X1's NVMe boot hung after cpu5 with the stock bootstrap path_to_inst).
     stock-pti)    echo '#path_to_inst_bootstrap_1' > "$R/etc/path_to_inst" ;;
     stock-hostid) echo '' > "$R/etc/hostid" ;;
+    # the real-world defect: a bare 0x... hostid (the kernel wants the rot47 quoted form; dixi1 booted hostid 0)
+    bare-hostid)  printf '0x1b0b57ec\n' > "$R/etc/hostid" ;;
     # declared keys that sshd would ignore or refuse
     no-akf)       echo 'UsePAM yes' > "$R/etc/ssh/sshd_config" ;;
     akd-link)     rm -f "$R/etc/ssh/authorized_keys.d/gburd"; ln -s /nix/store/11111111111111111111111111111111-solnix-etc/etc/ssh/authorized_keys.d/gburd "$R/etc/ssh/authorized_keys.d/gburd" ;;
@@ -139,7 +141,8 @@ no-loader    left the BE without: boot/loader64.efi
 trunc-ba     truncated gzip
 drop-presets removed the machine input /etc/svc/profile/site/solnix-install.xml
 stock-pti    replaced the machine input /etc/path_to_inst
-stock-hostid replaced the machine input /etc/hostid
+stock-hostid BE /etc/hostid is not the kernel's quoted form
+bare-hostid  BE /etc/hostid is not the kernel's quoted form
 no-akf       sshd_config does not read /etc/ssh/authorized_keys.d
 akd-link     no real /etc/ssh/authorized_keys.d/gburd
 akd-mode     authorized_keys.d/gburd is not root-owned 0444
@@ -177,6 +180,40 @@ run_realise() {  # <label> <expect> [env...]
 run_realise with-install-be ok
 grep -q PROFILE-OK "$W/rr.with-install-be.out" || { echo "FAIL  system profile not system-1-link -> toplevel"; FAILED=1; }
 run_realise without-install-be die NO_INSTALL_BE=1
+
+echo "=== seed_target_store: host mode never copies the build host's own system ==="
+awk '/^seed_target_store\(\) \{/,/^\}/' "$SCRIPT" > "$W/seed.sh"
+bash -n "$W/seed.sh" || { echo "FAIL  seed_target_store extract"; FAILED=1; }
+run_seed() {  # <mode> -> prints what nix copy was asked to copy, or NOCOPY
+  ( LIVE_SYSTEM=/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-solnix-system-buildhost
+    TOPLEVEL=/nix/store/tttttttttttttttttttttttttttttttt-solnix-system-image
+    STORE_MODE=$1; ALTROOT="$W/seed.$1"; NIXROOT="$W/seednr.$1"; POOL=spool; COPIED=NOCOPY
+    die() { echo "DIE: $*"; exit 1; }; log() { :; }; step() { :; }; spin_start() { :; }; spin_stop() { :; }
+    _nixroot_mount() { :; }; _nixroot_umount() { :; }; run_to() { shift; "$@"; }
+    _nix_env() { shift; COPIED="$*"; for p in $*; do case "$p" in /nix/store/*) mkdir -p "$NIXROOT$p";; esac; done; }
+    . "$W/seed.sh"; seed_target_store; echo "$COPIED" )
+}
+_sh=$(run_seed host); _so=$(run_seed overlay)
+case "$_sh" in NOCOPY) echo "PASS  host mode: nothing seeded" ;; *) echo "FAIL  host mode seeded: $_sh"; FAILED=1 ;; esac
+case "$_so" in *buildhost*tttt*) echo "PASS  overlay (live media) mode still seeds the media closure + toplevel" ;; *) echo "FAIL  overlay seed: $_so"; FAILED=1 ;; esac
+
+echo "=== /etc/nixos: an install with no --flake gets solnix-generate-config's output, from the live media only ==="
+awk 'index($0, "# 3e'"'"'. /etc/nixos:") == 1, index($0, "# 3e'"''"'.") == 1' "$SCRIPT" \
+  | sed 's,/sbin/sh "\$_gen",sh "$_gen",' > "$W/etcnixos.sh"
+grep -q solnix-generate-config "$W/etcnixos.sh" && bash -n "$W/etcnixos.sh" || { echo "FAIL  /etc/nixos extract"; FAILED=1; }
+run_etcnixos() {  # <mode> <flake ref> -> the generator's arguments, or NOGEN
+  ( A="$W/en.$1${2:+.f}"; TOPLEVEL="$W/entl"; mkdir -p "$A/etc" "$A/var/tmp" "$TOPLEVEL/sw/bin"; echo t1 > "$A/etc/nodename"
+    printf '#!/bin/sh\necho "$*" > "%s/gen.args"\n' "$A" > "$TOPLEVEL/sw/bin/solnix-generate-config"
+    STORE_MODE=$1; FLAKE_REF=$2; ALTROOT=$A; POOL=rpool; log() { :; }
+    . "$W/etcnixos.sh"; cat "$A/gen.args" 2>/dev/null || echo NOGEN )
+}
+_eo=$(run_etcnixos overlay ""); _eh=$(run_etcnixos host ""); _er=$(run_etcnixos overlay 'github:me/cfg#t1')
+case "$_eo" in "--root $W/en.overlay --host t1") echo "PASS  live media, no --flake: generated for the target's host" ;;
+  *) echo "FAIL  live media, no --flake: generator args '$_eo'"; FAILED=1 ;; esac
+case "$_eh" in NOGEN) echo "PASS  host mode (images): no /etc/nixos from the build host's hardware" ;;
+  *) echo "FAIL  host mode ran the generator: $_eh"; FAILED=1 ;; esac
+case "$_er" in NOGEN) echo "PASS  remote --flake: no /etc/nixos to shadow it" ;;
+  *) echo "FAIL  remote --flake ran the generator: $_er"; FAILED=1 ;; esac
 
 echo "=== shared /var: the installer and the migration create the same datasets ==="
 _vi=$(sed -n 's/^VAR_SHARED="\(.*\)"$/\1/p' "$SCRIPT"); _vm=$(sed -n 's/^VAR_SHARED="\(.*\)"$/\1/p' "$(dirname "$SCRIPT")/solnix-migrate-var")

@@ -9,8 +9,7 @@
 # native riscv64 binary.
 #
 # WHY separate from the rp* phase build-libc.sh scripts: those reference
-# node-local toolchain paths from since-wiped dev nodes (the reproducibility gap
-# src/riscv/build-all.sh exists to close). This script takes the toolchain as a
+# node-local toolchain paths from since-wiped dev nodes. This script takes the toolchain as a
 # parameter so it runs anywhere.
 #
 # Usage:

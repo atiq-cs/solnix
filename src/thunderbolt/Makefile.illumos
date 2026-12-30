@@ -1,0 +1,35 @@
+# Native illumos build of tbt_nhi (Thunderbolt/USB4 NHI probe, PCI leaf driver).
+# UTSINC = gate proto usr/include; UTSSRC = <illumos src>/usr/src/uts.
+#
+# tbt_nhi binds a PCI device (8086,1138) and uses only core DDI primitives
+# (ddi_regs_map_setup, ddi_get32, ddi_soft_state_*), all in unix/genunix, so
+# unlike ucsi/tphkey it needs NO -N misc/acpica dependency at link.
+UTSINC	?= /usr/include
+UTSSRC	?= /nonexistent
+LD	?= /usr/bin/ld
+KDEFS	= -D_KERNEL -D_SYSCALL32 -D_SYSCALL32_IMPL -D_ELF64 -D_DDI_STRICT -Dsun -D__sun -D__SVR4
+KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
+	  -mno-mmx -mno-sse -fno-asynchronous-unwind-tables \
+	  -mindirect-branch=thunk-extern -mindirect-branch-register \
+	  -fstack-protector-strong -fno-strict-aliasing -fno-common -nostdinc \
+	  -Wall -Werror -Wno-unknown-pragmas
+CC	= gcc $(KFLAGS) $(KDEFS) -I. -I$(UTSINC) -idirafter $(UTSSRC)/intel -idirafter $(UTSSRC)/common
+HDRS	= tbt_nhi.h tbt_cm.h
+
+tbt_nhi: tbt_nhi.o tbt_nhi.mapfile
+	$(LD) -r -Breduce -M tbt_nhi.mapfile -o $@ tbt_nhi.o -dy
+
+%.o: %.c $(HDRS)
+	$(CC) -c -o $@ $<
+
+# Userland check of the CM-mode decode (tbt_cm.h), plus its negative control
+# (TBT_CM_SABOTAGE must fail it): gmake test
+test: tbt_nhi_test.c tbt_cm.h tbt_nhi.h
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -o tbt_nhi_test tbt_nhi_test.c
+	./tbt_nhi_test
+	gcc -std=gnu11 -Wall -Wextra -Werror -I. -DTBT_CM_SABOTAGE -o tbt_nhi_neg tbt_nhi_test.c
+	! ./tbt_nhi_neg > /dev/null
+	@echo "tbt_nhi_test: negative control fails, as it must"
+
+clean:
+	rm -f tbt_nhi tbt_nhi.o tbt_nhi_test tbt_nhi_neg

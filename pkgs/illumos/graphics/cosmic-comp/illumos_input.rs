@@ -10,6 +10,20 @@ use smithay::backend::input::{
     InputEvent, KeyState, Keycode, UnusedEvent,
 };
 use smithay::reexports::calloop::{generic::Generic, EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+// Natural-scroll state for the VUID pointer.  A real libinput backend applies the
+// natural-scroll inversion inside the device (libinput's scroll_value is already flipped
+// when the config is on) and reports AxisRelativeDirection::Inverted as a client hint;
+// cosmic-comp passes the amount through unchanged and only forwards that hint
+// (src/input/mod.rs PointerAxis handler, src/backend/libinput/mod.rs).  The VUID device is
+// not a libinput device, so cosmic's config-apply (config_scroll_set_natural_scroll_enabled)
+// never reaches it.  cosmic sets this flag from its live input_default config
+// (cosmic-comp-kms-illumos.rs init_vuid_input), and the trait impls below mirror the
+// libinput backend: invert the amount when set, and report Inverted so the amount and the
+// hint stay consistent.  Note that only the inverted amount changes the direction; the hint
+// is metadata and does not re-flip the value, so this does not double-invert.
+pub static NATURAL_SCROLL: AtomicBool = AtomicBool::new(false);
 
 // Values MEASURED from the gate headers by a C program (cosmic2/evidence-vuid-const.txt):
 // KIOCTRANS = KIOC|30 and VUIDSFORMAT = VUIOC|11 on x86 (the "avoid conflict with VT" arms).
@@ -61,7 +75,7 @@ impl Firm {
 pub struct VuidEvent { dev: VuidDevice, usec: u64, code: u32, pressed: bool, dx: f64, dy: f64 }
 
 impl bi::Event<VuidInput> for VuidEvent {
-    fn time(&self) -> u64 { self.usec }
+    fn time(&self) -> bi::InputTime { bi::InputTime::from_micros(self.usec) } // smithay 8a27023: InputTime, was u64 usec
     fn device(&self) -> VuidDevice { self.dev }
 }
 impl bi::KeyboardKeyEvent<VuidInput> for VuidEvent {
@@ -80,11 +94,16 @@ impl bi::PointerButtonEvent<VuidInput> for VuidEvent {
     fn state(&self) -> ButtonState { if self.pressed { ButtonState::Pressed } else { ButtonState::Released } }
 }
 impl bi::PointerAxisEvent<VuidInput> for VuidEvent {
-    fn amount(&self, a: Axis) -> Option<f64> { (a == Axis::Vertical).then_some(self.dy * 15.0) }
-    fn amount_v120(&self, a: Axis) -> Option<f64> { (a == Axis::Vertical).then_some(self.dy * 120.0) }
+    fn amount(&self, a: Axis) -> Option<f64> { (a == Axis::Vertical).then_some(self.dy * 15.0 * scroll_sign()) }
+    fn amount_v120(&self, a: Axis) -> Option<f64> { (a == Axis::Vertical).then_some(self.dy * 120.0 * scroll_sign()) }
     fn source(&self) -> AxisSource { AxisSource::Wheel }
-    fn relative_direction(&self, _: Axis) -> AxisRelativeDirection { AxisRelativeDirection::Identical }
+    fn relative_direction(&self, _: Axis) -> AxisRelativeDirection {
+        if NATURAL_SCROLL.load(Relaxed) { AxisRelativeDirection::Inverted } else { AxisRelativeDirection::Identical }
+    }
 }
+
+// -1.0 inverts the vertical scroll amount when natural scroll is on, +1.0 otherwise.
+fn scroll_sign() -> f64 { if NATURAL_SCROLL.load(Relaxed) { -1.0 } else { 1.0 } }
 
 #[derive(Debug)]
 pub struct VuidInput;
@@ -344,11 +363,35 @@ mod tests {
     fn keys_buttons_motion() {
         use smithay::backend::input::{Event, KeyboardKeyEvent, PointerButtonEvent, PointerMotionEvent};
         let Some(InputEvent::Keyboard { event }) = translate(VuidDevice::Keyboard, Firm::parse(&fe(4, 1))) else { panic!() };
-        assert_eq!((event.key_code().raw(), KeyboardKeyEvent::state(&event), event.time()), (30 + 8, KeyState::Pressed, 2_000_005)); // HID 'a'
+        assert_eq!((event.key_code().raw(), KeyboardKeyEvent::state(&event), event.time().micros()), (30 + 8, KeyState::Pressed, 2_000_005)); // HID 'a'
         let Some(InputEvent::PointerButton { event }) = translate(VuidDevice::Mouse, Firm::parse(&fe(MS_LEFT + 2, 1))) else { panic!() };
         assert_eq!(event.button_code(), 0x111); // MS_RIGHT -> BTN_RIGHT
         let Some(InputEvent::PointerMotion { event }) = translate(VuidDevice::Mouse, Firm::parse(&fe(LOC_Y_DELTA, 3))) else { panic!() };
         assert_eq!(event.delta_y(), -3.0);
         assert!(translate(VuidDevice::Keyboard, Firm::parse(&fe(0, 1))).is_none()); // HID 0 = none
+    }
+
+    // natural_scroll off = the baseline direction (VUID +1 wheel = scroll up = negative amount,
+    // Identical); on = the amount inverted and the hint Inverted, as a libinput device would
+    // report.  The amount is what changes direction; the hint only accompanies it.
+    #[test]
+    fn natural_scroll_inverts_wheel() {
+        use smithay::backend::input::PointerAxisEvent;
+        let wheel_up = || {
+            let Some(InputEvent::PointerAxis { event }) =
+                translate(VuidDevice::Mouse, Firm::parse(&fe(VUID_WHEEL_FIRST, 1))) else { panic!() };
+            event
+        };
+        NATURAL_SCROLL.store(false, Relaxed);
+        let off = wheel_up();
+        assert_eq!(off.amount(Axis::Vertical), Some(-15.0));
+        assert_eq!(off.amount_v120(Axis::Vertical), Some(-120.0));
+        assert_eq!(off.relative_direction(Axis::Vertical), AxisRelativeDirection::Identical);
+        NATURAL_SCROLL.store(true, Relaxed);
+        let on = wheel_up();
+        assert_eq!(on.amount(Axis::Vertical), Some(15.0));
+        assert_eq!(on.amount_v120(Axis::Vertical), Some(120.0));
+        assert_eq!(on.relative_direction(Axis::Vertical), AxisRelativeDirection::Inverted);
+        NATURAL_SCROLL.store(false, Relaxed);
     }
 }

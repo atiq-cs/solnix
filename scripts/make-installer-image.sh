@@ -37,6 +37,8 @@
 #   the live overlays this script writes (each listed below, each explained).
 # The running root of this build host contributes NOTHING; the acceptance suite
 # (scripts/image-acceptance-test.sh) checks that.
+# Image builds run on a host set to nodename solnix and hostid 0 explicitly (a host has a real hostid
+# now that installs write no /etc/hostid): docs/image-acceptance-tests.md, "The image build host".
 set -euo pipefail
 TOP="${1:?usage: make-installer-image.sh <installer-toplevel> [outdir]}"
 OUT="${2:-/var/tmp/solnix-media}"
@@ -45,9 +47,11 @@ UFS_OVERHEAD_PCT="${UFS_OVERHEAD_PCT:-12}" # UFS metadata + fragment slack over 
 RD_MIN_FREE_KB="${RD_MIN_FREE_KB:-32768}"  # runtime slack the live root needs (/root, /etc edits)
 RD_NBPI="${RD_NBPI:-8192}"
 POOL_NAME="${SOLNIX_LIVE_POOL:-rpool}"     # install-be needs a pool name; the live root never mounts one
-# GNU first: this runs on the BUILD host (sed -i, df -i, find -L).
-PATH=/usr/gnu/bin:/usr/sbin:/usr/bin:/sbin:$PATH
+# GNU first: this runs on the BUILD host (sed -i, df -i, find -L). An OpenIndiana host has them in /usr/gnu/bin; a solnix
+# host has no /usr/gnu, so the caller's PATH (store coreutils/gnused/findutils) must come before illumos /usr/bin.
+PATH=/usr/gnu/bin:$PATH:/usr/sbin:/usr/bin:/sbin
 die() { echo "FATAL: $*" >&2; exit 1; }
+for _t in df sed find; do "$_t" --version 2>/dev/null | grep -q GNU || die "$_t on PATH is not GNU ($(command -v $_t)): put store coreutils, gnused and findutils first"; done
 log() { printf '\n=== %s ===\n' "$*" >&2; }
 rl() { ls -ld "$1" 2>/dev/null | sed -n 's/.* -> //p'; }
 [ "$(id -u)" = 0 ] || die "run as root (lofiadm/newfs/mount)"
@@ -62,6 +66,11 @@ command -v nix-store >/dev/null || die "nix-store not on PATH"
 log "closure of $TOP"
 nix-store -qR "$TOP" > "$OUT.closure" 2>/dev/null || { mkdir -p "$(dirname "$OUT")"; nix-store -qR "$TOP" > "$OUT.closure"; }
 NPATHS=$(wc -l < "$OUT.closure" | tr -d ' ')
+# ONE world per system. A second illumos-userland out means a runtime reference into the seed instance (a build tool
+# baked into a shipped file: 2026-11-16, findutils' updatedb named the seed coreutils' sort, +330 MB on every install
+# and the media over the ramdisk cap). nixpkgs keeps its bootstrap tools out of the final closure the same way.
+NWORLD=$(grep -c -- '-illumos-userland$' "$OUT.closure")
+[ "$NWORLD" -le 1 ] || die "the closure has $NWORLD illumos-userland outs ($(grep -- '-illumos-userland$' "$OUT.closure" | sed 's,^/nix/store/\(........\).*,\1,' | tr '\n' ' ')): one is the seed instance's, reached through a build tool baked into a shipped file. Find the referrer with: nix-store -q --referrers <that path>"
 : > "$OUT.sizes"
 while read -r p; do echo "$(nix-store -q --size "$p") $p" >> "$OUT.sizes"; done < "$OUT.closure"
 NAR=$(awk '{s+=$1} END {printf "%d", s}' "$OUT.sizes")
@@ -366,6 +375,11 @@ KS=$(rl "$TOP/kernel-slice")
 [ -n "$KS" ] && [ -d "$KS/boot" ] || die "toplevel has no kernel-slice/boot"
 ( cd "$KS" && tar cf - boot ) | ( cd "$OUT/iso" && tar xf - )
 chmod -R u+w "$OUT/iso/boot"
+# the loader brand (boot.loader.brand), as install-be's lay_brand lays it into a BE
+_bb=$(rl "$TOP/boot-brand")
+[ -z "$_bb" ] || for _f in forth/brand-solnix.4th solnix-brand.png conf.d/solnix-brand; do
+  mkdir -p "$OUT/iso/boot/$(dirname "$_f")" && cp "$_bb/$_f" "$OUT/iso/boot/$_f" || die "copying the loader brand $_f"
+done
 cp "$KS/platform/i86pc/kernel/amd64/unix" "$OUT/iso/platform/i86pc/kernel/amd64/unix"
 cp "$KS/boot/loader64.efi" "$OUT/loader64.efi"
 cp "$KS/boot/cdboot" "$OUT/cdboot"

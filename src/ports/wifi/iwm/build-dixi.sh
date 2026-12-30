@@ -15,7 +15,7 @@
 set -eu
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 wp=$(cd -- "$here/.." && pwd)
-host=gburd@192.168.1.124
+host=${IWM_DIXI_HOST:?set IWM_DIXI_HOST=user@host}
 dir=${IWM_DIXI_DIR:-/var/tmp/streamD}
 out=${IWM_DIXI_OUT:-$dir}
 dev=/nix/store/jlzzgm9v2i2495zzd1z27b9b6c54klaf-solnix-dev/bin

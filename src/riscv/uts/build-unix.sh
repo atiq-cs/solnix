@@ -27,7 +27,7 @@ LOG="${LOG:-unix-qemu-boot.log}"
 # fpsave.S (fsd/fld, needs the F/D extensions to assemble) for the per-process
 # FP context switch, and the embedded userland (fptest/newlibtest) is hard-float
 # lp64d — the kernel ABI must match. zifencei: ld.so.1's I-cache coherence
-# (fence.i) on the first-map path. Mirrors build-all.sh / build-scanout.sh.
+# (fence.i) on the first-map path. Mirrors build-scanout.sh.
 # -ffile-prefix-map: no build-host path (home directory) in the DWARF of what we ship.
 SRCROOT="$(cd ../../.. && pwd)"
 CFLAGS="-march=rv64gc_zifencei -mabi=lp64d -mcmodel=medany \
@@ -49,6 +49,7 @@ echo "== compile (freestanding, $TC) =="
 "$CC" $CFLAGS -c plic.c      -o plic.o
 "$CC" $CFLAGS -c aia.c       -o aia.o
 "$CC" $CFLAGS -c cmo.c       -o cmo.o
+"$CC" $CFLAGS -c mmio.c      -o mmio.o
 "$CC" $CFLAGS -c fp.c        -o fp.o
 "$CC" $CFLAGS -c port.c      -o port.o
 "$CC" $CFLAGS -c unixsock.c  -o unixsock.o
@@ -89,20 +90,39 @@ echo "== compile (freestanding, $TC) =="
 # (not uts/); uproc.c calls fb_open/fb_close/fb_ioctl/fb_mmap and startup.c
 # calls virtio_gpu_init/fb_init/fb_selftest, so BOTH must be linked or the
 # kernel has undefined fb_*/virtio_gpu_* symbols. -DGPU_IDENTITY_MAP: the uts
-# kernel reaches device MMIO through the identity/direct map (same as build-all).
+# kernel reaches device MMIO through the identity/direct map.
 RP64="$(cd "$(dirname "$0")/../../riscv-port/rp64/kernel" && pwd)"
 "$CC" $CFLAGS -DGPU_IDENTITY_MAP -I. -I"$RP64" -c "$RP64/virtio_gpu.c" -o virtio_gpu.o
 "$CC" $CFLAGS -DGPU_IDENTITY_MAP -I. -I"$RP64" -c "$RP64/fb.c"         -o fb.o
 
 echo "== link (riscv.ld @ 0x80200000) =="
 "$LD" -T riscv.ld -o "$OUT" image_header.o locore.o trap_asm.o swtch.o fpsave.o \
-	sbi.o trap.o hat_riscv.o timer.o plic.o aia.o cmo.o fp.o port.o unixsock.o pty.o \
+	sbi.o trap.o hat_riscv.o timer.o plic.o aia.o cmo.o mmio.o fp.o port.o unixsock.o pty.o \
 	fdt.o vm_page.o kmem.o proc.o \
 	as.o elf.o syscall.o uart.o sdhci.o uproc.o copy.o \
 	virtio.o vioblk.o blkfs.o vionet.o viornd.o $LWIPOBJS rootfs.o startup.o main.o \
 	gmac.o k3i2c.o k3spi.o k3dma.o k3pwm.o k3usb.o k3pcie.o k3efuse.o \
 	k3rtc.o k3misc.o k3ufs.o k3dev.o \
 	virtio_gpu.o fb.o
+
+echo "== device accessors: no AMO or LR/SC (mmio-noamo-check.sh) =="
+./mmio-noamo-check.sh "$OBJDUMP" "$OUT"
+
+# cmo.h writes the Zicbom ops as .insn words so the kernel's -march needs no
+# _zicbom. Assemble a caller of each with _zicbom on: objdump then names the
+# words, and each must decode as the cbo.* op its helper claims to be.
+echo "== Zicbom encodings in cmo.h decode as cbo.clean/inval/flush =="
+CBO_DIS="$(printf '#include "cmo.h"\nint cmo_backend;\n%s\n%s\n%s\n' \
+	'void c(unsigned long a) { zicbom_dcache_clean(a, 1); }' \
+	'void i(unsigned long a) { zicbom_dcache_invalidate(a, 1); }' \
+	'void f(unsigned long a) { zicbom_dcache_flush(a, 1); }' |
+	"$CC" ${CFLAGS/rv64gc_zifencei/rv64gc_zifencei_zicbom} -x c -c -o cbo-check.o - &&
+	"$OBJDUMP" -d cbo-check.o)"
+for fn in c:cbo.clean i:cbo.inval f:cbo.flush; do
+	printf '%s\n' "$CBO_DIS" | sed -n "/<${fn%%:*}>:/,/ret/p" | grep -q "${fn#*:}" || {
+		echo "FAIL: zicbom helper ${fn%%:*} does not emit ${fn#*:}" >&2; exit 1; }
+done
+echo "  OK: zicbom_dcache_{clean,invalidate,flush} emit cbo.{clean,inval,flush}"
 
 echo "== image info =="
 file "$OUT" || true

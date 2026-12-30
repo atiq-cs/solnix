@@ -1,0 +1,45 @@
+diff -ru a/tests/util/kms.c b/tests/util/kms.c
+--- a/tests/util/kms.c	2024-01-13 04:37:07.000000000 -0500
++++ b/tests/util/kms.c	2026-11-18 16:39:24.088929547 -0500
+@@ -38,6 +38,7 @@
+  */
+ 
+ #include <errno.h>
++#include <fcntl.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -132,6 +133,19 @@
+ {
+ 	int fd;
+ 
++#ifdef __sun
++	/* -D /dev/dri/cardN: that node. drmOpen takes a bus id, and its
++	 * search opens card0..63 in turn (solnix: no mknod, no other card). */
++	if (device != NULL && device[0] == '/') {
++		fd = open(device, O_RDWR | O_CLOEXEC);
++		if (fd < 0) {
++			fprintf(stderr, "failed to open '%s': %s\n", device,
++				strerror(errno));
++			return -errno;
++		}
++		return fd;
++	}
++#endif
+ 	if (module) {
+ 		fd = drmOpen(module, device);
+ 		if (fd < 0) {
+diff -ru a/xf86drm.c b/xf86drm.c
+--- a/xf86drm.c	2026-11-18 16:38:23.661273006 -0500
++++ b/xf86drm.c	2026-11-18 16:39:02.134699622 -0500
+@@ -989,8 +989,10 @@
+     char buf[DRM_NODE_NAME_MAX];
+     const char *dev_name = drmGetDeviceName(type);
+ 
++#ifndef __sun   /* no fixed DRM major: drmOpenDevice would mknod major 226 nodes */
+     if (create)
+         return drmOpenDevice(makedev(DRM_MAJOR, minor), minor, type);
++#endif
+ 
+     if (!dev_name)
+         return -EINVAL;

@@ -200,7 +200,8 @@ zpool status 2>/dev/null | grep -q "$DISK" && _still_pool=1
 _create_ok=0
 if [ "$_still_pool" = 0 ]; then
   _tn="solnixzap$$"
-  if zpool create -f "$_tn" "$DISK" >/dev/null 2>&1; then
+  # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+  if zpool create -f -o autotrim=off "$_tn" "$DISK" >/dev/null 2>&1; then
     _create_ok=1
     zpool destroy "$_tn" >/dev/null 2>&1 || true
     # re-clear the labels the test pool just wrote, so the disk is pristine again.

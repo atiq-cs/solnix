@@ -1,0 +1,457 @@
+nvidia: kstat nvidia:N:mem, the framebuffer's size and use, read without waking the GPU
+
+btm and cosmic-monitor show a GPU's memory on Linux through NVML, which solnix can't ship and which would power an
+RTD3-off GPU back on to answer.  No kstat or ioctl in the illumos port exported it.
+
+nvidia:N:mem has total_bytes, used_bytes, valid and age_s.  Its ks_update copies a cache under the cache's mutex:
+it calls nothing in RM, takes no ldata_lock and touches no register, so a monitor polling it every second leaves an
+RTD3-off GPU off.  The cache is filled only while RM has the adapter up: at the end of nv_start_device(), then by a
+1 s ddi_periodic that nv_stop_device() deletes before RM shuts the adapter down.  RTD3's off task runs only once
+NV_FLAG_INITIALIZED is clear under ldata_lock, so the refresh is gone before any power-off.  The refresh takes no
+dynamic-power reference and opens nothing, so it doesn't count as use: the GPU still reaches RTD3 off after the
+last close.  It tries ldata_lock and RM's locks without waiting, and when any is busy it keeps the old values for
+that tick.  While RM is down the cache keeps the last values (total doesn't change; used is age_s old), and a
+reader shows used only while age_s is small.
+
+The RM side is rm_get_fb_info() in arch/nvalloc/unix/src/osapi.c: NV2080_CTRL_CMD_FB_GET_INFO_V2 on the internal
+client's subdevice, TOTAL_RAM_SIZE for total and HEAP_SIZE - HEAP_FREE for used.  CPU-RM answers all three from its
+own state and PMA's counters (kern_mem_sys_ctrl.c; the control has no ROUTE_TO_PHYSICAL flag), so no GSP RPC.  Used
+leaves out the framebuffer RM keeps for itself (TOTAL_RAM_SIZE - HEAP_SIZE), as nvidia-smi's "Used" does: on an
+idle A10G (Linux, 595.112.07) nvidia-smi reads Total 23028 MiB, Reserved 439 MiB, Used 0.  rm_kernel_rmapi_op()
+from kernel-illumos would avoid the RM change but needs its own client, device and subdevice, allocated at every RM
+start and freed before every RM shutdown; the internal client already exists for exactly that span.
+
+The kstat is made for every GPU at attach, RTD3 or not, and deleted at detach.
+
+diff --git a/kernel-illumos/Makefile b/kernel-illumos/Makefile
+index d7eb98a..99a137c 100644
+--- a/kernel-illumos/Makefile
++++ b/kernel-illumos/Makefile
+@@ -96,6 +96,7 @@ NVIDIA_SRCS     := \
+     nvidia/nvidia_pci.c \
+     nvidia/nvidia_pm.c \
+     nvidia/nvidia_rtd3.c \
++    nvidia/nvidia_memks.c \
+     nvidia/nvidia_cold.c \
+     nvidia/nvidia_registry.c \
+     nvidia/nvidia_umem.c
+diff --git a/kernel-illumos/nvidia/nv-illumos.h b/kernel-illumos/nvidia/nv-illumos.h
+index 790b0d0..c49279d 100644
+--- a/kernel-illumos/nvidia/nv-illumos.h
++++ b/kernel-illumos/nvidia/nv-illumos.h
+@@ -357,6 +357,8 @@ struct nv_illumos_state_s {
+     NvU64                   i2c_gen;        /* set by nvidia_i2c_probe() */
+ 
+     char                    registry_keys[512];
++
++    struct nv_memks_s      *memks;          /* nvidia:N:mem; nvidia_memks.c */
+ };
+ 
+ #define NV_STATE_PTR(nvis)          (&(nvis)->nv_state)
+@@ -412,6 +414,12 @@ NV_STATUS nv_rtd3_not_idle(nv_illumos_state_t *);
+ NvBool    nv_rtd3_is_off(nv_illumos_state_t *);
+ void      nv_rtd3_resume(nv_illumos_state_t *);
+ 
++/* nvidia_memks.c */
++void      nv_memks_init(nv_illumos_state_t *);
++void      nv_memks_fini(nv_illumos_state_t *);
++void      nv_memks_start(nv_illumos_state_t *);
++void      nv_memks_stop(nv_illumos_state_t *);
++
+ /* nvidia_cold.c: attach to a GPU tzmon powered off at boot */
+ void      nv_cold_init(void);
+ void      nv_cold_fini(void);
+diff --git a/kernel-illumos/nvidia/nvidia_ddi.c b/kernel-illumos/nvidia/nvidia_ddi.c
+index 45e467f..2595766 100644
+--- a/kernel-illumos/nvidia/nvidia_ddi.c
++++ b/kernel-illumos/nvidia/nvidia_ddi.c
+@@ -477,6 +477,7 @@ nv_attach_gpu(dev_info_t *dip)
+     nv->primary_vga = nv_pci_is_primary_vga(nvis);
+ 
+     rm_init_dynamic_power_management(sp, nv, nv_rtd3_attach(nvis));
++    nv_memks_init(nvis);
+ 
+     rm_get_gpu_uuid_raw(sp, nv);
+ 
+@@ -564,6 +565,7 @@ fail_minor:
+ fail_pm:
+     rm_cleanup_dynamic_power_management(sp, nv);
+     nv_rtd3_detach(nvis);
++    nv_memks_fini(nvis);
+     list_destroy(&nvis->open_files);
+ fail_private:
+     rm_free_private_state(sp, nv);
+@@ -624,6 +626,7 @@ nv_detach_gpu(dev_info_t *dip)
+     rm_check_for_gpu_surprise_removal(sp, nv);
+ 
+     nv_stop_device(nv, sp);
++    nv_memks_fini(nvis);
+ 
+     nv_console_detach(nvis);
+ 
+diff --git a/kernel-illumos/nvidia/nvidia_gpu.c b/kernel-illumos/nvidia/nvidia_gpu.c
+index c585c94..f4b9d3f 100644
+--- a/kernel-illumos/nvidia/nvidia_gpu.c
++++ b/kernel-illumos/nvidia/nvidia_gpu.c
+@@ -283,6 +283,8 @@ nv_start_device(nv_state_t *nv, nvidia_stack_t *sp)
+     /* Balanced by the FINE ref at the start of nv_stop_device(). */
+     rm_unref_dynamic_power(sp, nv, NV_DYNAMIC_PM_FINE);
+ 
++    nv_memks_start(nvis);
++
+     return (0);
+ 
+ failed_queue:
+@@ -347,6 +349,8 @@ nv_stop_device(nv_state_t *nv, nvidia_stack_t *sp)
+     if (!(nv->flags & NV_FLAG_INITIALIZED))
+         return;
+ 
++    nv_memks_stop(nvis);
++
+     rm_ref_dynamic_power(sp, nv, NV_DYNAMIC_PM_FINE);
+ 
+     if (!nv->removed)
+diff --git a/kernel-illumos/nvidia/nvidia_memks.c b/kernel-illumos/nvidia/nvidia_memks.c
+new file mode 100644
+index 0000000..41734f2
+--- /dev/null
++++ b/kernel-illumos/nvidia/nvidia_memks.c
+@@ -0,0 +1,201 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 solnix contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
++ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ */
++
++
++/*
++ * The kstat nvidia:N:mem: the GPU's framebuffer size and how much of it is
++ * allocated, for monitors (btm, cosmic-monitor through sysinfo).
++ *
++ *   total_bytes  the framebuffer (RM's TOTAL_RAM_SIZE)
++ *   used_bytes   allocated by clients (RM's HEAP_SIZE - HEAP_FREE: without
++ *                RM's own reserve, as nvidia-smi's "Used")
++ *   valid        1 once RM has answered at least once, else 0
++ *   age_s        seconds since RM last answered
++ *
++ * Reading the kstat never wakes the GPU.  Its update function copies a cache
++ * under the cache's mutex (the kstat's ks_lock): it calls nothing in RM,
++ * takes no ldata_lock, and touches no GPU register, so a monitor polling it
++ * every second keeps an RTD3-off GPU off.
++ *
++ * The cache is filled only while RM has the adapter up: once at the end of
++ * nv_start_device(), and then by a 1 s ddi_periodic that nv_start_device()
++ * starts and nv_stop_device() deletes before RM shuts the adapter down, so
++ * the refresh never runs while RTD3 can power the GPU off (the off task
++ * requires NV_FLAG_INITIALIZED clear, under ldata_lock).  The refresh takes
++ * no dynamic-power reference and opens nothing, so it is not "not idle":
++ * the GPU still reaches RTD3 off after the last close.  It takes ldata_lock
++ * only with sema_tryp() and RM's locks only if free (rm_get_fb_info()), and
++ * when either is busy it keeps the old values for this tick.
++ *
++ * While RM is down the cache keeps the last values: total does not change,
++ * and used is as old as age_s says.  A reader shows used only while age_s is
++ * small; a GPU that RM has not managed for a few seconds has no used value.
++ */
++
++#include "nv-illumos.h"
++
++#define MEMKS_PERIOD_NS     NANOSEC     /* refresh every second while RM is up */
++
++typedef struct nv_memks_s {
++    nv_illumos_state_t *nvis;
++    nvidia_stack_t     *sp;             /* for RM calls from the refresh */
++    kmutex_t            lock;           /* the cache below; the kstat's ks_lock */
++    uint64_t            total;
++    uint64_t            used;
++    hrtime_t            read_at;        /* when RM last answered; 0 = never */
++    ddi_periodic_t      periodic;       /* only while RM is up */
++    kstat_t            *ks;
++} nv_memks_t;
++
++/* RM is up and managing the GPU: rtd3's rm_up, plus not suspended. */
++static NvBool
++memks_rm_up(nv_illumos_state_t *nvis)
++{
++    nv_state_t *nv = NV_STATE_PTR(nvis);
++
++    return ((nv->flags & (NV_FLAG_INITIALIZED | NV_FLAG_IN_RECOVERY |
++        NV_FLAG_IN_SURPRISE_REMOVAL | NV_FLAG_SUSPENDED)) ==
++        NV_FLAG_INITIALIZED && !nv_rtd3_is_off(nvis));
++}
++
++/* Ask RM, and store the answer.  ldata_lock held, RM up. */
++static void
++memks_read(nv_memks_t *m)
++{
++    NvU64 total, used;
++
++    if (rm_get_fb_info(m->sp, NV_STATE_PTR(m->nvis), &total, &used) != NV_OK)
++        return;
++    mutex_enter(&m->lock);
++    m->total = total;
++    m->used = used;
++    m->read_at = gethrtime();
++    mutex_exit(&m->lock);
++}
++
++static void
++memks_tick(void *arg)
++{
++    nv_memks_t *m = arg;
++    nv_illumos_state_t *nvis = m->nvis;
++
++    /* an open, a close, a suspend or a detach holds it: skip this tick */
++    if (sema_tryp(&nvis->ldata_lock) == 0)
++        return;
++    if (memks_rm_up(nvis))
++        memks_read(m);
++    sema_v(&nvis->ldata_lock);
++}
++
++static int
++memks_ks_update(kstat_t *ksp, int rw)
++{
++    nv_memks_t *m = ksp->ks_private;
++    kstat_named_t *kn = ksp->ks_data;
++
++    if (rw == KSTAT_WRITE)
++        return (EACCES);
++    kn[0].value.ui64 = m->total;
++    kn[1].value.ui64 = m->used;
++    kn[2].value.ui32 = (m->read_at != 0);
++    kn[3].value.ui32 = (m->read_at == 0) ? 0 :
++        (uint32_t)((gethrtime() - m->read_at) / NANOSEC);
++    return (0);
++}
++
++/* Attach: the kstat, empty until RM first comes up.  Never fails attach. */
++void
++nv_memks_init(nv_illumos_state_t *nvis)
++{
++    nv_memks_t *m;
++    kstat_named_t *kn;
++
++    m = kmem_zalloc(sizeof (*m), KM_SLEEP);
++    if (nv_stack_alloc(&m->sp) != 0)
++    {
++        kmem_free(m, sizeof (*m));
++        return;
++    }
++    m->nvis = nvis;
++    mutex_init(&m->lock, NULL, MUTEX_DRIVER, NULL);
++    m->ks = kstat_create("nvidia", nvis->instance, "mem", "misc",
++        KSTAT_TYPE_NAMED, 4, 0);
++    if (m->ks != NULL)
++    {
++        kn = m->ks->ks_data;
++        kstat_named_init(&kn[0], "total_bytes", KSTAT_DATA_UINT64);
++        kstat_named_init(&kn[1], "used_bytes", KSTAT_DATA_UINT64);
++        kstat_named_init(&kn[2], "valid", KSTAT_DATA_UINT32);
++        kstat_named_init(&kn[3], "age_s", KSTAT_DATA_UINT32);
++        m->ks->ks_update = memks_ks_update;
++        m->ks->ks_private = m;
++        m->ks->ks_lock = &m->lock;
++        kstat_install(m->ks);
++    }
++    nvis->memks = m;
++}
++
++/* Detach, after nv_stop_device(): no refresh is running. */
++void
++nv_memks_fini(nv_illumos_state_t *nvis)
++{
++    nv_memks_t *m = nvis->memks;
++
++    if (m == NULL)
++        return;
++    ASSERT(m->periodic == NULL);
++    nvis->memks = NULL;
++    if (m->ks != NULL)
++        kstat_delete(m->ks);
++    nv_stack_free(m->sp);
++    mutex_destroy(&m->lock);
++    kmem_free(m, sizeof (*m));
++}
++
++/* The end of nv_start_device(): ldata_lock held, RM just came up. */
++void
++nv_memks_start(nv_illumos_state_t *nvis)
++{
++    nv_memks_t *m = nvis->memks;
++
++    if (m == NULL || m->periodic != NULL)
++        return;
++    memks_read(m);
++    m->periodic = ddi_periodic_add(memks_tick, m, MEMKS_PERIOD_NS, DDI_IPL_0);
++}
++
++/*
++ * The start of nv_stop_device(), before RM shuts the adapter down:
++ * ldata_lock held.  ddi_periodic_delete() waits for a running tick, which
++ * cannot be waiting for ldata_lock (it only tries it).
++ */
++void
++nv_memks_stop(nv_illumos_state_t *nvis)
++{
++    nv_memks_t *m = nvis->memks;
++
++    if (m == NULL || m->periodic == NULL)
++        return;
++    ddi_periodic_delete(m->periodic);
++    m->periodic = NULL;
++}
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index 2731195..5b792c4 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -1284,6 +1284,7 @@ NvBool     NV_API_CALL rm_init_event_locks(nvidia_stack_t *, nv_state_t *);
+ void       NV_API_CALL rm_destroy_event_locks(nvidia_stack_t *, nv_state_t *);
+ NV_STATUS  NV_API_CALL rm_get_gpu_numa_info(nvidia_stack_t *, nv_state_t *, nv_ioctl_numa_info_t *);
+ NV_STATUS  NV_API_CALL rm_gpu_numa_online(nvidia_stack_t *, nv_state_t *);
++NV_STATUS  NV_API_CALL rm_get_fb_info(nvidia_stack_t *, nv_state_t *, NvU64 *, NvU64 *);
+ NV_STATUS  NV_API_CALL rm_gpu_numa_offline(nvidia_stack_t *, nv_state_t *);
+ NvBool     NV_API_CALL rm_is_device_sequestered(nvidia_stack_t *, nv_state_t *);
+ void       NV_API_CALL rm_check_for_gpu_surprise_removal(nvidia_stack_t *, nv_state_t *);
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index ba72129..2ba2cd5 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -1282,6 +1282,7 @@ NvBool     NV_API_CALL rm_init_event_locks(nvidia_stack_t *, nv_state_t *);
+ void       NV_API_CALL rm_destroy_event_locks(nvidia_stack_t *, nv_state_t *);
+ NV_STATUS  NV_API_CALL rm_get_gpu_numa_info(nvidia_stack_t *, nv_state_t *, nv_ioctl_numa_info_t *);
+ NV_STATUS  NV_API_CALL rm_gpu_numa_online(nvidia_stack_t *, nv_state_t *);
++NV_STATUS  NV_API_CALL rm_get_fb_info(nvidia_stack_t *, nv_state_t *, NvU64 *, NvU64 *);
+ NV_STATUS  NV_API_CALL rm_gpu_numa_offline(nvidia_stack_t *, nv_state_t *);
+ NvBool     NV_API_CALL rm_is_device_sequestered(nvidia_stack_t *, nv_state_t *);
+ void       NV_API_CALL rm_check_for_gpu_surprise_removal(nvidia_stack_t *, nv_state_t *);
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 04d895e..eba340d 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -5464,6 +5464,96 @@ finish:
+     return status;
+ }
+ 
++/*
++ * solnix: the framebuffer's size and how much of it clients have allocated,
++ * for the nvidia:N:mem kstat (kernel-illumos/nvidia/nvidia_memks.c).
++ *
++ * *pTotal is TOTAL_RAM_SIZE.  *pUsed is HEAP_SIZE - HEAP_FREE: what PMA has
++ * handed out, without the part of the framebuffer RM keeps for itself
++ * (TOTAL_RAM_SIZE - HEAP_SIZE).  nvidia-smi's "Used" leaves that reserve out
++ * the same way.
++ *
++ * The caller calls this only while RM has the adapter up.  It never wakes the
++ * GPU: it takes no dynamic-power reference (os_ref_dynamic_power()), and the
++ * internal client's control does not take one.  It never waits for RM: a
++ * busy API or GPU lock returns NV_ERR_TIMEOUT_RETRY, and the caller tries
++ * again at its next poll.  This CPU-RM serves all three from its own state
++ * and PMA's counters (kern_mem_sys_ctrl.c), with no GSP RPC.
++ */
++NV_STATUS NV_API_CALL rm_get_fb_info(
++    nvidia_stack_t *sp,
++    nv_state_t     *nv,
++    NvU64          *pTotal,
++    NvU64          *pUsed
++)
++{
++    NV2080_CTRL_FB_GET_INFO_V2_PARAMS *pParams;
++    THREAD_STATE_NODE  threadState;
++    GPU_MASK           gpuMask;
++    RM_API            *pRmApi;
++    OBJGPU            *pGpu;
++    NvU64              heapSize, heapFree;
++    void              *fp;
++    NV_STATUS          status;
++
++    NV_ENTER_RM_RUNTIME(sp,fp);
++
++    pParams = portMemAllocNonPaged(sizeof(*pParams));
++    if (pParams == NULL)
++    {
++        NV_EXIT_RM_RUNTIME(sp,fp);
++        return NV_ERR_NO_MEMORY;
++    }
++    portMemSet(pParams, 0, sizeof(*pParams));
++    pParams->fbInfoListSize = 3;
++    pParams->fbInfoList[0].index = NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE;
++    pParams->fbInfoList[1].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_SIZE;
++    pParams->fbInfoList[2].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE;
++
++    threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
++
++    // LOCK: acquire API lock, only if it is free
++    status = rmapiLockAcquire(API_LOCK_FLAGS_COND_ACQUIRE, RM_LOCK_MODULES_MEM);
++    if (status == NV_OK)
++    {
++        pGpu = NV_GET_NV_PRIV_PGPU(nv);
++        if ((pGpu == NULL) || (nv->rmapi.hClient == 0))
++        {
++            status = NV_ERR_INVALID_STATE;
++        }
++        // LOCK: acquire the GPU's lock, only if it is free
++        else if ((status = rmGpuGroupLockAcquire(pGpu->gpuInstance,
++                      GPU_LOCK_GRP_SUBDEVICE, GPU_LOCK_FLAGS_COND_ACQUIRE,
++                      RM_LOCK_MODULES_MEM, &gpuMask)) == NV_OK)
++        {
++            pRmApi = rmapiGetInterface(RMAPI_GPU_LOCK_INTERNAL);
++            status = pRmApi->Control(pRmApi, nv->rmapi.hClient,
++                                     nv->rmapi.hSubDevice,
++                                     NV2080_CTRL_CMD_FB_GET_INFO_V2,
++                                     pParams, sizeof(*pParams));
++            // UNLOCK: release the GPU's lock
++            rmGpuGroupLockRelease(gpuMask, GPUS_LOCK_FLAGS_NONE);
++        }
++        // UNLOCK: release API lock
++        rmapiLockRelease();
++    }
++
++    threadStateFree(&threadState, THREAD_STATE_FLAGS_NONE);
++
++    if (status == NV_OK)
++    {
++        *pTotal = (NvU64)pParams->fbInfoList[0].data << 10;
++        heapSize = (NvU64)pParams->fbInfoList[1].data << 10;
++        heapFree = (NvU64)pParams->fbInfoList[2].data << 10;
++        *pUsed = (heapSize > heapFree) ? (heapSize - heapFree) : 0;
++    }
++    portMemFree(pParams);
++
++    NV_EXIT_RM_RUNTIME(sp,fp);
++
++    return status;
++}
++
+ NV_STATUS NV_API_CALL rm_gpu_numa_online(
+     nvidia_stack_t *sp,
+     nv_state_t *nv
+diff --git a/src/nvidia/exports_link_command.txt b/src/nvidia/exports_link_command.txt
+index 1c434b9..bcb02d5 100644
+--- a/src/nvidia/exports_link_command.txt
++++ b/src/nvidia/exports_link_command.txt
+@@ -185,6 +185,7 @@
+ --undefined=rm_destroy_event_locks
+ --undefined=rm_get_gpu_numa_info
+ --undefined=rm_gpu_numa_online
++--undefined=rm_get_fb_info
+ --undefined=rm_gpu_numa_offline
+ --undefined=rm_is_device_sequestered
+ --undefined=nv_vgpu_create_request

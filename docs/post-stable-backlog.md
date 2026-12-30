@@ -48,6 +48,53 @@ boots, self-hosts, and pulls from the solnix.io cache.
   Produce a prioritized catalog (desktop vs server tracks) and feed it into the
   package-build pipeline once the base distro is stable.
 
+## [PS-18] OpenZFS on illumos (maintainer, 2026-12-07)
+
+Adopt OpenZFS in place of illumos's in-gate ZFS, tracking the SmartOS/Triton
+effort.  Source: the SmartOS team's own post (reddit.com/r/smartos, "We've been
+working on OpenZFS for SmartOS for some time").
+
+Status as of the 2026-12-07 review (docs/research/upstream-arm64-gpu-openzfs-
+review.md): there is no single takeable "OpenZFS is the default" branch to
+pull.  openzfs/zfs carries no illumos platform (Linux, FreeBSD, a
+work-in-progress NetBSD), and neither illumos-gate, illumos-joyent nor
+smartos-live holds a graft that replaces zfs_vnops.c with OpenZFS.  The real
+work today is one-commit-at-a-time reconciliation in both directions, which
+docs/upstream-policy.md already follows.
+
+So PS-18 has two phases.  Now: finish reconciling the three ZFS fixes solnix
+carries (0009 zfs_holey mmap flush, 0023 zfs_putpage snapshot no-ZIL / illumos
+18802, 0045 zfs_open snapshot O_SYNC / illumos 18803) with upstream OpenZFS,
+and keep watching the SmartOS tree.  Later: when the SmartOS/Triton team
+publishes an illumos OpenZFS platform layer (a real `module/os/illumos`
+equivalent, or a gate graft), evaluate adopting it wholesale.  Collaborate: a
+draft coordination note for the TritonDataCenter/illumos-joyent team is held at
+the build team's outbox for the maintainer to send.  This is the better
+long-term path than carrying in-gate ZFS forever, and it matches "stay close to
+upstream".
+
+## [PS-19] Live kernel patching (maintainer, 2026-12-07)
+
+Adopt live kernel patching so a running solnix host takes a kernel fix without
+a reboot.  Sources: the Triton team's "Live kernel patching for SmartOS"
+(tritoncloud.io/blog) and their published work-in-progress branch,
+github.com/nwilkens/illumos-joyent, branch `hotpatch`.  High value for solnix's
+server and daily-driver roles alike: the X1E must not reboot for every kernel
+security fix, and a cache that serves kernel-nd today forces a boot-environment
+switch per kernel change.
+
+Scope to assess when scheduled, reading the nwilkens/illumos-joyent hotpatch
+branch first: how Triton implements it (a kpatch-style .o-replacement against
+live text, an ftrace/trap-based detour, or a full module hot-swap), whether the
+mechanism is in illumos-gate or SmartOS-only, what it needs from the kernel
+build (per-function sections, a build-id, an unwinder), and how it fits our
+Nix-managed model (a live patch is a new derivation applied to the running
+toplevel without a BE switch, the analog of switch-to-configuration without a
+reboot).  Pairs with the kernel-nd patch pipeline (scripts/patches,
+kernel-nd.nix): a patch we already carry as 00NN could ship as a live patch to
+hosts already on that kernel.  Track the nwilkens/illumos-joyent hotpatch
+branch and reuse their work as it matures.
+
 ## Platform qualification
 
 - **[PS-7] Qualify solnix on ALL EC2 instance types.** Not a priority now, but a
@@ -494,6 +541,7 @@ ena has a DHCP lease; sentinel /var/lib/solnix/net-ok), re-cut, re-measure (targ
 lift reliability toward the ~100% first-boot-DHCP rate -- this is likely the LAST real AMI blocker (the
 determinism was already fixed; this is the reboot amplifier). Residual after this = pure per-boot ena
 driver flake (small, upstream, needs newer ena driver).
+RESOLVED 2026-08-08 by 6f740ee2 (conditional reboot) and ea5a2179 (ena MTU 1500); see PS-EC2-ENA-DRIVER RESOLVED below.  30/30 cold launches m5/t3/c5.
 
 ## PS-EC2-ENA-DRIVER (2026-08-08): DEFINITIVE — reliable EC2 cold-launch needs a newer illumos ena driver
 FINAL diagnosis of the AMI cold-launch reliability. Two shim bugs FIXED (committed):
@@ -1973,3 +2021,19 @@ Each driver declares `devo_quiesce = ddi_quiesce_not_supported`:
   controller's interrupts and abort any transfer. Upstream illumos. lixi steering: don't change pchsmbus's behaviour without the
   maintainer's OK; quiesce runs only at reboot, so ask before shipping it.
 Each with a check: `reboot -f` on lixi (fast reboot) completes instead of falling back, and the warning is gone for that driver.
+
+## PS-AMI-KEYPAIR (2026-12-08): public AMI locks out a customer's own EC2 keypair
+The solnix build-host AMIs bake the fleet's authorized_keys and do NOT honour EC2
+keypair injection (illumos has no cloud-init key agent reading the instance
+metadata public-keys).  A fresh launch under a new keypair boots fine (console
+shows ZFS import, hostname set) but ssh never opens: only the baked fleet key gets
+in, and it rotates with the account.  Found by prime-rb1 (2026-12-08) when a
+lane-launched builder could not be reached.
+IMPACT: a release-blocker for PUBLIC AMIs.  A customer who launches the published
+solnix AMI with their own EC2 keypair is locked out exactly the same way.
+FIX: the public AMI needs a first-boot step that reads the EC2 instance metadata
+public-keys (http://169.254.169.254/latest/meta-data/public-keys/) and installs
+them into the default account's authorized_keys, the cloud-init behaviour every
+Linux AMI has.  The metadata-shim (scripts/metadata-shim.sh) is the natural home;
+it already runs at first boot for the network bring-up.  Until then, document that
+the AMI is fleet-key-only and not for third-party launch.

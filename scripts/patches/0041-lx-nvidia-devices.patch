@@ -1,0 +1,180 @@
+solnix: lx: hand NVIDIA's devices to their drivers (ioctl, stat, /proc/devices).
+
+PROBLEM: an lx zone granted /dev/nvidiactl, /dev/nvidia0 and /dev/nvidia-uvm
+can't run NVIDIA's Linux userspace (libcuda, NVML, the Vulkan ICD) over the
+illumos nvidia-open RM, which already speaks the Linux ioctl ABI.  Three things
+stop it.  lx_ioctl() returns ENOTTY for every type byte it doesn't translate,
+so NVIDIA's 'F' (0x46) commands and UVM's type-0 commands never reach the
+driver.  lxd's stat(2) reports the illumos major (st_rdev 367:255 for
+nvidiactl), where NVIDIA's userspace expects Linux's 195.  And /proc/devices
+names no nvidia-uvm major, which libcuda and NVML look up by name.
+
+FIX: lx_ioctl() passes any ioctl on a VCHR fd of nvidia, nvidia_uvm or
+nvidia_modeset straight to VOP_IOCTL (ict_pass), chosen by the fd's major
+rather than the command, because UVM's small integer commands would collide
+with other drivers' translations.  lxd translates nvidia's devt to 195:N
+(nvidiaN and nvidiactl keep Linux's minors; the clone bits above 16 are
+dropped), nvidia_modeset to 195:254, and nvidia_uvm to 510:N.  /proc/devices
+gains the nvidia, nvidiactl, nvidia-modeset and nvidia-uvm lines while those
+drivers are installed.
+
+Measured on an EC2 g5 (A10G) with nvidia-oss-cuda-modules 615.71.09 and
+NVIDIA's unmodified Linux 615.71.09 userspace in an lx zone (lane nvlx1).
+
+diff -ruN a/usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c b/usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c
+--- a/usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c
++++ b/usr/src/uts/common/brand/lx/devfs/lxd_vfsops.c
+@@ -150,6 +150,9 @@
+  */
+ static void lxd_pts_devt_translator(dev_t, dev_t *);
+ static void lxd_ptm_devt_translator(dev_t, dev_t *);
++static void lxd_nvidia_devt_translator(dev_t, dev_t *);
++static void lxd_nvidia_uvm_devt_translator(dev_t, dev_t *);
++static void lxd_nvidia_modeset_devt_translator(dev_t, dev_t *);
+ 
+ static kmutex_t			lxd_xlate_lock;
+ static boolean_t		lxd_xlate_initialized = B_FALSE;
+@@ -179,6 +182,11 @@
+ 	{ "zcons",	0, DTT_LIST,	(uintptr_t)&lxd_mtranslator_zcons },
+ 	{ LX_PTM_DRV,	0, DTT_CUSTOM,	(uintptr_t)lxd_ptm_devt_translator },
+ 	{ "pts",	0, DTT_CUSTOM,	(uintptr_t)lxd_pts_devt_translator },
++	{ "nvidia",	0, DTT_CUSTOM,	(uintptr_t)lxd_nvidia_devt_translator },
++	{ "nvidia_uvm",	0, DTT_CUSTOM,
++	    (uintptr_t)lxd_nvidia_uvm_devt_translator },
++	{ "nvidia_modeset", 0, DTT_CUSTOM,
++	    (uintptr_t)lxd_nvidia_modeset_devt_translator },
+ 	{ NULL,		0, DTT_INVALID,	(uintptr_t)NULL }
+ };
+ 
+@@ -858,3 +866,28 @@
+ {
+ 	*jdev = LX_MAKEDEVICE(LX_PTM_MAJOR, LX_PTM_MINOR);
+ }
++
++/*
++ * The NVIDIA drivers clone a minor per open (the clone id in the upper 16
++ * bits); the node a Linux process opened is the low 16 bits.  nvidia's
++ * nodes keep Linux's minors (nvidiaN = N, nvidiactl = 255), so they map to
++ * 195:N directly.
++ */
++static void
++lxd_nvidia_devt_translator(dev_t dev, dev_t *jdev)
++{
++	*jdev = LX_MAKEDEVICE(LX_NVIDIA_MAJOR, getminor(dev) & 0xffff);
++}
++
++static void
++lxd_nvidia_uvm_devt_translator(dev_t dev, dev_t *jdev)
++{
++	*jdev = LX_MAKEDEVICE(LX_NVIDIA_UVM_MAJOR, getminor(dev) & 0xffff);
++}
++
++/* ARGSUSED */
++static void
++lxd_nvidia_modeset_devt_translator(dev_t dev, dev_t *jdev)
++{
++	*jdev = LX_MAKEDEVICE(LX_NVIDIA_MAJOR, LX_NVIDIA_MODESET_MINOR);
++}
+diff -ruN a/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c b/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c
+--- a/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c
++++ b/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c
+@@ -81,6 +81,8 @@
+ #include <fs/sockfs/socktpi.h>
+ #include <sys/random.h>
+ #include <sys/procfs.h>
++#include <sys/modctl.h>
++#include <sys/sunddi.h>
+ 
+ /* Dependent on procfs */
+ extern kthread_t *prchoose(proc_t *);
+@@ -4491,6 +4493,22 @@
+ 	lxpr_uiobuf_printf(uiobuf, "%3d /dev/ptmx\n", LX_TTY_MAJOR);
+ 	lxpr_uiobuf_printf(uiobuf, "%3d ptm\n", LX_PTM_MAJOR);
+ 	lxpr_uiobuf_printf(uiobuf, "%3d pts\n", LX_PTS_MAJOR_MIN);
++	/*
++	 * NVIDIA's userspace reads the majors of its devices here: libcuda and
++	 * NVML look up nvidia-uvm by name and check /dev/nvidia-uvm against it.
++	 * The lines are the regions the Linux drivers register, with lxd's
++	 * device numbers, printed when the driver is installed.
++	 */
++	if (mod_name_to_major("nvidia") != DDI_MAJOR_T_NONE) {
++		lxpr_uiobuf_printf(uiobuf, "%3d nvidia\n", LX_NVIDIA_MAJOR);
++		lxpr_uiobuf_printf(uiobuf, "%3d nvidiactl\n", LX_NVIDIA_MAJOR);
++	}
++	if (mod_name_to_major("nvidia_modeset") != DDI_MAJOR_T_NONE)
++		lxpr_uiobuf_printf(uiobuf, "%3d nvidia-modeset\n",
++		    LX_NVIDIA_MAJOR);
++	if (mod_name_to_major("nvidia_uvm") != DDI_MAJOR_T_NONE)
++		lxpr_uiobuf_printf(uiobuf, "%3d nvidia-uvm\n",
++		    LX_NVIDIA_UVM_MAJOR);
+ 
+ 	lxpr_uiobuf_printf(uiobuf, "\nBlock devices:\n");
+ 	lxpr_uiobuf_printf(uiobuf, "%3d zvol\n", LX_MAJOR_DISK);
+diff -ruN a/usr/src/uts/common/brand/lx/sys/lx_types.h b/usr/src/uts/common/brand/lx/sys/lx_types.h
+--- a/usr/src/uts/common/brand/lx/sys/lx_types.h
++++ b/usr/src/uts/common/brand/lx/sys/lx_types.h
+@@ -111,6 +111,16 @@
+ /* LX tty/cons driver major number */
+ #define	LX_TTY_MAJOR		5
+ 
++/*
++ * NVIDIA's character devices, as the Linux drivers register them: nvidia and
++ * nvidia-modeset on major 195 (nv-chardev-numbers.h; nvidia-modeset is minor
++ * 254), nvidia-uvm on a dynamic major, which Linux userspace reads back from
++ * /proc/devices.  LX_NVIDIA_UVM_MAJOR is the one lx announces there.
++ */
++#define	LX_NVIDIA_MAJOR		195
++#define	LX_NVIDIA_MODESET_MINOR	254
++#define	LX_NVIDIA_UVM_MAJOR	510
++
+ #define	LX_UID16_TO_UID32(uid16)	\
+ 	(((uid16) == (lx_uid16_t)-1) ? ((lx_uid_t)-1) : (lx_uid_t)(uid16))
+ 
+diff -ruN a/usr/src/uts/common/brand/lx/syscall/lx_ioctl.c b/usr/src/uts/common/brand/lx/syscall/lx_ioctl.c
+--- a/usr/src/uts/common/brand/lx/syscall/lx_ioctl.c
++++ b/usr/src/uts/common/brand/lx/syscall/lx_ioctl.c
+@@ -1827,6 +1827,31 @@
+ 	vsd_destroy(&lx_ioctl_vsd);
+ }
+ 
++/*
++ * NVIDIA's drivers (nvidia, nvidia_uvm, nvidia_modeset) take the Linux ioctl
++ * ABI as is: the illumos port decodes Linux's _IOC encoding and both sides
++ * are LP64 with the same argument structs.  Their commands use type bytes lx
++ * translates for other devices ('F' is 0x46, UVM's are plain integers with
++ * type 0), so they are recognised by the fd's major, not by the command.
++ */
++static boolean_t
++lx_ioctl_is_nvidia(file_t *fp)
++{
++	static const char *drv[] = { "nvidia", "nvidia_uvm", "nvidia_modeset" };
++	vnode_t *vp = fp->f_vnode;
++	major_t maj;
++	int i;
++
++	if (vp->v_type != VCHR)
++		return (B_FALSE);
++	maj = getmajor(vp->v_rdev);
++	for (i = 0; i < sizeof (drv) / sizeof (drv[0]); i++) {
++		if (maj == ddi_name_to_major(drv[i]))
++			return (B_TRUE);
++	}
++	return (B_FALSE);
++}
++
+ long
+ lx_ioctl(int fdes, int cmd, intptr_t arg)
+ {
+@@ -1842,6 +1867,12 @@
+ 	if ((fp = getf(fdes)) == NULL)
+ 		return (set_errno(EBADF));
+ 
++	if (lx_ioctl_is_nvidia(fp)) {
++		res = ict_pass(fp, cmd, arg, cmd);
++		releasef(fdes);
++		return (res);
++	}
++
+ 	switch ((cmd & 0xff00) >> 8) {
+ 	case LX_IOC_TYPE_FD:
+ 		ict = lx_ioc_xlate_fd;

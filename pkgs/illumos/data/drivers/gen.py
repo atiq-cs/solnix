@@ -7,6 +7,10 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 gate_fixed = {'md': 85, 'devinfo': 88, 'asy': 106, 'did': 239}  # the gate proto's own entries
 n2m = dict(gate_fixed); used = set(gate_fixed.values()); nxt = 0
 al, mp, cl, dp, dl = [], [], [], [], []
+# pkg(5) installs an action tagged variant.<x>=<v> only when the image's variant <x> is <v>.  These are the values
+# an image has by default: the cpqary3 and smrt manifests put their shared HP ids behind variant.smrt.aliases
+# (default false), and rendering both halves bound 55 ids twice, each a "Driver alias conflicts" line per boot.
+variant_defaults = {'variant.smrt.aliases': 'false'}
 for l in open('../gate-drivers.txt').read().split('\n'):
     if not l.strip():
         continue
@@ -14,6 +18,12 @@ for l in open('../gate-drivers.txt').read().split('\n'):
     # devlink.tab(5) syntax and must survive (the default shlex ate the backslashes).
     lx = shlex.shlex(l[len('driver '):], posix=True); lx.whitespace_split = True; lx.escape = ''
     attrs = [t.split('=', 1) for t in lx if '=' in t]
+    variants = [(k, v) for k, v in attrs if k.startswith('variant.')]
+    for k, v in variants:
+        if k not in variant_defaults:
+            raise SystemExit('gen.py: no default for %s (add it to variant_defaults): %s' % (k, l))
+    if any(variant_defaults[k] != v for k, v in variants):
+        continue
     name = [v for k, v in attrs if k == 'name'][0]
     if name not in n2m:
         while nxt in used:

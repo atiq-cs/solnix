@@ -1,0 +1,15 @@
+--- a/src/server/speechd.c
++++ b/src/server/speechd.c
+@@ -1126,6 +1126,12 @@
+ 	/* Strip all permissions for 'others' from the files created */
+ 	umask(007);
+ 
++	/* Ignore SIGPIPE before the output modules are started: writing INIT
++	 * to a module whose exec failed (e.g. the hardcoded
++	 * espeak-ng-fallback when sd_espeak-ng is not installed) must fail
++	 * with EPIPE, not kill the server. */
++	(void)signal(SIGPIPE, SIG_IGN);
++
+ 	/* Initialize logging */
+ 	logfile = stdout;
+ 	SpeechdOptions.log_level = 1;

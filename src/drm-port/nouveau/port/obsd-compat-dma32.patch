@@ -1,0 +1,54 @@
+--- a/obsd_vm.c
++++ b/obsd_vm.c
+@@ -196,7 +196,7 @@
+  * scattered). Returns NULL on failure (sleep: KM_SLEEP semantics).
+  */
+ static struct obsd_pgchunk *
+-obsd_chunk_alloc(pgcnt_t npages, int contig, int zero, int sleep)
++obsd_chunk_alloc(pgcnt_t npages, int contig, int zero, int sleep, paddr_t high)
+ {
+ 	struct obsd_pgchunk *c;
+ 	pgcnt_t i;
+@@ -208,16 +208,22 @@
+ 	c->c_kind = OBSD_CHUNK_RAM;
+ 	c->c_npages = npages;
+ 	c->c_bytes = ptob(npages);
+-	c->c_contig = contig && npages > 1;
++	/*
++	 * A ceiling below the top of memory (GFP_DMA32's 4 GB) needs
++	 * contig_alloc, which honours an address limit; kmem_alloc pages can
++	 * be anywhere in RAM.
++	 */
++	c->c_contig = (contig && npages > 1) || high != (paddr_t)-1;
+ #ifndef OBSD_USERTEST
+ 	if (c->c_contig) {
+-		static ddi_dma_attr_t attr = {
++		ddi_dma_attr_t attr = {
+ 			DMA_ATTR_V0, 0, 0xffffffffffffffffULL,
+ 			0xffffffffffffffffULL, 4096 /* align: one x86 page */, 1, 1,
+ 			0xffffffffffffffffULL, 0xffffffffffffffffULL, 1, 1, 0
+ 		};
+ 		extern void *contig_alloc(size_t, ddi_dma_attr_t *,
+ 		    uintptr_t, int);
++		attr.dma_attr_addr_hi = high;
+ 		c->c_va = contig_alloc(c->c_bytes, &attr, PAGESIZE, sleep);
+ 	} else
+ #endif
+@@ -302,7 +308,7 @@
+ 	    (alignment & (alignment - 1))))
+ 		return (EINVAL);
+ 	c = obsd_chunk_alloc(n, nsegs == 1, (flags & UVM_PLA_ZERO) != 0,
+-	    (flags & UVM_PLA_NOWAIT) == 0);
++	    (flags & UVM_PLA_NOWAIT) == 0, high);
+ 	if (c == NULL)
+ 		return (ENOMEM);
+ 	for (i = 0; i < n; i++) {
+@@ -408,7 +414,7 @@
+ 	 * creation cost shows up.
+ 	 */
+ 	for (i = 0; i < u->u_npages; i++) {
+-		u->u_chunks[i] = obsd_chunk_alloc(1, 0, 1, 1);
++		u->u_chunks[i] = obsd_chunk_alloc(1, 0, 1, 1, (paddr_t)-1);
+ 		if (u->u_chunks[i] == NULL) {
+ 			u->u_obj.uo_refs = 1;
+ 			u->u_obj.uo_priv = u;

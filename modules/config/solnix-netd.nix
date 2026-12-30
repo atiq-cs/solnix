@@ -2,10 +2,12 @@
 # one long-running SMF service (contract model; svc.startd respawns it) that follows links as they come and go.
 # What it does, and why each piece is needed on illumos, is in ./solnix-netd.sh. In short:
 #   - DHCP on every managed link that is up (networking.useDHCP: every Ethernet link the config does not name;
-#     networking.interfaces.<n>.dhcp: that link), so a USB NIC that re-enumerates as usbecmN on another port works;
+#     networking.interfaces.<n>.dhcp: that link), so a USB NIC that re-enumerates as usbecmN on another port works.
+#     Every managed wired link is IP-plumbed, up or not, as dhcpcd brings up the links it manages: usbecm reports
+#     carrier only once its link is open, so an unplumbed dongle reads "down" with its cable in;
 #   - wired preferred: dhcpagent ignores the router option on wireless leases (PARAM_IGNORE_LIST=3 below) and the
 #     daemon installs the wireless default only while no wired default exists. dhcpcd uses metrics for this; illumos
-#     has none and round-robins equal default routes (ire_round_robin), which is what lost 68% on lixi;
+#     has none and round-robins equal default routes (ire_round_robin), which is what lost 68% on the X1 Extreme Gen 5;
 #   - wifi kept associated: the wifi modules' join script (mkWifiJoinScript), retried with backoff;
 #   - a wired link whose gateway stops answering loses its default route until the gateway answers again;
 #   - IPv4 hostmodel strong, so a reply leaves by the link that owns its source address.
@@ -31,6 +33,12 @@ in
         gateway probe that demotes a wired default route whose gateway stops answering (NixOS: dhcpcd).
       '';
     };
+    holdDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      internal = true;
+      description = "A dir where <link>.down tells the daemon to leave that wifi link disconnected (set by services.solnix-nm).";
+    };
     wifiJoin = lib.mkOption {
       type = lib.types.attrsOf lib.types.path;
       default = { };
@@ -53,9 +61,20 @@ in
         # named without dhcp: off, or static (solnix-net's)
         NETD_SKIP_LINKS = lib.concatStringsSep " " (named false);
         NETD_RESOLV = if net.nameservers == [ ] then "1" else "0";
-      };
-      # the method returns; the daemon stays in the service's contract, its output in the SMF log
-      start.exec = "/usr/bin/ksh93 ${./solnix-netd.sh} &";
+        NETD_ONLINE = "/var/run/solnix-netd.online";   # tmpfs: gone at boot
+      } // lib.optionalAttrs (cfg.holdDir != null) { NETD_HOLD_DIR = cfg.holdDir; };
+      # The method returns once the daemon has the network (an address and the default route) or after 60 s; the daemon
+      # stays in the service's contract, its output in the SMF log. So the service goes online with the network, which
+      # is what smf.networkOnline waits for: NixOS's dhcpcd, wait = "any" (fork after an address, or on its timeout).
+      # 60 s, not dhcpcd's 30: netd associates wifi in the same window; the X1E5 took 12, 17, 12 and 31 s (2026-11-10/11).
+      start.exec = ''
+        rm -f "$NETD_ONLINE"
+        /usr/bin/ksh93 ${./solnix-netd.sh} &
+        p=$! i=0
+        while [ ! -e "$NETD_ONLINE" ] && [ $i -lt 60 ] && kill -0 $p 2>/dev/null; do sleep 1; i=$((i + 1)); done
+        [ -e "$NETD_ONLINE" ] || echo "solnix-netd: not online after $i s; the service goes online without it"
+      '';
+      start.timeoutSeconds = 90;
       stop.exec = ":kill";
     };
 

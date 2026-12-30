@@ -1,0 +1,8 @@
+SOF IPC3 ABI headers, copied unmodified from the Sound Open Firmware
+repository (github.com/thesofproject/sof), branch stable-v2.2, commit
+c192676749ae8ba864787d3c61dd32fc0774488b: src/include/ipc/{header,topology,
+dai,dai-intel,dai-imx,dai-amd,dai-mediatek,stream,info,control}.h,
+src/include/ipc3/header.h and src/include/kernel/{abi,header}.h.  ABI 3.23.
+
+All are BSD-3-Clause (SPDX line in each file; LICENCE is SOF's).  The
+non-Intel dai-*.h are included only because dai.h includes them.

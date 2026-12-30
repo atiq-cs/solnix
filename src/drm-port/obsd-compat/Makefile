@@ -48,13 +48,22 @@ negctl: kern-syms.txt
 	 else echo "NEGATIVE CONTROL DID NOT FAIL"; exit 1; fi
 
 clean:
-	rm -f $(KOBJS) test/test_sleep test/test_sleep_neg? test/neg?.out test/test_bars test/test_bars_neg test/bars_neg.out test/test_vm test/test_vm_neg test/vm_neg.out negctl.c negctl.o negctl.txt undef.txt defined.txt drmsyms.txt unresolved.txt kern-syms.txt
+	rm -f $(KOBJS) test/test_sleep test/test_sleep_neg? test/neg?.out test/test_bars test/test_bars_neg test/bars_neg.out test/test_vm test/test_vm_neg test/vm_neg.out test/pool_init.inc test/test_pool test/test_pool_neg test/pool_neg.out negctl.c negctl.o negctl.txt undef.txt defined.txt drmsyms.txt unresolved.txt kern-syms.txt
 
 .PHONY: obj syms negctl clean test
 
 # Userland test of obsd_time.c's sleep queue (test/test_sleep.c) and its two
 # negative controls, each of which must FAIL.
-test: test/test_sleep.c test/obsd_ushim.h obsd_time.c test/test_bars.c obsd_bus.c test/test_vm.c test/obsd_vmshim.h obsd_vm.c
+test: test/test_sleep.c test/obsd_ushim.h obsd_time.c test/test_bars.c obsd_bus.c test/test_vm.c test/obsd_vmshim.h obsd_vm.c \
+      test/test_pool.c obsd_kern.c
+	awk '/^pool_init\(/ { print "void"; p = 1 } p { print } p && /^}/ { exit }' obsd_kern.c > test/pool_init.inc
+	grep -q 'mod_containing_pc' test/pool_init.inc
+	# the long-name case truncates on purpose
+	$(UCC) -m64 -O2 -Wall -Werror -Wno-format-truncation -Itest -o test/test_pool test/test_pool.c
+	./test/test_pool
+	$(UCC) -m64 -O2 -Wall -Werror -Wno-format-truncation -DPOOL_SABOTAGE -o test/test_pool_neg test/test_pool.c
+	if ./test/test_pool_neg > test/pool_neg.out; then echo "NEGATIVE CONTROL (pool) DID NOT FAIL"; exit 1; \
+	 else echo "negative control (pool: the bare wchan as the cache name) FAILS as required:"; grep FAIL test/pool_neg.out; fi
 	$(UCC) -m64 -O2 -Wall -Werror -o test/test_bars test/test_bars.c
 	./test/test_bars
 	$(UCC) -m64 -O2 -Wall -Werror -DBARS_SABOTAGE -o test/test_bars_neg test/test_bars.c

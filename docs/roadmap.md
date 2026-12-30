@@ -167,8 +167,8 @@ porting as tracked sub-projects.
 ## Community telemetry (opt-out-off, default-private) 2014 T2.14, LOWER PRIORITY
 
 Client reporter feeding the live search.solnix.io/telemetry (aggregates at
-solnix.io/pulse). Default `solnix.privacy.enable=true` = install nothing / send
-nothing. Shares the privacy switch with T2.11 P2P seed. No PII; per-day rotating
+solnix.io/pulse). Default `solnix.community.enable=false` = install nothing / send
+nothing. Shares the community switch with T2.11 P2P seed. No PII; per-day rotating
 nonce; SMF timer; best-effort. Land LATE in the publication run; never gates the
 release. Full spec: docs/design-telemetry-client.md; task: solnix-phase2.5 T2.14.
 

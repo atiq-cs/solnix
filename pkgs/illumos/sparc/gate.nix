@@ -6,7 +6,7 @@
 #
 # The sparc proto is the sparcv9 userland extracted from the Tribblix m34
 # sun4v_boot_archive (a BIG-ENDIAN SPARC UFS ramdisk — Linux's `ufs` driver reads
-# it via `-o ufstype=sun`) plus the sun4u kernel, staged onto an ouch builder at:
+# it via `-o ufstype=sun`) plus the sun4u kernel, staged onto an EC2 builder at:
 #   /sparc/proto/root_sparc
 # from the archived boot_archive
 #   https://s3.solnix.io/solnix-cache/archive/sparc/sparc-m34-kernels.tar.zst

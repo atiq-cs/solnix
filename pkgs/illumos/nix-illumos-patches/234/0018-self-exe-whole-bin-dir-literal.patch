@@ -1,0 +1,28 @@
+Subject: nix: keep the NIX_BIN_DIR literal whole in getNixBin()
+
+getNixBin() builds its fallback path from NIX_BIN_DIR, $out/bin. gcc
+-O2 inlines that 58-byte literal into a std::string as four 16-byte
+vector constants, the last overlapping the third at offset 42, so
+.rodata holds one constant ("r-nix-2.34.9/bin") that carries the last
+character of the store hash without the rest of the path. An
+unsandboxed `nix-store --check` builds at a scratch path and rewrites
+each whole occurrence of the scratch hash back to the real one; that
+lone character is no occurrence, so the check copy of bin/nix differed
+from the build in exactly one byte. Reading the literal through a
+volatile pointer keeps it one string in .rodata.
+--- a/src/nix/self-exe.cc
++++ b/src/nix/self-exe.cc
+@@ -27,7 +27,12 @@
+ 
+     // If `nix` exists at the hardcoded fallback path, use it.
+     {
+-        auto path = std::filesystem::path{NIX_BIN_DIR} / std::string{getBinaryName()};
++        // Read through a volatile pointer so the compiler keeps the
++        // literal whole: inlined, it became overlapping 16-byte vector
++        // constants, one holding the store hash's last character apart
++        // from the rest, which a hash rewrite of the output cannot see.
++        static const char * volatile binDir = NIX_BIN_DIR;
++        auto path = std::filesystem::path{binDir} / std::string{getBinaryName()};
+         if (std::filesystem::exists(path))
+             return path;
+     }

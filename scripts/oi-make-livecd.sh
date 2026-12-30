@@ -707,7 +707,7 @@ if [ "$STAGE_NIX" = 1 ] && [ -d /nix-tools224 ] && [ -x /nix-tools224/bin/nix ];
   # nix.conf for the INSTALLED system (SELF_INSTALL copies this root verbatim).
   cat > "$RDROOT/nix-tools224/etc/nix/nix.conf" <<'NT224CONF'
 substituters = https://cache.solnix.io https://s3.solnix.io/solnix-cache
-trusted-public-keys = cache.solnix.io-1:5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk=
+trusted-public-keys = cache.solnix.io-1:8UNrVAOSOrI9PGHc8/pD2Yqp265ZeYb3OId+gv4+wm8=
 ssl-cert-file = /nix-tools224/ca-bundle.crt
 sandbox = false
 build-users-group =
@@ -1173,7 +1173,7 @@ fi
 # NOT copy the host's live mnttab (stale entries confuse the fs milestone).
 : > "$RDROOT/etc/mnttab"
 cp /etc/security/device_policy "$RDROOT/etc/security/device_policy" 2>/dev/null || true
-[ -f "$RDROOT/etc/hostid" ] || printf '0x1b0b57ec\n' > "$RDROOT/etc/hostid"
+# No /etc/hostid (as solnix-install): a bare 0x... line is not the kernel's quoted form and boots hostid 0.
 
 # 3c'. devfsadm link-generator modules + devlink.tab — WITHOUT these devfsadm
 #      can't create the /dev/dsk + /dev/rdsk cNtNdN links, so zpool/format/the
@@ -1929,14 +1929,14 @@ if [ -f /etc/solnix-live-shell ] && [ -z "$SOLNIX_MOTD_SHOWN" ]; then
 fi
 PROFPATH
 fi
-# LIVE nix.conf (5HAV, s3-origin, flakes) so nix works in the installer shell
+# LIVE nix.conf (8UNr, s3-origin, flakes) so nix works in the installer shell
 # even when no full CS is baked (minimal ISO). solnix-install re-copies the
 # INSTALLED system's nix.conf from the toplevel it lays down.
 mkdir -p "$RDROOT/etc/nix"
 if [ ! -f "$RDROOT/etc/nix/nix.conf" ]; then
   cat > "$RDROOT/etc/nix/nix.conf" <<'NIXCONF'
 substituters = https://s3.solnix.io/solnix-cache https://cache.solnix.io
-trusted-public-keys = cache.solnix.io-1:5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk=
+trusted-public-keys = cache.solnix.io-1:8UNrVAOSOrI9PGHc8/pD2Yqp265ZeYb3OId+gv4+wm8=
 experimental-features = nix-command flakes fetch-closure
 ssl-cert-file = /nix-tools224/ca-bundle.crt
 sandbox = false
@@ -3310,6 +3310,17 @@ if [ -f "$_mt" ]; then
   fi
 else
   echo "WARNING: $_mt absent -- cannot rebrand the boot menu title" >&2
+fi
+# the brand loader_brand="solnix" (below) includes: forth/brand-solnix.4th + solnix-brand.png (src/boot-brand). Absent
+# when this script was copied alone to the host; make-iso-usb.sh's branding gate then fails the image.
+_bsrc="$(dirname "$0")/../src/boot-brand/boot"
+if [ -d "$_bsrc" ]; then
+  for _f in forth/brand-solnix.4th solnix-brand.png conf.d/solnix-brand; do
+    mkdir -p "$OUT/iso/boot/$(dirname "$_f")" && cp "$_bsrc/$_f" "$OUT/iso/boot/$_f" \
+      || { echo "FATAL: copying $_bsrc/$_f" >&2; exit 1; }
+  done
+else
+  echo "WARNING: $_bsrc absent (copy src/boot-brand/boot next to this script's ../): the loader will draw no brand" >&2
 fi
 
 # ⚠️ UNQUOTED heredoc, deliberately. With <<'EOF' the ${SOLNIX_CONSOLE:-text}

@@ -14,7 +14,7 @@
 # Keeps the devbox /32 + at most the last few harness /24s (prunes older ones).
 set -euo pipefail
 
-DEVBOX="<home-egress-ip>/32"                 # never pruned
+# the dev box /32 (operator-cidrs.txt, private) is never pruned: the prune below only touches /24s
 GUARD="$(dirname "$0")/sg-guard.sh"
 REGIONS=(us-east-2 us-west-2)
 SG_NAME="solnix-build-fred"

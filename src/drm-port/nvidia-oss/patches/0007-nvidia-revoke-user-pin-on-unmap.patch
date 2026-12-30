@@ -1,0 +1,333 @@
+nvidia: revoke a pin of user memory when its range is unmapped, so a process that pinned memory can exit
+
+tinygrad (DEV=NV) never exited after a passing run: Python's finalizer munmap()ed a host buffer RM had pinned
+(NV01_MEMORY_SYSTEM_OS_DESCRIPTOR, os_lock_user_pages(), umem_lockmemory() with DDI_UMEMLOCK_LONGTERM), and
+as_unmap() waits for the pin's AS callback to unlock the cookie.  nv_umem_lock_cleanup() was empty on purpose,
+so the wait ended only with RM's unpin, when RM frees the memory object.  RM frees it when the client goes, and the
+client outlives the munmap: each /dev/nvidia0 fd tinygrad maps registers with the control fd (NV_ESC_REGISTER_FD)
+and keeps it until its own devmap mapping goes at relvm, after the munmap.  dtrace on a g5 counted the control
+file held 73 times and released 63.  The process hangs in exit for good.
+
+The callback now revokes the pin.  RM cannot be told to stop DMA to the pages, so it keeps them the way Linux keeps
+pinned pages whose mapping is gone: allocated until the unpin.  For each page the callback takes a reference on its
+identity (an_refcnt on its anon slot, as anon_dup() does, or a vnode hold for a file page) and a p_lckcnt lock so
+pageout leaves it alone, then ddi_umem_unlock()s the cookie, as hermon_umap_umemlock_cb() does, and the unmap goes
+ahead.  The anon reference keeps the slot, and so the page, after the segment drops its own.  os_unlock_user_pages()
+then drops the lock and the reference instead of unlocking the cookie.  If a page cannot be kept (a large page, no
+page_t, no lockable memory left), the callback warns and leaves the pin live, so the unmap waits for the unpin as it
+did before.
+
+A pin has a state (live, revoking, revoked) under one lock, so exactly one of RM's unpin and the callback unlocks the
+cookie: an unpin waits while a revoke is in flight, and a callback for a pin RM is already unpinning returns and
+lets that unlock end the wait.  A callback can also arrive for a cookie whose umem_lockmemory() has not returned
+yet; it waits until no lock is in flight, as uvm_pin_cleanup() does in nvidia_uvm.
+
+Caveats: after a revoke caused by mprotect(), a write to a private page copies it and the GPU keeps the old page.
+A truncate of a file still frees a pinned file page; RM pins anonymous memory.
+
+--- a/kernel-illumos/nvidia/nvidia_umem.c
++++ b/kernel-illumos/nvidia/nvidia_umem.c
+@@ -40,30 +40,216 @@
+ #include <vm/seg.h>
+ #include <vm/seg_kmem.h>
+ #include <vm/page.h>
++#include <vm/anon.h>
++#include <sys/swap.h>
+ 
+ /*
+  * User memory pinning.  umem_lockmemory(DDI_UMEMLOCK_LONGTERM) keeps the
+  * pages locked beyond the ioctl and enforces locked-memory resource
+  * controls.  Physical addresses come from the pagelock's shadow list, or from
+  * the process HAT when the segment softlocked the range instead.
++ *
++ * munmap(2), mprotect(2) and exit of a pinned range call
++ * nv_umem_lock_cleanup(), and the caller waits until the cookie is unlocked.
++ * RM unpins only when its memory object is freed, which at exit comes after
++ * the address space is torn down, so the pin is revoked there: the GPU may
++ * still DMA to the pages and RM cannot be told to stop, so each page is kept
++ * as Linux keeps a pinned page whose mapping is gone.  A revoke takes a
++ * reference on the page's identity (its anon slot, or its vnode) and a
++ * p_lckcnt lock against pageout, then unlocks the cookie; the pages stay
++ * allocated until RM unpins and os_unlock_user_pages() drops those.
++ *
++ * NB: after an mprotect() revoke, a write to a private page copies it, and
++ * the GPU keeps the old page.
+  */
++typedef enum {
++    NV_UP_LIVE,                     /* the cookie holds the pages */
++    NV_UP_REVOKING,                 /* the callback is taking them over */
++    NV_UP_REVOKED                   /* the cookie is gone; nup_hold has them */
++} nv_user_pages_state_t;
++
++typedef struct nv_user_page_hold_s {
++    vnode_t            *vp;         /* identity, held (VN_HOLD or the anon) */
++    u_offset_t          off;
++    struct anon        *ap;         /* NULL: a file page, vp is VN_HELD */
++} nv_user_page_hold_t;
++
+ typedef struct nv_user_pages_s {
++    struct nv_user_pages_s *next;   /* nv_umem_pins, under nv_umem_lock */
++    nv_user_pages_state_t state;    /* nv_umem_lock */
+     ddi_umem_cookie_t   cookie;
+     caddr_t             addr;
+     size_t              len;
+     NvU64               page_count;
+     NvU64              *phys;
++    nv_user_page_hold_t *hold;      /* page_count entries once REVOKED */
+ } nv_user_pages_t;
+ 
+ /*
+- * munmap(2) or exit of a range RM still has pinned.  The pin cannot be
+- * dropped here: the GPU may still DMA to these pages, and RM has no way to
+- * revoke that.  The unmap waits until RM unpins, when the memory object is
+- * freed.
++ * Every pin RM holds, so the callback can find one by cookie, and the number
++ * of umem_lockmemory() calls still on their way to the list: a callback can
++ * arrive for a cookie its locker has not recorded yet.
+  */
++static kmutex_t         nv_umem_lock;
++static kcondvar_t       nv_umem_cv;
++static nv_user_pages_t *nv_umem_pins;
++static uint_t           nv_umem_pending;
++
+ static void
+-nv_umem_lock_cleanup(ddi_umem_cookie_t *cookie)
++nv_umem_pins_remove_locked(nv_user_pages_t *up)
++{
++    nv_user_pages_t **pp;
++
++    ASSERT(MUTEX_HELD(&nv_umem_lock));
++    for (pp = &nv_umem_pins; *pp != NULL; pp = &(*pp)->next)
++    {
++        if (*pp == up)
++        {
++            *pp = up->next;
++            return;
++        }
++    }
++}
++
++/* Drop the holds of the first n pages of a revoke. */
++static void
++nv_umem_release_holds(nv_user_page_hold_t *hold, NvU64 n)
++{
++    page_t *pp;
++    NvU64 i;
++
++    for (i = 0; i < n; i++)
++    {
++        /* By identity: a truncated file page may be gone or reused. */
++        pp = page_lookup(hold[i].vp, hold[i].off, SE_SHARED);
++        if (pp != NULL)
++        {
++            page_pp_unlock(pp, 0, 0);
++            page_unlock(pp);
++        }
++        if (hold[i].ap != NULL)
++            anon_decref(hold[i].ap);
++        else
++            VN_RELE(hold[i].vp);
++    }
++}
++
++/*
++ * Keep one page of a pin allocated without the cookie.  The page is locked
++ * (SE_SHARED) by the pagelock or softlock of the cookie.  B_FALSE when it
++ * cannot be kept: a large page, a page with no page_t (device memory), an
++ * anon page with no slot, or no lockable memory left.
++ */
++static boolean_t
++nv_umem_hold_page(NvU64 phys, nv_user_page_hold_t *h)
+ {
++    page_t *pp = page_numtopp_nolock(btop(phys));
++    kmutex_t *ahm;
++
++    if (pp == NULL || !PAGE_LOCKED(pp) || pp->p_szc != 0 ||
++        pp->p_vnode == NULL)
++        return (B_FALSE);
++
++    h->vp = pp->p_vnode;
++    h->off = pp->p_offset;
++    h->ap = NULL;
++    if (IS_SWAPFSVP(h->vp))
++    {
++        /* As anon_dup(): one more reference keeps the slot and its page. */
++        ahm = AH_MUTEX(h->vp, h->off);
++        mutex_enter(ahm);
++        h->ap = swap_anon(h->vp, h->off);
++        if (h->ap != NULL)
++            h->ap->an_refcnt++;
++        mutex_exit(ahm);
++        if (h->ap == NULL)
++            return (B_FALSE);
++    }
++    else
++    {
++        /* shortcut: a truncate still frees the page; fine for RM's anon. */
++        VN_HOLD(h->vp);
++    }
++
++    if (!page_pp_lock(pp, 0, 0))
++    {
++        if (h->ap != NULL)
++            anon_decref(h->ap);
++        else
++            VN_RELE(h->vp);
++        return (B_FALSE);
++    }
++    return (B_TRUE);
++}
++
++/*
++ * The AS callback of a pin (see above).  It runs with no AS lock held, so it
++ * may unlock the cookie itself, as hermon_umap_umemlock_cb() does.
++ */
++static void
++nv_umem_lock_cleanup(ddi_umem_cookie_t *arg)
++{
++    ddi_umem_cookie_t cookie = (ddi_umem_cookie_t)arg;
++    nv_user_page_hold_t *hold;
++    nv_user_pages_t *up;
++    NvU64 i;
++
++    mutex_enter(&nv_umem_lock);
++    for (;;)
++    {
++        for (up = nv_umem_pins; up != NULL; up = up->next)
++        {
++            if (up->cookie == cookie)
++                break;
++        }
++        if (up != NULL || nv_umem_pending == 0)
++            break;
++        cv_wait(&nv_umem_cv, &nv_umem_lock);
++    }
++    /* Not found: RM is unpinning it, and that unlock ends the wait. */
++    if (up == NULL || up->state != NV_UP_LIVE)
++    {
++        mutex_exit(&nv_umem_lock);
++        return;
++    }
++    up->state = NV_UP_REVOKING;
++    mutex_exit(&nv_umem_lock);
++
++    hold = kmem_alloc(up->page_count * sizeof (*hold), KM_SLEEP);
++    for (i = 0; i < up->page_count; i++)
++    {
++        if (!nv_umem_hold_page(up->phys[i], &hold[i]))
++            break;
++    }
++
++    mutex_enter(&nv_umem_lock);
++    if (i < up->page_count)
++    {
++        /* The unmap waits for RM's unpin, as it did before revoke. */
++        cmn_err(CE_WARN, "nvidia: cannot revoke a pin of %llu pages at %p "
++            "(page %llu); the unmap waits for its unpin",
++            (u_longlong_t)up->page_count, (void *)up->addr, (u_longlong_t)i);
++        up->state = NV_UP_LIVE;
++        cv_broadcast(&nv_umem_cv);
++        mutex_exit(&nv_umem_lock);
++        nv_umem_release_holds(hold, i);
++        kmem_free(hold, up->page_count * sizeof (*hold));
++        return;
++    }
++    mutex_exit(&nv_umem_lock);
++
++    ddi_umem_unlock(cookie);
++
++    /*
++     * Off the list: the cookie is freed once this returns, and a new pin can
++     * get its address.
++     */
++    mutex_enter(&nv_umem_lock);
++    nv_umem_pins_remove_locked(up);
++    up->hold = hold;
++    up->state = NV_UP_REVOKED;
++    cv_broadcast(&nv_umem_cv);
++    mutex_exit(&nv_umem_lock);
+ }
+ 
+ static struct umem_callback_ops nv_umem_callbacks = {
+@@ -71,6 +257,25 @@
+     .cbo_umem_lock_cleanup = nv_umem_lock_cleanup,
+ };
+ 
++/*
++ * The end of a umem_lockmemory() call counted in nv_umem_pending: record the
++ * pin (up), or nothing when the lock failed.
++ */
++static void
++nv_umem_pending_done(nv_user_pages_t *up)
++{
++    mutex_enter(&nv_umem_lock);
++    if (up != NULL)
++    {
++        up->state = NV_UP_LIVE;
++        up->next = nv_umem_pins;
++        nv_umem_pins = up;
++    }
++    nv_umem_pending--;
++    cv_broadcast(&nv_umem_cv);
++    mutex_exit(&nv_umem_lock);
++}
++
+ NV_STATUS NV_API_CALL os_lock_user_pages(
+     void   *address,
+     NvU64   page_count,
+@@ -109,10 +314,15 @@
+         return NV_ERR_NO_MEMORY;
+     }
+ 
++    mutex_enter(&nv_umem_lock);
++    nv_umem_pending++;
++    mutex_exit(&nv_umem_lock);
++
+     err = umem_lockmemory(addr, up->len, lflags, &up->cookie,
+         &nv_umem_callbacks, curproc);
+     if (err != 0)
+     {
++        nv_umem_pending_done(NULL);
+         kmem_free(up->phys, page_count * sizeof (NvU64));
+         kmem_free(up, sizeof (*up));
+         return NV_ERR_INVALID_ADDRESS;
+@@ -127,6 +337,7 @@
+ 
+         if (pfn == PFN_INVALID)
+         {
++            nv_umem_pending_done(NULL);
+             ddi_umem_unlock(up->cookie);
+             kmem_free(up->phys, page_count * sizeof (NvU64));
+             kmem_free(up, sizeof (*up));
+@@ -135,6 +346,7 @@
+         up->phys[i] = mmu_ptob((NvU64)pfn);
+     }
+ 
++    nv_umem_pending_done(up);
+     *page_array = up;
+     return NV_OK;
+ }
+@@ -150,7 +362,22 @@
+     if (up == NULL)
+         return NV_ERR_INVALID_ARGUMENT;
+ 
+-    ddi_umem_unlock(up->cookie);
++    /* Exactly one of RM and the AS callback unlocks the cookie. */
++    mutex_enter(&nv_umem_lock);
++    while (up->state == NV_UP_REVOKING)
++        cv_wait(&nv_umem_cv, &nv_umem_lock);
++    nv_umem_pins_remove_locked(up);
++    mutex_exit(&nv_umem_lock);
++
++    if (up->state == NV_UP_LIVE)
++    {
++        ddi_umem_unlock(up->cookie);
++    }
++    else
++    {
++        nv_umem_release_holds(up->hold, up->page_count);
++        kmem_free(up->hold, up->page_count * sizeof (*up->hold));
++    }
+     kmem_free(up->phys, up->page_count * sizeof (NvU64));
+     kmem_free(up, sizeof (*up));
+     return NV_OK;

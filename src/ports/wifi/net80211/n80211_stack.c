@@ -231,6 +231,11 @@ if_input(struct ifnet *ifp, void *mlp)
 		freemsgchain(chain);
 		return;
 	}
+	/* mc_getstat's RX counters: the Ethernet frames handed up */
+	for (m = chain; m != NULL; m = m->b_next) {
+		ifp->if_ipackets++;
+		ifp->if_ibytes += iwx_m_pktlen(m);
+	}
 	n80211_defer_rx(ifp->if_mac, chain);
 }
 

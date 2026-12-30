@@ -1,0 +1,29 @@
+solnix: spa-v4l2 udev monitor: start without inotify.
+
+The v4l2 udev monitor watches each /dev/video<N> with inotify so it can re-emit a device whose permissions change
+(logind ACLs on Linux).  illumos has /dev/inotify only where the inotify driver is installed, and solnix installs it
+only for lx zones, so inotify_init1() fails with ENOENT and the monitor never enumerates: WirePlumber gets no camera.
+Without inotify the monitor still enumerates; it only misses a later permission change, as alsa-udev does when /dev/snd
+is missing.  solnix grants the camera at login (logindevperm), before the session starts.
+
+--- a/spa/plugins/v4l2/v4l2-udev.c
++++ b/spa/plugins/v4l2/v4l2-udev.c
+@@ -482,8 +482,17 @@
+ 	if (this->notify.fd != -1)
+ 		return 0;
+ 
+-	if ((notify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK)) < 0)
++	if ((notify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK)) < 0) {
++#ifdef __sun
++		/* illumos: /dev/inotify exists only where the inotify driver is installed; without it the
++		 * monitor still enumerates, it only misses permission changes (as alsa-udev with no /dev/snd) */
++		if (errno == ENOENT) {
++			spa_log_info(this->log, "no inotify: not watching device permissions");
++			return 0;
++		}
++#endif
+ 		return -errno;
++	}
+ 
+ 	spa_log_info(this->log, "start inotify");
+ 	this->notify.func = impl_on_notify_events;

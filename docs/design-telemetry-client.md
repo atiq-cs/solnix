@@ -12,25 +12,25 @@ machine ID leaves the box. Default is fully private (opt-out, off).
 Build a small NixOS/solnix module + a tiny reporter script that, **only when the
 user has opted in**, POSTs a few EDN facts per day to
 `https://search.solnix.io/telemetry`. No daemon required — a `systemd`/SMF timer
-that runs a short-lived reporter is enough. If `solnix.privacy.enable` is left at
-its default (`true`), the reporter is never installed/scheduled and nothing is
-sent.
+that runs a short-lived reporter is enough. If `solnix.community.enable` is left
+at its default (`false`), the reporter is never installed/scheduled and nothing
+is sent.
 
 ---
 
-## 1. The privacy switch (authoritative — must match the server design)
+## 1. The community switch (authoritative — must match the server design)
 
 ```nix
-solnix.privacy.enable = true;   # DEFAULT true = fully private, phone-home OFF
+solnix.community.enable = false;   # DEFAULT false = fully private, phone-home OFF
 ```
 
-- **Default `true` = private.** Nothing phones home. The reporter timer must not
+- **Default `false` = private.** Nothing phones home. The reporter timer must not
   even be installed in this state.
-- Opt in by setting `solnix.privacy.enable = false`. Then these default **on**
+- Opt in by setting `solnix.community.enable = true`. Then these default **on**
   but are individually overridable:
 
 ```nix
-solnix.privacy.enable = false;             # opt into the community pulse
+solnix.community.enable = true;            # opt into the community pulse
 solnix.telemetry.enable          = true;   # group master: all phone-home
 solnix.telemetry.census.enable   = true;   #   platform / active-user census
 solnix.telemetry.packages.enable = true;   #   installed / in-use / transferred
@@ -39,7 +39,7 @@ solnix.cache.seed.enable         = true;   # P2P: advertise seedable packages
 
 **Effective rule (implement exactly this):**
 ```
-send(feature) = (not solnix.privacy.enable)
+send(feature) = solnix.community.enable
              && solnix.telemetry.enable
              && solnix.telemetry.<feature>.enable
 ```
@@ -211,7 +211,7 @@ suppressed, so a single test event won't appear — that's by design).
 
 1. No PII. Region is derived server-side from IP and the IP is dropped; the
    client sends **no** location.
-2. Default private. `solnix.privacy.enable = true` (default) = install nothing,
+2. Default private. `solnix.community.enable = false` (default) = install nothing,
    send nothing.
 3. Opt-out must be trivial and total: the master switch disables everything.
 4. Best-effort, non-blocking, jittered, rate-limit-friendly.

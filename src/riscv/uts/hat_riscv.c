@@ -198,6 +198,7 @@ extern unsigned long page_alloc(void);
 extern void page_free(unsigned long pa);
 extern void page_incref(unsigned long pa);
 extern unsigned int page_refcount(unsigned long pa);
+extern void sync_icache(void *addr, unsigned long len);	/* cmo.c */
 static int page_layer_up = 0;
 void hat_page_layer_online(void) { page_layer_up = 1; }
 
@@ -905,6 +906,9 @@ hat_as_cow_fault(unsigned long root, unsigned long va)
 	dst = (unsigned char *)newpa;
 	for (i = 0; i < PAGESIZE; i++)
 		dst[i] = src[i];
+	/* The copy is fresh instructions at a reused PA (see as_map). */
+	if (perm & PTE_X)
+		sync_icache((void *)newpa, PAGESIZE);
 
 	*pte = PA_TO_PTE(newpa) | perm | PTE_U | PTE_V | PTE_A | PTE_D;
 	__asm__ __volatile__("sfence.vma %0, zero" :: "r"(va) : "memory");

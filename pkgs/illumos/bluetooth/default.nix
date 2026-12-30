@@ -14,6 +14,7 @@
 # pfexec against /dev/usb/8087.33/0. Firmware is pkgs.solnix.ibtFirmware.
 { gate                 # the gate proto (usr/include/sys/usb/clients/ugen/usb_ugen.h)
 , solnixDev            # gcc + binutils + gmake
+, tools                # store coreutils, findutils, the world (cp/mkdir/find/mktemp, awk/cmp/sed/grep): base-src's hostTools
 , libc                 # the libc slice: RUNPATH for the binaries
 , system ? "x86_64-solaris"
 }:
@@ -26,15 +27,18 @@ let
     filter = path: type:
       let b = baseNameOf path;
       in !(type == "regular" && (b == "btintelfw" || b == "hcitest" || builtins.match ".*\\.o" b != null))
-         && builtins.match "\\.unison.*" b == null;   # the dev box's sync debris
+         && builtins.match "\\.unison.*" b == null   # the dev box's sync debris
+         && !(type == "directory" && (b == "kmod"         # the kernel modules: ../bluetooth-driver.nix
+                                      || b == "btconfig"));  # btconfig(8): ../btconfig.nix
   };
   tool = { name, dir, bin, extra ? "" }: derivation {
-    inherit name system src gate solnixDev;
+    inherit name system src gate solnixDev; pname = name;
     builder = "/usr/bin/bash";
-    PATH = "/usr/bin:/usr/sbin";
     args = [ "-c" ''
       set -eu
-      export PATH="$solnixDev/bin:/usr/bin:/usr/sbin"
+      # store tools only: with /usr/bin on PATH, cp/mkdir/find/awk came from the build host (OI's on the OI build host, rows1 audit)
+      export PATH="$solnixDev/bin:${builtins.concatStringsSep ":" (map (t: "${t}/bin") tools)}"
+      /usr/bin/bash ${../path-gate.sh}
       [ -f "$gate/usr/include/sys/usb/clients/ugen/usb_ugen.h" ] || { echo "FATAL: gate proto has no usb_ugen.h" >&2; exit 1; }
       W=$(mktemp -d /tmp/${name}.XXXXXX)
       cp -r "$src/." "$W/"; chmod -R u+w "$W"; cd "$W/${dir}"
@@ -49,7 +53,8 @@ let
         CC="gcc -Wl,-R,${libc}/lib/amd64" > link.log 2>&1 || { cat link.log >&2; exit 1; }
       mkdir -p "$out/bin" "$out/share/${name}"
       cp ${bin} "$out/bin/${bin}"; chmod 0555 "$out/bin/${bin}"
-      cp check.log "$out/share/${name}/check.log"
+      # the log records the gcc command lines, which name the gate proto: Nix would make that a runtime reference
+      h=$(basename "$gate" | cut -c1-32); sed "s/$h/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/g" check.log > "$out/share/${name}/check.log"
       ${extra}
       cd /; find "$W" -depth -delete
     '' ];

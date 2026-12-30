@@ -1,0 +1,53 @@
+nvidia: kstat nvidia:N:rtd3 says whether RM is managing the GPU (rm_up), for the dGPU thermal guard
+
+site/solnix-nvidia-guard (modules/config/nvidia-guard.sh) reboots the X1 Extreme Gen 5 at limits meant for a dGPU
+that is powered with no RM managing it: 80 C, and 70 C on the first reading. Unmanaged, that state heated 53 -> 94 C
+in ten minutes (scripts/patches/0005) and 1.0-1.6 C/s after an RM shutdown (patch 0004). Managed by RM the same GPU
+idles and cools, and on Linux RM holds it at its target by clocking down: an X1E Gen 5 with an RTX 3070 Ti Laptop
+GPU at load 16 reads 87 C, target 87 C, slowdown 95 C, shutdown 98 C (nvidia-smi -q -d TEMPERATURE, 2026-11-17).
+On 2026-11-17 the guard rebooted lixi 2 s after a probe had brought RM up, at 70 C on the EC sensor while RM itself
+read 72 C: RM was managing it. The guard cannot tell the two states apart, because the rtd3 kstat says only
+whether the power is off.
+
+rm_up is 1 while the power is on and the adapter is initialized (NV_FLAG_INITIALIZED, set at the end of
+nv_start_device, cleared in nv_stop_device before RM shuts down) and not in recovery or surprise removal. It is 0
+when the power is off, during RM init (3-4 s, GSP boot), in the ~10 ms between RM shutdown and the power cut, and
+when RM failed to come up. The guard keeps its strict limits for 0 and uses a last-resort limit near the EC's cut
+for 1. The flags word is read without a lock, as a monitor may: a stale value lasts one kstat read.
+
+diff --git a/kernel-illumos/nvidia/nvidia_rtd3.c b/kernel-illumos/nvidia/nvidia_rtd3.c
+index 1c27e79..c04db2e 100644
+--- a/kernel-illumos/nvidia/nvidia_rtd3.c
++++ b/kernel-illumos/nvidia/nvidia_rtd3.c
+@@ -433,6 +433,15 @@ rtd3_ks_update(kstat_t *ksp, int rw)
+     kn[0].value.ui32 = (r->state == RTD3_OFF);
+     kn[1].value.ui32 = r->offs;
+     kn[2].value.ui32 = r->ons;
++    /*
++     * RM has the GPU up and is managing it (power and thermal policy). The
++     * dGPU thermal guard (modules/config/nvidia-guard.sh) reads it: only a
++     * GPU that is powered with RM down gets the strict unmanaged limits.
++     */
++    kn[3].value.ui32 = (r->state != RTD3_OFF &&
++        (NV_STATE_PTR(r->nvis)->flags & (NV_FLAG_INITIALIZED |
++        NV_FLAG_IN_RECOVERY | NV_FLAG_IN_SURPRISE_REMOVAL)) ==
++        NV_FLAG_INITIALIZED);
+     return (0);
+ }
+ 
+@@ -508,13 +517,14 @@ nv_rtd3_attach(nv_illumos_state_t *nvis)
+     r->tq = taskq_create(tqname, 1, minclsyspri, 2, 2, TASKQ_PREPOPULATE);
+ 
+     r->ks = kstat_create("nvidia", nvis->instance, "rtd3", "misc",
+-        KSTAT_TYPE_NAMED, 3, 0);
++        KSTAT_TYPE_NAMED, 4, 0);
+     if (r->ks != NULL)
+     {
+         kn = r->ks->ks_data;
+         kstat_named_init(&kn[0], "off", KSTAT_DATA_UINT32);
+         kstat_named_init(&kn[1], "offs", KSTAT_DATA_UINT32);
+         kstat_named_init(&kn[2], "ons", KSTAT_DATA_UINT32);
++        kstat_named_init(&kn[3], "rm_up", KSTAT_DATA_UINT32);
+         r->ks->ks_update = rtd3_ks_update;
+         r->ks->ks_private = r;
+         kstat_install(r->ks);

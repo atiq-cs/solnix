@@ -1,0 +1,63 @@
+# The kernel flavour of the Bluetooth stack (bluetooth-phase1-plan.md P6, P7, P9):
+#   netbt   misc/netbt: the vendored NetBSD HCI core (../netbt/upstream/netbt + upstream/netbt/hci_socket.c,
+#           unmodified) over kshim_k/sock_k, plus the shared BSD mbufs (../netbt/mbuf*.c, unchanged)
+#   sockbt  socketmod/sockbt: PF_BLUETOOTH SOCK_RAW BTPROTO_HCI, depends on misc/netbt
+#   ubt     drv/ubt: the USBA transport, depends on misc/netbt and misc/usba
+# The userland test (btabi_test) runs the shared pure code (btabi.h, ugen_evq.c) with negative controls.
+# UTSINC = the gate proto's usr/include (sys/usb/usba.h, sys/socket_proto.h, sys/taskq_impl.h).
+UTSINC	?= /usr/include
+LD	?= /usr/bin/ld
+NETBT	= ../netbt
+IWM	= ../iwmbtfw
+KDEFS	= -D_KERNEL -D_SYSCALL32 -D_SYSCALL32_IMPL -D_ELF64 -D_DDI_STRICT -Dsun -D__sun -D__SVR4
+KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
+	  -mno-mmx -mno-sse -fno-asynchronous-unwind-tables \
+	  -mindirect-branch=thunk-extern -mindirect-branch-register \
+	  -fstack-protector-strong -fno-strict-aliasing -fno-common -nostdinc \
+	  -Wall -Werror -Wno-unknown-pragmas
+# The vendored files: the warnings NetBSD's own build does not enable (unused parameters, sign compares) stay off.
+UPWARN	= -Wno-unused-function -Wno-unused-variable -Wno-sign-compare
+KINC	= -I. -Ishadow -I$(NETBT)/compat -I$(NETBT)/upstream -I$(UTSINC)
+CORE	= gcc $(KFLAGS) $(KDEFS) $(KINC) -include kshim_k.h
+PLAIN	= gcc $(KFLAGS) $(KDEFS) -Ishadow -I$(NETBT)/compat -I$(UTSINC)
+
+UPSTREAM = hci_unit hci_event hci_misc hci_link hci_ioctl
+NETBT_OBJS = $(UPSTREAM:%=up_%.o) up_hci_socket.o kshim_k.o sock_k.o stubs_k.o netbt_mod.o mbuf.o mbuf_ops.o mbuf_k.o
+
+all: netbt sockbt ubt
+
+netbt: $(NETBT_OBJS) netbt.mapfile
+	$(LD) -r -Breduce -M netbt.mapfile -o $@ $(NETBT_OBJS)
+sockbt: sockbt.o mod.mapfile
+	$(LD) -r -Breduce -M mod.mapfile -o $@ sockbt.o -dy -N misc/netbt -N fs/sockfs
+ubt: ubt.o ugen_evq.o mod.mapfile
+	$(LD) -r -Breduce -M mod.mapfile -o $@ ubt.o ugen_evq.o -dy -N misc/netbt -N misc/usba
+
+up_%.o: $(NETBT)/upstream/netbt/%.c kshim_k.h sock_k.h
+	$(CORE) $(UPWARN) -c -o $@ $<
+up_hci_socket.o: upstream/netbt/hci_socket.c kshim_k.h sock_k.h
+	$(CORE) $(UPWARN) -c -o $@ $<
+kshim_k.o sock_k.o stubs_k.o netbt_mod.o sockbt.o ubt.o: %.o: %.c kshim_k.h sock_k.h btabi.h
+	$(CORE) -c -o $@ $<
+mbuf.o mbuf_ops.o: %.o: $(NETBT)/%.c
+	$(PLAIN) -c -o $@ $<
+mbuf_k.o: mbuf_k.c
+	$(PLAIN) -c -o $@ $<
+ugen_evq.o: $(IWM)/ugen_evq.c
+	$(PLAIN) -I$(IWM) -c -o $@ $<
+
+# Userland: the code the modules share with no kernel dependency, and its negative controls.
+btabi_test: btabi_test.c btabi.h $(IWM)/ugen_evq.c
+	gcc -m64 -O2 -std=gnu11 -Wall -Wextra -Werror -I. -I$(IWM) -o $@ btabi_test.c $(IWM)/ugen_evq.c
+# T3 (run as root with the modules loaded): built against netbt's own headers, as btconfig will be.
+sockbt_test: sockbt_test.c
+	gcc -m64 -O2 -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -I$(NETBT)/upstream -o $@ sockbt_test.c -lsocket
+test: btabi_test
+	./btabi_test $(NETBT)/fixtures/*.hcx
+	./negative-controls.sh
+
+clean:
+	find . -name "*.o" -type f -delete
+	for f in netbt sockbt ubt btabi_test sockbt_test; do [ ! -f $$f ] || mv -f $$f $$f.old; done
+
+.PHONY: all test clean

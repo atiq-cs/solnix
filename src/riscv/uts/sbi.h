@@ -43,6 +43,14 @@ extern long sbi_hart_get_status(unsigned long hartid);
  */
 extern long sbi_send_ipi(unsigned long hart_mask, unsigned long hart_mask_base);
 
+/*
+ * SBI RFENCE extension, EID 0x52464E43 ("RFNC"). sbi_remote_fence_i_all() runs
+ * fence.i on every hart, the caller included; cmo.c's sync_icache uses it so an
+ * instruction-memory change made on one hart reaches all of them. Returns the
+ * SBI error (0 == success).
+ */
+extern long sbi_remote_fence_i_all(void);
+
 #ifdef __cplusplus
 }
 #endif

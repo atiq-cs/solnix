@@ -1,0 +1,51 @@
+Subject: illumos: link libsocket into libstore, libcmd and nix
+
+illumos keeps accept(), listen(), shutdown(), getifaddrs() and the other
+socket calls in libsocket, not libc. libutil already links it under sunos;
+libstore (gc.cc's GC socket), libcmd (unix-socket-server.cc) and the nix
+binary (main.cc's getifaddrs) call them too, and failed to link ("symbol
+referencing errors"). The 2.24 autotools build put -lsocket in the global
+LIBS. deps_other, as libutil does: the pkg-config generator rejects a bare
+library in deps_private.
+--- a/src/libstore/meson.build
++++ b/src/libstore/meson.build
+@@ -104,6 +104,11 @@
+   deps_other += [ wsock32 ]
+ endif
+ 
++# illumos: accept(), shutdown() and friends live in libsocket, not libc.
++if host_machine.system() == 'sunos'
++  deps_other += [ cxx.find_library('socket') ]
++endif
++
+ subdir('nix-meson-build-support/libatomic')
+ 
+ boost = dependency(
+--- a/src/libcmd/meson.build
++++ b/src/libcmd/meson.build
+@@ -49,6 +49,11 @@
+   lowdown.version().version_compare('>= 3.0.0').to_int(),
+ )
+ 
++# illumos: accept(), listen() and friends live in libsocket, not libc.
++if host_machine.system() == 'sunos'
++  deps_other += [ cxx.find_library('socket') ]
++endif
++
+ readline_flavor = get_option('readline-flavor')
+ if readline_flavor == 'editline'
+   editline = dependency('libeditline', 'editline', version : '>=1.14')
+--- a/src/nix/meson.build
++++ b/src/nix/meson.build
+@@ -56,6 +56,11 @@
+ )
+ 
+ subdir('nix-meson-build-support/common')
++
++# illumos: getifaddrs() (main.cc) and the socket calls live in libsocket, not libc.
++if host_machine.system() == 'sunos'
++  deps_other += [ cxx.find_library('socket') ]
++endif
+ subdir('nix-meson-build-support/generate-header')
+ 
+ nix_sources = [ config_priv_h ] + files(

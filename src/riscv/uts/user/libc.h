@@ -39,6 +39,8 @@ typedef unsigned long size_t;
 #define SYS_setgid  144
 #define SYS_setuid  146
 #define SYS_getuid  174
+#define SYS_getcpu  168
+#define SYS_riscv_flush_icache 259
 #define SYS_cowreport     500
 #define SYS_preemptreport 501
 /* The scanout seam (docs/riscv64-scanout-seam.md): the /dev/fb node's ioctls
@@ -192,6 +194,14 @@ void  free(void *p);
 int  printf(const char *fmt, ...);
 int  puts(const char *s);
 void putdec(unsigned long v);
+
+/*
+ * sync_instruction_memory(3C): make the instructions just stored at
+ * [addr, addr+len) fetchable on every hart, as a JIT or a libffi trampoline
+ * must before jumping to them. getcpuid(3C): the hart this thread runs on.
+ */
+void sync_instruction_memory(char *addr, int len);
+int  getcpuid(void);
 
 /* solnix diagnostics (kernel-side reports). */
 void cowreport(void);

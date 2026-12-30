@@ -1,0 +1,46 @@
+--- a/src/nouveau/vulkan/nvk_device_memory.c
++++ b/src/nouveau/vulkan/nvk_device_memory.c
+@@ -11,6 +11,7 @@
+ #include "nvkmd/nvkmd.h"
+ 
+ #include "util/u_atomic.h"
++#include "util/u_debug.h"
+ 
+ #include <inttypes.h>
+ #include <sys/mman.h>
+@@ -39,6 +40,11 @@
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+ };
+ 
++/* NVK_VRAM_ONLY=1: keep large device-local allocations in VRAM, 2 MiB aligned
++ * (nvk_AllocateMemory).  Off by default.
++ */
++DEBUG_GET_ONCE_BOOL_OPTION(nvk_vram_only, "NVK_VRAM_ONLY", false)
++
+ static enum nvkmd_mem_flags
+ nvk_memory_type_flags(const VkMemoryType *type,
+                       VkExternalMemoryHandleTypeFlagBits handle_types,
+@@ -201,6 +207,23 @@
+          else
+             alignment = (1ULL << 16);
+       }
++   } else if (debug_get_option_nvk_vram_only() && not_shared &&
++              pdev->info.vram_size_B > 0 &&
++              (type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
++              pAllocateInfo->allocationSize >= (1ULL << 21) &&
++              (pdev->info.chipset >= 0x110 ||
++               !(type->propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))) {
++      /* A VRAM|GART BO gets 4 KiB GPU pages from the kernel, because a GART
++       * placement must be mappable with host pages.  Placing a large buffer
++       * in VRAM only, 2 MiB aligned, lets nouveau >= 1.4.1 map it with 2 MiB
++       * pages.  NB: nouveau can still evict it to GART under VRAM pressure,
++       * and because that placement's pages are smaller, nouveau unmaps its
++       * VM_BIND ranges instead of remapping them.  So another process's
++       * allocation can leave this one's GPU work faulting: keep this opt-in.
++       * Before Maxwell, mappable memory must stay in GART (force_mem_to_gart).
++       */
++      pinned_to_vram = true;
++      alignment = (1ULL << 21);
+    }
+ 
+    const enum nvkmd_mem_flags flags =

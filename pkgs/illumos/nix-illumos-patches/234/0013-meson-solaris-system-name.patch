@@ -1,0 +1,44 @@
+Subject: meson: name illumos x86_64-solaris, not x86_64-sunos
+
+The meson build composes the local system name from host_machine.system(),
+which Meson reports as "sunos" on illumos and Solaris. The autotools build
+(configure.ac: $machine_name-$host_os, minus the version) and nixpkgs'
+lib.systems both call the platform "solaris", and every solnix derivation says
+system = "x86_64-solaris". A 2.34 nix built with meson reported
+x86_64-sunos and would refuse to build any of them. Map the OS part the
+way default-system-cpu already maps the CPU part.
+--- a/nix-meson-build-support/default-system-cpu/meson.build
++++ b/nix-meson-build-support/default-system-cpu/meson.build
+@@ -17,3 +17,10 @@
+ elif host_machine.cpu_family() == 'arm'
+   nix_system_cpu = host_machine.cpu()
+ endif
++
++# The OS part of the system name. Meson calls illumos and Solaris 'sunos';
++# Nix (autotools' host_os) and nixpkgs (lib.systems) call them 'solaris'.
++nix_system_os = {'sunos' : 'solaris'}.get(
++  host_machine.system(),
++  host_machine.system(),
++)
+--- a/src/libstore/meson.build
++++ b/src/libstore/meson.build
+@@ -28,7 +28,7 @@
+ # Used in public header.
+ configdata_pub.set_quoted(
+   'NIX_LOCAL_SYSTEM',
+-  nix_system_cpu + '-' + host_machine.system(),
++  nix_system_cpu + '-' + nix_system_os,
+   description : 'This is the system name Nix expects for local running instance of Nix.\n\n'
+     + 'See the "system" setting for additional details',
+ )
+--- a/tests/functional/meson.build
++++ b/tests/functional/meson.build
+@@ -33,7 +33,7 @@
+   'bash' : bash.full_path(),
+   'sandbox_shell' : busybox.found() ? busybox.full_path() : '',
+   'PACKAGE_VERSION' : meson.project_version(),
+-  'system' : nix_system_cpu + '-' + host_machine.system(),
++  'system' : nix_system_cpu + '-' + nix_system_os,
+ }
+ 
+ # Just configures `common/vars-and-functions.sh.in`.

@@ -19,9 +19,12 @@ than a bootloader-generation list.
   the BE (each BE is a self-contained root). A generation's toplevel closure is
   copied into its BE's `/nix/store`.
 - **switch** (activate now): run the target toplevel's `activate` script — live
-  SMF reconcile (`svccfg import` the changed manifests, `svcadm enable/disable`
-  to match the new config, `svcadm milestone` to the target) — **without a
-  reboot**. Also update `/run-current-system` and the generation registry.
+  SMF reconcile (`svccfg import` the manifests, `svcadm enable/disable`
+  to match the new config, `svcadm restart` of the services whose manifest
+  changed, `svcadm disable` of the ones the new generation dropped) — **without a
+  reboot**. It never runs `svcadm milestone`: that temporarily disables every
+  service outside the milestone's dependency tree (sshd, pfexec, nix-daemon).
+  Also update `/run/current-system` and the generation registry.
 - **boot** (activate for next boot): `beadm create` a new BE, lay the new
   generation's toplevel + closure into it, set its `/run-current-system` +
   stage its SMF manifests, `beadm activate` it. Next reboot runs the new
@@ -90,7 +93,7 @@ registers the next generation. BE names track the generation: `solnix-<N>`
 `modules/system/activation/default.nix` emits both scripts (via `writeScript`)
 and adds `$out/bin/{switch-to-configuration,solnix-rebuild}` to the toplevel,
 plus exposes `system.build.{switchToConfiguration,solnixRebuild}`. It reuses the
-existing `activate` script (svccfg import + svcadm milestone) rather than
+existing `activate` script (svccfg import + svcadm) rather than
 duplicating the SMF logic — `switch`/`test` just call `<target>/activate`.
 
 `lib/make-be.nix` stages the registry + tools into the image and (T2.5)

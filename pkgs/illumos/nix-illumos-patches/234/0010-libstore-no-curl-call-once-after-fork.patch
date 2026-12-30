@@ -1,0 +1,33 @@
+Subject: libstore: no curl_global_init call_once in the curlFileTransfer constructor
+
+builtin:fetchurl runs in the builder child, which is forked (no exec) from a
+multithreaded nix process, and calls makeFileTransfer() there. The
+curlFileTransfer constructor ran std::call_once(globalInit, curl_global_init).
+If another thread of the parent was inside that call_once when fork() ran, the
+child inherited the once lock held, and parked forever (illumos pthread_once
+takes a mutex in the once object; measured on solnix 2.24.15: 2 hangs in 124
+builtin:fetchurl runs at -j 4, stack lwp_park <- mutex_lock <- pthread_once <-
+call_once <- curlFileTransfer() <- builtinFetchurl <- runChild).
+initLibStore() already calls curl_global_init() once at startup, before any
+thread or fork, and every program must call it (assertLibStoreInitialized), so
+the constructor's call is redundant: drop it. Remaining risk: other locks a
+parent thread may hold at fork (OpenSSL's, during a TLS handshake) are
+untouched; running builtins through exec would close that class.
+--- a/src/libstore/filetransfer.cc
++++ b/src/libstore/filetransfer.cc
+@@ -831,9 +831,12 @@
+             return std::numeric_limits<std::size_t>::max();
+         }())
+     {
+-        static std::once_flag globalInit;
+-        std::call_once(globalInit, curl_global_init, CURL_GLOBAL_ALL);
+-
++        /* No curl_global_init here: initLibStore() calls it once, before
++           any thread or fork. builtin:fetchurl constructs this object in a
++           forked child of a multithreaded process, and a std::call_once
++           here parks that child forever if another thread held the once
++           lock at fork time (seen on illumos, whose pthread_once takes a
++           mutex). */
+         curlm = curlMulti(curl_multi_init());
+ 
+         curl_multi_setopt(curlm.get(), CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);

@@ -56,32 +56,23 @@ let
     ln -s ${diag} $out/bin/solnix-diag
     ln -s ${motd} $out/bin/solnix-motd
     ln -s ${autonet} $out/bin/solnix-autonet
-    ln -s ${generateConfig} $out/bin/solnix-generate-config
     # Linux-named wrappers over the illumos tools (docs/nixos-iso-tool-parity.md).
     ${lib.concatMapStrings (w: "ln -s ${w} $out/bin/${w.name}\n") compat}
-    # GNU coreutils names the illumos world does not have at all (shred, stat,
-    # readlink, realpath, timeout, sha256sum ...). Only these: the full set would
-    # replace ls/cp/dd/df on /usr/bin, which links to sw/bin. coreutils is already
-    # in the closure (home-manager's dependency), so this adds no bytes.
-    for t in ${lib.concatStringsSep " " gnuOnly}; do
-      [ -e ${live.coreutils}/bin/$t ] || { echo "FATAL: coreutils has no $t" >&2; exit 1; }
-      ln -s ${live.coreutils}/bin/$t $out/bin/$t
-    done
     mkdir -p $out/share/solnix
     ln -s ${liveMethods} $out/share/solnix/live-methods
     ln -s ${liveStore} $out/share/solnix/live-store
     # /root/README on the media (make-installer-image.sh copies it there).
     ln -s ${readme} $out/share/solnix/README
   '';
-  generateConfig = pkgs.writeScript "solnix-generate-config" (builtins.readFile ../scripts/solnix-generate-config);
   readme = pkgs.writeText "solnix-installer-README" (builtins.readFile ../scripts/live/README);
   compat = map (n: pkgs.writeScript n (builtins.readFile (../scripts/live/compat + "/${n}")))
     [ "lsblk" "lspci" "lsusb" "ip" ];
-  gnuOnly = [ "shred" "stat" "readlink" "realpath" "timeout" "truncate" "nproc" "seq" "tac"
-              "sha1sum" "sha256sum" "sha512sum" "md5sum" "b2sum" "base64" "numfmt" "stdbuf" "whoami" ];
 in
 {
   imports = [ ./base.nix ];
+  # info off, as NixOS's minimal installation CD (profiles/minimal.nix): texinfo needs perl (~78 MB) in the media
+  # closure. man pages and the man index stay on (installation-cd-minimal.nix keeps man), as does share/doc.
+  documentation.info.enable = lib.mkDefault false;
 
   networking.hostName = "solnix-installer";
 
@@ -99,6 +90,10 @@ in
   # The GSP firmware is unfree, so it is not on the media: an nvidia attach
   # needs hardware.graphics.nvidia.acceptFirmwareLicense in a later image.
   hardware.graphics.onMedia = true;
+  # but not the NVIDIA modules: they build only with OpenIndiana's gcc 14, and they
+  # never attached from the media (no alias, no GSP firmware). An installed system
+  # enables them with hardware.graphics.nvidia.attachAtBoot.
+  hardware.graphics.nvidia.onMedia = false;
 
   # The edition this media ships (same pin as cloud-ec2.nix); without it the
   # release label falls back to "unstable" and /etc/release misreports the image.
@@ -116,7 +111,7 @@ in
   # minimal ramdisk by accident.
   system.buildCapable = lib.mkDefault true;
 
-  # base.nix configures an EC2 Nitro NIC and resolver; the media boots anywhere,
+  # base.nix configures an EC2 Nitro NIC; the media boots anywhere,
   # so it carries no interface or resolver of its own: the live method plumbs the
   # first wired NIC by DHCP and writes resolv.conf from the lease (solnix-install
   # bring_up_network), as NixOS's installer leaves networking to dhcpcd.
@@ -246,13 +241,13 @@ in
     /usr/lib/security/$ISA/pkcs11_softtoken.so
   '';
 
-  # X1 Carbon (and other USB-HID laptops): illumos hidparser cannot parse some
-  # internal-keyboard report descriptors and hid retries forever, printing an L1
-  # message per retry to the console. hid_errlevel=0 suppresses it (hid.c:66-67);
-  # harmless on hardware without the defect.
-  environment.generatedEtc."system.d/solnix-hid-quiet" = ''
-    set hid:hid_errlevel = 0
-  '';
+  # No channel copy on the media (as cloud-ec2): the source it copies still names private hosts in comments of
+  # builder inputs, which the next world wave rewords (HOLD-next-wave.md, scrub1). The identity gate's S4-CHAN check
+  # rejects any image whose channel copy names one, so restore it (drop these two lines) only after that wave.
+  nix.channel.enable = false;
+  # <nixpkgs> and <solnix> through the flake registry instead, as NixOS's nixpkgs.flake.setNixPath default
+  # (nixpkgs=flake:nixpkgs): the edition's source, fetched on first use, with no copy in the image.
+  nix.nixPath = [ "nixpkgs=flake:nixpkgs" "solnix=flake:solnix" ];
 
   # No automatic GC on the media. The ramdisk runs with ~44 MB free, below the
   # 128 MB min-free first-boot-defaults.nix sets, so the first nix command at boot
@@ -261,6 +256,11 @@ in
   # media's store is fixed, and the installer writes to the target pool's store.
   nix.settings.min-free = 0;
   nix.settings.max-free = 0;
+
+  # No /var/tmp aging on install media.  The operator's work lives there (solnix-generate-config --dir
+  # /var/tmp/cfg, the build logs solnix-install reads back), and a machine that boots with its clock in
+  # the past and then corrects it would see those files as a month old 15 minutes later.
+  solnix.varTmp.prune.enable = false;
 
   # CPU power management on the media (svc:/system/power is on: solnix.
   # powerManagement.enable). The stock power.conf has `cpupm enable` (cpupm_default_
@@ -293,4 +293,20 @@ in
   # resources." An installed system on a real pool keeps global cores on (base.nix
   # default). This is a live-media setting like the empty resolv.conf.
   solnix.coreadm.globalEnabled = false;
+
+  # The installed system's packages ride in the media store, as NixOS's installer ISO carries what an offline install
+  # needs (installation-device.nix system.extraDependencies). The target is configurations/base.nix at this media's
+  # revision, the system solnix-install and the graphical installer's engine build (solnix-generate-config's flake
+  # imports base.nix, pinned to this revision): its world, kernel, driver database, early and stock trees, and its
+  # system profile. Not its toplevel: that one's /etc and activation script reach the channel copy, which the media
+  # must not carry yet (nix.channel.enable above). An install builds those per-host pieces, which are small text.
+  # installer-live.nix drops this from the ramdisk.
+  system.extraDependencies = let
+    target = (import ../lib/eval-config.nix { inherit lib; } {
+      inherit pkgs;
+      modules = [ ./base.nix { solnix.revision = config.solnix.revision; } ];
+    }).config;
+  in [ target.system.path target.system.build.kernelTree target.system.build.driversDb ]
+    ++ (with pkgs.solnix; [ world early stock libxml2 ]);
 }
+

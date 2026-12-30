@@ -125,14 +125,17 @@ let
         /usr/sbin/ipadm create-if ${ifname} 2>/dev/null
         /usr/sbin/ipadm show-addr -p -o type ${ifname}/ 2>/dev/null | grep -q '^dhcp$' || \
           /usr/sbin/ipadm create-addr -T dhcp -w 60 ${ifname}/dhcp 2>/dev/null
+        # A lease is an IPv4 address on the dhcp addrobj, not its state: on a reboot the persistent
+        # addrobj is "ok" with ADDR "?" (0.0.0.0, ipadm.c print_sa_cb) until dhcpagent binds (an x86 host, 2026-11-12).
         __w=0
-        until /usr/sbin/ipadm show-addr -p -o type,state ${ifname}/ 2>/dev/null | grep -q '^dhcp:ok$'; do
+        until /usr/sbin/ipadm show-addr -p -o type,state,addr ${ifname}/ 2>/dev/null | grep -q '^dhcp:ok:[0-9][0-9]*\.'; do
           /usr/sbin/ipadm show-addr -p -o type ${ifname}/ 2>/dev/null | grep -q '^dhcp$' || break
           [ $__w -ge 60 ] && break
           sleep 2; __w=$((__w + 2))
         done
-        if ! /usr/sbin/ipadm show-addr -p -o type,state ${ifname}/ 2>/dev/null | grep -q '^dhcp:ok$'; then
-          echo "   ipadm failed (ena link STATE unknown?); using legacy ifconfig"
+        echo "   ${ifname}: after $__w s: ipadm $(/usr/sbin/ipadm show-addr -p -o type,state,addr ${ifname}/ 2>/dev/null | grep '^dhcp:' | head -1), Yiaddr '$(/sbin/dhcpinfo -i ${ifname} Yiaddr 2>/dev/null)'"
+        if ! /usr/sbin/ipadm show-addr -p -o type,state,addr ${ifname}/ 2>/dev/null | grep -q '^dhcp:ok:[0-9][0-9]*\.'; then
+          echo "   ${ifname}: no lease through ipadm (ena link STATE unknown?); using legacy ifconfig"
           /usr/sbin/ifconfig ${ifname} plumb 2>&1
           /usr/sbin/ifconfig ${ifname} dhcp start wait 60 2>&1
         fi
@@ -199,20 +202,31 @@ let
       # too, but it runs before this service has a lease and finds none (measured
       # on the X1: net-svc at 12:21:35, the lease at 12:22:37, no /etc/resolv.conf,
       # dns/client offline "Dependency file://localhost/etc/resolv.conf is absent").
-      __ns=""; __dom=""
-      for __if in ${concatStringsSep " " dhcpIfs} $(/usr/sbin/ipadm show-addr -p -o addrobj,type 2>/dev/null | awk -F: '$2 == "dhcp" { sub("/.*", "", $1); print $1 }'); do
-        __ns=$(/sbin/dhcpinfo -i $__if DNSserv 2>/dev/null); __dom=$(/sbin/dhcpinfo -i $__if DNSdmain 2>/dev/null)
+      # A lease that is still binding has no options yet: poll, bounded, before deciding it has no servers.
+      __ns=""; __dom=""; __if=""; __w=0
+      while :; do
+        for __if in ${concatStringsSep " " dhcpIfs} $(/usr/sbin/ipadm show-addr -p -o addrobj,type 2>/dev/null | awk -F: '$2 == "dhcp" { sub("/.*", "", $1); print $1 }'); do
+          __ns=$(/sbin/dhcpinfo -i $__if DNSserv 2>/dev/null); __dom=$(/sbin/dhcpinfo -i $__if DNSdmain 2>/dev/null)
+          [ -n "$__ns" ] && break
+        done
         [ -n "$__ns" ] && break
+        [ $__w -ge 30 ] && break
+        sleep 2; __w=$((__w + 2))
       done
       if [ -n "$__ns" ]; then
         { [ -n "$__dom" ] && echo "domain $__dom"; for __s in $__ns; do echo "nameserver $__s"; done; } > /etc/resolv.conf.dhcp
         chmod 0644 /etc/resolv.conf.dhcp; mv -f /etc/resolv.conf.dhcp /etc/resolv.conf
-        echo "-- resolv.conf from the DHCP lease: $(echo $__ns)"
+        echo "-- resolv.conf from the DHCP lease on $__if after $__w s: DNSserv '$(echo $__ns)', DNSdmain '$__dom'"
       else
-        echo "-- no DNS servers in the DHCP lease; /etc/resolv.conf left as it is"
+        echo "-- no DNS servers in a DHCP lease after $__w s (last tried '$__if', DNSserv empty); /etc/resolv.conf left as it is"
       fi
     ''}
-    /usr/bin/hostname ${cfg.hostName} 2>/dev/null || true
+    # The live name comes from /etc/nodename, as system/identity:node set it earlier in boot, not from the
+    # option baked in here: a host that writes its own /etc/nodename (a builder made from the image) kept
+    # losing it to "solnix" when this ran after identity:node. Note that the option still decides the
+    # file (toplevel etc/nodename), so a declared hostName wins after a switch.
+    __nn=$(cat /etc/nodename 2>/dev/null); [ -n "$__nn" ] || __nn=${cfg.hostName}
+    /usr/bin/hostname "$__nn" 2>/dev/null || true
     # nudge dns/client online (its refresh-dep on network/location may miss the
     # boot-time state change on our image); harmless if already online.
     /usr/sbin/svcadm enable svc:/network/location:default 2>/dev/null || true
@@ -249,7 +263,22 @@ in
       type = types.listOf types.str;
       default = [ ];
       example = literalExpression ''[ "9.9.9.9" "1.1.1.1" ]'';
-      description = "DNS servers written to /etc/resolv.conf.";
+      description = "DNS servers written to /etc/resolv.conf. Empty (the default, as on NixOS): the DHCP lease's servers.";
+    };
+
+    # NixOS networking.hosts / networking.extraHosts (nixos/modules/config/networking.nix).
+    hosts = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      default = { };
+      example = literalExpression ''{ "192.168.0.2" = [ "fileserver.local" "nameserver.local" ]; }'';
+      description = "Locally defined maps of hostnames to IP addresses, written to /etc/inet/hosts.";
+    };
+
+    extraHosts = mkOption {
+      type = types.lines;
+      default = "";
+      example = "192.168.0.1 lanlocalhost";
+      description = "Additional verbatim entries to be appended to /etc/inet/hosts.";
     };
 
     useDHCP = mkOption {
@@ -274,12 +303,24 @@ in
 
   config = mkMerge [
     {
+      # NixOS: the hostname resolves locally, on 127.0.0.2 (127.0.0.1 stays "localhost" for programs that
+      # reverse-map it), so a login does not wait on DNS for its own name.
+      networking.hosts."127.0.0.2" = lib.optional (cfg.hostName != "") cfg.hostName;
+
       # resolv.conf + defaultrouter land in the solnix /etc overlay (activation
       # reads networking.* for nodename; these extend it). Exposed as an internal
       # attr the activation module folds into its `etc` derivation. Built in Nix
       # (not mkIf-per-leaf) so an unset option simply omits the file.
+      # inet/hosts: illumos's file (/etc/hosts links to it in the stock tree), NixOS's content: localhost first,
+      # then networking.hosts, then networking.extraHosts.
       networking.generatedEtc =
-        (lib.optionalAttrs (cfg.nameservers != [ ]) {
+        {
+          "inet/hosts" = "127.0.0.1 localhost loghost\n::1 localhost\n"
+            + lib.concatStrings (mapAttrsToList (ip: names: "${ip} ${concatStringsSep " " names}\n")
+                (filterAttrs (_: v: v != [ ]) cfg.hosts))
+            + cfg.extraHosts;
+        }
+        // (lib.optionalAttrs (cfg.nameservers != [ ]) {
           "resolv.conf" = concatMapStringsSep "" (ns: "nameserver ${ns}\n") cfg.nameservers;
         })
         // (lib.optionalAttrs (cfg.defaultGateway != null) {
@@ -299,6 +340,9 @@ in
         # devices milestone: devfsadm must have created the datalink nodes
         # before ipadm/ifconfig can plumb them (gotcha #11's sibling).
         requires = [ "svc:/milestone/devices:default" ];
+        # a static address on a declared VNIC (networking.vnics, crossbow.nix) needs the VNIC first
+        dependencies = lib.optional (config.smf.services ? solnix-crossbow) {
+          name = "solnix-crossbow"; grouping = "optional_all"; restartOn = "none"; fmris = [ "svc:/site/solnix-crossbow:default" ]; };
         start.exec = "${pkgs.writeScript "solnix-net-bringup" ''
           #!/sbin/sh
           . /lib/svc/share/smf_include.sh
@@ -307,9 +351,9 @@ in
           { ${netBringup} } 2>&1
           exit $SMF_EXIT_OK
         ''}";
-        # the link wait, then create-addr (60 s), the lease poll (60 s) and the
-        # ifconfig fallback (60 s), with room to spare
-        start.timeoutSeconds = linkWaitSeconds + 240;
+        # the link wait, then create-addr (60 s), the lease poll (60 s), the
+        # ifconfig fallback (60 s) and the DNS poll (30 s), with room to spare
+        start.timeoutSeconds = linkWaitSeconds + 270;
         stop.exec = ":true";
       };
     })

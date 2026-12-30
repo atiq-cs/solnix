@@ -16,7 +16,9 @@
 # SPARC DELTAS vs oi-nix224-setup.sh (x86_64):
 #   * gcc-13 (sun has no gcc-14; libstdc++ 6.0.32 satisfies boost 1.78).
 #   * sparcv9 lib dirs: /usr/lib/sparcv9, /usr/openssl/3/lib/sparcv9.
-#   * --host=sparcv9-sun-solaris2.11 ; system=sparc64-solaris.
+#   * --host=sparcv9-sun-solaris2.11 ; system=sparcv9-solaris (the flake's
+#     canonical name; configure guesses sparcv9-sun-solaris, nix historically
+#     shortened to sparc64, but every flake drv declares sparcv9-solaris).
 #   * libgit2 is NATIVE in OI-sparc (1.9.6, .pc + header) — no from-source build
 #     (x86_64 had to build it; sparc does not).
 #
@@ -144,8 +146,11 @@ bash ./configure \
 # AC_CONFIG_FILES([]) is empty -> instantiate Makefile.config explicitly.
 [ -f Makefile.config ] || CONFIG_SHELL=/usr/bin/bash bash ./config.status --file=Makefile.config:Makefile.config.in
 
-# system tag = sparc64-solaris (configure guesses sparcv9-...).
-/usr/gnu/bin/sed -i 's|^system = .*|system = sparc64-solaris|' Makefile.config
+# system tag = sparcv9-solaris: the flake's canonical name (flake.nix
+# packages.sparcv9-solaris). Every drv the builder loop realises declares
+# system = "sparcv9-solaris", so the binary's compiled default must match or
+# nix refuses the local build. Configure guesses sparcv9-sun-solaris; we sed it.
+/usr/gnu/bin/sed -i 's|^system = .*|system = sparcv9-solaris|' Makefile.config
 # Fold vendored toml11 include into CXXFLAGS; drive the REPL against GNU readline
 # (illumos libedit lacks the symbols nix's REPL wants).
 grep -q "toml11-inc" Makefile.config || \
@@ -169,12 +174,18 @@ gmake install ${MK}
 
 echo "=== [8/8] single-user nix.conf + GATE ==="
 mkdir -p "${PREFIX}/etc/nix"
+# The builder loop runs nix eval/build/derivation-show against the HOST
+# nix.conf, without passing --extra-experimental-features, so the config must
+# enable nix-command + flakes or every eval fails and the loop declines all
+# jobs. system must be sparcv9-solaris to match the flake drvs (see above).
+# The read key is cache.solnix.io-1:5HAV... (docs/cache.md; 8UNr was superseded).
 cat > "${PREFIX}/etc/nix/nix.conf" <<EOF
+experimental-features = nix-command flakes
 build-users-group =
 sandbox = false
 substituters = https://cache.solnix.io
 trusted-public-keys = cache.solnix.io-1:5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk=
-system = sparc64-solaris
+system = sparcv9-solaris
 ssl-cert-file = ${CABUNDLE}
 EOF
 
@@ -198,7 +209,7 @@ echo "--- structuredAttrs (native in 2.24) ---"
 cat > "${SRCROOT}/trivial224.nix" <<'EOF'
 derivation {
   name = "hello-sparc224-trivial";
-  system = "sparc64-solaris";
+  system = "sparcv9-solaris";
   builder = "/usr/bin/bash";
   args = [ "-c" "echo hello-from-sparc-2.24 > $out" ];
 }

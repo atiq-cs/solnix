@@ -1,0 +1,15 @@
+[package]
+name = "solnix-login1"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The org.freedesktop.login1 subset COSMIC calls (suspend, power off, reboot, inhibitor locks, the lid), over illumos uadmin and acpi_drv"
+
+# solnix-timedate's dependency set (its Cargo.lock, renamed) plus libc for the lid ioctl: the vendored crates are the same
+[dependencies]
+zbus = { version = "5.14", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "process", "sync", "net"] }
+libc = "0.2"
+
+[profile.release]
+debug = 1

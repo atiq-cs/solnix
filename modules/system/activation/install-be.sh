@@ -39,6 +39,9 @@ attr() { t=$(rl "$R$TOP/$1"); [ -n "$t" ] || die "toplevel has no $1"; echo "$t"
 [ -e "$R$TOP/early-paths" ] || die "$TOP has no early-paths (not an install-be toplevel)"
 WORLD=$(attr world); KERNEL=$(attr kernel-slice); EARLY=$(attr early)
 DRV=$(attr drivers); ETC=$(attr etc); STOCK=$(attr stock)
+# The platform and kernel ISA dirs, from the kernel slice: i86pc/amd64 on x86, armv8/aarch64 on aarch64 (LP64 only, where
+# lib/64 is a link to . and there is no 32-bit /lib/amd64 split).
+if [ -d "$R$KERNEL/platform/armv8" ]; then PLAT=armv8; ISA=aarch64; else PLAT=i86pc; ISA=amd64; fi
 
 # 1. early set + kernel as real files at their store paths inside the BE.
 mkdir -p "$ROOT/nix/store"
@@ -52,7 +55,7 @@ say "early set: $(wc -l < "$R$TOP/early-paths" | tr -d ' ') store paths copied i
 # 2. root skeleton (state dirs are real; system code is linked).
 cd "$ROOT" || die "cd $ROOT"
 for d in dev devices proc system/contract system/object system/boot system/volatile tmp \
-         var etc export/home root mnt run boot platform/i86pc usr var/empty; do mkdir -p "$d"; done
+         var etc export/home root mnt run boot platform/$PLAT usr var/empty; do mkdir -p "$d"; done
 # the BE's own /nix is only the mountpoint + the early set; the shared dataset covers it at boot.
 mkdir -p nix/var
 chmod 1777 tmp
@@ -79,6 +82,18 @@ if [ ! -e var/svc ] || [ ! -e etc/passwd ]; then
   done
   find "$_stage" -depth -delete
 fi
+# The gate's SVR4 compatibility links (etc/cron -> ../usr/sbin/cron, etc/lib/ld.so.1 -> ../../lib/ld.so.1, ...): they
+# point into the live tree, so the stock store path does not carry them (they would dangle there); its compat-links.tsv
+# lists them. Laid on every generation, a link per missing path: the BE's own file or link wins, as above.
+# community/zone-install.sh lays a zone's the same way.
+lay_compat_links() {   # $1 = the stock store path (read through R)
+  [ -f "$R$1/compat-links.tsv" ] || die "$1 has no compat-links.tsv"
+  grep -v '^#' "$R$1/compat-links.tsv" | while IFS='	' read -r _p _t; do
+    [ -e "$_p" ] || [ -h "$_p" ] && continue
+    mkdir -p "$(dirname "$_p")" && ln -s "$_t" "$_p" || { echo "install-be: FATAL: link /$_p" >&2; exit 1; }
+  done || die "laying the compatibility links"
+}
+lay_compat_links "$STOCK"
 # the proto ships every dir 0555 (gotcha #7); /var/tmp must be world-writable+sticky
 chmod 1777 var/tmp
 # NOT chmod -R: illumos chmod -R follows symbolic links, so on a BE that already
@@ -118,12 +133,34 @@ fi
 for d in usr opt; do
   [ -d "$R$WORLD/$d" ] || continue; mkdir -p "$d"
   for e in $(ls -A "$R$WORLD/$d"); do
-    case $d/$e in usr/bin|usr/sbin|usr/lib|usr/kernel) continue;; esac
+    case $d/$e in usr/bin|usr/sbin|usr/lib|usr/kernel|usr/share) continue;; esac
     [ -d "$d/$e" ] && [ ! -h "$d/$e" ] && continue
     rm -f "$d/$e"
     if [ -h "$R$WORLD/$d/$e" ]; then ln -s "$(rl "$R$WORLD/$d/$e")" "$d/$e"; else ln -s "$WORLD/$d/$e" "$d/$e"; fi
   done
 done
+# /usr/share: a real dir of per-entry links into the userland, plus man and info from the system profile. With
+# MANPATH unset (cron jobs, `ssh host cmd`, SMF methods) illumos man(1) maps /usr/bin, which is sw/bin here, BY INODE
+# to /usr/share/man (usr/src/cmd/man/man.c bintoman[]; info's default is /usr/share/info), so those must be the
+# profile's: the illumos form of NixOS man-db's `MANPATH_MAP /run/current-system/sw/bin /run/current-system/sw/share/man`.
+# Measured on a solnix build host: a cron job's environment is HOME LOGNAME PATH SHELL TZ only (cron.c envinit), and `man ls` in it
+# found nothing. The links name the system-path store path, not $TOP/sw: community/zone-install.sh copies this farm
+# into a zone whose store has system.path but not the toplevel, and fails on a link naming anything else.
+lay_usr_share() {   # $1 = the system profile's store path
+  [ -h usr/share ] && rm -f usr/share
+  mkdir -p usr/share
+  # a previous generation's links (only links: anything real an admin put here stays)
+  find usr/share/. ! -name . -prune -type l -exec rm -f {} +
+  for e in $(ls -A "$R$WORLD/usr/share"); do
+    case $e in man|info) continue ;; esac
+    [ -e "usr/share/$e" ] || [ -h "usr/share/$e" ] && continue
+    if [ -h "$R$WORLD/usr/share/$e" ]; then ln -s "$(rl "$R$WORLD/usr/share/$e")" "usr/share/$e"
+    else ln -s "$WORLD/usr/share/$e" "usr/share/$e"; fi
+  done
+  # only what the profile has: documentation.info.enable = false leaves no share/info, and a link to it would dangle
+  for e in man info; do [ -e "usr/share/$e" ] || [ ! -d "$R$1/share/$e" ] || ln -s "$1/share/$e" "usr/share/$e"; done
+}
+lay_usr_share "$(attr sw)"
 # per-entry farms for lib dirs whose ld.so.1 must resolve before /nix is mounted.
 # usr/lib/libc is left out: fs-root's libc_mount lofs-mounts the
 # hardware-capability libc found there (32-bit libc_hwcapN.so.1, -xtarget
@@ -143,8 +180,30 @@ farm() {   # $1 = dir relative to /, mirrors $WORLD/$1
     if [ "$1/$e" = usr/lib/brand ]; then
       [ -d usr/lib/brand ] && [ ! -h usr/lib/brand ] && find usr/lib/brand -depth -delete
       if [ -d "$R$TOP/brand" ]; then
+        # a BE cloned from a generation without brands has usr/lib/brand as one link into that world: farming through it
+        # would write into the old world's store path (measured on lx6-kt-m5: nix-store --verify-path failed on it).
+        [ -h usr/lib/brand ] && rm -f usr/lib/brand
         farm usr/lib/brand
         for b in $(ls -A "$R$TOP/brand"); do relink "$(rl "$R$TOP/brand/$b")" "usr/lib/brand/$b"; done
+        continue
+      fi
+    fi
+    # usr/lib/iconv: libc opens converters by absolute path (/usr/lib/iconv/<from>%<to>.so). The world has the converters of
+    # illumos's system/library/iconv/utf-8 (OpenIndiana minimal's set); i18n.iconv.extra adds the rest (the toplevel's
+    # iconv-extra, the world's `iconv` output), and then usr/lib/iconv is a per-file farm of both. Off: one link, as before.
+    if [ "$1/$e" = usr/lib/iconv ]; then
+      X=$(rl "$R$TOP/iconv-extra")
+      if [ -d usr/lib/iconv ] && [ ! -h usr/lib/iconv ]; then   # a previous generation's farm: links only
+        find usr/lib/iconv -type l -exec rm -f {} +
+        find usr/lib/iconv -depth -type d -exec rmdir {} \; 2>/dev/null
+      fi
+      if [ -n "$X" ]; then
+        rm -f usr/lib/iconv
+        for s in "$WORLD" "$X"; do
+          ( cd "$R$s/usr/lib/iconv" && find . ! -type d ) | sed 's,^\./,,' | while read -r f; do
+            mkdir -p "usr/lib/iconv/$(dirname "$f")" && relink "$s/usr/lib/iconv/$f" "usr/lib/iconv/$f"
+          done
+        done
         continue
       fi
     fi
@@ -168,10 +227,27 @@ farm() {   # $1 = dir relative to /, mirrors $WORLD/$1
   done
 }
 farm lib; farm usr/lib; farm sbin
+# lx_brand.so.1 (both ABIs): the world's `lx` output, not its `out` (its PT_INTERP is the zone's /native ld.so.1, which the
+# content gate refuses in out).  The kernel execs /native/usr/lib/amd64/lx_brand.so.1, so a generation with lx zones links
+# them here (the toplevel's lx-brand-libs); without them, a link a cloned BE kept from an older world is removed.
+LX=$(rl "$R$TOP/lx-brand-libs")
+for l in usr/lib/lx_brand.so.1 usr/lib/amd64/lx_brand.so.1; do
+  if [ -n "$LX" ]; then relink "$LX/$l" "$l"; elif [ -h "$l" ]; then rm -f "$l"; fi
+done
+# the world's root-relative links (usr/mail -> ../var/mail, usr/lib/fs/ufs/mount -> ../../../../etc/fs/ufs/mount, usr/lib/cron ...):
+# they dangle inside a store path, so the system world records them in .world/rootlinks instead (pkgs/illumos/world-links.sh) and
+# they are made here, in the BE. A parent that is itself a link into the store (usr/share/lib) is skipped: the link would land in
+# the store (usr/share/lib/fonts -> ../../../boot/fonts dangled there before too).
+[ -f "$R$WORLD/.world/rootlinks" ] && while IFS='	' read -r p t; do
+  [ -d "$(dirname "$p")" ] && [ ! -h "$(dirname "$p")" ] || continue
+  [ -d "$p" ] && [ ! -h "$p" ] && continue
+  relink "$t" "$p"
+done < "$R$WORLD/.world/rootlinks"
 # the early tools are real files in the BE; the rest of /sbin resolves after the mount.
 for b in init sh zfs mount autopush; do relink "$EARLY/sbin/$b" "sbin/$b"; done
 RT=$(grep -- '-rtld$' "$R$TOP/early-paths")
-for l in lib/ld.so.1 usr/lib/ld.so.1 lib/amd64/ld.so.1 usr/lib/amd64/ld.so.1; do
+_ldl="lib/ld.so.1 usr/lib/ld.so.1"; [ $ISA = amd64 ] && _ldl="$_ldl lib/amd64/ld.so.1 usr/lib/amd64/ld.so.1"
+for l in $_ldl; do
   case $l in *amd64*) relink "$RT/lib/amd64/ld.so.1" $l;; *) relink "$RT/lib/ld.so.1" $l;; esac
 done
 # kernel trees as REAL files (bootadm builds the boot_archive by walking the
@@ -196,13 +272,16 @@ _ktree() {   # $1 = tree relative to the kernel slice
   fi
 }
 if [ "$(cat .solnix-kernel 2>/dev/null)" != "$KERNEL" ]; then
-  for t in kernel usr/kernel platform/i86pc/kernel platform/i86pc/amd64; do
+  _kt="kernel usr/kernel platform/i86pc/kernel platform/i86pc/amd64"
+  # aarch64: every platform dir the kernel slice has (armv8 and the QEMU/RPi4 ones bootadm's filelist names).
+  [ $PLAT = armv8 ] && _kt="kernel usr/kernel $(cd "$R$KERNEL" && ls -d platform/* | tr '\n' ' ')"
+  for t in $_kt; do
     [ -e "$t" ] && find "$t" -depth -delete
     [ -e "$R$KERNEL/$t" ] && { mkdir -p "$(dirname "$t")"; _ktree "$t"; }
   done
   echo "$KERNEL" > .solnix-kernel
 fi
-[ -e platform/i86pc/kernel/amd64/unix ] || die "no unix after kernel copy"
+[ -e platform/$PLAT/kernel/$ISA/unix ] || die "no unix after kernel copy"
 # /boot: real files (loader64.efi, pmbr, gptzfsboot, forth, fonts, loader.rc) from the kernel slice;
 # machine inputs the installer already wrote (loader.conf, bootenv.rc) are preserved.
 # /boot from the kernel slice, merging over what is already there (machine inputs).
@@ -221,14 +300,26 @@ lay_boot() {
   done
 }
 lay_boot
+# The loader brand (boot.loader.brand): the toplevel's boot-brand tree (forth/brand-solnix.4th, solnix-brand.png,
+# conf.d/solnix-brand) laid over boot/. lay_boot keeps any file already there and beadm create clones the running BE,
+# so these are removed and laid again for every generation; a toplevel without boot-brand gets the stock brand back.
+lay_brand() {
+  _bf="forth/brand-solnix.4th solnix-brand.png conf.d/solnix-brand"
+  for _f in $_bf; do rm -f "boot/$_f"; done
+  _bb=$(rl "$R$TOP/boot-brand"); [ -n "$_bb" ] || return 0
+  for _f in $_bf; do
+    mkdir -p "boot/$(dirname "$_f")" && cp "$R$_bb/$_f" "boot/$_f" || die "laying the loader brand: $_bb/$_f"
+  done
+}
 # find ! -type l, not chmod -R, which follows links: boot/solaris/bin/root_archive
 # -> ../../../usr/sbin/root_archive resolves into the userland store path, and
 # chmod -R made that store file 0755 (measured on the X1's live store).
 find boot ! -type l -exec chmod u+w {} + 2>/dev/null
+lay_brand
 # platform/i86pc/amd64 holds bootadm's boot_archive: writable on a real BE. On a live
 # root its files are hard links into the store, so a chmod would make the STORE
 # writable; the live root builds no boot_archive there (step 8), so leave it.
-[ -n "${SOLNIX_LIVE:-}" ] || find platform/i86pc/amd64 ! -type l -exec chmod u+w {} + 2>/dev/null
+[ -n "${SOLNIX_LIVE:-}" ] || find platform/$PLAT/$ISA ! -type l -exec chmod u+w {} + 2>/dev/null
 [ -d boot/fonts ] || die "/boot/fonts missing after copy"
 
 # 3. /etc from the toplevel over the stock tree, as NixOS's setup-etc.pl lays it:
@@ -246,6 +337,8 @@ etc_copy() {
   case $1 in
     # replaced from the DHCP lease (solnix-net, net-svc, dns-install).
     resolv.conf) return 0 ;;
+    # net-svc's cleanup_hosts rewrites it (mv + chmod onto the path).
+    inet/hosts) return 0 ;;
     # net-loc and dns-install `cp` a template over it in place.
     nsswitch.conf) return 0 ;;
     # solnix-install edits it on the target (PermitRootLogin, UsePAM).
@@ -271,6 +364,12 @@ etc_copy() {
     # sshd's safe_path() walks the key file's realpath and refuses a group-writable
     # directory; /nix/store is 1775 root:nixbld. NixOS copies these too (mode 0444).
     ssh/authorized_keys.d/*) return 0 ;;
+    # tools edit it in place: libfsmgt appends to it (fs_mount_defaults.c fopen "a"),
+    # libbe rewrites it on beadm create.
+    vfstab) return 0 ;;
+    # kclient(8) rewrites it with cp. A copy also stays when an older generation, which
+    # has none, lays this BE again: the link would go, and with it every login.
+    pam.conf) return 0 ;;
   esac
   return 1
 }
@@ -286,9 +385,30 @@ relink "$ETC" etc/static
   fi || { echo "install-be: FATAL: lay /etc/$f" >&2; exit 1; }
 done || die "laying the managed /etc"
 # links into etc/static that this generation no longer has (a file a previous
-# generation managed): removed, as setup-etc.pl's cleanup does.
-find etc -type l ! -name static | while read -r l; do
-  case "$(rl "$l")" in *static/"${l#etc/}") [ -e "$R$ETC/${l#etc/}" ] || [ -h "$R$ETC/${l#etc/}" ] || rm -f "$l" ;; esac
+# generation managed): removed, as setup-etc.pl's cleanup does.  Where the stock
+# tree has that file, the stock file goes back in its place.  The stock tree is
+# merged only into a fresh BE (step 0), so a BE cloned from a generation that
+# replaced a stock file would otherwise lose it: a laptop lost /etc/project when its
+# queue builder went off (62h), and every non-root SMF method and the greetd login
+# failed.  The ownership pass below gives the copy its stock owner and mode.
+drop_stale_etc() {   # $1 = the generation's etc, $2 = the stock tree (both read through R)
+  find etc -type l ! -name static | while read -r l; do
+    case "$(rl "$l")" in *static/"${l#etc/}") : ;; *) continue ;; esac
+    if [ -e "$R$1/${l#etc/}" ] || [ -h "$R$1/${l#etc/}" ]; then continue; fi
+    rm -f "$l" || { echo "install-be: FATAL: remove the stale /$l" >&2; exit 1; }
+    if [ -f "$R$2/$l" ] && [ ! -h "$R$2/$l" ]; then
+      cp "$R$2/$l" "$l" && chmod u+w "$l" || { echo "install-be: FATAL: lay the stock /$l" >&2; exit 1; }
+      say "/$l: the stock file again (this generation does not generate it)"
+    fi
+  done || die "removing the stale /etc links"
+}
+drop_stale_etc "$ETC" "$STOCK"
+# system.d is the generation's (a boot-archive input, laid as real copies), so the link cleanup above never sees a
+# file an earlier generation laid there: a cloned BE kept it. Removed when this generation does not declare it. A
+# laptop carried the installer media's solnix-live-arc (a 512 MB ARC cap) through every generation after its install.
+for f in etc/system.d/*; do
+  [ -f "$f" ] || continue
+  [ -e "$R$ETC/${f#etc/}" ] || [ -h "$R$ETC/${f#etc/}" ] || { say "removing /$f (not in this generation)"; rm -f "$f"; }
 done
 # accounts: stock lines stay; the toplevel's users (users.users) replace same-named ones.
 # A declared user with no hashedPassword (shadow "NP") keeps the password already
@@ -341,6 +461,30 @@ mv etc/devlink.tab.new etc/devlink.tab || die "laying /etc/devlink.tab"
 sed '/^# solnix drivers (generated)$/,$d' etc/dacf.conf > etc/dacf.conf.new
 [ ! -e "$R$DRV/dacf.conf.add" ] || { echo '# solnix drivers (generated)'; cat "$R$DRV/dacf.conf.add"; } >> etc/dacf.conf.new
 mv etc/dacf.conf.new etc/dacf.conf || die "laying /etc/dacf.conf"
+# DRM render nodes are 0666 by minor_perm (wireless-iwx.nix drmPerms, NixOS's udev default). The stock
+# logindevperm(5) hands /dev/dri/* to the console user and back to root:root 0600 at logout, and devfs
+# keeps that chmod as a shadow node in this dataset's /devices, which then wins over minor_perm in every
+# BE cloned from it (measured on the X1 Extreme Gen 5: card0/renderD128 root:root 0600 since a console logout on 10-27).
+# So logindevperm keeps card* only (the seat's nodes), and a cloned BE drops its DRM shadow nodes.
+# The panel backlight's brightness node (i915, /dev/backlight/<name>/brightness) goes to the console user too,
+# still 0644: what logind's SetBrightness allows the active session on Linux. Its shadow node goes as card*'s.
+# So does the keyboard light's (tphkey, /dev/leds/<name>/brightness; '*' because logindevperm splits its device
+# list on ':', which the Linux name tpacpi::kbd_backlight carries), which UPower sets for the session on Linux.
+lay_drm_perms() {
+  sed 's,/dev/dri/\*,/dev/dri/card[0-9]+,' etc/logindevperm > etc/logindevperm.new \
+    && { grep -q '^/dev/vt/console_user[[:space:]].*/dev/backlight/' etc/logindevperm.new \
+      || printf '/dev/vt/console_user\t0644\t/dev/backlight/*/brightness\t# panel backlight\n' >> etc/logindevperm.new; } \
+    && { grep -q '^/dev/vt/console_user[[:space:]].*/dev/leds/' etc/logindevperm.new \
+      || printf '/dev/vt/console_user\t0644\t/dev/leds/*/brightness\t# keyboard light\n' >> etc/logindevperm.new; } \
+    && mv etc/logindevperm.new etc/logindevperm \
+    && chown 0:3 etc/logindevperm && chmod 0644 etc/logindevperm || die "laying /etc/logindevperm"
+  # only a BE dataset's own /devices (devfs's attribute store), never a mounted devfs or the running root
+  if [ -z "${SOLNIX_LIVE:-}" ] && [ "$(cd "$ROOT" && pwd -P)" != / ] && [ -d devices ] && [ "$(df -n devices 2>/dev/null | awk '{print $NF}')" = zfs ]; then
+    find devices -type c \( -name '*:card[0-9]' -o -name '*:card[0-9][0-9]' -o -name '*:renderD[0-9][0-9][0-9]' -o -name 'display@*:brightness' -o -name 'tphkey@*:brightness' \) \
+      -exec rm -f {} + || die "dropping DRM shadow nodes"
+  fi
+}
+lay_drm_perms
 [ -e etc/path_to_inst ] || : > etc/path_to_inst
 # pkcs11_tpm.so NEEDs libtspi (trousers), which is not built: every libpkcs11
 # consumer that loads it dies in ld.so.1 (measured: `digest -a sha1` killed, so
@@ -349,6 +493,17 @@ grep -v 'pkcs11_tpm' etc/crypto/pkcs11.conf > etc/crypto/pkcs11.conf.new && mv e
 # no /etc/hostid (NixOS writes one only when networking.hostId is set): the kernel
 # then derives the hostid from the SMBIOS UUID and system/hostid (svc-hostid)
 # persists it in the rot47-quoted form the kernel's reader expects.
+# Installs from before 03fea0d5 carry the bare line "0x1b0b57ec" the installer wrote
+# on every machine. set_soft_hostid() reads only the quoted form, so they boot with
+# hostid 0, and a BE keeps its /etc/hostid. Exactly that file is removed, so the
+# next boot derives a per-machine hostid (a shared constant would defeat multihost
+# as hostid 0 does); any other /etc/hostid is the machine's own and stays.
+drop_legacy_hostid() {
+  [ -f etc/hostid ] && [ "$(cat etc/hostid)" = 0x1b0b57ec ] || return 0
+  rm etc/hostid || die "removing the legacy bare /etc/hostid"
+  say "removed the legacy bare /etc/hostid (0x1b0b57ec): the next boot derives the hostid from SMBIOS"
+}
+drop_legacy_hostid
 
 # declared users' authorized_keys (users.users.<n>.openssh.authorizedKeys): the
 # copies laid above, root-owned and read-only as NixOS's sshd.nix makes them.
@@ -376,15 +531,26 @@ fi
 #    utmpx/wtmpx as soon as filesystem/minimal is online, before `zfs mount -a`, and
 #    noauto keeps `zfs mount -a` from trying a non-empty BE directory. A pool
 #    without <pool>/var mounts nothing and the BE keeps its own /var.
+# 4b. then the record reap-be needs (reap-be.sh, do_note): the BE list as it is before svc.startd
+#    runs anything, so before anyone can move the boot default by hand.  init runs it, not a
+#    service: a service can only promise "before milestone/multi-user", and sshd does not wait for
+#    that milestone (measured: a root login at boot + 30 s while a hung start method kept
+#    multi-user offline), and it would be one more start method in every boot.
+#    The store is mounted (nx::) and /etc/svc/volatile is the kernel's tmpfs by now.
+#    NB: init waits for a sysinit line without bound, so reap-be note gives up on a `beadm list`
+#    that has not ended after 20 s and leaves it behind (no record: that boot destroys nothing).
+#    Measured: `beadm list -H` takes 0.23 s with 103 BEs; with a second pool that is FAULTED the
+#    record was still made within 2 s of boot.
 # A BE laid by an older install-be has nx:: and vr:: ahead of ap::; both are moved.
 if [ -z "${SOLNIX_LIVE:-}" ]; then
   grep -q '^ap::sysinit' etc/inittab || die "inittab has no ap::sysinit (autopush) line to mount the store after"
   _nx="nx::sysinit:/sbin/zfs mount -O $POOL/nix >/dev/msglog 2<>/dev/msglog </dev/console"
   _vr="vr::sysinit:/sbin/sh -c '/sbin/zfs list -H -o canmount,name -r -t filesystem $POOL/var 2>/dev/null | while read c n; do [ \"\$c\" = noauto ] && /sbin/zfs mount -O \"\$n\"; done; exit 0' >/dev/msglog 2<>/dev/msglog </dev/console"
-  awk -v n="$_nx" -v v="$_vr" '/^(nx|vr)::sysinit/ {next} {print} /^ap::sysinit/ && !d {print n; print v; d=1}' \
+  _be="be::sysinit:/sbin/sh $TOP/bin/reap-be note >/dev/msglog 2<>/dev/msglog </dev/console"
+  awk -v n="$_nx" -v v="$_vr" -v b="$_be" '/^(nx|vr|be)::sysinit/ {next} {print} /^ap::sysinit/ && !d {print n; print v; print b; d=1}' \
     etc/inittab > etc/inittab.new && mv etc/inittab.new etc/inittab
-  [ "$(grep -E '^[^#:]*:[^:]*:sysinit:' etc/inittab | head -3 | cut -d: -f1 | tr '\n' ' ')" = "ap nx vr " ] \
-    || die "inittab sysinit order is not ap, nx, vr"
+  [ "$(grep -E '^[^#:]*:[^:]*:sysinit:' etc/inittab | head -4 | cut -d: -f1 | tr '\n' ' ')" = "ap nx vr be " ] \
+    || die "inittab sysinit order is not ap, nx, vr, be"
 fi
 # their mountpoints exist in the BE (zfs mount creates a missing one, which a BE
 # cloned before the dataset existed may lack); the dataset name is the path.
@@ -392,7 +558,8 @@ fi
   | while read -r _n; do mkdir -p "${_n#"$POOL"/}"; done
 
 # 5. SMF: fresh seed repository + solnix manifests (site dir, real files) + site profile.
-[ -e etc/svc/repository.db ] || { cp "$R$WORLD/lib/svc/seed/global.db" etc/svc/repository.db; chmod 0600 etc/svc/repository.db; }
+_cloned=1
+[ -e etc/svc/repository.db ] || { _cloned=""; cp "$R$WORLD/lib/svc/seed/global.db" etc/svc/repository.db; chmod 0600 etc/svc/repository.db; }
 # The manifests are REAL copies in a real /var/svc/manifest/site/solnix holding
 # exactly this generation's set. svccfg records a manifest by its realpath, and
 # `svccfg cleanup` (manifest-import's last step) deletes a service only when
@@ -419,6 +586,31 @@ cp "$R$TOP/site-profile.xml" etc/svc/profile/site/solnix.xml
 # copy: manifest-import reads it at early import, before <pool>/nix is mounted.
 rm -f etc/svc/profile/generic.xml; cp "$R$TOP/generic-profile.xml" etc/svc/profile/generic.xml || die "copy generic.xml"
 chmod 0444 etc/svc/profile/generic.xml
+# A BE cloned from the running one (switch-to-configuration boot) carries the running repository, where an earlier
+# svcadm disable or svccfg setprop of a declared service outlives every generation, and manifest-import never applies
+# the site profile again (it holds its hash). The declared state wins, as on NixOS: smf-declared reverts each declared
+# instance to its last import and sets its enable, offline; the import below then upgrades it to this generation's
+# manifest without a conflict, and manifest-import at first boot applies this site profile.
+# Both run the RUNNING system's svccfg and svc.configd, not this world's: a new world may need a newer kernel than the
+# one running (wave12's svc.configd calls close_range, which a July kernel lacks; it died of SIGSYS and every `boot`
+# from such a host failed here). The clone's repository.db is the running svc.configd's own file, and this world's
+# reads it at first boot as it reads any cloned repository.
+# Only on the live store (do_boot): a BE an installer or image laid (R set) starts from the seed, which no profile has
+# been applied to yet.
+if [ -n "$_cloned" ] && [ -z "${SOLNIX_LIVE:-}" ] && [ -z "$R" ]; then
+  SVCCFG_REPOSITORY="$ROOT/etc/svc/repository.db" /sbin/sh "$TOP/bin/smf-declared" "$TOP/smf-declared" \
+    /etc/svc/profile/site/solnix.xml >&2 || die "smf-declared on the cloned repository"
+  # Import this generation's manifests into the cloned repository now, as NixOS boots the generation's own units.
+  # The clone's running snapshots hold the previous generation's methods, and a service that precedes
+  # manifest-import (a milestone dependent, lib/smf/xml.nix) started from them at first boot: the X1E5 ran
+  # solnix-nvidia-guard's old method in solnix-64, and import's refresh (:true) never restarted it. svccfg on a
+  # repository file takes the new running snapshot itself (svccfg_libscf.c refresh_entity). PKG_INSTALL_ROOT strips
+  # the mount point from the recorded manifest paths and hashes (manifest_hash.c, as i.manifest), so manifest-import
+  # at first boot finds them current. SVCCFG_CHECKHASH imports only the manifests that changed.
+  PKG_INSTALL_ROOT=$(pwd -P) SVCCFG_CHECKHASH=1 SVCCFG_REPOSITORY="$ROOT/etc/svc/repository.db" \
+    /usr/sbin/svccfg import "$(pwd -P)/$_sm" >&2 \
+    || die "import this generation's manifests into the cloned repository"
+fi
 
 # 6. /dev: the nodes needed before devfsadm runs, generated (never copied from the running /dev).
 for n in console:cn@0:console msglog:sysmsg@0:msglog null:mm@0:null zero:mm@0:zero tty:sy@0:tty \
@@ -453,6 +645,12 @@ relink ../../devices/pseudo/sad@0:user dev/sad/user
 
 # 7. this BE is one generation: /run/{current,booted}-system are fixed for it.
 relink "$TOP" run/current-system; relink "$TOP" run/booted-system
+# The system bus listens at /var/run/dbus/system_bus_socket (modules/config/dbus.nix).  GLib's GDBus has
+# /run/dbus/system_bus_socket compiled in (gdbusaddress.c), NixOS's path, so wireplumber, xdg-desktop-portal,
+# firefox and fprintd look there.  /run is this BE's directory and /var/run a tmpfs (fs-minimal), where the
+# dbus service makes dbus/ before it listens: the link dangles until then, as the socket would be missing.
+[ -d run/dbus ] && [ ! -h run/dbus ] && { rmdir run/dbus || die "/run/dbus is a non-empty directory: the bus is at /var/run/dbus"; }
+relink /var/run/dbus run/dbus
 # setuid/setgid programs (NixOS security.wrappers, /run/wrappers/bin). The store
 # keeps no setuid bits, so the world's copies of the gate's setuid programs
 # (pkgs/illumos/data/drivers/setuid.tsv, from the pkg(5) manifests) ran
@@ -533,17 +731,21 @@ fi
 # 7a. the initial PATH. sshd (read_etc_default_login, for sessions that never source
 #     /etc/profile: `ssh host cmd`), su and login all start a session with PATH
 #     (SUPATH for root) from /etc/default/login. The stock value has neither the
-#     setuid copies nor the system profile, so `ssh dixi uptime` ran the store's
+#     setuid copies nor the system profile, so `ssh <host> uptime` ran the store's
 #     non-setuid uptime: "failed to enable privilege bracketing" (measured on the
 #     X1). Same order as /etc/profile.d/solnix-env.sh: wrappers first, then sw.
-if [ -f etc/default/login ]; then
+#     The stock file carries no PATH= or SUPATH= line (the store path may not name
+#     /usr/gnu/bin), so a missing line is appended; an existing one (an older BE) is replaced.
+lay_login_path() {
+  [ -f etc/default/login ] || return 0
   _p=/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/usr/sbin:/sbin:/usr/gnu/bin
   _sp=/run/wrappers/bin:/run/current-system/sw/bin:/usr/sbin:/sbin:/usr/bin:/usr/gnu/bin
-  sed -e "s,^#*PATH=.*,PATH=$_p," -e "s,^#*SUPATH=.*,SUPATH=$_sp," etc/default/login > etc/default/login.new \
+  { grep -v -e '^#*PATH=' -e '^#*SUPATH=' etc/default/login; echo "PATH=$_p"; echo "SUPATH=$_sp"; } > etc/default/login.new \
     && mv etc/default/login.new etc/default/login || die "setting PATH in /etc/default/login"
   grep -q "^PATH=$_p\$" etc/default/login && grep -q "^SUPATH=$_sp\$" etc/default/login \
-    || die "/etc/default/login has no PATH=/SUPATH= line to set"
-fi
+    || die "/etc/default/login has no PATH=/SUPATH= line"
+}
+lay_login_path
 
 # 7b. /etc/system.d: the kernel reads only /etc/system.d/.self-assembly (modsysfile.c),
 #     which `bootadm update-archive` assembles from the directory. A live root skips
@@ -579,7 +781,7 @@ fi
 #     -O (/home, /export, ... : canmount=on, mountpoint not legacy/none, outside
 #     $POOL/ROOT). zfs mount refuses a non-empty directory, so a file left there makes
 #     filesystem/local fail to mount the real dataset at boot and the BE's stale copy
-#     shows instead (measured on lixi: a seeded <BE>/home/gburd). The -O datasets
+#     shows instead (measured on the X1 Extreme Gen 5: a seeded <BE>/home/<user>). The -O datasets
 #     (<pool>/nix, <pool>/var/*) and the live root have no such problem. Checked on
 #     the BE dataset's own files (its .zfs snapshot), since on the running system the
 #     shared dataset may be mounted over the path and hide them.
@@ -610,6 +812,6 @@ fi
 # medium on output" filled the 654 MB ramdisk) and is deleted right after anyway.
 if [ -z "${SOLNIX_LIVE:-}" ]; then
   bootadm update-archive -f -R "$ROOT" >&2 || die "bootadm update-archive failed"
-  [ -s platform/i86pc/amd64/boot_archive ] || die "no boot_archive"
+  [ -s platform/$PLAT/$ISA/boot_archive ] || die "no boot_archive"
 fi
 say "BE $POOL/ROOT/$BE populated from $TOP"

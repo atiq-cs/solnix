@@ -3,7 +3,8 @@
 # Like NixOS: dbus-daemon --system from the store, the messagebus user, /etc/dbus-1/system.conf
 # that includes the system.d policy files of services.dbus.packages (cosmic-greeter's
 # com.system76.CosmicGreeter.conf). Departures: an SMF service instead of a systemd unit, the
-# socket at /var/run/dbus/system_bus_socket (zbus's and libdbus's compiled-in default), no
+# socket at /var/run/dbus/system_bus_socket (the D-Bus specification's system bus, zbus's default,
+# and libdbus's as pkgs.solnix.dbus builds it with --localstatedir=/var; GLib's is /run: ./fprintd.nix), no
 # activation helper (a setuid launcher; nothing here is bus-activated).
 { config, lib, pkgs, ... }:
 let
@@ -21,8 +22,7 @@ let
       <syslog/>
       <auth>EXTERNAL</auth>
       <listen>unix:path=/var/run/dbus/system_bus_socket</listen>
-      <!-- the default policy of the package's system.conf, which cannot be included: its
-           listen and pidfile are store paths (the package's localstatedir) -->
+      <!-- the default policy of the package's system.conf -->
       <policy context="default">
         <allow user="*"/>
         <deny own="*"/>
@@ -67,7 +67,7 @@ in
       # --fork: the daemon returns once the socket listens, so dependents start after it.
       # /var/lib/dbus: machine-id lives there and nothing else makes it (systemd-tmpfiles does on NixOS). No --system: it
       # names the package's own system.conf and dbus-daemon refuses a second --config-file ("already requested"),
-      # measured on lixi 2026-10-29; /etc/dbus-1/system.conf already says <type>system</type>.
+      # measured on the X1 Extreme Gen 5 2026-10-29; /etc/dbus-1/system.conf already says <type>system</type>.
       start.exec = "/usr/bin/bash -c ${lib.escapeShellArg "mkdir -p -m 0755 /var/run/dbus /var/lib/dbus && ${dbus}/bin/dbus-uuidgen --ensure=/var/lib/dbus/machine-id && ${dbus}/bin/dbus-daemon --config-file=/etc/dbus-1/system.conf"}";
       requires = [ "svc:/system/filesystem/local:default" ];
     };

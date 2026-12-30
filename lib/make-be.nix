@@ -45,7 +45,8 @@ let
     [ -x "$TOP/bin/install-be" ] || die "$TOP has no bin/install-be"
 
     log "GPT: ESP + pool slice on $DISK"
-    zpool create -f solnixtmp "/dev/dsk/$DISK" >/dev/null 2>&1 || die "EFI label"
+    # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+    zpool create -f -o autotrim=off solnixtmp "/dev/dsk/$DISK" >/dev/null 2>&1 || die "EFI label"
     zpool destroy solnixtmp
     RS=$(prtvtoc -h "/dev/rdsk/$DISK" | awk '$1==8{print $4}')
     RZ=$(prtvtoc -h "/dev/rdsk/$DISK" | awk '$1==8{print $5}')
@@ -55,7 +56,8 @@ let
     yes | mkfs -F pcfs -o fat=32,b=ESP "/dev/rdsk/''${DISK}s0" >/dev/null 2>&1 || true
 
     log "pool $POOL: ROOT/$BE + shared nix"
-    zpool create -f -o altroot="$ALT" -o cachefile=none -O compression=on -O atime=off -m none \
+    # autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+    zpool create -f -o altroot="$ALT" -o cachefile=none -o autotrim=off -O compression=on -O atime=off -m none \
       "$POOL" "/dev/dsk/''${DISK}s1"
     zfs create -o canmount=off -o mountpoint=legacy "$POOL/ROOT"
     zfs create -o canmount=noauto -o mountpoint=/ "$POOL/ROOT/$BE"

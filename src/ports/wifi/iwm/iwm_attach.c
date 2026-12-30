@@ -231,9 +231,15 @@ iwm_il_tx(void *arg, mblk_t *mp)
 		return (NULL);
 	}
 	for (; mp != NULL; mp = next) {
+		size_t len = iwx_m_pktlen(mp);
+
 		next = mp->b_next;
 		mp->b_next = NULL;
-		(void) ifq_enqueue(&ifp->if_snd, mp);	/* frees on overflow */
+		/* ifq_enqueue frees on overflow (counted in ifq_drops) */
+		if (ifq_enqueue(&ifp->if_snd, mp) == 0) {
+			ifp->if_opackets++;
+			ifp->if_obytes += len;
+		}
 	}
 	iwm_start(ifp);
 	n80211_giant_exit();
@@ -291,6 +297,22 @@ iwm_il_fill_node(struct ieee80211com *ic, struct ieee80211_node *ni,
 	n->n_nrates = (uint8_t)nr;
 }
 
+/* mc_getstat's counters. Caller holds giant. */
+void
+iwm_il_stats(void *arg, struct iwm_il_stats *st)
+{
+	struct iwm_softc *sc = arg;
+	struct ifnet *ifp = IC2IFP(&sc->sc_ic);
+
+	st->st_ipackets = ifp->if_ipackets;
+	st->st_ibytes = ifp->if_ibytes;
+	st->st_ierrors = ifp->if_ierrors;
+	st->st_opackets = ifp->if_opackets;
+	st->st_obytes = ifp->if_obytes;
+	st->st_oerrors = ifp->if_oerrors;
+	st->st_noxmtbuf = ifp->if_snd.ifq_drops;
+}
+
 void
 iwm_il_getstate(void *arg, struct iwm_il_state *s)
 {
@@ -316,7 +338,9 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 		bcopy(ni->ni_essid, s->s_essid, s->s_esslen);
 		IEEE80211_ADDR_COPY(s->s_bssid, ni->ni_bssid);
 		s->s_rssi = iwm_il_rssi(ic, ni);
-		if (ni->ni_txrate >= 0 && ni->ni_txrate < ni->ni_rates.rs_nrates)
+		/* ni_txrate is a legacy index; an HT node's rate is ni_txmcs */
+		if (!(ni->ni_flags & IEEE80211_NODE_HT) && ni->ni_txrate >= 0 &&
+		    ni->ni_txrate < ni->ni_rates.rs_nrates)
 			s->s_rate = ni->ni_rates.rs_rates[ni->ni_txrate] &
 			    IEEE80211_RATE_VAL;
 		if (ni->ni_chan != NULL && ni->ni_chan != IEEE80211_CHAN_ANYC) {
@@ -485,7 +509,7 @@ iwm_il_join(void *arg, const uint8_t *essid, int esslen,
 	}
 
 	/*
-	 * Optional BSSID pin (SIOCS80211BSSID semantics). "sedgwick" is served
+	 * Optional BSSID pin (SIOCS80211BSSID semantics). The test network is served
 	 * by several APs of mixed security (WPA and WEP) and bands; without a
 	 * pin, ieee80211_node_choose_bss selects by RSSI and may try to
 	 * associate to a WEP or distant/5GHz AP that never completes the WPA2
@@ -499,7 +523,7 @@ iwm_il_join(void *arg, const uint8_t *essid, int esslen,
 		ic->ic_flags &= ~IEEE80211_F_DESBSSID;
 	}
 
-	/* WPA2 (RSN) / CCMP / PSK -- the sedgwick profile. */
+	/* WPA2 (RSN) / CCMP / PSK -- the test network's profile. */
 	bzero(&wpa, sizeof (wpa));
 	wpa.i_enabled = 1;
 	wpa.i_protos = IEEE80211_WPA_PROTO_WPA2;

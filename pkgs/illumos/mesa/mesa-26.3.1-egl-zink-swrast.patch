@@ -1,0 +1,20 @@
+--- a/src/egl/main/eglapi.c
++++ b/src/egl/main/eglapi.c
+@@ -702,6 +702,17 @@
+             if (!disp->Options.Zink && !os_get_option("GALLIUM_DRIVER")) {
+                disp->Options.Zink = EGL_TRUE;
+                success = _eglDriver.Initialize(disp);
++            } else if (disp->Options.Zink) {
++               /* MESA_LOADER_DRIVER_OVERRIDE=zink asked for Zink and the
++                * hardware path failed (on Wayland: no linux-dmabuf or wl_drm).
++                * Keep Zink on the software platform path, where kopper
++                * presents through the Vulkan WSI (wl_shm with
++                * MESA_VK_WSI_DEBUG=sw), before giving Zink up.  Zink still
++                * picks a hardware Vulkan device: it reads
++                * LIBGL_ALWAYS_SOFTWARE, not this flag.
++                */
++               disp->Options.ForceSoftware = EGL_TRUE;
++               success = _eglDriver.Initialize(disp);
+             }
+             if (!success) {
+                disp->Options.Zink = EGL_FALSE;

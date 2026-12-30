@@ -30,6 +30,8 @@
 , name ? "source"
 , exclude ? [ ]
 , system ? "x86_64-solaris"
+, tools ? null              # store bin dirs for cp/grep/mkdir/cat (gate A4: a fetcher runs only store tools). null = /usr/bin, for
+                            # the gate proto and others below the store tools (a cycle otherwise); the pinned narHash fixes the bytes
 }:
 
 let
@@ -42,10 +44,11 @@ let
     channelName = "tree";
   };
 in
-derivation {
+# pname on x86 only: aarch64 callers (home-manager's source) keep their drv until the aarch64 rebuild.
+derivation ((if system == "x86_64-solaris" then { pname = name; } else { }) // {
   inherit name system tree;
   builder = "/usr/bin/bash";
-  PATH = "/usr/bin";
+  PATH = if tools == null then "/usr/bin" else tools;
   exclude = builtins.concatStringsSep " " exclude;
   outputHashMode = "recursive";
   outputHashAlgo = "sha256";
@@ -69,4 +72,4 @@ derivation {
       grep -v 'cannot change owner and group of' "$TMPDIR/cp.err" >&2 || :
     done
   '' ];
-}
+})

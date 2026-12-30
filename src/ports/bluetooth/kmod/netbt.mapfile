@@ -1,0 +1,27 @@
+$mapfile_version 2
+# misc/netbt: krtld's entry points plus what drv/ubt and socketmod/sockbt call (the
+# NetBSD names they use, and the shared mbuf and soft-interrupt helpers).
+SYMBOL_SCOPE {
+	global:
+		_init;
+		_fini;
+		_info;
+		bt_lock;
+		hci_attach_pcb;
+		hci_detach_pcb;
+		hci_input_event;
+		hci_input_acl;
+		hci_ctloutput;
+		hci_usrreqs;
+		hci_sendspace;
+		hci_recvspace;
+		kshim_softint_barrier;
+		sbrelease_k;
+		m_frombuf;
+		m_freem;
+		m_copydata;
+		m_copyback;
+		m_gethdr;
+	local:
+		*;
+};

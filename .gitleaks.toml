@@ -1,0 +1,13 @@
+# gitleaks configuration for solnix (read by the pre-push hook and by CI).
+# Keep every default rule; exempt only generated files whose content is not ours to edit.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated ctypes bindings for Mesa (tinygrad): struct field annotations such as `key: struct_ir3_shader_key` match generic-api-key"
+paths = ['''^pkgs/illumos/cli/tinygrad-mesa-[0-9.]+\.py$''']
+
+[[allowlists]]
+description = "Published OpenPGP signing-key fingerprints for solnix.lxApps vendor apt repos (Sublime HQ, 1Password): public key material pinned for verification, not a secret. A 40-hex-char fingerprint trips generic-api-key by entropy."
+regexes = ['''"[0-9A-Fa-f]{40}"''']
+paths = ['''^modules/config/lx-apps\.nix$''', '''^configurations/lx-apps-test\.nix$''']

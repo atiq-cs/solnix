@@ -1,0 +1,45 @@
+solnix: tl: wake a writer once there is room again (TL_LOWAT = TL_HIWAT).
+
+PROBLEM: a writer waiting for POLLOUT on a full AF_UNIX stream socket (poll(2), /dev/poll, event ports, or a
+blocking write(2)) sleeps forever after another thread drains the peer once, though the socket is writable again:
+poll(..., 0) right after reports POLLOUT.  Pipes and TCP loopback wake fine.  Chromium's IOWatcherFdTest.Write
+fails this way (it drains the peer once from another thread), and a Mojo channel writer that fills its socket can
+stall the same way.  Stock illumos-gate does it too (measured on OpenIndiana f0c8390bf3); illumos-joyent and
+illumos-omnios carry tl.c unchanged.
+
+CAUSE: tl's module_info has mi_hiwat 16384 and mi_lowat 256.  strpoll() reports POLLWRNORM while the first queue
+below the stream head with a service procedure (tl's write queue) is not QFULL, that is below its high water mark;
+otherwise it sets QWANTW.  The writer is woken (strwsrv: pollwakeup POLLWRNORM, cv_broadcast for write(2)) only
+from qbackenable(), which backenables only once that queue's count falls below its LOW water mark.  When the
+reader drains its stream head, tl_wsrv moves queued data across to the peer until the peer's read side is full
+again, so the writer's tl write queue settles between the two marks (about 9 KB, measured with dtrace on getq/
+qbackenable: QWANTW set, QFULL clear): writable to strpoll(), never low enough to wake anyone.  A reader that keeps
+draining eventually takes the queue below 256 bytes and the writer wakes; a single drain never does.
+
+FIX: set TL_LOWAT to TL_HIWAT, so the queue backenables as soon as it is no longer full, which is exactly when
+strpoll() starts reporting the stream writable.  The two notions of "writable" agree.  Measured by setting
+tl`tl_minfo's mi_lowat to 0x4000 live with mdb -kw (q_lowat is copied from it at open): all cases pass; at
+0x100 the AF_UNIX cases fail again.  The cost is that a writer can be woken for less than 16 KB of room, which is
+what POLLOUT promises anyway.  Test: scripts/test-afunix-pollout.sh.
+
+diff --git a/usr/src/uts/common/io/tl.c b/usr/src/uts/common/io/tl.c
+--- a/usr/src/uts/common/io/tl.c
++++ b/usr/src/uts/common/io/tl.c
+@@ -392,7 +392,16 @@
+ #define		TL_MINPSZ	(0)		/* min packet size */
+ #define		TL_MAXPSZ	INFPSZ		/* max packet size ZZZ */
+ #define		TL_HIWAT	(16*1024)	/* hi water mark */
+-#define		TL_LOWAT	(256)		/* lo water mark */
++/*
++ * The low water mark equals the high water mark.  strpoll() reports a stream
++ * writable as soon as the next queue with a service procedure (our write
++ * queue) is below its high water mark, but qbackenable() wakes a writer
++ * waiting in poll(2) or write(2) only once that queue falls below its low
++ * water mark.  With the two apart, a reader that drains the peer once leaves
++ * up to TL_HIWAT bytes in our write queue: the writer can write again, yet no
++ * POLLOUT wakeup ever comes.
++ */
++#define		TL_LOWAT	TL_HIWAT	/* lo water mark */
+ /*
+  * Definition of minor numbers/modes for new transport provider modes.
+  * We view the socket use as a separate mode to get a separate name space.

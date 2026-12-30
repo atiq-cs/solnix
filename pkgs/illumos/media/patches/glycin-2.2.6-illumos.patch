@@ -1,0 +1,579 @@
+diff --git a/glycin-core/Cargo.toml b/glycin-core/Cargo.toml
+index 9866a59..e219d74 100644
+--- a/glycin-core/Cargo.toml
++++ b/glycin-core/Cargo.toml
+@@ -74,7 +74,6 @@ gufo-exif.workspace = true
+ gufo.workspace = true
+ half.workspace = true
+ libc.workspace = true
+-libseccomp = { workspace = true, optional = true }
+ nix = { workspace = true, features = [
+     "fs",
+     "resource",
+@@ -87,8 +86,11 @@ tokio = { workspace = true, optional = true }
+ tokio-stream = { workspace = true, optional = true }
+ tracing-subscriber = { workspace = true, optional = true }
+ tracing.workspace = true
+-yeslogic-fontconfig-sys = { workspace = true, optional = true }
+ zbus = { workspace = true, features = ["p2p"], optional = true }
+ 
++[target.'cfg(target_os = "linux")'.dependencies]
++libseccomp = { workspace = true, optional = true }
++yeslogic-fontconfig-sys = { workspace = true, optional = true }
++
+ [package.metadata.docs.rs]
+ features = ["gdk4", "external", "builtin-image-rs"]
+diff --git a/glycin-core/src/error.rs b/glycin-core/src/error.rs
+index d2d2448..f9c9ef6 100644
+--- a/glycin-core/src/error.rs
++++ b/glycin-core/src/error.rs
+@@ -203,7 +203,7 @@ pub(crate) enum ErrorKind {
+     StrideTooSmall(String),
+     #[error("Width or height is zero: {0}")]
+     WidgthOrHeightZero(String),
+-    #[cfg(feature = "external")]
++    #[cfg(all(feature = "external", target_os = "linux"))]
+     #[error("Seccomp: {0}")]
+     Seccomp(Arc<libseccomp::error::SeccompError>),
+     #[error("ICC profile: {0}")]
+@@ -281,7 +281,7 @@ impl From<Arc<std::io::Error>> for ErrorKind {
+     }
+ }
+ 
+-#[cfg(feature = "external")]
++#[cfg(all(feature = "external", target_os = "linux"))]
+ impl From<libseccomp::error::SeccompError> for ErrorKind {
+     fn from(err: libseccomp::error::SeccompError) -> Self {
+         Self::Seccomp(Arc::new(err))
+diff --git a/glycin-core/src/lib.rs b/glycin-core/src/lib.rs
+index 61d27dc..59e7951 100644
+--- a/glycin-core/src/lib.rs
++++ b/glycin-core/src/lib.rs
+@@ -45,7 +45,7 @@ mod dbus;
+ #[cfg(not(feature = "external"))]
+ mod dbus_shim;
+ mod error;
+-#[cfg(feature = "external")]
++#[cfg(all(feature = "external", target_os = "linux"))]
+ mod fontconfig;
+ mod icc;
+ mod main_context;
+diff --git a/glycin-core/src/sandbox.rs b/glycin-core/src/sandbox.rs
+index c41629f..eae46bf 100644
+--- a/glycin-core/src/sandbox.rs
++++ b/glycin-core/src/sandbox.rs
+@@ -1,31 +1,48 @@
+ // Copyright (c) 2024 GNOME Foundation Inc.
+ 
++#[cfg(target_os = "linux")]
+ use std::ffi::{c_int, c_void};
+-use std::fs::{DirEntry, File, canonicalize};
++use std::fs::File;
++#[cfg(target_os = "linux")]
++use std::fs::{DirEntry, canonicalize};
+ use std::io::{self, BufRead, BufReader};
+ use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+ use std::os::unix::net::UnixStream;
+-use std::os::unix::process::{CommandExt, ExitStatusExt};
++use std::os::unix::process::CommandExt;
++#[cfg(target_os = "linux")]
++use std::os::unix::process::ExitStatusExt;
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
+ use std::sync::Arc;
+ 
++#[cfg(target_os = "linux")]
+ use gio::glib;
++#[cfg(target_os = "linux")]
+ use libseccomp::error::SeccompError;
++#[cfg(target_os = "linux")]
+ use libseccomp::{
+     ScmpAction, ScmpArch, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall,
+ };
++#[cfg(target_os = "linux")]
+ use nix::libc::siginfo_t;
+-use nix::sys::{memfd, resource};
++#[cfg(target_os = "linux")]
++use nix::sys::memfd;
++use nix::sys::resource;
++#[cfg(target_os = "linux")]
+ use nix::unistd;
+ 
+-use crate::config::{ConfigEntry, LoaderConfig, Processor};
++use crate::config::ConfigEntry;
++#[cfg(target_os = "linux")]
++use crate::config::{LoaderConfig, Processor};
+ use crate::error::ErrorKind;
++#[cfg(target_os = "linux")]
+ use crate::util::{self, AsyncMutex, new_async_mutex, spawn_blocking};
+ use crate::{Error, SandboxMechanism};
+ 
++#[cfg(target_os = "linux")]
+ type SystemSetupStore = Arc<Result<SystemSetup, Arc<io::Error>>>;
+ 
++#[cfg(target_os = "linux")]
+ static SYSTEM_SETUP: AsyncMutex<Option<SystemSetupStore>> = new_async_mutex(None);
+ 
+ /**** BEGIN NOTE ON CODE SHARING
+@@ -41,6 +58,7 @@ static SYSTEM_SETUP: AsyncMutex<Option<SystemSetupStore>> = new_async_mutex(None
+  *
+  * * END NOTE ON CODE SHARING
+  */
++#[cfg(target_os = "linux")]
+ const BLOCKED_SYSCALLS: &[(&str, ScmpAction, &[ScmpArgCompare])] = &[
+     /* Block dmesg */
+     ("syslog", ScmpAction::Errno(libc::EPERM), &[]),
+@@ -145,6 +163,7 @@ const INHERITED_ENVIRONMENT_VARIABLES: &[&str] = &["RUST_BACKTRACE", "RUST_LOG",
+ 
+ pub struct Sandbox {
+     sandbox_mechanism: SandboxMechanism,
++    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+     config_entry: ConfigEntry,
+     exec: PathBuf,
+     dbus_socket: UnixStream,
+@@ -194,6 +213,7 @@ impl Sandbox {
+         let mut shared_fds = Vec::new();
+ 
+         let (mut command, seccomp_fd) = match self.sandbox_mechanism {
++            #[cfg(target_os = "linux")]
+             SandboxMechanism::Bwrap => {
+                 let seccomp_memfd = Self::seccomp_export_bpf(&self.seccomp_filter()?)?;
+                 let command = self.bwrap_command(&seccomp_memfd).await?;
+@@ -212,6 +232,15 @@ impl Sandbox {
+ 
+                 (command, None)
+             }
++            // bwrap needs Linux namespaces and seccomp: fail as a host without the bwrap binary does
++            #[cfg(not(target_os = "linux"))]
++            SandboxMechanism::Bwrap => {
++                return Err(ErrorKind::SpawnErrorNotFound {
++                    cmd: String::from("bwrap"),
++                    err: Arc::new(io::Error::from(io::ErrorKind::NotFound)),
++                }
++                .err());
++            }
+         };
+ 
+         command.arg("--dbus-fd");
+@@ -225,7 +254,7 @@ impl Sandbox {
+ 
+         unsafe {
+             command.pre_exec(move || {
+-                #[cfg(not(all(target_os = "linux", target_env = "musl")))]
++                #[cfg(not(any(all(target_os = "linux", target_env = "musl"), target_os = "illumos")))]
+                 {
+                     libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as i32);
+                 }
+@@ -238,6 +267,15 @@ impl Sandbox {
+                         libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
+                     );
+                 }
++                // illumos libc has close_range(3C); the libc crate does not declare it there yet
++                #[cfg(target_os = "illumos")]
++                {
++                    unsafe extern "C" {
++                        fn close_range(low: libc::c_uint, high: libc::c_uint, flags: libc::c_int) -> libc::c_int;
++                    }
++                    const CLOSE_RANGE_CLOEXEC: libc::c_int = 1 << 0;
++                    close_range(3, libc::c_uint::MAX, CLOSE_RANGE_CLOEXEC);
++                }
+                 // Allow FDs to be passed to child process
+                 for raw_fd in &shared_fds {
+                     let fd = BorrowedFd::borrow_raw(*raw_fd);
+@@ -259,6 +297,7 @@ impl Sandbox {
+         })
+     }
+ 
++    #[cfg(target_os = "linux")]
+     async fn bwrap_command(&self, seccomp_memfd: &OwnedFd) -> Result<Command, Error> {
+         let mut command = Command::new("bwrap");
+ 
+@@ -509,6 +548,7 @@ impl Sandbox {
+         command.arg(self.exec());
+ 
+         // Let flatpak-spawn die if the thread calling it exits
++        #[cfg(target_os = "linux")]
+         unsafe {
+             command.pre_exec(|| {
+                 nix::sys::prctl::set_pdeathsig(nix::sys::signal::SIGKILL).map_err(Into::into)
+@@ -531,6 +571,7 @@ impl Sandbox {
+         }
+ 
+         // Set sandbox memory limit
++        #[cfg(target_os = "linux")]
+         unsafe {
+             command.pre_exec(|| {
+                 nix::sys::prctl::set_pdeathsig(nix::sys::signal::SIGKILL).map_err(Into::into)
+@@ -599,6 +640,7 @@ impl Sandbox {
+     }
+ 
+     /// Set memory limit for the current process
++    #[cfg(target_os = "linux")]
+     fn set_memory_limit() {
+         let limit = Self::memory_limit();
+ 
+@@ -615,6 +657,7 @@ impl Sandbox {
+         }
+     }
+ 
++    #[cfg(target_os = "linux")]
+     fn seccomp_filter(&self) -> Result<ScmpFilterContext, SeccompError> {
+         let mut filter = ScmpFilterContext::new(ScmpAction::Allow)?;
+ 
+@@ -638,6 +681,7 @@ impl Sandbox {
+     /// Make seccomp filters available under FD
+     ///
+     /// Bubblewrap supports taking an fd to seccomp filters in the BPF format.
++    #[cfg(target_os = "linux")]
+     fn seccomp_export_bpf(filter: &ScmpFilterContext) -> Result<OwnedFd, Error> {
+         let memfd = memfd::memfd_create(c"seccomp-bpf-filter", memfd::MFdFlags::empty())?;
+ 
+@@ -649,6 +693,7 @@ impl Sandbox {
+     }
+ 
+     /// Returns `true` if bwrap syscalls are blocked
++    #[cfg(target_os = "linux")]
+     pub async fn check_bwrap_syscalls_blocked() -> bool {
+         match Self::check_bwrap_syscalls_blocked_internal().await {
+             Err(err) => {
+@@ -664,6 +709,13 @@ impl Sandbox {
+         }
+     }
+ 
++    /// Always `true` off Linux: bwrap needs Linux namespaces and seccomp
++    #[cfg(not(target_os = "linux"))]
++    pub async fn check_bwrap_syscalls_blocked() -> bool {
++        true
++    }
++
++    #[cfg(target_os = "linux")]
+     async fn check_bwrap_syscalls_blocked_internal() -> Result<bool, Error> {
+         let config_entry = ConfigEntry::Loader(LoaderConfig {
+             // The binary is not really relevant, since sandbox is also assumed to work, if the
+@@ -725,6 +777,7 @@ impl Sandbox {
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ #[derive(Debug, Default)]
+ struct SystemSetup {
+     // Dirs that need to be symlinked (UsrMerge)
+@@ -733,6 +786,7 @@ struct SystemSetup {
+     lib_dirs: Vec<PathBuf>,
+ }
+ 
++#[cfg(target_os = "linux")]
+ impl SystemSetup {
+     async fn cached() -> SystemSetupStore {
+         let mut system_setup = SYSTEM_SETUP.lock().await;
+@@ -800,6 +854,7 @@ impl SystemSetup {
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ #[allow(non_camel_case_types)]
+ extern "C" fn sigsys_handler(_: c_int, _info: *mut siginfo_t, _: *mut c_void) {
+     libc_eprint("glycin sandbox availability test: Blocked syscall used\n");
+@@ -809,6 +864,7 @@ extern "C" fn sigsys_handler(_: c_int, _info: *mut siginfo_t, _: *mut c_void) {
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn setup_sigsys_handler() {
+     let mut mask = nix::sys::signal::SigSet::empty();
+     mask.add(nix::sys::signal::Signal::SIGSYS);
+@@ -828,6 +884,7 @@ fn setup_sigsys_handler() {
+     };
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn libc_eprint(s: &str) {
+     unsafe {
+         libc::write(
+@@ -838,6 +895,7 @@ fn libc_eprint(s: &str) {
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ #[repr(C)]
+ #[derive(Debug)]
+ struct CapHeader {
+@@ -845,6 +903,7 @@ struct CapHeader {
+     pid: i32,
+ }
+ 
++#[cfg(target_os = "linux")]
+ #[repr(C)]
+ #[derive(Debug, Clone, Copy)]
+ struct CapData {
+@@ -853,8 +912,10 @@ struct CapData {
+     inheritable: u32,
+ }
+ 
++#[cfg(target_os = "linux")]
+ const _LINUX_CAPABILITY_VERSION_3: u32 = 0x20080522;
+ 
++#[cfg(target_os = "linux")]
+ fn capget(header: &mut CapHeader, data: &mut [CapData; 2]) -> std::io::Result<()> {
+     if unsafe {
+         libc::syscall(
+@@ -870,6 +931,7 @@ fn capget(header: &mut CapHeader, data: &mut [CapData; 2]) -> std::io::Result<()
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn capset(header: &mut CapHeader, data: &mut [CapData; 2]) -> std::io::Result<()> {
+     if unsafe {
+         libc::syscall(
+@@ -885,6 +947,7 @@ fn capset(header: &mut CapHeader, data: &mut [CapData; 2]) -> std::io::Result<()
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn get_caps() -> std::io::Result<[CapData; 2]> {
+     let mut hdr = CapHeader {
+         version: _LINUX_CAPABILITY_VERSION_3,
+@@ -898,6 +961,7 @@ fn get_caps() -> std::io::Result<[CapData; 2]> {
+     Ok(data)
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn set_caps(mut caps: [CapData; 2]) -> std::io::Result<()> {
+     let mut hdr = CapHeader {
+         version: _LINUX_CAPABILITY_VERSION_3,
+@@ -907,8 +971,10 @@ fn set_caps(mut caps: [CapData; 2]) -> std::io::Result<()> {
+     capset(&mut hdr, &mut caps)
+ }
+ 
++#[cfg(target_os = "linux")]
+ struct CapsGuard([CapData; 2]);
+ 
++#[cfg(target_os = "linux")]
+ impl Drop for CapsGuard {
+     fn drop(&mut self) {
+         if let Err(err) = set_caps(self.0) {
+diff --git a/glycin-loaders/meson.build b/glycin-loaders/meson.build
+index b8ae6d3..2e8c11d 100644
+--- a/glycin-loaders/meson.build
++++ b/glycin-loaders/meson.build
+@@ -2,7 +2,9 @@ if not glycin_loaders
+   subdir_done()
+ endif
+ 
+-dependency('libseccomp', version: seccomp_req)
++if host_machine.system() == 'linux'
++  dependency('libseccomp', version: seccomp_req)
++endif
+ 
+ if 'glycin-heif' in get_option('loaders')
+   dependency('libheif', version: '>= 1.20.0')
+diff --git a/glycin-utils/Cargo.toml b/glycin-utils/Cargo.toml
+index 8c42308..740b44b 100644
+--- a/glycin-utils/Cargo.toml
++++ b/glycin-utils/Cargo.toml
+@@ -23,10 +23,9 @@ gufo-common = { workspace = true, features = ["zvariant"] }
+ half.workspace = true
+ image = { workspace = true, optional = true }
+ libc.workspace = true
+-libseccomp = { workspace = true, optional = true }
+ log.workspace = true
+ memmap = { workspace = true, optional = true }
+-nix = { workspace = true, features = ["fs", "signal"], optional = true }
++nix = { workspace = true, features = ["fs", "mman", "signal"], optional = true }
+ paste.workspace = true
+ rayon.workspace = true
+ serde = { workspace = true, optional = true }
+@@ -35,6 +34,9 @@ tokio = { workspace = true, optional = true }
+ zbus = { workspace = true, optional = true }
+ zerocopy.workspace = true
+ 
++[target.'cfg(target_os = "linux")'.dependencies]
++libseccomp = { workspace = true, optional = true }
++
+ [features]
+ default = ["async-io"]
+ async-io = ["zbus?/async-io"]
+diff --git a/glycin-utils/src/instruction_handler.rs b/glycin-utils/src/instruction_handler.rs
+index 5b57540..b2009d2 100644
+--- a/glycin-utils/src/instruction_handler.rs
++++ b/glycin-utils/src/instruction_handler.rs
+@@ -16,8 +16,9 @@ pub struct DbusServer {
+ impl DbusServer {
+     pub fn spawn_loader<L: api::LoaderImplementation>(description: String) {
+         futures_lite::future::block_on(async move {
+-            let _connection = Self::connect::<L, VoidEditorImplementation>(description).await;
+-            std::future::pending::<()>().await;
++            let server = Self::connect::<L, VoidEditorImplementation>(description).await;
++            server._dbus_connection.closed().await;
++            log::debug!("D-Bus connection to glycin closed, exiting");
+         })
+     }
+ 
+@@ -25,8 +26,9 @@ impl DbusServer {
+         description: String,
+     ) {
+         futures_lite::future::block_on(async move {
+-            let _connection = Self::connect::<L, E>(description).await;
+-            std::future::pending::<()>().await;
++            let server = Self::connect::<L, E>(description).await;
++            server._dbus_connection.closed().await;
++            log::debug!("D-Bus connection to glycin closed, exiting");
+         })
+     }
+ 
+@@ -127,7 +129,10 @@ extern "C" fn sigsys_handler(_: c_int, info: *mut siginfo_t, _: *mut c_void) {
+     let info: *mut siginfo_t = info.cast();
+     let syscall = unsafe { info.as_ref().unwrap()._sifields._syscall };
+ 
++    #[cfg(target_os = "linux")]
+     let name = libseccomp::ScmpSyscall::from(syscall).get_name().ok();
++    #[cfg(not(target_os = "linux"))]
++    let name: Option<String> = None;
+ 
+     libc_eprint("glycin sandbox: Blocked syscall used: ");
+     libc_eprint(&name.unwrap_or_else(|| String::from("Unknown Syscall")));
+diff --git a/glycin-utils/src/memory/shared.rs b/glycin-utils/src/memory/shared.rs
+index c9e09de..114412f 100644
+--- a/glycin-utils/src/memory/shared.rs
++++ b/glycin-utils/src/memory/shared.rs
+@@ -2,6 +2,7 @@ use std::ops::{Deref, DerefMut};
+ use std::os::fd::{AsRawFd, OwnedFd};
+ 
+ use log::warn;
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+ use nix::fcntl;
+ use serde::{Deserialize, Deserializer, Serialize, Serializer};
+ use zbus::zvariant;
+@@ -117,6 +118,7 @@ impl ByteData for SharedMemory {
+             return Ok(());
+         }
+ 
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+         self.seal(fcntl::SealFlag::F_SEAL_GROW | fcntl::SealFlag::F_SEAL_SHRINK)
+             .await?;
+ 
+@@ -128,6 +130,7 @@ impl ByteData for SharedMemory {
+     async fn final_seal(&mut self) -> Result<(), MemoryAllocationError> {
+         self.mmap = None;
+ 
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+         self.seal(
+             fcntl::SealFlag::F_SEAL_GROW
+                 | fcntl::SealFlag::F_SEAL_SHRINK
+@@ -179,10 +182,13 @@ impl ByteData for SharedMemory {
+ 
+ impl SharedMemory {
+     fn new_memfd(size: u64) -> std::io::Result<(OwnedFd, memmap::MmapMut)> {
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+         let memfd = nix::sys::memfd::memfd_create(
+             c"glycin-frame",
+             nix::sys::memfd::MFdFlags::MFD_CLOEXEC | nix::sys::memfd::MFdFlags::MFD_ALLOW_SEALING,
+         )?;
++        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
++        let memfd = Self::anonymous_shm()?;
+ 
+         nix::unistd::ftruncate(&memfd, size.try_into().expect("Required memory too large"))?;
+ 
+@@ -210,6 +216,29 @@ impl SharedMemory {
+         Ok(())
+     }
+ 
++    /// An anonymous POSIX shared memory object, for systems without memfd_create(2): the name is unlinked at once,
++    /// so the descriptor is the only reference, as with a memfd.
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
++    fn anonymous_shm() -> std::io::Result<OwnedFd> {
++        use std::sync::atomic::{AtomicU64, Ordering};
++        static COUNTER: AtomicU64 = AtomicU64::new(0);
++
++        let name = format!(
++            "/glycin-frame-{}-{}",
++            std::process::id(),
++            COUNTER.fetch_add(1, Ordering::Relaxed)
++        );
++        let fd = nix::sys::mman::shm_open(
++            name.as_str(),
++            nix::fcntl::OFlag::O_RDWR | nix::fcntl::OFlag::O_CREAT | nix::fcntl::OFlag::O_EXCL,
++            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
++        )?;
++        nix::sys::mman::shm_unlink(name.as_str())?;
++        // shm_open sets FD_CLOEXEC (POSIX); the loader receives the fd over D-Bus, not by inheritance
++        Ok(fd)
++    }
++
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+     async fn seal(&self, seals: fcntl::SealFlag) -> Result<(), MemoryAllocationError> {
+         let start = std::time::Instant::now();
+ 
+diff --git a/glycin/Cargo.toml b/glycin/Cargo.toml
+index 125b189..74f3299 100644
+--- a/glycin/Cargo.toml
++++ b/glycin/Cargo.toml
+@@ -17,10 +17,10 @@ workspace = true
+ glycin-external = { workspace = true, optional = true }
+ glycin-builtin = { workspace = true, optional = true }
+ 
+-[target.'cfg(target_os = "linux")'.dependencies]
++[target.'cfg(any(target_os = "linux", target_os = "illumos"))'.dependencies]
+ glycin-external.workspace = true
+ 
+-[target.'cfg(not(target_os = "linux"))'.dependencies]
++[target.'cfg(not(any(target_os = "linux", target_os = "illumos")))'.dependencies]
+ glycin-builtin.workspace = true
+ 
+ [features]
+diff --git a/glycin/src/lib.rs b/glycin/src/lib.rs
+index 5991d93..561fc9c 100644
+--- a/glycin/src/lib.rs
++++ b/glycin/src/lib.rs
+@@ -52,7 +52,7 @@
+ //! [`gtk4::Image::from_paintable()`]: https://gtk-rs.org/gtk4-rs/git/docs/gtk4/struct.Image.html#method.from_paintable
+ //! [loaders]: https://gitlab.gnome.org/GNOME/glycin#supported-image-formats
+ 
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "illumos")))]
+ pub use glycin_builtin::*;
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "illumos"))]
+ pub use glycin_external::*;
+diff --git a/libglycin/build.rs b/libglycin/build.rs
+index 5cb3460..9aa756f 100644
+--- a/libglycin/build.rs
++++ b/libglycin/build.rs
+@@ -5,7 +5,9 @@ fn main() {
+ 
+     match (target_os.as_str(), target_env.as_str()) {
+         // Set soname of library
+-        ("linux", _) => println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libglycin-{major}.so.0"),
++        ("linux" | "illumos", _) => {
++            println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libglycin-{major}.so.0")
++        }
+         ("macos", _) => println!(
+             "cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/libglycin-{major}.0.dylib"
+         ),
+diff --git a/libglycin/libglycin-gtk4/build.rs b/libglycin/libglycin-gtk4/build.rs
+index 7b84b73..d0a690d 100644
+--- a/libglycin/libglycin-gtk4/build.rs
++++ b/libglycin/libglycin-gtk4/build.rs
+@@ -5,7 +5,7 @@ fn main() {
+ 
+     match (target_os.as_str(), target_env.as_str()) {
+         // Set soname of library
+-        ("linux", _) => {
++        ("linux" | "illumos", _) => {
+             println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libglycin-gtk4-{major}.so.0")
+         }
+         ("macos", _) => println!(
+diff --git a/meson.build b/meson.build
+index f655bd6..93277d5 100644
+--- a/meson.build
++++ b/meson.build
+@@ -80,7 +80,8 @@ if get_option('test_disable_sandbox')
+ endif
+ 
+ introspection = (get_option('introspection') or get_option('vapi') or get_option('capi_docs'))
+-glycin_loaders = (get_option('glycin-loaders') and host_machine.system() == 'linux')
++external_loaders = host_machine.system() in ['linux', 'sunos']
++glycin_loaders = (get_option('glycin-loaders') and external_loaders)
+ 
+ if get_option('introspection') != introspection
+   summary('introspection', introspection, section: 'Overwritten options')

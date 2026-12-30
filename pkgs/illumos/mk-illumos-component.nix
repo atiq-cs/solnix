@@ -27,6 +27,7 @@
 
 { gate                      # store path of solnix.gate proto (GATE A $out)
 , name                      # component name -> store name is plain <name>
+, pname ? null              # the pname attr; null (aarch64, sparc) keeps those drvs unmoved
 , files                     # list of proto-relative paths (files/dirs) to copy
 , srcRoot ? null            # copy `files` from here instead of the gate proto.
                             #   null = the gate proto (the common case). Set to
@@ -49,6 +50,8 @@
                             #   lib root") when libs are spread across many
                             #   subdirs that would otherwise each need an entry.
 , depRunpaths ? [ ]         # absolute store lib/amd64 dirs of cross-component deps
+, kernelObjects ? false    # the component carries kernel trees (unix, genunix, modules):
+                            #   skip them in the RUNPATH loop and check them after it
 , elfedit ? "/usr/bin/elfedit"  # host elfedit (has its dyn.so module; seed's lacks it)
 , elfdump ? "/usr/bin/elfdump"
   # ⚠️ `system` IS AN ARGUMENT, NOT builtins.currentSystem. currentSystem DOES NOT
@@ -77,8 +80,29 @@ let
   # extraFiles flattened to "src>dst src>dst ..." for the builder to split.
   extraFilesArg = builtins.concatStringsSep " "
     (map (e: "${e.src}>${e.dst}") extraFiles);
+
+  # kernelObjects: the relocation loop below elfedits every object whose .dynamic
+  # has a NEEDED, and kernel modules have one: their depends_on list, which krtld
+  # resolves at modload.  They are ET_REL objects with no room for a RUNPATH, so
+  # dyn:runpath writes its string past the module's .strtab and the NEEDED names
+  # come out empty (fs/specfs's fs/fifofs, drv/ip's misc/md5, ...).  A second edit
+  # of the same inode then fails, which is how the store's hardlinked twins
+  # (strmod/udp and socketmod/udp) surfaced it.  mk-proto-slice.nix skips the same
+  # objects for the same reason: a RUNPATH there overwrote specfs's NEEDED and
+  # krtld failed it at boot.  unix is ET_EXEC, loaded by the boot loader, never by
+  # ld.so.1, so it gets no RUNPATH either.  Both snippets splice onto the end of
+  # an existing line and are empty otherwise, so the other components' drvs (libc,
+  # rtld, ld, base-tools) do not move.
+  kernelSkip = if !kernelObjects then "" else ''
+
+      t=$(od -An -tu1 -j16 -N1 "$f" 2>/dev/null | tr -d ' \n')
+      [ "$t" -eq 1 ] 2>/dev/null && continue
+      case "$f" in */platform/*/kernel/*|*/kernel/*/genunix) continue;; esac'';
+  kernelCheck = if !kernelObjects then "" else ''
+
+    /usr/bin/bash ${./kernel-dyn-check.sh} "$out"'';
 in
-derivation {
+derivation ((if pname == null then { } else { inherit pname; }) // {
   # Store name is plain <name> (no illumos-/solnix- prefix); the store hash
   # disambiguates. Canonical namespace is pkgs.solnix.* (see
   # .kiro/steering/nix-conventions.md "Package namespace").
@@ -152,7 +176,7 @@ derivation {
     # NOTE: the `while` runs in a pipe subshell, so a bare `exit 1` there won't
     # fail the builder — we drop a marker file and check it after the loop.
     rm -f relocfail
-    find "$out" -type f | while read -r f; do
+    find "$out" -type f | while read -r f; do${kernelSkip}
       if "$elfdump" -d "$f" 2>/dev/null | grep -Eq 'SONAME|NEEDED|RUNPATH|RPATH'; then
         chmod u+w "$f"
         if ! "$elfedit" -e "dyn:runpath $runpath" "$f" 2>err.txt; then
@@ -170,6 +194,6 @@ derivation {
       echo "FATAL: RUNPATH relocation failed (len ''${#runpath}): $runpath" >&2
       exit 1
     fi
-    echo "relocated RUNPATH -> $runpath" >&2
+    echo "relocated RUNPATH -> $runpath" >&2${kernelCheck}
   '' ];
-}
+})

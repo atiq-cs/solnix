@@ -81,6 +81,28 @@ tracing the actual dependency or measuring the actual value.
 * **Wrap every remote command**: `timeout -s KILL <n> setsid ssh` + ONE short
   non-interactive command. Background long work on-node (`nohup ... > /tmp/x.log 2>&1 &`) and
   poll the logfile with separate short reads.
+* **`cmd1 && nohup cmd2 > log 2>&1 < /dev/null &` over ssh never returns.** `&` applies to the
+  whole `&&` list, so a subshell holding the ssh channel's stdout waits for cmd2. pub8 sat
+  15 h inside one tool call (2026-11-13) while its background watcher kept appending hourly
+  RATE lines, so its progress file looked alive. Check first, then start the job as its own
+  statement: `bash -n x.sh || exit 1; setsid nohup bash x.sh > out 2>&1 < /dev/null &`.
+  Spot it with `get_subagent_result`'s "Last progress: N s ago" and a long-lived `ssh ... nohup`
+  on the orchestrator host; killing that ssh pid frees the agent.
+* **Never `pkill` on a shared or human machine; `pkill -T ""` matches everything.** desk7 ran `pkill -T "$id"` on lixi with
+  `$id` empty (`newtask -v` failed for an unprivileged user) and killed every process gburd owned. The maintainer had
+  logged out five hours earlier, so only ssh sessions died. Kill only PIDs your own script started (`$!`), and check
+  an id or pgid is a non-empty number before signalling it.
+* **`$(...)` inside a double-quoted remote command runs on the LOCAL host.** desk7 wedged 4.8 h on
+  `lx.sh "... prstat -m -p $(ps -eo pid,comm | awk ...) 1 2"`: werk ran the `ps`, found no cosmic-comp, and lixi got
+  `prstat -m -p 1 2`, which samples forever. Put remote logic in a script file, or single-quote it, and bound every
+  sampling tool with a count (`prstat ... 1 1`) and an outer `timeout`.
+* **The provider's content filter ends an agent with no output and no handoff.** It has killed
+  agents that printed offensive-security tools' source, large drm/Linux compat headers, package
+  source files and READMEs (rl2, 2026-11-14), and a table of 120 package descriptions that
+  included scanners and proxies (gl2, the same hour). Every recipe brief says: print metadata only
+  (Cargo.toml/go.mod names and versions, dependency names, an error's first lines, `grep -l`);
+  screen packages by description in a script that prints only the names it keeps; SKIP a package
+  that needs its source read. Write the HANDOFF early: the filter leaves nothing to salvage.
 * **Never let an agent run an unbounded recursive `grep`/`find` over this repo.** One agent
   wedged permanently — zero progress past tool use #10, ~15 minutes with no output — on
   `grep -rn "driver_aliases" --include='*' -l .`. This repo holds multi-GB artifacts, committed
@@ -143,6 +165,33 @@ These are in `/tmp/briefs/COMMON.md` as a reusable preamble; the durable copy is
 * **A `.patch` with no diff hunks is a trap** — applying it silently no-ops and ships an unpatched
   binary that looks fine. Five such files existed. `scripts/repo-integrity-check.sh` now fails on
   it; prose belongs in `.notes.md`.
+* **Never edit a running shell script in place.** bash reads a script by byte offset as it runs, so
+  an edit under a live process makes it execute the NEW file from the OLD offset. wave8 (2026-11-13):
+  a driver edited 2 min after it started re-ran a whole phase hours later, killed four checks and
+  removed a bank before it was caught (wave7's w7run had the same class on 11-10). Write a new file
+  under a new name and start that.
+* **A machine image must not carry ssh host keys.** wave9's first build-host AMI was snapshotted
+  from a host that had generated its keys, so every instance launched from it shared one host key:
+  one identity for what infra enrols as separate builders. Generate keys at first boot
+  (`ssh-keygen -A`, as NixOS does) and check two instances' fingerprints differ before using an AMI.
+* **A build host must match the publishers' host class.** illumos libc's `iconv_open` loads modules
+  from the HOST's `/usr/lib/iconv` (a compiled-in path), and some programs depend on the kernel's
+  user address layout (userLimit47). Built on a host without them, html2text's tests crashed, mtools
+  found no codepage, and mimalloc refused to build: host state, not recipe bugs. Bake the class into
+  the AMI; until iconv is fixed in the store, it is a real purity gap.
+* **`pgrep -f` over ssh matches the remote shell running it,** so a wait loop on it never ends.
+  Use a bracketed pattern (`pgrep -f '[d]rive3'`) or `ps -eo pid,args`. illumos `ps -ef` cuts
+  arguments at 80 characters; use `ps -eo args` or `pargs`.
+
+Measured 2026-11-16/17, one line each:
+
+* **A check script that powers the dGPU on reboots the laptop when it is already hot.** 11-16 12:18Z: the orchestrator ran an after-reboot check on the maintainer's laptop at load 19, the dGPU read 81 C, and the NVIDIA guard rebooted it into the previous BE. Agents don't power the dGPU.
+* **Never scan a multi-GB log end to end on a human's machine.** The same incident: 12 GB session-log scans drove the load to 19. Sample offsets with `dd skip=`, or `tail -c`, under `nice` and `timeout`.
+* **A memory guard must count the ZFS ARC as reclaimable.** A guard reading only vmstat `free` saw 6 GB while the ARC held 32 GB, and stopped a build with 2 GB of anon in use. Use freemem + (ARC size - c_min).
+* **Check `swap -l` on a fresh host before a big build.** Two build hosts had their 48 GB swap zvol but never added it, so /tmp (tmpfs) was only RAM-sized, and llvm, cmake and nodejs failed with ENOSPC. `swap -a` it and add the vfstab line.
+* **A builder whose nodename is "solnix" can't publish.** A rebooted build host came up with the distro's name as its nodename, and publish-gate refuses that (it can't tell a leak from a version string): all 65 of one tier's outs failed the gate. Check `uname -n` after every reboot.
+* **Pass ids as `--flag=<id>`.** About 1 in 32 base64url submission ids starts with '-', which argparse reads as a missing value; the builder's `--status <id>` poll failed on every tick and held 24 publish slots across five builders.
+* **A refusal memo can outlive its cause.** 11-16: an aarch64 builder held 6 outs on 1-day memos from an "eval input not published" refusal after infra had served their rows (A18), so they sat unpublished until the orchestrator moved the memos. The fix, drop such a memo once a served row names the out, is in the bld2 lane.
 
 ## Budget the run
 

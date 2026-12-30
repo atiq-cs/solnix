@@ -6,7 +6,7 @@ Fetched from the OpenBSD tree (`sys/dev/pci/`), unmodified, as read-only referen
 
 | file | lines | version |
 |---|---|---|
-| `if_iwx.c` | 12,884 | `$OpenBSD: if_iwx.c,v 1.229 2026/05/28 10:51:52 kirill Exp $` |
+| `if_iwx.c` | 12,903 | `$OpenBSD: if_iwx.c,v 1.230 2026/09/19 19:36:42 stsp Exp $` |
 | `if_iwxreg.h` | 8,961 | |
 | `if_iwxvar.h` | 858 | |
 
@@ -47,5 +47,5 @@ Proprietary and required. OpenBSD **renames** the Intel blobs, so the names diff
 | `iwx-so-a0-gf-a0-77` | AX210 |
 | `iwx-ty-a0-gf-a0-77` | AX210 (Ty) |
 
-The driver picks one at attach from the PCI id + hardware revision (`if_iwx.c:12387-12421`) and loads it
+The driver picks one at attach from the PCI id + hardware revision (`if_iwx.c:12406-12440`) and loads it
 via `loadfirmware()` (`:1220`). A port must supply that path plus the blob.

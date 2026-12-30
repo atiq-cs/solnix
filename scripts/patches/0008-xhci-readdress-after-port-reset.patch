@@ -1,12 +1,12 @@
 solnix: xhci -- re-address a device whose port was reset (Reset Device, then Address Device), so a USB device
 unplugged and plugged back into the same port works again.
 
-SYMPTOM (lixi, ThinkPad X1 Extreme Gen5, Belkin USB-C LAN adapter = RTL8153 on usbecm1, maintainer 2026-10-27):
+SYMPTOM (the X1 Extreme Gen 5, Belkin USB-C LAN adapter = RTL8153 on usbecm1, maintainer 2026-10-27):
 booted with the adapter in, it worked. Unplugged: "usbecm1 link down" (0007), traffic moved to wifi. Plugged back
 in: "/pci@0,0/pci17aa,22f8@14/device@1 (usbecm1) online" and nothing else. No "link up", the link stayed down
 and the adapter passed no traffic until a reboot.
 
-MECHANISM (from the code; the confirming trace is armed on lixi for the next replug)
+MECHANISM (from the code; the confirming trace is armed on the X1 Extreme Gen 5 for the next replug)
 - An unplug does not delete the child: hubd posts HOT_REMOVAL (usbecm closes its pipes), marks the dip
   DEVI_DEVICE_REMOVED and leaves it for its cleanup thread. The xhci slot (xhci_device_t) stays, with
   xd_addressed TRUE.

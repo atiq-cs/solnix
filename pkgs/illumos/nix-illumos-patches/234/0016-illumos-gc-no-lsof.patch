@@ -1,0 +1,20 @@
+Subject: illumos: no lsof run for GC roots
+
+On non-Linux systems the garbage collector also runs lsof to find store
+paths that running processes hold open. illumos has no lsof in its base
+system, so every `nix-store --gc` logged `executing "lsof": No such file
+or directory`. The /proc/<pid>/path walk (0007) already finds every open
+file, mapping, cwd and root that lsof would, so skip lsof under __sun.
+--- a/src/libstore/local-gc.cc
++++ b/src/libstore/local-gc.cc
+@@ -149,7 +149,9 @@
+             throw SysError("iterating /proc");
+     }
+ 
+-#if !defined(__linux__)
++    /* illumos: the /proc/<pid>/path walk above already finds every open
++       file, mapping, cwd and root that lsof would report. */
++#if !defined(__linux__) && !defined(__sun)
+     // lsof is really slow on OS X. This actually causes the gc-concurrent.sh test to fail.
+     // See: https://github.com/NixOS/nix/issues/3011
+     // Because of this we disable lsof when running the tests.

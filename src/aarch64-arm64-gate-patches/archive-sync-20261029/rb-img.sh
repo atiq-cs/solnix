@@ -7,7 +7,8 @@
 exec >/var/tmp/img-$1.log 2>&1
 set -eux; date
 export PATH=/usr/bin:/usr/sbin:/sbin:/usr/gnu/bin; T=$1; TMP=imgpool; POOL=armpool; MNT=/big/espmnt; OUT=/big/$T.img; TGT=c2t1d0
-zpool list big >/dev/null 2>&1 || zpool create -f -m /big big c3t1d0
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool list big >/dev/null 2>&1 || zpool create -f -o autotrim=off -m /big big c3t1d0
 IMG=/big/root-$T
 zfs list big/root-$T >/dev/null 2>&1 && zfs destroy -r big/root-$T
 zfs send armpool/ROOT/braich@img | zfs receive -u big/root-$T; zfs destroy big/root-$T@img
@@ -26,7 +27,8 @@ ls -l $IMG/usr/lib/aa64 $IMG/lib/svc/manifest/site $IMG/etc/minor_perm; digest -
 zfs umount big/root-$T; zfs set mountpoint=legacy big/root-$T; zfs snapshot big/root-$T@img
 rm -f $OUT; mkfile 10g $OUT
 D=$(lofiadm -la $OUT); FAT=$(echo $D | sed 's/p0/s0/'); FATR=$(echo $FAT | sed 's,/dsk/,/rdsk/,')
-zpool create -B -t $TMP -m none $POOL ${D%p0}
+# autotrim=off explicit: illumos 18615 + 18384 (TRIM can lose writes); remove once both are in the gate pin.
+zpool create -o autotrim=off -B -t $TMP -m none $POOL ${D%p0}
 zfs create -o canmount=noauto -o mountpoint=legacy $TMP/ROOT
 zfs send big/root-$T@img | zfs receive -u $TMP/ROOT/braich
 zfs set canmount=noauto $TMP/ROOT/braich; zfs set mountpoint=legacy $TMP/ROOT/braich

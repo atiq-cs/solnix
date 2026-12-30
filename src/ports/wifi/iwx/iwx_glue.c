@@ -131,6 +131,7 @@ if_setlladdr(struct ifnet *ifp, const uint8_t *lladdr)
 /* --------------------------------------------- GLDv3 callbacks (via gld) --- */
 
 #include "../iwm/iwm_il.h"
+#include "iwx_rate.h"
 
 int
 iwm_il_start(void *arg)
@@ -174,9 +175,15 @@ iwm_il_tx(void *arg, mblk_t *mp)
 		return (NULL);
 	}
 	for (; mp != NULL; mp = next) {
+		size_t len = iwx_m_pktlen(mp);
+
 		next = mp->b_next;
 		mp->b_next = NULL;
-		(void) ifq_enqueue(&ifp->if_snd, mp);
+		/* ifq_enqueue frees on overflow (counted in ifq_drops) */
+		if (ifq_enqueue(&ifp->if_snd, mp) == 0) {
+			ifp->if_opackets++;
+			ifp->if_obytes += len;
+		}
 	}
 	iwx_start(ifp);
 	n80211_giant_exit();
@@ -224,6 +231,22 @@ iwx_il_fill_node(struct ieee80211com *ic, struct ieee80211_node *ni,
 	n->n_nrates = (uint8_t)nr;
 }
 
+/* mc_getstat's counters. Caller holds giant. */
+void
+iwm_il_stats(void *arg, struct iwm_il_stats *st)
+{
+	struct iwx_softc *sc = arg;
+	struct ifnet *ifp = IC2IFP(&sc->sc_ic);
+
+	st->st_ipackets = ifp->if_ipackets;
+	st->st_ibytes = ifp->if_ibytes;
+	st->st_ierrors = ifp->if_ierrors;
+	st->st_opackets = ifp->if_opackets;
+	st->st_obytes = ifp->if_obytes;
+	st->st_oerrors = ifp->if_oerrors;
+	st->st_noxmtbuf = ifp->if_snd.ifq_drops;
+}
+
 void
 iwm_il_getstate(void *arg, struct iwm_il_state *s)
 {
@@ -247,7 +270,13 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 		bcopy(ni->ni_essid, s->s_essid, s->s_esslen);
 		IEEE80211_ADDR_COPY(s->s_bssid, ni->ni_bssid);
 		s->s_rssi = iwx_il_rssi(ic, ni);
-		if (ni->ni_txrate >= 0 && ni->ni_txrate < ni->ni_rates.rs_nrates)
+		/*
+		 * ni_txrate indexes the legacy rate set and stays 0 on an HT
+		 * or VHT node (iwx_rs_update sets only ni_txmcs), which used
+		 * to read as 6 Mb/s for every 11n/11ac link.
+		 */
+		if (!(ni->ni_flags & IEEE80211_NODE_HT) && ni->ni_txrate >= 0 &&
+		    ni->ni_txrate < ni->ni_rates.rs_nrates)
 			s->s_rate = ni->ni_rates.rs_rates[ni->ni_txrate] &
 			    IEEE80211_RATE_VAL;
 		if (ni->ni_chan != NULL && ni->ni_chan != IEEE80211_CHAN_ANYC) {
@@ -256,6 +285,17 @@ iwm_il_getstate(void *arg, struct iwm_il_state *s)
 			s->s_5ghz = IEEE80211_IS_CHAN_5GHZ(ni->ni_chan) ? 1 : 0;
 		}
 		s->s_ht = (ni->ni_flags & IEEE80211_NODE_HT) ? 1 : 0;
+	}
+	/* The firmware's own TX rate, once it has reported one for this BSS. */
+	if (s->s_connected && sc->sc_txrate_ver != 0) {
+		struct iwx_txrate tr;
+
+		if (iwx_txrate_decode(sc->sc_txrate_n_flags, sc->sc_txrate_ver,
+		    &tr) == 0) {
+			s->s_kbps = tr.tr_kbps;
+			iwx_txrate_format(&tr, s->s_txrate,
+			    sizeof (s->s_txrate));
+		}
 	}
 }
 

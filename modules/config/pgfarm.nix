@@ -1,7 +1,7 @@
 # modules/config/pgfarm.nix — the PostgreSQL build-farm animal + PG dev host role,
 # declaratively.
 #
-# WHAT THIS REPLACES: scripts/bene-provision-dixi.sh steps 4/5 (the pgbf user,
+# WHAT THIS REPLACES: the old provisioning script's steps 4/5 (the pgbf user,
 # the buildfarm client checkout, build-farm.conf, and the PATH ordering fix).
 # Those steps hand-built a running animal; this module makes an INSTALLED system
 # get the same thing from its configuration. The script's steps 1/2/3/6 (build
@@ -466,6 +466,7 @@ in
       description = "PostgreSQL build-farm animal setup (dirs, owner, client checkout)";
       model = "transient";
       requires = [ "svc:/system/filesystem/local:default" "svc:/milestone/network:default" ];
+      dependencies = [ config.smf.networkOnline ];   # the DHCP lease and resolv.conf (solnix-net), not only network/physical
       start.exec = "${setupScript}";
       start.timeoutSeconds = 600;
       stop.exec = ":true";

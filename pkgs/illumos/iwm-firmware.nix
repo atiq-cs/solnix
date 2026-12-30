@@ -1,5 +1,5 @@
 # Intel firmware for the OpenBSD iwm(4) port (src/ports/wifi/iwm) -- the AC 9560
-# in the ThinkPad X1 Extreme Gen 1 ("dixi": 8086:a370 subsystem 8086:0030,
+# in the ThinkPad X1 Extreme Gen 1 (8086:a370 subsystem 8086:0030,
 # Cannon Lake CNVi + Jefferson Peak RF, iwlwifi device family 9000).
 #
 # PROPRIETARY but redistributable: linux-firmware's LICENCE.iwlwifi_firmware
@@ -19,13 +19,13 @@
 # which opens "firmware/iwm/<name>" on the kernel module path
 # (uts/common/os/firmload.c:86), i.e. /kernel/firmware/iwm/iwm-9000-46.
 # The existing illumos iwn driver's blobs live the same way under
-# /kernel/firmware/iwn/ on dixi (measured).
+# /kernel/firmware/iwn/ on a solnix build host (measured).
 #
 # Plain derivation + <nix/fetchurl.nix> (fixed-output by sha256), the same
 # pattern as ./gcc-src.nix, so it evaluates and builds on the illumos host
 # without a nixpkgs stdenv. ./iwx-firmware.nix (stdenvNoCC, fakeHash) cannot.
 #
-# Hashes MEASURED 2026-10-08 on floki, identical from git.kernel.org
+# Hashes MEASURED 2026-10-08 on the dev host, identical from git.kernel.org
 # (plain/?id=20241017) and gitlab.com/kernel-firmware (raw/20241017):
 #   iwlwifi-9000-pu-b0-jf-b0-46.ucode  1519568 bytes
 #   LICENCE.iwlwifi_firmware           2046 bytes

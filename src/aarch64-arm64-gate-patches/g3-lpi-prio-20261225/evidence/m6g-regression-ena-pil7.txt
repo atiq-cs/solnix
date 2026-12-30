@@ -1,0 +1,17 @@
+# m6g.large regression of the config stopgap (ena PIL 7 through ena.conf): boot, then one 150 s network stream
+## before
+04:13:19 04:13:19    up 1 min(s) cpu=Neoverse-N1 panics=2
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,7;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil7 8195:ena_io_intr:pil7 8196:ena_io_intr:pil7 
+ffff8004262bf000:  d1 d1 c1 c1 c1 00 00 00  00 00 00 00 00 00 00 00
+c0L5=8115 c1L5=0 c0L6=0 c1L6=0 c0L7=0 c1L7=264 
+## after (last line = vmdump count, 11 before)
+04:16:46 04:16:46    up 5 min(s) cpu=Neoverse-N1 panics=2
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,7;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil7 8195:ena_io_intr:pil7 8196:ena_io_intr:pil7 
+ffff8004262bf000:  d1 d1 c1 c1 c1 00 00 00  00 00 00 00 00 00 00 00
+c0L5=8291 c1L5=0 c0L6=0 c1L6=0 c0L7=0 c1L7=269513 
+11
+## stream (rc=137 = my 150 s timeout, the stream ran to the end)
+stream 1 rc=137 04:16:08
+NETLOAD_DONE

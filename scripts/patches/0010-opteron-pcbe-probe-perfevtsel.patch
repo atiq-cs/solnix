@@ -1,7 +1,7 @@
 solnix: opteron_pcbe -- refuse to load when PerfEvtSel0 cannot be written, so cpu utilization (cap_util) never programs
 counters the hypervisor rejects.
 
-SYMPTOM (dpimg3, kiwi us-west-2, 2026-10-29; earlier docs/GPU-PARITY-AMD.md STEP 2a on g4ad): every solnix x86_64 image
+SYMPTOM (dpimg3, an EC2 build account in us-west-2, 2026-10-29; earlier docs/GPU-PARITY-AMD.md STEP 2a on g4ad): every solnix x86_64 image
 panic-loops from its SECOND boot on EC2 AMD (m6a.large and c6a.large, AMD EPYC 7R13): 4/4 launches, up to 11 boots each:
   panic: BAD TRAP: type=d (#gp General protection) ... unix:wrmsr+b <- genunix:kcpc_program <- unix:cu_cpc_program
   <- cu_cpc_program_xcall / cu_cpu_run <- cu_init <- main ; rcx=0xc0010000 (PerfEvtSel0), rax/rsi=0x1300c0.

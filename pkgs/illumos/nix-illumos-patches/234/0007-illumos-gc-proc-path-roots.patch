@@ -1,0 +1,59 @@
+Subject: illumos: find runtime GC roots through /proc/<pid>/path
+
+illumos has no /proc/<pid>/{exe,maps,environ}, and /proc/<pid>/cwd and fd/N
+do not readlink to a path; the targets are under /proc/<pid>/path/. Also skip
+ENAMETOOLONG and EINVAL in readProcLink. Forward port of solnix 224/0007
+(findRuntimeRootsUnchecked moved from gc.cc to local-gc.cc).
+--- a/src/libstore/local-gc.cc
++++ b/src/libstore/local-gc.cc
+@@ -33,7 +33,11 @@
+         buf = std::filesystem::read_symlink(file);
+     } catch (std::filesystem::filesystem_error & e) {
+         if (e.code() == std::errc::no_such_file_or_directory || e.code() == std::errc::permission_denied
+-            || e.code() == std::errc::no_such_process)
++            || e.code() == std::errc::no_such_process
++            /* illumos: readlink(2) of /proc/<pid>/cwd returns 0 bytes, which
++               libstdc++ reports as ENAMETOOLONG; /proc/<pid>/fd/N are not
++               symlinks (EINVAL). Neither is a root; skip them. */
++            || e.code() == std::errc::filename_too_long || e.code() == std::errc::invalid_argument)
+             return;
+         throw SystemError(e.code(), "reading symlink '%s'", PathFmt(file));
+     }
+@@ -73,6 +77,29 @@
+             checkInterrupt();
+             if (boost::regex_match(ent->d_name, digitsRegex)) {
+                 try {
++#ifdef __sun
++                    /* illumos has no /proc/<pid>/{exe,maps,environ}, and its
++                       /proc/<pid>/cwd and fd/N do not readlink to a path. The
++                       targets are under /proc/<pid>/path/: a.out, cwd, root,
++                       one entry per open fd and one per mapped object. */
++                    auto pathStr = fmt("/proc/%s/path", ent->d_name);
++                    auto pathDir = AutoCloseDir(opendir(pathStr.c_str()));
++                    if (!pathDir) {
++                        if (errno == ENOENT || errno == EACCES)
++                            continue;
++                        throw SysError("opening %1%", pathStr);
++                    }
++                    struct dirent * path_ent;
++                    while (errno = 0, path_ent = readdir(pathDir.get())) {
++                        if (path_ent->d_name[0] != '.')
++                            readProcLink(fmt("%s/%s", pathStr, path_ent->d_name), unchecked);
++                    }
++                    if (errno) {
++                        if (errno == ESRCH)
++                            continue;
++                        throw SysError("iterating %1%", pathStr);
++                    }
++#else
+                     readProcLink(fmt("/proc/%s/exe", ent->d_name), unchecked);
+                     readProcLink(fmt("/proc/%s/cwd", ent->d_name), unchecked);
+ 
+@@ -110,6 +137,7 @@
+                          i != env_end;
+                          ++i)
+                         unchecked[i->str()].emplace(envFile);
++#endif
+                 } catch (SystemError & e) {
+                     if (errno == ENOENT || errno == EACCES || errno == ESRCH)
+                         continue;

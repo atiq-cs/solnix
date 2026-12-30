@@ -1,0 +1,186 @@
+Subject: libstore: run builtin:fetchurl in an exec'd nix, not the forked child (illumos)
+
+builtin:fetchurl runs in the builder child, which is forked (no exec) from
+the multithreaded nix process.  The child inherits every lock another
+thread held at fork() and is not fork-safe for anything but async-signal-
+safe calls; downloading over TLS is far from that.  0012 removed the worst
+case (curl's call_once); the rest remain.  Measured on solnix with 0012
+(b1ns, 2026-11-30: 300 trials of 16 https builtin:fetchurl drvs beside 10
+substitutions, at -j 8): 3 children parked forever, on nix's own
+_interruptCallbacks mutex (createInterruptCallback, x2) and on OpenSSL's
+provider lock (CRYPTO_THREAD_write_lock <- SSL_CTX_new); on the old nix
+also libnsl's resolver mutex (getipnodebyname).
+
+Now, on illumos, the child writes the fetch's inputs (the parent's
+settings, the derivation, its output paths, the netrc and CA data) to
+./builtin-fetchurl.in in the build directory (0600, the build user's) and
+execs `nix __builtin-fetchurl <verbosity> builtin-fetchurl.in`, found as
+settings.buildHook finds nix for __build-remote.  The new image reads the
+file, deletes it, and calls the same builtinFetchurl(); it inherits no
+locks.  NIX_USER_CONF_FILES is emptied for it: every setting comes from
+the file, as the parent had them.  Other platforms are unchanged.
+
+Upstream (master 593675c7, 2026-11-30) still calls builtins in the forked
+child (unix-derivation-builder.cc); no issue or PR proposes an exec that I
+could find.  Related: NixOS/nix#5947 (an S3 substituter freezes
+builtin:fetchurl), open since 2022.
+
+--- a/src/libstore/builtins/fetchurl.cc
++++ b/src/libstore/builtins/fetchurl.cc
+@@ -3,6 +3,14 @@
+ #include "store-api.hh"
+ #include "archive.hh"
+ #include "compression.hh"
++#include "config-global.hh"
++#include "current-process.hh"
++#include "globals.hh"
++#include "serialise.hh"
++#include "worker-protocol.hh"
++
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ namespace nix {
+ 
+@@ -79,4 +87,75 @@
+     fetch(mainUrl);
+ }
+ 
++static const char * fetchurlInput = "builtin-fetchurl.in";
++
++void execBuiltinFetchurl(
++    const StoreDirConfig & store,
++    const BasicDerivation & drv,
++    const std::map<std::string, Path> & outputs,
++    const std::string & netrcData,
++    const std::string & caFileData)
++{
++    /* The input file, in the build directory (our cwd), 0600 to the build user: it holds the netrc data. */
++    {
++        AutoCloseFD fd = open(fetchurlInput, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
++        if (!fd) throw SysError("creating '%s'", fetchurlInput);
++        FdSink sink(fd.get());
++        std::map<std::string, Config::SettingInfo> all;
++        globalConfig.getSettings(all);
++        for (auto & [name, info] : all)
++            sink << 1 << name << info.value;
++        sink << 0 << drv.name;
++        writeDerivation(sink, store, drv);
++        sink << outputs.size();
++        for (auto & [name, path] : outputs)
++            sink << name << path;
++        sink << netrcData << caFileData;
++        sink.flush();
++    }
++
++    /* The nix that runs this build, found as settings.buildHook finds it for __build-remote. An empty
++       NIX_USER_CONF_FILES keeps the new process out of $HOME, which isn't the build user's: every
++       setting comes from the file. */
++    Path nix = settings.nixBinDir + "/nix";
++    if (!pathExists(nix)) nix = getSelfExe().value_or("nix");
++    auto verb = std::to_string(verbosity);
++    setenv("NIX_USER_CONF_FILES", "", 1);
++    const char * argv[] = { nix.c_str(), "__builtin-fetchurl", verb.c_str(), fetchurlInput, nullptr };
++    execv(nix.c_str(), (char * const *) argv);
++    throw SysError("executing '%s' for builtin:fetchurl", nix);
++}
++
++void builtinFetchurlFromFile(const Path & in)
++{
++    try {
++        AutoCloseFD fd = open(in.c_str(), O_RDONLY | O_CLOEXEC);
++        if (!fd) throw SysError("opening '%s'", in);
++        FdSource source(fd.get());
++        while (readInt(source)) {
++            auto name = readString(source);
++            auto value = readString(source);
++            globalConfig.set(name, value);
++        }
++        auto store = openStore("dummy://");
++        BasicDerivation drv;
++        auto name = readString(source);
++        readDerivation(source, *store, drv, name);
++        std::map<std::string, Path> outputs;
++        for (auto n = readNum<size_t>(source); n; n--) {
++            auto output = readString(source);
++            outputs.insert_or_assign(output, readString(source));
++        }
++        auto netrcData = readString(source);
++        auto caFileData = readString(source);
++        fd.close();
++        unlink(in.c_str());
++        builtinFetchurl(drv, outputs, netrcData, caFileData);
++        _exit(0);
++    } catch (std::exception & e) {
++        writeFull(STDERR_FILENO, e.what() + std::string("\n"));
++        _exit(1);
++    }
++}
++
+ }
+
+--- a/src/libstore/builtins.hh
++++ b/src/libstore/builtins.hh
+@@ -12,6 +12,24 @@
+     const std::string & netrcData,
+     const std::string & caFileData);
+ 
++/**
++ * Run builtinFetchurl() in a new image of the nix binary instead of in the
++ * forked builder child: write its inputs and the parent's settings to
++ * ./builtin-fetchurl.in, then exec `nix __builtin-fetchurl`. Never returns.
++ */
++[[noreturn]] void execBuiltinFetchurl(
++    const StoreDirConfig & store,
++    const BasicDerivation & drv,
++    const std::map<std::string, Path> & outputs,
++    const std::string & netrcData,
++    const std::string & caFileData);
++
++/**
++ * The exec'd half: read the file execBuiltinFetchurl() wrote, apply its
++ * settings, fetch, and _exit (0 on success, 1 with the error on stderr).
++ */
++[[noreturn]] void builtinFetchurlFromFile(const Path & in);
++
+ void builtinUnpackChannel(
+     const BasicDerivation & drv,
+     const std::map<std::string, Path> & outputs);
+
+--- a/src/libstore/unix/build/local-derivation-goal.cc
++++ b/src/libstore/unix/build/local-derivation-goal.cc
+@@ -2236,7 +2236,12 @@
+                         worker.store.printStorePath(scratchOutputs.at(e.first)));
+ 
+                 if (drv->builder == "builtin:fetchurl")
++#if __sun
++                    /* In a fresh process: this child inherited every lock another thread held at fork. */
++                    execBuiltinFetchurl(worker.store, *drv, outputs, netrcData, caFileData);
++#else
+                     builtinFetchurl(*drv, outputs, netrcData, caFileData);
++#endif
+                 else if (drv->builder == "builtin:buildenv")
+                     builtinBuildenv(*drv, outputs);
+                 else if (drv->builder == "builtin:unpack-channel")
+
+--- a/src/nix/main.cc
++++ b/src/nix/main.cc
+@@ -1,4 +1,5 @@
+ #include "args/root.hh"
++#include "builtins.hh"
+ #include "current-process.hh"
+ #include "command.hh"
+ #include "common-args.hh"
+@@ -384,6 +385,12 @@
+     if (extensionPos != std::string::npos)
+         programName.erase(extensionPos);
+ 
++    if (argc == 4 && std::string_view(argv[1]) == "__builtin-fetchurl") {
++        verbosity = (Verbosity) std::stoll(argv[2]);
++        logger = makeJSONLogger(*logger);
++        builtinFetchurlFromFile(argv[3]);
++    }
++
+     if (argc > 1 && std::string_view(argv[1]) == "__build-remote") {
+         programName = "build-remote";
+         argv++; argc--;

@@ -1,0 +1,99 @@
+--- a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c
++++ b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.c
+@@ -27,6 +27,7 @@
+ #include <sys/beep.h>
+ #include <sys/pci.h>
+ #include "audiohd.h"
++#include "audiohd_sof.h"
+ 
+ #define	DRVNAME			"audiohd"
+ 
+@@ -385,6 +386,9 @@
+ 	ddi_report_dev(dip);
+ 
+ 	mutex_exit(&statep->hda_mutex);
++
++	/* Off unless audiohd.conf sets sof-enable=1; a failure is logged. */
++	(void) audiohd_sof_attach(statep);
+ 	return (DDI_SUCCESS);
+ error:
+ 	mutex_exit(&statep->hda_mutex);
+@@ -410,6 +414,8 @@
+ 	default:
+ 		return (DDI_FAILURE);
+ 	}
++	if (audiohd_sof_detach(statep) != DDI_SUCCESS)
++		return (DDI_FAILURE);
+ 	if (audio_dev_unregister(statep->adev) != DDI_SUCCESS)
+ 		return (DDI_FAILURE);
+ 
+@@ -1996,6 +2002,7 @@
+ 
+ 	statep = ddi_get_driver_private(dip);
+ 
++	audiohd_sof_quiesce(statep);
+ 	mutex_enter(&statep->hda_mutex);
+ 	audiohd_stop_dma(statep);
+ 	mutex_exit(&statep->hda_mutex);
+@@ -5378,6 +5385,14 @@
+ static int
+ audiohd_suspend(audiohd_state_t *statep)
+ {
++	/*
++	 * shortcut: the DSP path does not survive suspend; it is removed
++	 * here (refusing while the microphone is open) and stays off after
++	 * resume until the next attach.  Restore it on resume once suspend
++	 * is tested on hardware.
++	 */
++	if (audiohd_sof_detach(statep) != DDI_SUCCESS)
++		return (DDI_FAILURE);
+ 	audio_dev_suspend(statep->adev);
+ 
+ 	mutex_enter(&statep->hda_mutex);
+--- a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.conf
++++ b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.conf
+@@ -33,3 +33,9 @@
+ sample-rate=48000;
+ # sample-bits can be set as 16/24
+ sample-bits=16;
++#
++# sof-enable=1 boots the Intel audio DSP (Sound Open Firmware, sof-adl.ri)
++# on Tiger Lake and Alder Lake controllers and adds its digital
++# microphones as a second, capture-only audio device.  Off by default.
++#
++sof-enable=0;
+--- a/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h
++++ b/usr/src/uts/common/io/audio/drv/audiohd/audiohd.h
+@@ -866,6 +866,9 @@
+ 	uint8_t			chann[AUDIOHD_MAX_ASSOC];
+ 	uint8_t			assoc;
+ 
++	/* the DSP's DMIC capture device (audiohd_sof.c), or NULL */
++	struct audiohd_sof	*hda_sof;
++
+ };
+ 
+ struct audiohd_codec_info {
+--- a/usr/src/uts/common/Makefile.files
++++ b/usr/src/uts/common/Makefile.files
+@@ -477,7 +477,7 @@
+ 
+ AUDIOCMIHD_OBJS += audiocmihd.o
+ 
+-AUDIOHD_OBJS +=	audiohd.o
++AUDIOHD_OBJS +=	audiohd.o audiohd_sof.o sof_tplg.o sof_ipc3.o
+ 
+ AUDIOIXP_OBJS += audioixp.o
+ 
+--- a/usr/src/uts/intel/audiohd/Makefile
++++ b/usr/src/uts/intel/audiohd/Makefile
+@@ -50,6 +50,9 @@
+ # Please do not carry these forward to new Makefiles.
+ #
+ CFLAGS		+= $(CCVERBOSE)
++# audiohd_sof.c and the SOF parsers include the vendored SOF IPC3 headers
++# as <ipc/...> and <kernel/...>, which include <stdint.h>.
++INCLUDE_PATH	+= -I$(UTSBASE)/common/io/audio/drv/audiohd/sof-include
+ CERRWARN	+= -_gcc=-Wno-parentheses
+ CERRWARN	+= -_gcc=-Wno-switch
+ CERRWARN	+= $(CNOWARN_UNINIT)

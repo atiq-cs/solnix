@@ -30,7 +30,7 @@ in
       default = "0x15";
       description = ''
         The touchpad's 7-bit I2C address on dwiic0/0: 0x15 for the ELAN0686 part
-        (lixi), 0x2c for the Synaptics SYNA801D variant the same DSDT describes.
+        (the test laptop), 0x2c for the Synaptics SYNA801D variant the same DSDT describes.
         ihid refuses an address with no ACPI node.
       '';
     };
@@ -44,8 +44,15 @@ in
       model = "transient";
       start = {
         exec = "/bin/sh ${pkgs.writeText "solnix-touchpad.sh" ''
+          . /lib/svc/share/smf_include.sh
           # devfsadm -i attaches dwiic (and so its i2cnex) before i2cadm looks for it.
           /usr/sbin/devfsadm -i dwiic >/dev/null 2>&1
+          # No dwiic0 means this machine has no LPSS I2C controller for dwiic to bind (another model, or a VM), so
+          # there is no touchpad to add: disable the service until reboot, with the reason in `svcs -l`, rather
+          # than fail into maintenance.  `i2cadm controller list dwiic0` fails when the filter matches nothing,
+          # and also when the machine has no I2C controller at all.
+          /usr/sbin/i2cadm controller list -H dwiic0 >/dev/null 2>&1 ||
+            smf_method_exit $SMF_EXIT_TEMP_DISABLE "no dwiic0 I2C controller on this machine: no touchpad to add"
           /usr/sbin/i2cadm device list -Hpo path 2>/dev/null | grep -qx dwiic0/0/${cfg.address} && exit 0
           exec /usr/sbin/i2cadm device add dwiic0/0 ihid ${cfg.address}
         ''}";

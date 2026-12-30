@@ -8,10 +8,11 @@ window size equals the client's (set to 33x111); exit -> ssh rc 0. Prints one RE
 import os, pty, select, sys, time, fcntl, termios, struct
 
 port = sys.argv[1]
+lixr = os.environ.get("LIXR_SSH") or sys.exit("set LIXR_SSH=user@host for lixr (private steering file)")
 argv = ["ssh", "-F", "/dev/null", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "IdentitiesOnly=yes",
         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=60",
-        "-o", "ProxyCommand=ssh -o BatchMode=yes gburd@<lan-ip> -W 127.0.0.1:" + port,
+        "-o", "ProxyCommand=ssh -o BatchMode=yes " + lixr + " -W 127.0.0.1:" + port,
         "-tt", "-i", os.path.expanduser("~/.ssh/id_ed25519"), "gburd@127.0.0.1"]
 env = dict(os.environ); env.pop("SSH_AUTH_SOCK", None)
 pid, fd = pty.fork()

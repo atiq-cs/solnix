@@ -1,7 +1,7 @@
 #!/bin/bash
 # ptyproof.sh TAG KERNEL N -- rvtty3c: N boots of the dropbear root on lixr at -smp 8; per boot, from floki, the
 # interactive ssh -tt session (ptyssh.py) and the wrong-key control. qemu is stopped via the .done file.
-T=$1; K=$2; N=$3; PORT=${PORT:-2523}; L=gburd@<lan-ip>; R=/scratch/solnix/rvtty3c/proof; mkdir -p $R
+T=$1; K=$2; N=$3; PORT=${PORT:-2523}; L=${LIXR_SSH:?set LIXR_SSH=user@host for lixr (private steering file)}; R=/scratch/solnix/rvtty3c/proof; mkdir -p $R
 SO=(-F /dev/null -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o LogLevel=ERROR -o ConnectTimeout=60 -o "ProxyCommand=ssh -o BatchMode=yes $L -W 127.0.0.1:$PORT")
 for i in $(seq 1 $N); do
   timeout -s KILL 30 ssh $L "cd ~/scratch/rvtty3 && PORT=$PORT HOLD=600 bash bg.sh logs/sshboot-$T-$i.out bash sshboot.sh $T $K $i 8" >/dev/null

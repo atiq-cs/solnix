@@ -1,31 +1,36 @@
 # The solnix.io community features: census, cache proxy, seeding, queue builder
 
 Opt-in, private by default (infra handoff 2026-10-28 §1, docs/design-telemetry-client.md). Code:
-modules/config/community/. Tests: scripts/test-community-eval.sh (eval, floki), scripts/test-census.sh (illumos).
+modules/config/community/. Tests: scripts/test-community-eval.sh (eval, floki), scripts/test-census.sh, scripts/test-advisories.sh (illumos).
 
 ## The switches
 
 | option | default | effect |
 |---|---|---|
-| `solnix.privacy.enable` | `true` | master switch. While true nothing below is installed, and the MOTD asks. |
+| `solnix.community.enable` | `false` | master switch. While false nothing below is installed, and the MOTD asks. |
 | `solnix.telemetry.enable` | `true` | group switch for reporting |
 | `solnix.telemetry.census.enable` | `true` | the daily census (svc:/site/solnix-census) |
 | `solnix.telemetry.census.endpoint` | `https://telemetry.solnix.io/api/v1/census` | `null` = never send |
 | `solnix.telemetry.census.hostKind` | `"server"` | `server` / `laptop` / `workstation` |
 | `solnix.telemetry.census.location` | `null` | operator-volunteered `{ country; region; locality; }`, checked at eval |
+| `solnix.telemetry.census.advisories` | `false` | ask the census for the CVE advisory feed; matching is local (below) |
 | `solnix.cache.seed.enable` | `true` | BitTorrent seeding of what this host fetched or built |
 | `solnix.cache.build.enable` | `true` | idle-time queue builder |
 | `solnix.builder.enable` | `false` | identified builder (enrol/rotate with the host key); separate opt-in |
 | `solnix.builder.contactEmail` | `null` | sent only in the enrolment record |
 
-Effective = `!privacy.enable && <group> && <feature>` (`solnix.community.active.*`).
+Effective = `community.enable && <group> && <feature>` (`solnix.community.active.*`).
+
+The old name, `solnix.privacy.enable` (default `true`, set `false` to join), still works: `false` means
+`solnix.community.enable = true`, and evaluating a system that sets it prints a deprecation warning. A config that
+sets the two names in ways that disagree fails to evaluate.
 
 ## Census
 
 - The record is JSON. The live ingest (`POST https://telemetry.solnix.io/api/v1/census`) rejects the EDN form infra's
   note shows with `400 {"error":"invalid census record"}` and accepts the same fields as JSON. Measured from dixi on
   2026-10-28: the EDN form got 400 and the JSON form got 200.
-- Fields: `version kind system host-kind illumos-flavor [seeding building builder] [location] nonce day`. The flags are
+- Fields: `version kind system host-kind illumos-flavor [seeding building builder] [advisories] [location] nonce day`. The flags are
   true only when the matching service is installed on this host. `location` appears only when the operator set it.
 - nonce = first 16 base64 chars of HMAC-SHA256(secret, "solnix-telemetry"+day). The secret is 32 random bytes in
   /var/lib/solnix/census/census-secret (0600, owner `daemon`) and is replaced each UTC day. It is never sent.
@@ -34,12 +39,35 @@ Effective = `!privacy.enable && <group> && <feature>` (`solnix.community.active.
   fresh random moment inside that window. A fleet's pings spread over the whole day instead of arriving together, and
   one host keeps to the same time of day. A non-200 is retried twice, 2 min apart, inside the window, then tomorrow. `DO_NOT_TRACK=1` in its environment, or the file `/etc/solnix/telemetry-off`, stops it sending.
 
+## CVE advisories (opt-in, `solnix.telemetry.census.advisories`)
+
+Off by default, and only while the census itself runs. What is sent: one more boolean in the census record,
+`"advisories": true`. Nothing else, and the server doesn't store it. The reply names the public feed
+(`https://telemetry.solnix.io/api/v1/advisories`, infra's daily grype scan of the served store paths) and its sha256.
+What is fetched: that feed, a static public GET (gzip on the wire), only when its sha256 differs from the cached copy.
+The inflated body is checked against the sha256 and against its signature, and kept at
+/var/lib/solnix/census/advisories.json (owner `daemon`, 0644). A feed that fails either check is dropped, the old copy
+kept, and the census log says why. The signature (infra 2026-11-04) is ed25519 over the exact uncompressed body, by the
+key pinned in solnix-advisories.sh, `solnix-advisories-1:2d5AbDD9IxGY2aKTG2SgtE9E6pPXN73KBafI+zCqpC8=`, never one fetched
+next to the feed. It comes from the same response's `X-Solnix-Feed-Sig` header (so a newer feed cannot race in between),
+else from `<url>.sig`, and openssl from the store checks it. Matching is local: the 32-character store hashes in the closures of
+/run/current-system, /nix/var/nix/profiles/system, every /nix/var/nix/profiles/per-user/*/profile and every user's
+~/.nix-profile are matched against the feed's `hash`. Neither the matches nor the store paths leave the host. The census
+log gets one line a day (`advisories: N store paths in use have M known CVEs (K Critical); run solnix-advisories`), and
+`solnix-advisories` prints path, CVE, severity, fixed_in, url and, when solnix.io serves one, `newer build served:
+<path>` (`--json` for the matched feed, `--fetch` to GET the feed now without the census). The limits: only packages
+with a CPE are scanned (about 127 of 1,000 served names: no python/perl modules, most Rust/Go tools, or the illumos gate),
+and matching by CPE and version range knows nothing of backported fixes, so a patched build still shows. **No advisory
+does not mean no CVE.** Code: census.nix, solnix-census.sh, solnix-advisories.sh. Tests: scripts/test-advisories.sh
+(illumos; the matcher part also runs on Linux), scripts/test-community-eval.sh.
+
 ## Turning it on for a host (nix-config nixos/solnix/<host>.nix)
 
 ```nix
-solnix.privacy.enable = false;                # census + seed + build
+solnix.community.enable = true;               # census + seed + build
 solnix.telemetry.census.hostKind = "laptop";  # lixi; dixi and dixa stay "server"
 # solnix.telemetry.census.location = { country = "US"; region = "MA"; };   # only if the maintainer wants one
+solnix.telemetry.census.advisories = true;    # CVE feed, matched locally (dixi, dixa, lixi)
 solnix.builder.contactEmail = "greg+dixi-solnix@burd.me";   # per host; used once enrolment ships
 # solnix.cache.seed.torrentPackage = pkgs.solnix.solnix-torrent;   # seeder + swarm probe + the proxy's swarm path
 ```
@@ -178,13 +206,42 @@ solnix.builder.contactEmail = "greg+dixi-solnix@burd.me";   # per host; used onc
 ### The bearer (never in the store)
 
 One shared `X-Solnix-Build` secret for all hosts: sops `secrets/build-queue-bearer.yaml`, key `build-queue-bearer`,
-encrypted to the solnix dev key. Without the file the builder plans and logs `dry run`, and never claims. The builder
+encrypted to the solnix dev key. Without the file the builder plans and logs `dry run`, and never claims. Infra deprecated
+it on 2026-11-04 (R7, target retirement 2026-11-11, after 24 h with no bearer request and 48 h notice); see the next
+section. The builder
 passes it to curl on stdin (`-H @-`), never in argv (psargs is world-readable). To place it on a host, from floki:
 
 ```sh
 SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops -d --extract '["build-queue-bearer"]' secrets/build-queue-bearer.yaml |
   ssh <host> 'pfexec ksh93 -c "umask 077; mkdir -p /var/lib/solnix; cat > /var/lib/solnix/build-queue-bearer"'
 ```
+
+### Signed queue requests and the egress address (`solnix.cache.build.queueAuth`, fleet6)
+
+- `queueAuth = bearer | both | sshsig`. The default is `both` on an identified builder (`solnix.builder.enable`,
+  isolation `none`), else `bearer`. Anything but `bearer` sends the host's identity, so the module refuses it without
+  `solnix.builder.enable`. The builder zone's untrusted user cannot read the host key, so a zone builder stays on bearer.
+- Every claim, heartbeat and complete carries `X-Solnix-Sig`: the base64, as one line, of the armored
+  `ssh-keygen -Y sign -n solnix-build-queue -f <identityKeyFile>` over `<METHOD>\n<path>\n<sha256 hex of the body>\n<unix-ts>\n`.
+  The path is the URL's (`/api/v1/build-queue/<id>/heartbeat`). It also carries `X-Solnix-Timestamp: <unix-ts>`.
+  ssh-keygen comes from the store's openssh. The headers go to curl on stdin, like the bearer.
+- `sshsig` never reads the bearer file. `both` sends the bearer as well, until infra confirms each host's signed requests.
+- A request with no answer, or a 502/503/504, is tried 3 times in all, 10 and then 20 s apart. Each try is signed anew at a
+  later second. ed25519 signatures are deterministic (measured: the same message gives the same bytes), and infra refuses
+  a resent signature as a replay (R8), so a retry never reuses one. A 429 is not retried here.
+- Egress (infra s3): at start, then every 6 h, `POST builders.solnix.io/api/v1/builder/egress` with exactly
+  `{version, kind, keyid, ip, ts, sig}`. `keyid` is the agent id (the enrolled keyid: dixa, dixi, lixi, lixu). `sig` is
+  the armored `ssh-keygen -Y sign -n solnix-builder` over `solnix-builder-egress-v1\n<keyid>\n<ip>\n<ts>\n`. The ip is
+  the address the server sees, and only the server knows it. The builder sends the last one registered
+  (`/var/lib/solnix/builder/egress`), else 192.0.2.1 (TEST-NET-1). After a 400 it takes the reply's `seen` and signs again,
+  once. There is no third-party IP echo. Measured from chef2 with a throwaway key: a wrong ip gives
+  `400 {"error":"ip must be the address this request comes from","seen":"<ec2-ip>"}` before the key check, and the
+  right ip gives `403 unknown builder key or invalid signature`. The reply is logged and never fails the builder.
+  A try that does not register (no answer, or any code but 200) is tried again 30 s later, 10 times in all
+  (`BUILDER_EGRESS_WAIT`, `BUILDER_EGRESS_TRIES`), then waits the 6 h. At boot the first try runs the second
+  network/physical is done, before the DHCP lease gives a route and DNS: on dixi and melody (2026-11-12) it got
+  `000 curl: (6) Could not resolve host`, and with no retry the host stayed unregistered for 6 h.
+  `solnix-builder egress` registers by hand.
 
 ## Host identity: the host's own ssh-ed25519 key, kept in sops
 

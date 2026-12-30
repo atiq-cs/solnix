@@ -119,6 +119,12 @@ fi
 #    /scratch/solnix/gpu3/t/shm.c), the same fix as softbuffer's (item 7).
 edit smithay src/utils/sealed_file.rs "'            let mut shm_name = name.to_bytes().to_owned();'" \
   "'            let mut shm_name = b\"/\".to_vec();\n            shm_name.extend_from_slice(name.to_bytes());'"
+# smithay 8a27023 (cosmic-comp/panel epoch-1.11.0) moved to rand 0.10, where sample() is RngExt's, not Rng's; upstream builds
+# this non-Linux arm on no CI target, so its `use rand::Rng` fails E0599 on illumos. Only where smithay takes rand 0.10
+# (smithay 1ed69cb, the 1.5.0 compositor, takes 0.9, whose Rng has sample()).
+if have smithay && grep -q '^rand = "0\.10' smithay/Cargo.toml; then
+  edit smithay src/utils/sealed_file.rs "'        use rand::{Rng, distr::Alphanumeric};'" "'        use rand::{RngExt, distr::Alphanumeric};'"
+fi
 
 # 11. polling (calloop's and async-io's poller): take its epoll backend, the Linux one, on illumos;
 #     rustix has illumos epoll, eventfd and timerfd. Every crate that vendors polling, for two reasons:
@@ -180,6 +186,39 @@ for c in ${REQUIRED:-}; do have $c || { echo "FATAL: required crate $c not vendo
 #     for every unix, but Cargo.toml pulls ddc-i2c only on Linux/Windows (it is i2c-linux). illumos has
 #     no /dev/i2c-N DDC route: no backend, so Display::enumerate() lists nothing.
 edit ddc-hi build.rs "'\t} else if var(\"CARGO_CFG_UNIX\").is_ok() {'" "'\t} else if var(\"CARGO_CFG_UNIX\").is_ok() && var(\"CARGO_CFG_TARGET_OS\") != Ok(\"illumos\".into()) {'"
+
+# 14. cosmic-config watch(): settings changed on disk never reached a running app (BE 52: the dock's anchor and
+#     autohide were written, the panel never moved). notify has no illumos backend, so RecommendedWatcher is its
+#     PollWatcher (30 s by default), which reports a file whose mtime moved as Modify(Metadata(WriteTime)), and watch()
+#     drops every Modify(Metadata(_)) as "data not mutated" (that is right for inotify's IN_ATTRIB, wrong here): every
+#     change was thrown away. Keep WriteTime, poll each config dir every second, and compare contents, because
+#     PollWatcher's mtime has 1 s resolution and two writes in one second would look like one.
+#     shortcut: 1 s polling (41 poll threads in a session, each a stat + read of ~30 small files); upgrade to an
+#     illumos file-event-port (PORT_SOURCE_FILE) backend in notify if its cost shows.
+edit cosmic-config src/lib.rs "'            notify::recommended_watcher(move |event_res: Result<notify::Event, notify::Error>| {'" \
+  "'            RecommendedWatcher::new(move |event_res: Result<notify::Event, notify::Error>| {'"
+edit cosmic-config src/lib.rs "'                            | EventKind::Modify(ModifyKind::Metadata(_))\n'" \
+  "'                            | EventKind::Modify(ModifyKind::Metadata(\n                                notify::event::MetadataKind::Any\n                                | notify::event::MetadataKind::AccessTime\n                                | notify::event::MetadataKind::Permissions\n                                | notify::event::MetadataKind::Ownership\n                                | notify::event::MetadataKind::Extended\n                                | notify::event::MetadataKind::Other,\n                            ))\n'"
+edit cosmic-config src/lib.rs "'            })?;\n        watcher.watch(user_path, notify::RecursiveMode::Recursive)?;'" \
+  "'            }, notify::Config::default().with_poll_interval(std::time::Duration::from_secs(1)).with_compare_contents(true))?;\n        watcher.watch(user_path, notify::RecursiveMode::Recursive)?;'"
+#     PollWatcher also reports the config dir itself (its mtime moves when a key is renamed into it): key "", which
+#     inotify never delivers (its dir event is IN_ATTRIB, a Metadata(Any) still dropped above). Skip it.
+edit cosmic-config src/lib.rs "'                                        if key.starts_with(\".atomicwrite\") {'" \
+  "'                                        if key.is_empty() || key.starts_with(\".atomicwrite\") {'"
+
+# 15. calloop-wayland-source 0.4.1 (every COSMIC client's WaylandSource): after a fatal protocol error, flush and
+#     read_events return WaylandError::Protocol, which 0.4.1 drops (it forwards only Io errors), and wayland-client's
+#     dispatch_pending turns the dispatch error into Ok(0). So process_events returns Ok forever on a dead socket that
+#     stays readable: the client spins instead of exiting (BE 55 on the test laptop: cosmic-panel looped on "Protocol error 1 on
+#     object cosmic_corner_radius_toplevel_v1@77", 8 MB/s of log, and cosmic-session never restarted it). Linux too:
+#     the upstream fix, Smithay/calloop-wayland-source c52f3fe2 "Stop ignoring non-IO errors" + cab67860 "Permit EINTR"
+#     (merged 2026-10-18, not yet released; remove this item when a release > 0.4.1 is vendored).
+edit calloop-wayland-source src/lib.rs "'    stored_error: Result<(), io::Error>,\\n'" \
+  "'    stored_error: Result<(), calloop::Error>,\\n'"
+edit calloop-wayland-source src/lib.rs "\"            if let Some(Err(WaylandError::Io(err))) = guard.map(ReadEventsGuard::read) {\\n                // If some other thread read events before us, concurrently, that's an expected\\n                // case, so this error isn't an issue. Other error kinds do need to be returned,\\n                // however\\n                if err.kind() != io::ErrorKind::WouldBlock {\\n                    // before_handle_events doesn't allow returning errors\\n                    // For now, cache it in self until process_events is called\\n                    self.stored_error = Err(err);\\n                }\\n            }\\n\"" \
+  "'            if let Some(Err(e)) = guard.map(ReadEventsGuard::read) {\\n                match e {\\n                    WaylandError::Io(err) if err.kind() == io::ErrorKind::WouldBlock => {},\\n                    WaylandError::Io(err) if err.kind() == io::ErrorKind::Interrupted => {},\\n                    err => self.stored_error = Err(wayland_to_calloop_error(err)),\\n                }\\n            }\\n'"
+edit calloop-wayland-source src/lib.rs "'fn flush_queue<D>(queue: &mut EventQueue<D>) -> Result<(), calloop::Error> {\\n    if let Err(WaylandError::Io(err)) = queue.flush() {\\n        // WouldBlock error means the compositor could not process all\\n        // our messages quickly. Either it is slowed\\n        // down or we are a spammer. Should not really\\n        // happen, if it does we do nothing and will flush again later\\n        if err.kind() != io::ErrorKind::WouldBlock {\\n            // in case of error, forward it and fast-exit\\n            log_error!(\"Error trying to flush the wayland display: {}\", err);\\n            return Err(err.into());\\n        }\\n    }\\n    Ok(())\\n}\\n'" \
+  "'fn wayland_to_calloop_error(err: WaylandError) -> calloop::Error {\\n    match err {\\n        WaylandError::Io(e) => calloop::Error::IoError(e),\\n        WaylandError::Protocol(e) => calloop::Error::OtherError(e.into()),\\n    }\\n}\\n\\nfn flush_queue<D>(queue: &mut EventQueue<D>) -> Result<(), calloop::Error> {\\n    match queue.flush() {\\n        Ok(()) => (),\\n        Err(WaylandError::Io(err)) if err.kind() == io::ErrorKind::WouldBlock => {},\\n        Err(WaylandError::Io(err)) if err.kind() == io::ErrorKind::Interrupted => {},\\n        Err(err) => {\\n            log_error!(\"Error trying to flush the wayland display: {}\", err);\\n            return Err(wayland_to_calloop_error(err));\\n        },\\n    }\\n    Ok(())\\n}\\n'"
 
 # re-stamp checksums of every edited file
 sort -u "$V/.illumos-edited" | while read -r c f; do

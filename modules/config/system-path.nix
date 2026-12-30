@@ -20,14 +20,17 @@ let
   # `paths` here. `pkg ? <output>` guards packages that lack a given output (a
   # single-output slice has no `.debug`), so it is safe across the mixed set
   # (mk-userland-pkg packages carry a `debug` output; mk-src-pkg ones do not).
+  # NixOS merges defaultPackages into the system path after systemPackages (system-path.nix: corePackages ++
+  # defaultPackages), so a config can drop them by setting the list to [ ], as profiles/minimal.nix does.
+  allPackages = config.environment.systemPackages ++ config.environment.defaultPackages;
   extraOutputPaths =
-    config.environment.systemPackages
+    allPackages
     ++ lib.concatMap
       (pkg: lib.concatMap
         # isDerivation: an attr named like an output can be something else (cargoPkg's `man` install hook is a string)
         (o: lib.optional (pkg ? ${o} && lib.isDerivation pkg.${o}) pkg.${o})
         config.environment.extraOutputsToInstall)
-      config.environment.systemPackages;
+      allPackages;
 in
 {
   options.environment = {
@@ -41,6 +44,17 @@ in
       '';
     };
 
+    defaultPackages = mkOption {
+      type = types.listOf types.package;
+      default = [ ];
+      description = ''
+        Packages on every system's PATH that a running system does not strictly need (NixOS's
+        environment.defaultPackages: perl, rsync and strace there).  Merged into the system profile after
+        environment.systemPackages.  A minimal system sets it to [ ], as NixOS's profiles/minimal.nix does for the
+        minimal installation CD.
+      '';
+    };
+
     pathsToLink = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -48,6 +62,15 @@ in
         Subtrees of each package linked into the system profile. Prefixes match
         the leading path component(s) of a package's files (e.g. "/bin" links
         bin/*). Defaults cover binaries, libraries (both ABIs), and man/info.
+      '';
+    };
+
+    extraSetup = mkOption {
+      type = types.lines;
+      default = "";
+      description = ''
+        Shell fragments run in the composed system profile ($out) after the
+        merge (NixOS's environment.extraSetup): the man index, the info dir.
       '';
     };
 
@@ -80,6 +103,7 @@ in
       paths = extraOutputPaths;
       inherit (config.environment) pathsToLink extraOutputsToInstall;
       ignoreCollisions = true;
+      postBuild = config.environment.extraSetup;
     };
 
     # The base subtrees, as a definition rather than the option default, so a

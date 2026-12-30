@@ -1,0 +1,31 @@
+--- a/obsd_glue.c
++++ b/obsd_glue.c
+@@ -292,26 +292,12 @@
+ /* --------------------------------------------------------- bus_dma: STUB */
+ /* GEM DMA objects (drm_dmamem_alloc, dma_alloc_coherent, ttm_pool): R2,
+  * over ddi_dma_alloc_handle/ddi_dma_mem_alloc. Every create/alloc fails. */
+-int bus_dmamap_create(bus_dma_tag_t t, bus_size_t a, int b, bus_size_t c,
+-    bus_size_t d, int e, bus_dmamap_t *m)
+-{ (void) t; (void) a; (void) b; (void) c; (void) d; (void) e; *m = NULL;
+-  return (ENOTSUP); }
+-void bus_dmamap_destroy(bus_dma_tag_t t, bus_dmamap_t m) { (void) t; (void) m; }
+ int bus_dmamap_load(bus_dma_tag_t t, bus_dmamap_t m, void *b, bus_size_t s,
+     struct proc *p, int f)
+ { (void) t; (void) m; (void) b; (void) s; (void) p; (void) f;
+   return (ENOTSUP); }
+-int bus_dmamap_load_raw(bus_dma_tag_t t, bus_dmamap_t m,
+-    bus_dma_segment_t *sg, int n, bus_size_t s, int f)
+-{ (void) t; (void) m; (void) sg; (void) n; (void) s; (void) f;
+-  return (ENOTSUP); }
+-void bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t m) { (void) t; (void) m; }
+-int bus_dmamem_alloc(bus_dma_tag_t t, bus_size_t s, bus_size_t a,
+-    bus_size_t b, bus_dma_segment_t *sg, int n, int *r, int f)
+-{ (void) t; (void) s; (void) a; (void) b; (void) sg; (void) n; (void) r;
+-  (void) f; return (ENOTSUP); }
+-void bus_dmamem_free(bus_dma_tag_t t, bus_dma_segment_t *sg, int n)
+-{ (void) t; (void) sg; (void) n; }
++/* nouveau: create/destroy/load_raw/unload/dmamem_alloc/dmamem_free are
++ * port/nv_busdma.c's (port/obsd-compat-busdma.patch). */
+ int bus_dmamem_map(bus_dma_tag_t t, bus_dma_segment_t *sg, int n, size_t s,
+     caddr_t *k, int f)
+ { (void) t; (void) sg; (void) n; (void) s; (void) k; (void) f;

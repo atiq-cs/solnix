@@ -87,19 +87,29 @@
   # mk-illumos-component.nix + lib/build-env.nix. The slice still builds ON illumos;
   # naming the system as a literal is what lets a flake-native host EVALUATE it.
 , system ? "x86_64-solaris"
+  # The builder's PATH.  The bootstrap slices keep the host dirs (bootstrap-exempt.tsv's pslice marker names this exact
+  # value); the kernel slice passes store tools (default.nix kmodPath), as every drv outside the bootstrap set must.
+, path ? "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin"
+  # aarch64: the proto is LP64 only, with its 64-bit libraries in lib/ and usr/lib/ (lib/64 and usr/lib/64 are links to .).
+  # The builder is the x86 text with the 64-bit search dirs rewritten, so every x86 drv stays byte-identical.
+, aarch64 ? false
 }:
 
 let
+  x86Dirs64 = "lib/amd64 usr/lib/amd64 lib/fm/amd64 usr/lib/fm/amd64 lib/secure/amd64 usr/lib/secure/amd64 lib/svc/amd64 usr/lib/mps/amd64";
+  forArch = t: if !aarch64 then t else let new = builtins.replaceStrings [ x86Dirs64 ]
+      [ "lib usr/lib lib/fm usr/lib/fm lib/secure usr/lib/secure lib/svc usr/lib/mps" ] t; in
+    if new == t then throw "mk-proto-slice: the aarch64 rewrite found no x86 search dirs" else new;
   # NOTE Dep libs are reached through this slice's own per-ABI flat lib dirs
   # (symlinks), NOT by naming each dep lib dir in the RUNPATH: the .dynstr ceiling is
   # a measured HARD 511 chars and naming them blew it at 519. See the builder's
   # RUNPATH section for the measurement.
 in
 derivation {
-  inherit name;
+  inherit name; pname = name;
   inherit system;                    # arg (literal default), not currentSystem: elfdump/elfedit run ON illumos.
   builder = "/usr/bin/bash";
-  PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin:/sbin";
+  PATH = path;
 
   inherit gate elfedit elfdump;
   binsArg = builtins.concatStringsSep " " bins;
@@ -111,7 +121,7 @@ derivation {
   allowUnresolvedArg = builtins.concatStringsSep " " allowUnresolved;
   wantClosure = if closureRoots then "1" else "";
 
-  args = [ "-c" ''
+  args = [ "-c" (forArch ''
     set -eu
     G="$gate"
     mkdir -p "$out"
@@ -380,7 +390,10 @@ derivation {
       # string there overwrote that NEEDED and krtld then failed every symbol
       # (measured on boot: "specfs: undefined symbol ... cannot load module").
       # Only executables and shared objects (ET_EXEC 2, ET_DYN 3) are relocated.
-      [ "$(od -An -tu1 -j16 -N1 "$f" | tr -d ' ')" = 1 ] && continue
+      # Arithmetic compare, as elfclass(): illumos od prints "001", GNU od "1" (a string compare against 1 elfedited every
+      # module on an OI host with no /usr/gnu/bin/od, lixi11 2026-11-09). An unreadable e_type is not 1: the file gets relocated.
+      t=$(od -An -tu1 -j16 -N1 "$f" 2>/dev/null | tr -d ' \n')
+      [ "$t" -eq 1 ] 2>/dev/null && continue
       # unix itself is ET_EXEC with a .dynamic (it is linked against genunix); it
       # is loaded by the boot loader, never by ld.so.1, so no RUNPATH either.
       case "$f" in */platform/*/kernel/*|*/kernel/*/genunix) continue;; esac
@@ -433,5 +446,5 @@ derivation {
       "$(wc -l < "$out/.slice/unresolved.txt" | tr -d ' ')" "$pass" > "$out/.slice/summary"
     cat "$out/.slice/summary" >&2
     echo "=== slice $name -> $out ===" >&2
-  '' ];
+  '') ];
 }

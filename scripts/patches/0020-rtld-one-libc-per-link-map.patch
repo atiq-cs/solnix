@@ -1,0 +1,39 @@
+solnix: ld.so.1: a NEEDED libc.so.1 binds to the libc already on the link-map list.
+
+PROBLEM: a process whose libc is not the booted system's (an older binary after an upgrade, a build tool on an older
+builder) opens modules of the booted system (iconv converters, nss and PAM modules).  Their RUNPATH finds the booted
+system's libc.so.1, a different file, and ld.so.1 maps it beside the process's own: two libcs in one process, which
+illumos does not support, and the process dies.  0019 fixes the direction where the module set travels with libc; it
+cannot help a libc that predates it.
+
+FIX: in load_so(), a dependency named libc.so.1 by simple name, on a link-map list that already holds a libc.so.1, binds
+to that object instead of searching.  This enforces the one-libc rule that already holds by convention, and only for
+libc: every other library keeps its search rules.  A dlmopen(LM_ID_NEWLM) list starts empty and still loads a libc of
+its own.  A full path request (dlopen("/a/libc.so.1")) is not affected.
+diff --git a/usr/src/cmd/sgs/rtld/common/analyze.c b/usr/src/cmd/sgs/rtld/common/analyze.c
+index 77d6d6d2ea..66606d3314 100644
+--- a/usr/src/cmd/sgs/rtld/common/analyze.c
++++ b/usr/src/cmd/sgs/rtld/common/analyze.c
+@@ -2007,6 +2007,22 @@ load_so(Lm_list *lml, Aliste lmco, Rt_map *clmp, uint_t flags,
+ 		Spath_desc	sd = { search_rules, NULL, 0 };
+ 		Word		strhash = 0;
+ 		int		found = 0;
++		Rt_map		*libc;
++
++		/*
++		 * A process has one libc per link-map list.  A dependency on
++		 * libc.so.1 by simple name binds to the libc already on this
++		 * list, wherever the dependent's search path would otherwise
++		 * find one.  Without this, a module whose RUNPATH names a
++		 * different libc.so.1 than the one the process started with
++		 * (e.g. a converter from the booted system's /usr/lib/iconv
++		 * opened by a libc installed elsewhere) maps a second libc,
++		 * and the two fight over the process.  dlmopen(LM_ID_NEWLM)
++		 * creates a new list, which still gets a libc of its own.
++		 */
++		if ((strcmp(oname, MSG_ORIG(MSG_FIL_LIBC)) == 0) &&
++		    ((libc = is_so_loaded(lml, oname, NULL)) != NULL))
++			return (libc);
+ 
+ 		/*
+ 		 * Traverse the search path lists, creating full pathnames and

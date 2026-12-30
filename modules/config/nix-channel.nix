@@ -12,9 +12,8 @@
 #   its bootstrap is in no cache, so `nix-shell -p htop` against it can never work.
 #   The packages that DO build here are pkgs.solnix.*, so <nixpkgs> and <solnix>
 #   both resolve to the expression that returns them, and `nix-shell -p htop`
-#   finds solnix's htop. (nix-shell -p also needs pkgs.mkShell/runCommandCC from
-#   nixpkgs' stdenv; the expression does not have them, so -p is NOT expected to
-#   work yet -- measured, see docs/nixos-parity-audit.md.)
+#   finds solnix's htop. nix-shell -p also needs pkgs.runCommand and
+#   bashInteractive; default.nix gives it minimal ones (no compiler, no phases).
 # - The channel expression is IN the system closure (a store path, as NixOS's
 #   flake-built systems pin nixpkgs.flake.source), not a downloaded tarball, so
 #   NIX_PATH works with no network and matches the running generation. A root
@@ -35,14 +34,25 @@ let
   keepDocs = [ "registry" "registry/arch-manifest.tsv" "registry/real-derivations.tsv" ];
   keepScripts = [ "patches" "oi-cc-wrapper.sh" "oi-closure.sh" "oi-gate-slices.sh"
                   "oi-smf-gates.sh" "oi-world-slices.sh" "gate-c-hello.sh" ];
-  # The install-root flake, on the git host, at the SUPPORTED EDITION branch: so
-  # `solnix#tmux` gives the edition's build. It follows solnix.release (26.11, ...)
-  # and falls to the rolling `unstable` branch only for an unstable system.
+  # The install-root flake, on the git host, at the SUPPORTED EDITION branch. This
+  # is the reference a human reads and `nix flake update` advances to, and the
+  # fallback the registry uses when the generation's source copy is not known
+  # (solnix.revision == null, e.g. a tree with no .git and no flake-supplied rev).
   solnixFlake = {
     type = "git";
     url = "https://git.solnix.io/solnix.git";
     ref = if config.solnix.release == "unstable" then "unstable" else config.solnix.release;
   };
+  # The registry target that matches the RUNNING system: a store-path copy of the
+  # tree this generation was built from (channelSrc, below), named exactly as NixOS
+  # names nixpkgs.flake.source. `nix shell nixpkgs#x` and `nix-env -f '<nixpkgs>'`
+  # then resolve to THIS generation's package set with no network fetch, so they
+  # agree with the running system -- NixOS's nix.registry.nixpkgs.to = { type =
+  # "path"; path = cfg.source; } (misc/nixpkgs-flake.nix). The branch head (solnixFlake)
+  # cannot stand in: it advances only when a new image is cut, so it lags the image
+  # by weeks, and the image's own revision is not even reachable from the edition
+  # branch (the image is built from main), so a `rev` pin could not be fetched.
+  solnixSource = { type = "path"; path = channelSrc; };
   channelSrc = builtins.path {
     name = "solnix-channel";
     path = root;
@@ -115,18 +125,21 @@ in
   config = mkIf cfg.enable {
     system.build.solnixChannel = channelSrc;
 
-    # The `solnix` indirect flake ref: `nix ... solnix#<name>` resolves to the
-    # install-root flake (pkgs.solnix.<name>) served from git.solnix.io over
-    # anonymous-read HTTPS. The install root is solnix.git (it composes the full
-    # pkgs.solnix.* world; solnix-pkgs.git is only its bootstrap-overlay input).
-    nix.registry.solnix.to = lib.mkDefault solnixFlake;
+    # The `solnix` and `nixpkgs` indirect flake refs. `nix ... solnix#<name>` and
+    # `nix shell nixpkgs#<name>` resolve to the install-root flake (pkgs.solnix.<name>).
+    # Both point at a store-path copy of the tree THIS generation was built from
+    # (solnixSource), so they agree with the running system and need no network --
+    # NixOS's nix.registry.nixpkgs.to = nixpkgs.flake.source. When the build revision
+    # is unknown (solnix.revision == null: a flake with no rev, or a .git-less tree),
+    # there is no source to pin to, so the entries fall back to the edition branch on
+    # the git host (solnixFlake), anonymous-read HTTPS; that may lag the running system.
+    #
     # `nixpkgs` on solnix is solnix's package set, as NixOS points it at the system's
-    # own nixpkgs (nixos/modules/misc/nixpkgs-flake.nix: nix.registry.nixpkgs.to).
-    # So the NixOS manual's `nix shell nixpkgs#hello` installs solnix's hello. The
-    # solnix flake is a superset of nixpkgs' outputs (lib, legacyPackages for every
-    # system), so a third-party flake whose nixpkgs input resolves here still finds
-    # nixpkgs.lib and, on Linux/macOS, plain nixpkgs packages.
-    nix.registry.nixpkgs.to = lib.mkDefault solnixFlake;
+    # own nixpkgs. The solnix flake is a superset of nixpkgs' outputs (lib,
+    # legacyPackages for every system), so a third-party flake whose nixpkgs input
+    # resolves here still finds nixpkgs.lib and, on Linux/macOS, plain nixpkgs packages.
+    nix.registry.solnix.to = lib.mkDefault (if config.solnix.revision != null then solnixSource else solnixFlake);
+    nix.registry.nixpkgs.to = lib.mkDefault (if config.solnix.revision != null then solnixSource else solnixFlake);
 
     # NixOS: environment.sessionVariables.NIX_PATH = nix.nixPath, plus the
     # per-user channels first when the user has any.
@@ -143,18 +156,25 @@ in
     };
 
     # NixOS writes /root/.nix-channels with a tmpfiles `f` rule (create if
-    # absent, never overwrite). install-be does the same from this file.
+    # absent, never overwrite). install-be does the same from this file. Both
+    # names channelTree installs are subscribed: nix-channel --update replaces
+    # the whole channels profile with the subscribed channels, so a name left
+    # out here (the NixOS manual's `nixos`) vanishes at the first update.
     environment.generatedEtc."solnix/root-nix-channels" =
-      mkIf cfg.channel.enable "${config.system.defaultChannel} solnix\n";
+      mkIf cfg.channel.enable "${config.system.defaultChannel} nixos\n${config.system.defaultChannel} solnix\n";
 
     # nix-env -iA reads ~/.nix-defexpr, not NIX_PATH: its top-level attributes are
     # the channels in root's channels profile (~/.nix-defexpr/channels_root, which
     # nix creates for every user). NixOS puts the system's own nixpkgs there
     # (installer/cd-dvd/channel.nix's nix-channel-init, nixos-install's channel
     # copy), so `nix-env -iA nixos.hello` works before any nix-channel --update.
-    # The same here, once per system: install the channel expression into root's
-    # channels profile as `solnix`, so `nix-env -iA solnix.htop` works for root and
-    # every user. Never repeated, so an admin's nix-channel --update wins.
+    # The same here: install the channel expression into root's channels profile as
+    # `nixos` and `solnix`, so `nix-env -iA nixos.htop` works for root and every user.
+    # Unlike NixOS's downloaded channel, this one is the generation's own source copy,
+    # so it follows the generation: each start re-installs it while the profile still
+    # holds only a tree this service put there (the stamp marks the first install).
+    # nix-channel --update names its elements after the channels, so once an admin
+    # runs it, the service leaves the profile alone.
     smf.services.solnix-channel-init = mkIf cfg.channel.enable {
       enable = true;
       category = "system";
@@ -165,12 +185,16 @@ in
         #!/sbin/sh
         . /lib/svc/share/smf_include.sh
         stamp=/var/lib/solnix/did-channel-init
-        [ -e "$stamp" ] && exit $SMF_EXIT_OK
         P=/nix/var/nix/profiles/per-user/root
+        NE=${cfg.package}/bin/nix-env
+        if [ -e "$stamp" ]; then
+          [ "$($NE -p "$P/channels" -q 2>/dev/null)" = solnix-channel-tree ] || exit $SMF_EXIT_OK
+          [ "$($NE -p "$P/channels" -q --out-path --no-name 2>/dev/null)" = ${channelTree} ] && exit $SMF_EXIT_OK
+        fi
         mkdir -p "$P" /var/lib/solnix || exit $SMF_EXIT_ERR_FATAL
         # a channel is a directory named for the channel holding the expression
         # (nix-channel --update unpacks the same shape).
-        ${cfg.package}/bin/nix-env -p "$P/channels" -i ${channelTree} --quiet \
+        $NE -p "$P/channels" -i ${channelTree} --quiet \
           --option build-use-substitutes false 2>&1 || exit $SMF_EXIT_ERR_FATAL
         mkdir -p /root/.nix-defexpr && chmod 0700 /root/.nix-defexpr
         [ -h /root/.nix-defexpr/channels ] || ln -s "$P/channels" /root/.nix-defexpr/channels

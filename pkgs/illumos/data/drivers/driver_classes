@@ -11,7 +11,6 @@ ata	dada
 ata	scsi
 bcm_sata	scsi-self-identifying
 cpqary3	scsi
-cpqary3	scsi
 glm	scsi
 lmrc	scsi-self-identifying
 lsimega	scsi
@@ -26,7 +25,6 @@ pvscsi	scsi-self-identifying
 si3124	scsi-self-identifying
 skd	disk
 smartpqi	scsi-self-identifying
-smrt	scsi-self-identifying
 smrt	scsi-self-identifying
 vioscsi	scsi-self-identifying
 iscsi	scsi-self-identify

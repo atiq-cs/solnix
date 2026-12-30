@@ -2,15 +2,18 @@
 # option name (nixos/modules/services/desktop-managers/cosmic.nix). DEFAULT OFF.
 #
 # Like NixOS: the COSMIC packages go in the system closure (environment.systemPackages),
-# with the fonts COSMIC defaults to (Fira, Noto, Open Sans) and its icon themes, and the
+# with the fonts COSMIC defaults to (Fira, Noto, Open Sans; ./fonts.nix) and its icon themes, and the
 # greeter is cosmic-greeter under greetd (services.displayManager.cosmic-greeter). How
 # this departs from NixOS, and why (illumos has no systemd or logind):
 #   * SMF services instead of systemd units: greetd, cosmic-greeter-daemon, the
 #     system bus is illumos's own dbus service, and a seatd daemon (NixOS without logind).
-#   * PAM is illumos libpam: both services fall to the stock pam.conf "other" stack.
-#   * /dev/dri access follows illumos's logindevperm (the console user owns it).
-#   * no xdg-desktop-portal-cosmic (PipeWire + GStreamer). cosmic-settings-daemon is in, with its PipeWire
-#     audio backend gated off (no audio devices), as NixOS lists it in corePkgs.
+#   * PAM is illumos libpam: both services use the stock pam.conf "other" stack (plus gnome-keyring's
+#     greetd lines, ./pam.nix).
+#   * /dev/dri as NixOS: renderD* 0666 for everyone (minor_perm, modules/config/wireless-iwx.nix drmPerms);
+#     card* 0600 root, opened for the compositor by seatd (root) through libseat, as logind does on NixOS.
+#   * Sound is PipeWire + WirePlumber + pipewire-pulse
+#     (services.pipewire, ./pipewire.nix), on by default as NixOS's graphical-desktop.nix does, over the
+#     illumos audio(4I) OSS backend; cosmic-settings-daemon's audio server is its client.
 #   * the session does not start the cosmic-greeter screen locker (no logind Lock signal; cosmic-apps-src-fixup.py).
 #   * cosmic-store only if flatpak were available (as NixOS); it is not, so it is off.
 #
@@ -37,10 +40,10 @@ in
       ];
       description = "The COSMIC packages installed (NixOS: the core list plus the optional apps).";
     };
-    fonts = mkOption {
-      type = types.listOf types.package;
-      default = with s; [ fira-mono noto-sans noto-sans-mono open-sans dejavu-fonts liberation-fonts noto-fonts-color-emoji ];
-      description = "Fonts on the fontconfig path (NixOS: fonts.packages = [ fira noto-fonts open-sans ] + fonts.enableDefaultPackages).";
+    xwayland.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Xwayland support for the COSMIC compositor: X11 apps in the session (NixOS: the same option, default on).";
     };
     greeter = mkOption {
       type = types.bool;
@@ -56,6 +59,24 @@ in
       type = types.str;
       default = "/dev/dri/card0";
       description = "DRM node the compositor drives (COSMIC_RENDER_DEVICE / smithay's DRM backend).";
+    };
+    drmAllowDevices = mkOption {
+      type = types.listOf types.str;
+      default = if config.hardware.graphics.nvidia.drm || config.hardware.graphics.nvidia.driver == "nouveau"
+        then [ "card0" ] else [ ];
+      defaultText = lib.literalExpression
+        ''if config.hardware.graphics.nvidia.drm || config.hardware.graphics.nvidia.driver == "nouveau" then [ "card0" ] else [ ]'';
+      example = [ "card0" "card1" ];
+      description = ''
+        COSMIC_DRM_ALLOW_DEVICES for the greeter's and the session's cosmic-comp: the /dev/dri
+        nodes (bare names) the compositor may open; [ ] sets nothing, so it opens every card.
+        With nvidia.drm or the nouveau driver it is card0 only, so the desktop never holds
+        the dGPU's card1 and the dGPU stays off;
+        hardware.graphics.nvidia.extendDesktop (nvidia-drm) or .extendDesktopNouveau (nouveau)
+        adds card1 for the session (not the greeter).
+        cosmic-comp skips an unlisted card only if it resolves as a DRM node, which card1
+        does with nvidia-drm's minor fix (nvidia_drm_minor.h, the same build) and nouveau's.
+      '';
     };
   };
 

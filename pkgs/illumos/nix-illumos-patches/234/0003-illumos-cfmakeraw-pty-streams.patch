@@ -1,0 +1,50 @@
+Subject: illumos: supply cfmakeraw() and push STREAMS pty line modules
+
+illumos libc has no cfmakeraw(), so provide the standard BSD/glibc body. illumos
+pseudoterminal slaves are STREAMS devices: push ptem and ldterm before
+tcgetattr/tcsetattr, which fail EINVAL otherwise and abort every build.
+Forward port of solnix 224/0003 (the pty code is now openSlave() in
+derivation-builder.cc).
+--- a/src/libstore/unix/build/derivation-builder.cc
++++ b/src/libstore/unix/build/derivation-builder.cc
+@@ -45,6 +45,23 @@
+ #include "nix/util/strings.hh"
+ #include "nix/util/signals.hh"
+ 
++#ifdef __sun
++#  include <stropts.h>
++
++// illumos libc has no cfmakeraw(); supply the standard BSD/glibc body so the
++// build pseudoterminal can be put into raw mode.
++static void cfmakeraw(struct termios * t)
++{
++    t->c_iflag &= ~(IMAXBEL | IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
++    t->c_oflag &= ~OPOST;
++    t->c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
++    t->c_cflag &= ~(CSIZE | PARENB);
++    t->c_cflag |= CS8;
++    t->c_cc[VMIN] = 1;
++    t->c_cc[VTIME] = 0;
++}
++#endif
++
+ #include "store-config-private.hh"
+ #include "build/derivation-check.hh"
+ 
+@@ -972,6 +989,16 @@
+     if (!builderOut)
+         throw SysError("opening pseudoterminal slave");
+ 
++#ifdef __sun
++    // illumos pseudoterminal slaves are STREAMS devices; push the terminal
++    // line modules so that tcgetattr/tcsetattr succeed (they fail EINVAL
++    // otherwise).
++    if (ioctl(builderOut.get(), I_PUSH, "ptem") < 0)
++        throw SysError("pushing ptem module on pseudoterminal slave");
++    if (ioctl(builderOut.get(), I_PUSH, "ldterm") < 0)
++        throw SysError("pushing ldterm module on pseudoterminal slave");
++#endif
++
+     // Put the pt into raw mode to prevent \n -> \r\n translation.
+     struct termios term;
+     if (tcgetattr(builderOut.get(), &term))

@@ -19,6 +19,7 @@
  */
 
 #include "sbi.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -72,7 +73,7 @@ k3i2c_probe(unsigned long dtb, int live)
 
 	if (live) {
 		/* ISR read is a harmless status peek proving the block maps. */
-		unsigned int isr = *(volatile unsigned int *)(base + PXA_ISR);
+		unsigned int isr = mmio_read32(base + PXA_ISR);
 		sbi_console_puts("[k3i2c]   ISR=");
 		kputhex(isr);
 		sbi_console_puts("\n");

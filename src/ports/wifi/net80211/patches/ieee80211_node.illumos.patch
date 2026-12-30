@@ -1,6 +1,6 @@
 --- orig/ieee80211_node.c
 +++ build/ieee80211_node.c
-@@ -3378,9 +3378,10 @@
+@@ -3404,9 +3404,10 @@
  
  	/* Purge frames queued for transmission during DTIM. */
  	while ((m = mq_dequeue(&ic->ic_pwrsaveq)) != NULL) {

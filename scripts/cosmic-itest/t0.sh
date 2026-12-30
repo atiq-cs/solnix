@@ -61,10 +61,79 @@ if kstat -m ihid > /dev/null 2>&1; then
   [ "$p" -gt 0 ] && [ "$e" -eq 0 ] && r PASS touchpad-ihid "polls $p, errors 0" || r FAIL touchpad-ihid "polls $p errors $e"
 else r GAP touchpad-ihid "no ihid instance (hardware.touchpad.i2cHid off?)"; fi
 
+# 6b. precision touchpad (tpad4): ihid found the PTP collection, exports an evdev node linked as /dev/input/event*, and the
+# solnix libudev reports it with ID_INPUT_TOUCHPAD=1 (what cosmic-settings' Touchpad page and libinput ask). None of this
+# opens the node (an open switches the pad to multitouch mode), so it is safe while the touchpad is in use.
+# Negative controls: ITEST_TOUCHPAD_INPUT_DIR=/nonexistent (no node: touchpad no), ITEST_TOUCHPAD_KSTAT=<other module>.
+km=${ITEST_TOUCHPAD_KSTAT:-ihid}
+if kstat -p "$km:::input_mode" > /dev/null 2>&1 && [ -n "$(kstat -p "$km:::input_mode" 2>/dev/null)" ]; then
+  r PASS touchpad-ptp "$km: input_mode $(kstat -p "$km:::input_mode" | awk '{print $2}'), PTP contacts kstats present"
+elif kstat -m ihid > /dev/null 2>&1; then r FAIL touchpad-ptp "$km has no input_mode kstat: an ihid without PTP support"
+else r GAP touchpad-ptp "no ihid instance"; fi
+idir=${ITEST_TOUCHPAD_INPUT_DIR:-/dev/input}
+ev=$(ls "$idir"/event* 2>/dev/null | head -1)
+lu=$(ls /run/current-system/sw/lib/amd64/libudev.so.1 2>/dev/null)
+if [ -z "$ev" ]; then
+  kstat -m ihid > /dev/null 2>&1 && r FAIL touchpad-evdev-node "no $idir/event* (devlink.tab ddi_input:evdev rule?)" || r GAP touchpad-evdev-node "no ihid"
+else
+  t=$(rp "$ev"); case $t in *ihid@*:event) r PASS touchpad-evdev-node "$ev -> $t";; *) r FAIL touchpad-evdev-node "$ev -> $t (not ihid's event minor)";; esac
+fi
+if [ -n "$lu" ] && command -v udevtest > /dev/null 2>&1; then
+  LIBUDEV_SOLNIX_INPUT_DIR=$idir udevtest > /dev/null 2>&1 && r PASS touchpad-udev "libudev: ID_INPUT_TOUCHPAD=1 under $idir" \
+    || r FAIL touchpad-udev "libudev reports no touchpad under $idir"
+else r GAP touchpad-udev "no solnix libudev/udevtest in the system profile"; fi
+
 # 7. data the session needs: desktop entries and cursor themes reach sw/share
 a=$(ls /run/current-system/sw/share/applications/*.desktop 2>/dev/null | wc -l)
 [ "$a" -ge 50 ] && r PASS xdg-applications "$a desktop entries" || r FAIL xdg-applications "$a desktop entries (< 50)"
-ls /run/current-system/sw/share/applications/com.system76.CosmicTerm.desktop > /dev/null 2>&1 && r PASS cosmic-term-desktop "present" || r GAP cosmic-term-desktop "no CosmicTerm.desktop (held for the hash-B wave)"
+ls /run/current-system/sw/share/applications/com.system76.CosmicTerm.desktop > /dev/null 2>&1 && r PASS cosmic-term-desktop "present" || r FAIL cosmic-term-desktop "no CosmicTerm.desktop: COSMIC Terminal is not in the launcher"
+
+# 7a. default key bindings (desk7): cosmic-comp reads its shortcuts from share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/
+# defaults (data/keybindings.ron); without the file every default shortcut is unbound (BE 52: Alt+Tab did nothing). The
+# WindowSwitcher action must also map to cosmic-launcher's alt-tab mode (system_actions, cosmic-settings-daemon).
+sc=${ITEST_SHORTCUTS:-/run/current-system/sw/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1}
+if ! [ -f "$sc/defaults" ]; then r FAIL shortcuts-alt-tab "no $sc/defaults: no default shortcut is bound"
+elif ! grep -q 'modifiers: \[Alt\], key: "Tab"): System(WindowSwitcher)' "$sc/defaults"; then r FAIL shortcuts-alt-tab "Alt+Tab is not WindowSwitcher in $sc/defaults"
+elif ! grep -q 'WindowSwitcher: "cosmic-launcher alt-tab"' "$sc/system_actions" 2>/dev/null; then r FAIL shortcuts-alt-tab "WindowSwitcher does not run cosmic-launcher alt-tab ($sc/system_actions)"
+else r PASS shortcuts-alt-tab "Alt+Tab -> WindowSwitcher -> cosmic-launcher alt-tab"; fi
+
+# 7b. help on the desktop (help1): the man: URI handler is the default for x-scheme-handler/man, it refuses a URI that
+# is not a page name, and the launcher's man plugin answers "man ls" from the whatis index. Files only, no window.
+# Negative controls: ITEST_HELP_SHARE=<a share dir without the handler>, ITEST_HELP_PLUGIN=<a plugin.ron naming no plugin>.
+hs=${ITEST_HELP_SHARE:-/run/current-system/sw/share}
+d=$(HOME=/nonexistent XDG_DATA_HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent XDG_DATA_DIRS=$hs xdg-mime query default x-scheme-handler/man 2>/dev/null)
+c=$(SOLNIX_MAN_OPEN_PRINT=1 solnix-man-open 'man:printf(3c)' 2>&1); x=$(SOLNIX_MAN_OPEN_PRINT=1 solnix-man-open 'man:ls;id' 2>&1) && x=accepted
+if [ "$d" = solnix-man.desktop ] && [ "$c" = "man -s 3c printf" ] && [ "$x" != accepted ]; then r PASS help-man-uri "x-scheme-handler/man -> $d"
+else r FAIL help-man-uri "default '${d:-none}' in $hs, 'man:printf(3c)' -> '$c', 'man:ls;id' $([ "$x" = accepted ] && echo ACCEPTED || echo refused)"; fi
+pr=${ITEST_HELP_PLUGIN:-/etc/pop-launcher/plugins/man/plugin.ron}; pb=$(sed -n 's/.*path: "\(.*\)".*/\1/p' "$pr" 2>/dev/null)
+po=$([ -x "$pb" ] && printf '{"Search":"man ls"}\n"Exit"\n' | "$pb" 2>/dev/null)
+echo "$po" | grep -q '"name":"ls(1)' && r PASS help-launcher-man "$pr answers 'man ls'" || r FAIL help-launcher-man "plugin '${pb:-none}' from $pr: ${po:-no answer}"
+[ -e /run/current-system/sw/share/applications/solnix-manual.desktop ] && r PASS help-manual-entry "Solnix Manual desktop entry" \
+  || r FAIL help-manual-entry "no solnix-manual.desktop"
+
+# 7c. accounts: cosmic-settings' Users page and cosmic-greeter list every passwd uid in login.defs' UID_MIN..UID_MAX
+# (1000..60000 when the file is missing). None of those may be a system account (no-login shell or /var/empty home).
+# Negative control: ITEST_LOGINDEFS=/nonexistent (cosmic-settings' fallback range takes in nixbld 30001+).
+ld=${ITEST_LOGINDEFS:-/etc/login.defs}
+lo=$(awk '$1=="UID_MIN"{print $2}' "$ld" 2>/dev/null); hi=$(awk '$1=="UID_MAX"{print $2}' "$ld" 2>/dev/null)
+sa=$(getent passwd | awk -F: -v lo="${lo:-1000}" -v hi="${hi:-60000}" '$3>=lo && $3<=hi && ($7~/(false|nologin)$/ || $6=="/var/empty"){printf " %s", $1}')
+[ -z "$sa" ] && r PASS users-uid-range "no system account in ${lo:-1000}..${hi:-60000} ($ld)" \
+  || r FAIL users-uid-range "system accounts in ${lo:-1000}..${hi:-60000} ($ld):$(echo $sa | cut -c1-80)"
+
+# 7d. accounts: Settings > Users shows a user as Administrator iff org.freedesktop.Accounts says AccountType 1. Every user
+# with the Primary Administrator profile in user_attr must get 1 from solnix-accounts (services.solnix-accounts).
+# Without the service the page falls back to the group sudo and shows nobody as an administrator.
+# Negative control: ITEST_ACCOUNTS_DEST=<a name nobody owns> (the bus answers ServiceUnknown, as with no service).
+ad=${ITEST_ACCOUNTS_DEST:-org.freedesktop.Accounts}
+pa=$(awk -F: '!/^#/ && $5 ~ /(^|;)profiles=([^;]*,)?Primary Administrator(,|;|$)/ {print $1}' /etc/user_attr 2>/dev/null)
+if [ -z "$pa" ]; then r SKIP users-admin "no Primary Administrator user in /etc/user_attr"
+else bad= ok=
+  for u in $pa; do id=$(getent passwd "$u" | cut -d: -f3); [ -n "$id" ] || continue
+    t=$(dbus-send --system --print-reply --dest="$ad" "/org/freedesktop/Accounts/User$id" org.freedesktop.DBus.Properties.Get \
+        string:org.freedesktop.Accounts.User string:AccountType 2>&1 | awk '/int32/{print $NF}')
+    [ "$t" = 1 ] && ok="$ok $u" || bad="$bad $u(${t:-no answer})"; done
+  [ -z "$bad" ] && [ -n "$ok" ] && r PASS users-admin "AccountType 1 from $ad:$ok" || r FAIL users-admin "not administrator in Settings > Users:$bad (services.solnix-accounts)"
+fi
 
 # 8. integrations not present yet (GAP rows from docs/cosmic-illumos-integration-tests.md section 7)
 for g in pipewire:audio-server upower:battery NetworkManager:network-applet bluetoothd:bluetooth xdg-desktop-portal:portal; do

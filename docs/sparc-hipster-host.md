@@ -26,3 +26,28 @@ Harvested → `artifacts/sparc-toolchain/sparc-sysroot-hipster.tar.zst` (28 MB, 
 ## Next
 - Wire the Hipster sysroot into a cross-gcc → launch the SPARC userland cross-build front on the x86 fleet (analog of aa-xbuild).
 - Use `sun` for a native smoke-build (prove a real package compiles+links native) + day-1 validation.
+
+## Builder loop: local nix config prerequisites (verified 2026-12-23)
+The queue builder (`modules/config/community/solnix-builder.sh`, run on sun from
+`~/solnix-builder.sh` via `~/sun-builder-env.sh`) calls `nix eval` and `nix build`
+without passing experimental-feature flags: it relies on the host nix.conf, exactly
+as a provisioned solnix host does.  sun's bootstrap nix lives at `/nix/nix-tools224`
+(standalone 2.24.15 relocatable tarball, not a store path) and reads
+`/nix/nix-tools224/etc/nix/nix.conf`.  That file must carry the same two settings
+every solnix host has, or the loop declines every job:
+
+- `experimental-features = nix-command flakes`.  Without it every `nix eval` fails
+  with "experimental Nix feature 'nix-command' is disabled", so the loop cannot
+  resolve a single attr and declines each tick with "no packages.sparcv9-solaris
+  attr ... evaluates to <out>".  A hand-placed bootstrap nix.conf has silently
+  lacked this line.
+- `system = sparcv9-solaris`.  The flake's sparcv9 derivations declare
+  `system = sparcv9-solaris` (and `BUILDER_SYSTEM=sparcv9-solaris`); a nix.conf that
+  says `sparc64-solaris` cannot realise them locally (no match, and no
+  `extra-platforms`).  The kernel reports sparcv9 (isainfo -k), so sparcv9-solaris
+  is the correct canonical name.
+
+With both set, eval and the dry run succeed.  What remains is the publish side: the
+sparcv9 recipe outs are not yet served (cache.solnix.io returns 404 for them), so
+the rebuild-to-attest path has no served NAR to compare against, and first-publish
+needs the host's key enrolled at publish tier.  That axis is tracked separately.

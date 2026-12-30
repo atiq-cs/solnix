@@ -43,6 +43,7 @@
 , libcSlice        # the existing pkgs.illumos.libc slice (C runtime, both ABIs)
 , rtldSlice        # the existing pkgs.illumos.rtld slice (ld.so.1 + its libs)
 , externalLibs     # LIST of from-source libs (zlib, libxml2) for the SMF stack's non-proto edges
+, kernelTools ? { }  # the kernel slice's store tools: { path; elfdump; elfedit; } (mk-proto-slice args); { } = the host's
 }:
 
 let
@@ -193,7 +194,7 @@ rec {
       # ⚠️ passmgmt is at usr/lib/passmgmt in the proto, NOT usr/sbin/passmgmt
       # (measured; the usr/sbin guess failed the slice build). useradd execs it.
       "usr/lib/passmgmt"
-      # roles are the illumos analog of the wheel group; dixi.nix uses RBAC
+      # roles are the illumos analog of the wheel group; a host configuration uses RBAC
       "usr/sbin/roleadd" "usr/sbin/rolemod" "usr/sbin/roledel"
     ];
   };
@@ -290,7 +291,7 @@ rec {
   # The trees come from kernelTree (the non-DEBUG kernel derivation), not the gate
   # proto, whose kernel is DEBUG. All three module trees switch together
   # (docs/design-make-be.md gotcha #5: one DEBUG-ness for every module tree).
-  kernel = mkSlice {
+  kernel = mkSlice (kernelTools // {
     gate = kernelTree;
     name = "illumos-kernel";
     bins = [ ];
@@ -301,5 +302,5 @@ rec {
       "boot"                    # loader.efi / gptzfsboot / forth files
       "usr/kernel"              # the /usr/kernel module tree (modpath's third entry)
     ];
-  };
+  });
 }

@@ -1,0 +1,26 @@
+solnix: sed: -i replaces a symbolic link with a regular file.
+
+PROBLEM: `sed -i` is meant to refuse anything that is not a regular file, but mf_fgets() tests
+`!(sb.st_mode & S_IFREG)` after lstat(2).  S_IFREG is not a single bit: S_IFLNK (0120000) and S_IFSOCK (0140000)
+contain S_IFREG's bit (0100000), so a symbolic link passes.  sed then writes the edited text of the link's target to
+a temporary file, gives it the link's lstat() mode (0777), and renames it over the link: the link becomes a regular,
+world-writable file and its target is unchanged.  A root `sed -i ... /dev/null` replaced /dev/null this way on a
+build host (2026-11-28).
+
+FIX: test S_ISREG(sb.st_mode), as FreeBSD's sed (which ours derives from) does.  A regular file is edited as before.
+
+SOURCE: for upstream; the illumos issue is not filed yet.  Carried here until it is integrated upstream.  Drop at the
+pin bump that integrates it.  Userland only (usr/src/cmd/sed), so gate.nix takes it and kernel-nd does not.
+
+diff --git a/usr/src/cmd/sed/main.c b/usr/src/cmd/sed/main.c
+--- a/usr/src/cmd/sed/main.c
++++ b/usr/src/cmd/sed/main.c
+@@ -403,7 +403,7 @@
+ 			(void) strlcpy(dn, fname, sizeof (dn));
+ 			if (lstat(fname, &sb) != 0)
+ 				err(1, "%s", fname);
+-			if (!(sb.st_mode & S_IFREG))
++			if (!S_ISREG(sb.st_mode))
+ 				fatal(_("in-place editing only "
+ 				    "works for regular files"));
+ 			if (*inplace != '\0') {

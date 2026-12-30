@@ -40,6 +40,9 @@
       # x86_64-unknown-solaris2.11); "illumos" is branding at the attribute layer.
       # See docs/design-nixpkgs-illumos.md §1.
       solnixSystems = [ "x86_64-solaris" ];
+      # meta (description, license, mainProgram) by pname, for the packages.* sets below: the x86 set's lifted and seed
+      # attrs and the aarch64 and sparcv9 sets do not come through lib/host-pkgs.nix, which adds it to pkgs.solnix.
+      pkgMeta = import ./pkgs/illumos/meta;
 
       # The systems a solnix image can be *built from*. Native illumos building
       # (the only place pkgs.illumos.* realise) is the host; cross-from-Linux is
@@ -188,6 +191,42 @@
           modules = [ ./configurations/cloud-ec2.nix ];
         };
 
+        # nvidia-zone test system (cloud-ec2 + an lx zone with NVIDIA's unfree userspace). Test-only: no image builds it.
+        nvidia-zone-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/nvidia-zone-test.nix ];
+        };
+
+        # The aarch64 public-cloud role: cloud-ec2.nix on the aarch64 set (Graviton, UEFI). The toplevel the aarch64 EC2
+        # raw image is built from (docs/aarch64-ec2-image.md).
+        cloud-ec2-aarch64 = solnixSystem {
+          system = "aarch64-solaris";
+          pkgs = mkPkgs { system = "aarch64-solaris"; };
+          modules = [ ./configurations/cloud-ec2.nix ];
+        };
+
+        # LX-4 test system (cloud-ec2 + an lx zone and a native zone). Test-only: no image builds it.
+        lx4-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/lx4-test.nix ];
+        };
+
+        # lx apps test system (cloud-ec2 + the lx apps zone with two Linux apps). Test-only: no image builds it.
+        lx-apps-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/lx-apps-test.nix ];
+        };
+
+        # fprintd test system (cloud-ec2 + services.fprintd and greetd's fprintAuth). Test-only: no image builds it.
+        fprintd-test = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/fprintd-test.nix ];
+        };
+
         # The PostgreSQL build-farm animal + dev host role (base + pgfarm).
         # This is what an installer selects for that machine.
         pgfarm = solnixSystem {
@@ -226,6 +265,32 @@
           modules = [ ./configurations/installer-live.nix ];
         };
 
+        # The wired/cloud edition: installer / installer-live without the wifi
+        # and GPU modules, so it builds on a solnix host (no perl or OI gcc in
+        # its kernel tree). See configurations/installer-wired.nix.
+        installer-wired = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer.nix ./configurations/installer-wired.nix ];
+        };
+        # The graphical installer media: installer-gui = the media store side (COSMIC + cosmonaut-installer),
+        # installer-live-gui = the ramdisk (installer-live + solnix-gui-start + the installer's daemon).
+        installer-gui = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer-gui.nix ];
+        };
+        installer-live-gui = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer-live-gui.nix ];
+        };
+        installer-live-wired = solnixSystem {
+          system = "x86_64-solaris";
+          pkgs = mkPkgs { };
+          modules = [ ./configurations/installer-live.nix ./configurations/installer-wired.nix ];
+        };
+
         # installer-live + a diagnostic agent (stick log, LAN stream, halt on
         # panic) for chasing an unexplained reboot on real hardware.
         # See configurations/installer-x1ediag.nix.
@@ -260,22 +325,55 @@
         # cached and starter are store-path imports (builtins.storePath /
         # fetchClosure), not builds, and fetchClosure needs an experimental feature
         # whose absence tryEval cannot catch, so they are named and dropped first.
-        x86_64-solaris = lib.filterAttrs (_: v:
+        # plus the seed rung (lib/host-pkgs.nix seedPkgs: the buildTools = [ ] instance every x86 build stands on) under its served
+        # row pnames (<pname>-seed, illumos-userland-seed, seed-tar-alias, solnix-seed-build-tools, gcc-wrapper-seed), so the
+        # builder's drv_for (packages.<system>.<pname>) finds a seed row's derivation (wave6t: none did; the served -seed rows were
+        # rowed by out only). Never over an existing name.
+        x86_64-solaris = let p = mkPkgs { }; s = p.seedPkgs;
+            seedRows = {
+              zlib-seed = s.zlib; libxml2-seed = s.libxml2; nspr-seed = s.nspr; nss-seed = s.nss; illumos-userland-seed = s.world;
+              coreutils-seed = s.coreutils; findutils-seed = s.findutils; gnused-seed = s.gnused; gnugrep-seed = s.gnugrep;
+              gnutar-seed = s.gnutar; gzip-seed = s.gzip; gnumake-seed = s.gnumake; gnupatch-seed = s.gnupatch; xz-seed = s.xz;
+              binutils-seed = s.binutils; perl-seed = s.perl; bash-seed = s.bash; gcc-wrapper-seed = s.gccWrapper;
+              seed-tar-alias = s.seedTarAlias; solnix-seed-build-tools = s.seedBuildTools;
+              # the proto ld's 0011 check (pkgs/illumos/ld-reloc-order.sh): nothing references it, so only its own row builds it
+              ld-reloc-order = s.ldRelocOrder;
+              # the system world's served pname is illumos-userland (the attr is `world`): drv_for looks up the pname (wave6u, piece 2)
+              illumos-userland = p.solnix.world;
+            };
+            # served row pnames that are not top-level attrs (wave6v, W2: drv_for MISSed 28 of 172 rows), as aarch64 below:
+            # the nix chain's members (never over an existing name), hostname-f, illumos-vi; and two names whose served row
+            # is another drv than the attr was: nix = nixSrc 2.24.15 (the attr was the /nix-tools ingest, which does not
+            # evaluate purely), meson = 1.10.2 (served row; graphics' 1.4.2 moves to meson_1_4). aarch64 has both already.
+            lifted = removeAttrs p.solnix.nixChain [ "curlForNix" "nix" ];
+            # illumos-early: the early-boot slice's served pname (attr early; drv_for MISSed its W3a row, wave6w)
+            renamed = { hostname-f = p.solnix.hostname; illumos-vi = p.solnix.vi; nix = p.solnix.nixSrc; illumos-early = p.solnix.early;
+                        meson = p.solnix.meson_1_10; meson_1_4 = p.solnix.meson; };
+          in pkgMeta.withMetaSet (lib.filterAttrs (_: v:
           let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
-          (removeAttrs (mkPkgs { }).solnix [ "cached" "starter" ]);
+          (lifted // seedRows // removeAttrs p.solnix [ "cached" "starter" "ldRelocOrder" ] // renamed));   # ldRelocOrder: the seed's row checks the one ld
         # the native aarch64 set (pkgs/illumos/aarch64; lib/host-pkgs.nix uses the same import), for drv_for on dixa. The
         # served aarch64 rows include the nix chain and gate pieces that live only in nested sets (srcPkgs, nixChain): they
-        # are lifted to the top, never over an existing name (sqlite: top is 3.50.4, nixChain's 3.46.1 stays nested), plus
+        # are lifted to the top, never over an existing name (sqlite: one 3.50.4, which nixChain links too), plus
         # the served pnames that differ from the attr (hostname-f, illumos-gate-libs(-home)). solnix-builder.sh finds an
         # attr by pname, its _ form or camelCase (gcc-wrapper -> gccWrapper).
-        aarch64-solaris = let a = import ./pkgs/illumos/aarch64 { system = "aarch64-solaris"; }; in lib.filterAttrs (_: v:
+        aarch64-solaris = let a = import ./pkgs/illumos/aarch64 { system = "aarch64-solaris"; }; in pkgMeta.withMetaSet (lib.filterAttrs (_: v:
           let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
-          (a.srcPkgs.nixChain // a.srcPkgs // removeAttrs a [ "systemToplevel" ]
-           // { hostname-f = a.hostname; illumos-gate-libs = a.gateLibs; illumos-gate-libs-home = a.world; });
-      } // lib.genAttrs buildSystems (_buildSystem: {
+          (removeAttrs a.srcPkgs.nixChain [ "curlForNix" ] // a.srcPkgs // removeAttrs a [ "systemToplevel" ]
+           // { hostname-f = a.hostname; illumos-gate-libs = a.gateLibs; illumos-gate-libs-home = a.homePkgs.world; }));
+        # the native sparcv9 set (pkgs/illumos/sparcv9: lixu, sun's zone), for drv_for on lixu: the libc slice and the seed zlib so far
+        sparcv9-solaris = pkgMeta.withMetaSet (lib.filterAttrs (_: v: let r = builtins.tryEval (lib.isDerivation v); in r.success && r.value)
+          (import ./pkgs/illumos/sparcv9 { system = "sparcv9-solaris"; }));
+      } // lib.genAttrs buildSystems (buildSystem: {
+        # The RISC-V port's kernel, cross-built from src/riscv/uts with the host nixpkgs' gcc.
+        riscv64Kernel = import ./pkgs/illumos/riscv64/kernel.nix {
+          pkgs = nixpkgs-host.legacyPackages.${buildSystem};
+        };
+
         # the full system closure (T2.8); realise on the illumos host.
         baseToplevel = self.solnixConfigurations.base.config.system.build.toplevel;
         cloudEc2Toplevel = self.solnixConfigurations.cloud-ec2.config.system.build.toplevel;
+        cloudEc2Aarch64Toplevel = self.solnixConfigurations.cloud-ec2-aarch64.config.system.build.toplevel;
         pgfarmToplevel = self.solnixConfigurations.pgfarm.config.system.build.toplevel;
         # arnold (formerly dixi): the maintainer's X1 Extreme Gen 1. Same eval-split caveat as the others --
         # this EVALUATES here and only BUILDS on the illumos host, because the gate
@@ -285,6 +383,10 @@
         installerToplevel = self.solnixConfigurations.installer.config.system.build.toplevel;
         installerLiveToplevel = self.solnixConfigurations.installer-live.config.system.build.toplevel;
         installerX1ediagToplevel = self.solnixConfigurations.installer-x1ediag.config.system.build.toplevel;
+        installerWiredToplevel = self.solnixConfigurations.installer-wired.config.system.build.toplevel;
+        installerLiveWiredToplevel = self.solnixConfigurations.installer-live-wired.config.system.build.toplevel;
+        installerGuiToplevel = self.solnixConfigurations.installer-gui.config.system.build.toplevel;
+        installerLiveGuiToplevel = self.solnixConfigurations.installer-live-gui.config.system.build.toplevel;
 
         # The pgfarm role's generated artifacts ALONE (build-farm.conf, the
         # run_build.pl driver, the setup oneshot). These are plain text/script
@@ -297,7 +399,15 @@
         pgfarmSetup = self.solnixConfigurations.pgfarm.config.solnix.pgfarm.setup;
       });
 
-      # devShells: the build/ops toolchain used to DRIVE solnix builds from a
+      # The RISC-V kernel's qemu boot test, and the negative control that shows the test can fail.
+      # NB: it boots one hart.  SMP is not covered and is not healthy; see the note in
+      # pkgs/illumos/riscv64/kernel.nix.
+      checks = lib.genAttrs buildSystems (buildSystem:
+        let tests = self.packages.${buildSystem}.riscv64Kernel.tests; in {
+          riscv64KernelBootSmp1 = tests.bootSmp1;
+          riscv64KernelBootSmp1Negative = tests.bootSmp1Negative;
+        });
+
       # flake-capable host (this is what `.envrc`'s `use flake` loads). Not the
       # target userland (that's x86_64-solaris) — just host-side tools: nix,
       # git, plus the cache publish/verify deps (sops, awscli2) and ISO tooling.

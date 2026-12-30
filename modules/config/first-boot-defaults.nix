@@ -40,15 +40,28 @@ in
         addresses, so other lookups never wait on it. The mdnsd firewall port (UDP 5353) opens with it.
       '';
     };
-    ntpServer = lib.mkOption {
-      type = lib.types.str; default = "169.254.169.123";
-      description = "NTP source. EC2 provides a link-local NTP at 169.254.169.123.";
+    extraNtpServers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = lib.literalExpression ''[ "server 169.254.169.123" ]'';
+      description = ''
+        Extra NTP source lines prepended to /etc/inet/ntp.conf, in OpenNTPD's
+        ntpd.conf(5) syntax (one directive per line, e.g. "server
+        169.254.169.123" or "server time.cloudflare.com"). The public pool
+        (servers 0/1.pool.ntp.org) is ALWAYS appended, so a host keeps time on
+        any network. EC2/cloud hosts add the link-local source here
+        (configurations/cloud-ec2.nix): it is the right source on EC2 but is
+        unreachable off-EC2, so it is not a default a laptop would carry.
+      '';
     };
   };
 
   config = lib.mkIf cfg.enable {
     solnix.defaults.enableStockServices = lib.mkIf cfg.mdns [ "network/dns/multicast" ];
     solnix.firewall.allowedUDPPorts = lib.mkIf cfg.mdns [ 5353 ];
+    # Run the NTP daemon by default (modules/config/ntp.nix): a finished OS keeps
+    # time. mkDefault so a host that wants no time-sync can turn it off.
+    services.ntp.enable = lib.mkDefault true;
     # 1+2. Timezone + locale via /etc/default/init (read by init + login for TZ/LANG).
     environment.generatedEtc."default/init" = ''
       TZ=${cfg.timeZone}
@@ -76,28 +89,33 @@ in
         admin (root):        pfexec <cmd>   (or: sudo <cmd>)
         docs:                https://solnix.io
 
-    '' + lib.optionalString config.solnix.privacy.enable (builtins.readFile ./community/motd.txt + "\n");   # handoff 2026-10-28 section 1
+    '' + lib.optionalString (!config.solnix.community.enable) (builtins.readFile ./community/motd.txt + "\n");   # handoff 2026-10-28 section 1
 
-    # 6. Nix GC + store optimise so /nix doesn't grow unbounded (NixOS weekly-GC analog).
+    # 6. Nix GC so /nix doesn't grow unbounded (NixOS weekly-GC analog).
+    # auto-optimise-store stays false, NixOS's default: with it on, identical files in the store share an inode, and a builder that
+    # copies a store input with tar or cp -a and then edits one name per file edits them all (wave7: the world's usr/bin/ps and
+    # usr/ucb/ps got one RUNPATH, so an out depended on the building host's nix.conf). `nix-store --optimise` still works on demand.
     nix.settings = {
-      auto-optimise-store = lib.mkDefault true;
+      auto-optimise-store = lib.mkDefault false;
       min-free = lib.mkDefault (128 * 1024 * 1024);   # start GC under 128MB free
       max-free = lib.mkDefault (1024 * 1024 * 1024);   # free up to 1GB
     };
 
-    # 3. NTP config (svc:/network/ntp reads /etc/inet/ntp.conf). EC2 provides a
-    # link-local NTP source at 169.254.169.123; fall back to the pool.
-    environment.generatedEtc."inet/ntp.conf" = ''
-      server ${cfg.ntpServer} iburst
-      server 0.pool.ntp.org iburst
-      server 1.pool.ntp.org iburst
-      driftfile /var/ntp/ntp.drift
-    '';
+    # 3. NTP config, in OpenNTPD's ntpd.conf(5) syntax (modules/config/ntp.nix
+    # runs the daemon, pointed here with `ntpd -f /etc/inet/ntp.conf`). The
+    # public pool is always present, so a host on any network keeps time;
+    # extraNtpServers (EC2's link-local) go first. OpenNTPD has no `iburst` (it
+    # does its own fast startup) and no `driftfile` directive (drift lives at
+    # the compile-time /var/db/ntpd.drift); those classic-ntpd lines were
+    # silently wrong under a daemon that never ran.
+    environment.generatedEtc."inet/ntp.conf" =
+      lib.concatMapStrings (s: s + "\n")
+        (cfg.extraNtpServers ++ [ "servers 0.pool.ntp.org" "servers 1.pool.ntp.org" ]);
 
     # 7. log rotation: none here. An /etc/logadm.d/solnix.conf was generated until cosmic8 (2026-11-01), with rules for
     # /var/cores/core.* and /var/log/solnix.log. Neither ever ran: logadm reads only /etc/logadm.conf, and logadm-upgrade
     # merges a logadm.d file only when it is a regular -r--r--r-- root:sys file, which a generated-etc link is not
-    # (`logadm -n -v` on lixi listed neither). Nothing writes /var/log/solnix.log. Cores: solnix-core-prune (coreadm.nix).
+    # (`logadm -n -v` on the X1 Extreme Gen 5 listed neither). Nothing writes /var/log/solnix.log. Cores: solnix-core-prune (coreadm.nix).
 
     # 8. nsswitch — hosts: files dns, plus mdns only with solnix.defaults.mdns (mdnsd running; no mdnsd -> slow lookups).
     environment.generatedEtc."nsswitch.conf" = ''
@@ -127,7 +145,9 @@ in
     # 10. /etc/bashrc — a pleasant interactive shell (umask, PS1, common aliases).
     # Sourced by interactive bash; ksh users get the login env from profile.d.
     environment.generatedEtc."bashrc" = ''
-      # solnix interactive bash defaults
+      # solnix bash defaults. bash reads this for every shell (SYS_BASHRC + SSH_SOURCE_BASHRC, as NixOS), so a
+      # non-interactive `ssh host cmd` gets the login environment (PATH, MANPATH, INFOPATH) before the $PS1 return.
+      [ -r /etc/profile.d/solnix-env.sh ] && . /etc/profile.d/solnix-env.sh
       umask 022
       [ -z "$PS1" ] && return
       PS1='\u@\h:\w\$ '
@@ -137,9 +157,9 @@ in
     '';
 
     # 3+7 (SMF): stock base-OS services go in solnix.defaults.enableStockServices, which
-    # the site profile enables (ipfilter: modules/config/firewall.nix). Until 2026-10-30
-    # nothing read the option, so neither ipfilter nor ntp was ever enabled. ntp is NOT
-    # listed: the world has no ntpd and no network/ntp manifest (measured on dixi), so
-    # enabling it would only make svccfg warn. No NTP client runs until one is packaged.
+    # the site profile enables (ipfilter: modules/config/firewall.nix). The NTP client is
+    # NOT a stock service -- the illumos gate ships no ntpd and no network/ntp manifest -- so
+    # modules/config/ntp.nix packages OpenNTPD and declares its own svc:/network/ntp, reading
+    # the /etc/inet/ntp.conf generated above. ipfilter still routes through enableStockServices.
   };
 }

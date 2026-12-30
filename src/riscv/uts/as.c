@@ -44,6 +44,9 @@ extern void page_free(unsigned long pa);
 /* vm_page.c: real page allocator (returns a zeroed identity-mapped phys page). */
 extern unsigned long page_alloc(void);
 
+/* cmo.c: local + remote fence.i after writing instructions. */
+extern void sync_icache(void *addr, unsigned long len);
+
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
 
@@ -324,6 +327,18 @@ as_map(as_t *as, unsigned long va, unsigned long len, const void *data,
 			}
 		}
 
+		/*
+		 * The page may have held code some hart already ran, so an
+		 * executable page needs an I-cache sync before user mode can
+		 * fetch from it.
+		 *
+		 * shortcut: one SBI remote fence.i per executable page on every
+		 * exec; upgrade to Linux's lazy per-mm flush (a per-AS "icache
+		 * stale" hart mask, fence.i when the AS next runs on that hart)
+		 * once exec cost shows up in a profile.
+		 */
+		if (perm & PTE_X)
+			sync_icache((void *)pa, PAGESIZE);
 		hat_as_map(as->a_root, p, pa, perm);
 		as->a_npages++;
 	}
@@ -373,6 +388,8 @@ as_copy_leaf(void *arg, unsigned long va, unsigned long pa, unsigned long perm)
 	dst = (unsigned char *)npa;
 	for (i = 0; i < PAGESIZE; i++)
 		dst[i] = src[i];
+	if (perm & PTE_X)
+		sync_icache((void *)npa, PAGESIZE);
 	hat_as_map(c->dst->a_root, va, npa, perm);
 	c->dst->a_npages++;
 }

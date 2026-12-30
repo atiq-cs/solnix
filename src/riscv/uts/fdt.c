@@ -983,6 +983,38 @@ fdt_find_compatible(unsigned long dtb, const char *pfx)
 }
 
 /*
+ * fdt_find_node_named -- the struct-block offset of the first node whose name
+ * starts with `pfx', or FDT_NONE. cmo_init uses "cpu@" to reach cpu@0: a
+ * compatible search for "riscv" matches the root's "riscv-virtio" first.
+ */
+fdt_node_t
+fdt_find_node_named(unsigned long dtb, const char *pfx)
+{
+	const unsigned char *stru, *strs, *p;
+
+	stru = fdt_struct(dtb, &strs);
+	if (stru == 0)
+		return (FDT_NONE);
+	p = stru;
+	for (;;) {
+		unsigned int tok = be32(p);
+		long here = (long)(p - stru);
+
+		p += 4;
+		if (tok == FDT_BEGIN_NODE) {
+			if (name_prefix((const char *)p, pfx))
+				return (here);
+			p = fdt_skip_name(p);
+		} else if (tok == FDT_PROP) {
+			p += 8 + ((be32(p) + 3) & ~3U);
+		} else if (tok != FDT_END_NODE && tok != FDT_NOP) {
+			break;
+		}
+	}
+	return (FDT_NONE);
+}
+
+/*
  * fdt_node_prop -- locate property `name' on the node at `node_off'. On
  * success returns 1 and sets *data to the property bytes and *len to its
  * length. Only scans the node's OWN properties (stops at the first child
@@ -1049,6 +1081,31 @@ fdt_node_prop_str(unsigned long dtb, fdt_node_t node_off, const char *name,
 	if (out != 0)
 		*out = (const char *)d;
 	return (1);
+}
+
+/*
+ * fdt_node_prop_has_str -- does the string-list property `name' on the node
+ * at `node_off' hold an entry equal to `str'? (riscv,isa-extensions is one.)
+ */
+int
+fdt_node_prop_has_str(unsigned long dtb, fdt_node_t node_off, const char *name,
+    const char *str)
+{
+	const unsigned char *d;
+	unsigned int l, i = 0;
+
+	if (!fdt_node_prop(dtb, node_off, name, &d, &l))
+		return (0);
+	while (i < l) {
+		const char *s = (const char *)d + i;
+
+		if (namecmp(s, str) == 0)
+			return (1);
+		while (i < l && d[i] != '\0')
+			i++;
+		i++;
+	}
+	return (0);
 }
 
 /*

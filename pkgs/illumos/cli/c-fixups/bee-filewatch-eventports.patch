@@ -1,0 +1,423 @@
+From fe20dc4eb492dec8001d2271a92d8339cf5e5554 Mon Sep 17 00:00:00 2001
+From: Greg Burd <greg@burd.me>
+Date: Mon, 30 Nov 2026 04:01:06 -0500
+Subject: [PATCH] filewatch: an event-port backend for illumos and Solaris
+
+Change-Id: I5d0e274cc2da38b08f9e41d72556381d02cd979a
+---
+ bee/filewatch/filewatch.h              |  26 +++
+ bee/filewatch/filewatch_eventports.cpp | 297 +++++++++++++++++++++++++
+ test/test_filewatch.lua                |  45 ++++
+ 3 files changed, 368 insertions(+)
+ create mode 100644 bee/filewatch/filewatch_eventports.cpp
+
+diff --git a/bee/filewatch/filewatch.h b/bee/filewatch/filewatch.h
+index e7befd9..176ca08 100644
+--- a/bee/filewatch/filewatch.h
++++ b/bee/filewatch/filewatch.h
+@@ -13,6 +13,11 @@
+ #    include <mutex>
+ #    include <set>
+ #elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
++#    include <map>
++#elif defined(__sun)
++#    include <port.h>
++#    include <sys/types.h>
++
+ #    include <map>
+ #else
+ #    error unsupport platform
+@@ -66,6 +71,20 @@ namespace bee::filewatch {
+         void update_stream() noexcept;
+ #elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+         void event_update(void* event) noexcept;
++#elif defined(__sun)
++        struct node {
++            file_obj_t obj = {};
++            std::string path;
++            std::map<std::string, ino_t> entries;
++            int id   = 0;
++            bool dir = false;
++        };
++        bool associate(node& n) noexcept;
++        void forget(int id) noexcept;
++        void drop(const std::string& path) noexcept;
++        void add_path(const std::string& path, bool top, bool report) noexcept;
++        void rescan(node& n) noexcept;
++        void event_update(void* event) noexcept;
+ #endif
+ 
+     private:
+@@ -83,6 +102,13 @@ namespace bee::filewatch {
+         int m_inotify_fd;
+         bool m_follow_symlinks = false;
+         filter m_filter        = DefaultFilter;
++#elif defined(__sun)
++        std::map<int, node> m_nodes;
++        std::map<std::string, int> m_path_id;
++        int m_port;
++        int m_next_id          = 1;
++        bool m_follow_symlinks = false;
++        filter m_filter        = DefaultFilter;
+ #endif
+     };
+ }
+diff --git a/bee/filewatch/filewatch_eventports.cpp b/bee/filewatch/filewatch_eventports.cpp
+new file mode 100644
+index 0000000..8efcfe5
+--- /dev/null
++++ b/bee/filewatch/filewatch_eventports.cpp
+@@ -0,0 +1,297 @@
++// The illumos and Solaris backend: event ports (port_create(3C)) with a PORT_SOURCE_FILE
++// association (port_associate(3C)) per watched file and directory.
++//
++// A file association reports that the object's own times changed, or that the object itself
++// went away (FILE_DELETE, FILE_RENAME_FROM/TO, UNMOUNTED, MOUNTEDOVER).  It never names a
++// directory's entries, so each watched directory keeps a snapshot of its entries (name to
++// inode), and an event on the directory becomes per-entry "rename" notifications by diffing
++// a fresh readdir against the snapshot.  Writing to a file does not change its directory's
++// times, so every file in a watched tree gets an association of its own, which reports
++// "modify".  A directory whose attributes alone change reports "modify" too, as inotify's
++// IN_ATTRIB does.
++//
++// An association is one-shot: once its event is retrieved, the object is no longer
++// associated until port_associate() is called again.  Each re-association passes the times
++// of a stat() taken just before it, so a change that lands between the event and the
++// re-association is still reported: the kernel compares the passed times with the object's
++// and posts an event at once if they differ.  A directory is re-read after that stat for the
++// same reason.
++//
++// Unlike inotify there is no journal, so a name that appears and goes away between two
++// select() calls is never seen; what select() reports is enough to bring a reader's view of
++// the tree up to date, which is how lua-language-server uses it (it folds the events for a
++// path and then checks whether the path exists).
++//
++// The user cookie of each association is a node id, not a pointer: an exception event can
++// arrive for a node already dropped, and such an event finds no node and is ignored.
++//
++// Note that each association holds one port event, and a port holds at most
++// process.max-port-events of them (65536 by default).
++// shortcut: past that limit further files go unwatched (port_associate fails with EAGAIN);
++// raise the rctl, or associate files lazily, if a workspace that large shows up.
++#if defined(__sun)
++#    include <bee/filewatch/filewatch.h>
++#    include <bee/nonstd/filesystem.h>
++#    include <dirent.h>
++#    include <errno.h>
++#    include <fcntl.h>
++#    include <port.h>
++#    include <sys/stat.h>
++#    include <unistd.h>
++
++#    include <cstdint>
++#    include <vector>
++
++namespace bee::filewatch {
++    // What a node watches for itself; the exception events are always delivered.
++    static constexpr int kEvents = FILE_MODIFIED | FILE_ATTRIB | FILE_TRUNC;
++
++    static bool is_dot(const char* name) noexcept {
++        return name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'));
++    }
++
++    // Reads the names and inode numbers of a directory's entries, without "." and "..".
++    // Returns false if the directory can't be opened.
++    static bool read_entries(const std::string& path, std::map<std::string, ino_t>& out) noexcept {
++        DIR* d = opendir(path.c_str());
++        if (d == nullptr) {
++            return false;
++        }
++        while (struct dirent* e = readdir(d)) {
++            if (!is_dot(e->d_name)) {
++                out.emplace(e->d_name, e->d_ino);
++            }
++        }
++        closedir(d);
++        return true;
++    }
++
++    watch::watch() noexcept
++        : m_notify()
++        , m_nodes()
++        , m_path_id()
++        , m_port(port_create()) {
++        if (m_port != -1) {
++            (void)fcntl(m_port, F_SETFD, FD_CLOEXEC);
++        }
++    }
++
++    watch::~watch() noexcept {
++        stop();
++    }
++
++    void watch::stop() noexcept {
++        if (m_port == -1) {
++            return;
++        }
++        // Closing the port removes every association it holds.
++        close(m_port);
++        m_port = -1;
++        m_nodes.clear();
++        m_path_id.clear();
++    }
++
++    // Takes a stat of the node's path, then associates the node with the port, passing that
++    // stat's times, so a change made after the stat is reported at once.  Returns false
++    // when the path is gone or can't be watched.
++    bool watch::associate(node& n) noexcept {
++        struct stat st;
++        int r = m_follow_symlinks ? stat(n.path.c_str(), &st) : lstat(n.path.c_str(), &st);
++        if (r != 0) {
++            return false;
++        }
++        n.dir          = S_ISDIR(st.st_mode);
++        n.obj.fo_atime = st.st_atim;
++        n.obj.fo_mtime = st.st_mtim;
++        n.obj.fo_ctime = st.st_ctim;
++        n.obj.fo_name  = n.path.data();
++        int events     = m_follow_symlinks ? kEvents : (kEvents | FILE_NOFOLLOW);
++        void* cookie   = (void*)(uintptr_t)n.id;
++        return port_associate(m_port, PORT_SOURCE_FILE, (uintptr_t)&n.obj, events, cookie) == 0;
++    }
++
++    // Dissociates one node and forgets it.  ENOENT from port_dissociate() only means its
++    // event is already retrieved or queued; a queued event then finds no node.
++    void watch::forget(int id) noexcept {
++        auto it = m_nodes.find(id);
++        if (it == m_nodes.end()) {
++            return;
++        }
++        (void)port_dissociate(m_port, PORT_SOURCE_FILE, (uintptr_t)&it->second.obj);
++        auto p = m_path_id.find(it->second.path);
++        if (p != m_path_id.end() && p->second == id) {
++            m_path_id.erase(p);
++        }
++        m_nodes.erase(it);
++    }
++
++    // Stops watching path and everything below it.
++    void watch::drop(const std::string& path) noexcept {
++        std::vector<int> ids;
++        std::string prefix = path + "/";
++        for (auto it = m_path_id.lower_bound(prefix); it != m_path_id.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
++            ids.push_back(it->second);
++        }
++        auto self = m_path_id.find(path);
++        if (self != m_path_id.end()) {
++            ids.push_back(self->second);
++        }
++        for (int id : ids) {
++            forget(id);
++        }
++    }
++
++    // Starts watching one path.  A directory's entries are recorded, and they are watched
++    // too when the watch is recursive, or when the directory is the top of a non-recursive
++    // watch (whose subdirectories are then left out, as inotify does).  With report set,
++    // which is the case for every path found after add(), each entry found below the path
++    // is reported as new: a file written into a new directory before the directory was
++    // watched has no other way to show up.
++    void watch::add_path(const std::string& path, bool top, bool report) noexcept {
++        if (m_path_id.count(path) != 0 || !m_filter(path.c_str())) {
++            return;
++        }
++        int id  = m_next_id++;
++        node& n = m_nodes[id];
++        n.id    = id;
++        n.path  = path;
++        if (!associate(n)) {
++            forget(id);
++            return;
++        }
++        if (n.dir && m_follow_symlinks) {
++            // As the inotify backend, a directory is watched under its canonical path, so
++            // a link back up the tree resolves to a directory already watched.
++            std::error_code ec;
++            std::string real = fs::canonical(fs::path(path), ec).string();
++            if (ec || real != path) {
++                forget(id);
++                if (!ec) {
++                    add_path(real, top, report);
++                }
++                return;
++            }
++        }
++        if (n.dir && !top && !m_recursive) {
++            forget(id);
++            return;
++        }
++        m_path_id.emplace(path, id);
++        if (!n.dir || !read_entries(path, n.entries)) {
++            return;
++        }
++        for (auto const& [name, ino] : n.entries) {
++            std::string child = path + "/" + name;
++            if (report) {
++                m_notify.emplace(notify::flag::rename, child);
++            }
++            add_path(child, false, report);
++        }
++    }
++
++    // Re-reads a watched directory and reports every entry that is new, replaced (another
++    // inode under the same name) or gone since the last read, as "rename", which is how
++    // the other backends report a create, a delete and both ends of a rename.  New entries
++    // are watched; a gone or replaced entry's watch is dropped.
++    void watch::rescan(node& n) noexcept {
++        std::map<std::string, ino_t> now;
++        if (!read_entries(n.path, now)) {
++            return;
++        }
++        std::vector<std::string> added;
++        for (auto const& [name, ino] : n.entries) {
++            auto it = now.find(name);
++            if (it == now.end() || it->second != ino) {
++                std::string child = n.path + "/" + name;
++                m_notify.emplace(notify::flag::rename, child);
++                drop(child);
++            }
++        }
++        for (auto const& [name, ino] : now) {
++            auto it = n.entries.find(name);
++            if (it == n.entries.end() || it->second != ino) {
++                added.push_back(name);
++            }
++        }
++        n.entries = std::move(now);
++        // Note that std::map keeps n where it is while add_path() inserts other nodes.
++        for (auto const& name : added) {
++            std::string child = n.path + "/" + name;
++            m_notify.emplace(notify::flag::rename, child);
++            add_path(child, false, true);
++        }
++    }
++
++    void watch::add(const string_type& str) noexcept {
++        if (m_port == -1) {
++            return;
++        }
++        add_path(str, true, false);
++    }
++
++    void watch::set_recursive(bool enable) noexcept {
++        m_recursive = enable;
++    }
++
++    bool watch::set_follow_symlinks(bool enable) noexcept {
++        m_follow_symlinks = enable;
++        return true;
++    }
++
++    bool watch::set_filter(filter f) noexcept {
++        m_filter = f;
++        return true;
++    }
++
++    void watch::event_update(void* e) noexcept {
++        port_event_t* pe = (port_event_t*)e;
++        auto it          = m_nodes.find((int)(uintptr_t)pe->portev_user);
++        if (it == m_nodes.end()) {
++            return;
++        }
++        node& n    = it->second;
++        int events = pe->portev_events;
++        // The object itself was deleted, renamed, replaced or covered, or it is gone by
++        // the time it would be watched again: report it and stop watching it.  Its
++        // parent's re-read may report the same path again; readers fold the two.
++        if ((events & FILE_EXCEPTION) || !associate(n)) {
++            std::string path = n.path;
++            m_notify.emplace(notify::flag::rename, path);
++            drop(path);
++            return;
++        }
++        if (!n.dir) {
++            m_notify.emplace(notify::flag::modify, n.path);
++        } else if (events & FILE_MODIFIED) {
++            rescan(n);
++        } else {
++            m_notify.emplace(notify::flag::modify, n.path);
++        }
++    }
++
++    std::optional<notify> watch::select() noexcept {
++        while (m_port != -1 && m_notify.empty()) {
++            port_event_t pe[64];
++            uint_t nget       = 1;
++            struct timespec t = { 0, 0 };
++            if (port_getn(m_port, pe, 64, &nget, &t) != 0 && errno != ETIME) {
++                break;
++            }
++            if (nget == 0) {
++                break;
++            }
++            for (uint_t i = 0; i < nget; ++i) {
++                if (pe[i].portev_source == PORT_SOURCE_FILE) {
++                    event_update(&pe[i]);
++                }
++            }
++        }
++        if (m_notify.empty()) {
++            return std::nullopt;
++        }
++        auto msg = m_notify.front();
++        m_notify.pop();
++        return msg;
++    }
++}
++#endif
+diff --git a/test/test_filewatch.lua b/test/test_filewatch.lua
+index ece2e8a..26a6890 100644
+--- a/test/test_filewatch.lua
++++ b/test/test_filewatch.lua
+@@ -76,6 +76,51 @@ function test_fw:test_2()
+     end)
+ end
+ 
++-- One change at a time, so that a backend without an event journal (event ports) sees each.
++function test_fw:test_steps()
++    test(function (fw, root)
++        -- the paths reported until the watch is idle for 200 ms
++        local function changed()
++            local t = {}
++            local idle = 0
++            while idle < 10 do
++                local w, v = fw:select()
++                if w then
++                    idle = 0
++                    t[v:match "^(.-)/?$"] = true
++                else
++                    idle = idle + 1
++                    thread.sleep(20)
++                end
++            end
++            return t
++        end
++        local function append(path)
++            local f <close> = assert(io.open(path:string(), "ab"))
++            f:write "-- more\n"
++        end
++        local function has(t, path)
++            lt.assertEquals(t[path:string()], true, " (no event for " .. path:string() .. ")")
++        end
++        create_file(root / "a.lua", "return 1\n")
++        has(changed(), root / "a.lua")
++        append(root / "a.lua")
++        has(changed(), root / "a.lua")
++        fs.rename(root / "a.lua", root / "b.lua")
++        local t = changed()
++        has(t, root / "a.lua")
++        has(t, root / "b.lua")
++        fs.remove(root / "b.lua")
++        has(changed(), root / "b.lua")
++        fs.create_directories(root / "sub")
++        has(changed(), root / "sub")
++        create_file(root / "sub" / "c.lua", "return 1\n")
++        has(changed(), root / "sub" / "c.lua")
++        append(root / "sub" / "c.lua")
++        has(changed(), root / "sub" / "c.lua")
++    end)
++end
++
+ -- test unexist symlink link to self
+ -- test directory symlink link to parent
+ function test_fw:test_symlink()

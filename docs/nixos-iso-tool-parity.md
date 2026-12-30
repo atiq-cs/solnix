@@ -90,7 +90,7 @@ the command. **WRAP** = a Linux-named solnix wrapper over the illumos tool (new)
 | partx, partprobe | util-linux, parted | re-read the table | EQUIV | `devfsadm` |
 | sfdisk -d | util-linux | dump/restore a table | EQUIV | `prtvtoc` / `fmthard -s` |
 | wipefs | util-linux | wipe signatures | EQUIV | `solnix-zap <disk>` (pool labels + front/back GPT), `zpool labelclear -f` |
-| blkdiscard | util-linux | TRIM a device | EQUIV | `zpool trim <pool>`. For a whole NVMe: `nvmeadm format <ctl>/<ns>`. |
+| blkdiscard | util-linux | TRIM a device | EQUIV | `zpool trim <pool>`, but not on NVMe or virtio disks until illumos 18615 is in the pin (docs/zfs-pools.md). For a whole NVMe: `nvmeadm format <ctl>/<ns>`. |
 | shred | coreutils | overwrite | **ADDED** (GNU name) | GNU `shred` from coreutils-9.7, already in the closure. On a whole SSD: `nvmeadm secure-erase`. |
 | wipe | (not in NixOS) | | EQUIV | `nvmeadm secure-erase`, `dd if=/dev/zero` |
 | dd | coreutils | raw copy | PRESENT | illumos dd (no `status=progress`, measured) |

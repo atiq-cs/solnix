@@ -2,7 +2,7 @@
 #
 #   hardware.wirelessIwx  AX2xx (OpenBSD iwx, src/ports/wifi/iwx)
 #   hardware.wirelessIwm  AC 7260..9560 (OpenBSD iwm, src/ports/wifi/iwm). The X1
-#                         "dixi" carries an AC 9560 (8086:a370), an iwm device,
+#                         the X1 Extreme Gen 1 carries an AC 9560 (8086:a370), an iwm device,
 #                         not iwx; see src/ports/wifi/iwm/STATUS.md.
 #
 # The firmware blobs are unfree-redistributable, so they sit behind the standard
@@ -24,7 +24,7 @@
 # loads firmware, associates (WPA2/CCMP) and passes traffic on the X1 (measured),
 # but it is still young, so attachAtBoot is opt-in and defaults to false -- a
 # fresh solnix install does not auto-bind an experimental driver. Set it true
-# per host (e.g. dixi) to bind the card at boot.
+# per host (e.g. the X1 Extreme Gen 1) to bind the card at boot.
 #
 # wirelessIwx mirrors it: hardware.wirelessIwx.attachAtBoot renders iwx's
 # name_to_major/driver_aliases/minor_perm lines and lays kernel/drv/amd64/iwx +
@@ -65,23 +65,44 @@ let
   gfx = config.hardware.graphics;
   i915Bound = gfx.i915.attachAtBoot;
   nvBound = gfx.nvidia.attachAtBoot;
-  wantNv = gfx.onMedia || nvBound;
-  wantGpu = gfx.onMedia || i915Bound || nvBound;
-  gpuDrivers = [ { name = "i915"; perm = "0666 root sys"; aliases = if i915Bound then s.i915Aliases else [ ]; } ]
-    ++ lib.optionals gfx.onMedia nvDrivers;
+  nvMedia = gfx.onMedia && gfx.nvidia.onMedia;
+  wantNv = nvMedia || nvBound;
+  # nouveau bound at boot (hardware.graphics.nvidia.driver = "nouveau"): one dGPU driver per BE.
+  nouveauBound = gfx.nvidia.driver == "nouveau";
+  # the nouveau _PR3 cold-attach BE (hardware.graphics.nvidia.pr3): tzmon keeps its boot cut, nouveau.conf pr3=1,
+  # and site/solnix-nouveau-up cold-attaches the GPU (the nouveau analog of the nvidia rtd3 BE).
+  nouveauPr3 = nouveauBound && gfx.nvidia.pr3;
+  wantGpu = gfx.onMedia || i915Bound || nvBound || nouveauBound;
+  # DRM minors as NixOS (systemd 50-udev-default.rules): renderD* 0666 for everyone; the OpenBSD drm core refuses
+  # every ioctl not marked DRM_RENDER_ALLOW on a render minor (drm_ioctl.c drm_ioctl_permit), so no modeset and no
+  # master there. card* and i915's text-0 (the firmware framebuffer, gfxp_fb) stay 0600 root: card's first opener
+  # becomes DRM master, and the seat (seatd, as root) hands the compositor its fd.
+  drmPerms = { perm = "0600 root sys"; minorPerms = [ "renderD* 0666 root sys" ]; };
+  gpuDrivers = [ ({ name = "i915"; aliases = if i915Bound then s.i915Aliases else [ ]; } // drmPerms) ]
+    ++ lib.optionals nvMedia nvDrivers;
   nvDrivers = [
-      { name = "nvidia"; perm = "0666 root sys"; aliases = if nvBound then s.nvidiaAliases else [ ]; }
+      { name = "nvidia"; perm = "0666 root sys"; aliases = if nvBound then gfx.nvidia.aliases else [ ]; }
       { name = "nvidia_modeset"; perm = "0666 root sys"; aliases = [ ]; }
       { name = "nvidia_i2c"; perm = null; aliases = [ ]; }
     ];
+  # nvidia-drm (hardware.graphics.nvidia.drm): a major after nvidia's. card/renderD as i915's; its ctl minor is
+  # root-only (0600, and drv_priv in the driver). Its DRM minors use i915's ddi_display:drm devlink line.
+  nvDrmDrivers = lib.optionals gfx.nvidia.drm [ ({ name = "nvidia_drm"; aliases = [ ]; } // drmPerms) ];
+  # nouveau: card1 (0600, the seat's) and renderD129 (0666), as i915's; its DRM minors use the same devlink line.
+  nouveauDrivers = [ ({ name = "nouveau"; aliases = gfx.nvidia.aliases; } // drmPerms) ];
   gpuDb = if wantGpu then s.mkDriversDbWith wifiDb gpuDrivers else wifiDb;
   gpuKern0 = if wantGpu then s.mkGpuKernel wifiKern {
     nvidia = wantNv;
-    gspFirmware = if gfx.onMedia && gfx.nvidia.acceptFirmwareLicense then s.nvidiaGspFirmware true else null;
+    gspFirmware = if nvMedia && gfx.nvidia.acceptFirmwareLicense then s.nvidiaGspFirmware true else null;
     i915Firmware = if gfx.i915.acceptFirmwareLicense then s.i915Firmware true else null;
   } else wifiKern;
-  # nvidia bound at boot: nvidia.conf, tzmon's opt-out, GSP firmware in usr/kernel (graphics-gpu.nix).
-  gpuKern = if nvBound then s.mkNvidiaBootKernel gpuKern0 (s.nvidiaGspFirmware gfx.nvidia.acceptFirmwareLicense) else gpuKern0;
+  # nvidia bound at boot: nvidia.conf, tzmon's opt-out (none with rtd3), GSP firmware in usr/kernel (graphics-gpu.nix).
+  gpuKern = if nvBound then s.mkNvidiaBootKernel gpuKern0 (s.nvidiaGspFirmware gfx.nvidia.acceptFirmwareLicense)
+    { rtd3 = gfx.nvidia.rtd3; modeset = gfx.nvidia.modeset; drm = gfx.nvidia.drm; }
+    else if nouveauBound then s.mkNouveauBootKernel gpuKern0
+      { firmware = s.nouveauFirmware gfx.nvidia.acceptFirmwareLicense; cardBase = if i915Bound then 1 else 0;
+        pr3 = if nouveauPr3 then 1 else 0; modeset = if gfx.nvidia.nouveauDisplay then 1 else 2; }
+    else gpuKern0;
   # the touchpad (options in ./touchpad-i2c-hid.nix) last: dwiic + ihid, the dacf rule.
   wantTouchpad = config.hardware.touchpad.i2cHid.enable;
   tpDb = if wantTouchpad then s.mkTouchpadDriversDb gpuDb else gpuDb;
@@ -92,14 +113,68 @@ let
     aliases = lib.unique ([ "pci10de,371" "pci8086,2668" "pciclass,0403" "pciexclass,0403" ] ++ hdaIds); } ] else tpDb;
   # nvidia bound at boot: its majors go in LAST, so the drivers already installed keep theirs (dwiic and ihid
   # would move by three if nvidia came before the touchpad layer).
-  finalDb = if nvBound then s.mkNvidiaBootDb (s.mkDriversDbWith finalDb0 nvDrivers) else finalDb0;
-  finalKern = if wantTouchpad then s.mkTouchpadKernel gpuKern else gpuKern;
+  # nvidia_uvm (hardware.graphics.nvidia.uvm) after nvidia_drm: a pseudo driver with its own major.
+  nvUvm = nvBound && gfx.nvidia.uvm;
+  nvUvmDrivers = lib.optionals nvUvm [ { name = "nvidia_uvm"; perm = "0666 root sys"; aliases = [ ]; } ];
+  finalDb1a = if nvBound then s.mkNvidiaBootDb (s.mkDriversDbWith finalDb0 (nvDrivers ++ nvDrmDrivers ++ nvUvmDrivers))
+    else if nouveauBound then s.mkDriversDbWith finalDb0 nouveauDrivers else finalDb0;
+  finalDb1 = if nvUvm then s.mkNvidiaUvmDb finalDb1a else finalDb1a;
+  # the lx brand's drivers (solnix.lxDrivers, set by zones.nix for an lx zone) after everything else, so no
+  # existing driver moves: omnios's IPS driver actions (driver-inotify.p5m, system-zones*.p5m). Without them
+  # their modules fail modload with "no major number" (measured, lx2 on m5.large). No aliases: pseudo drivers.
+  wantLx = config.solnix.lxDrivers;
+  finalDb2 = if wantLx then s.mkDriversDbWith finalDb1 [
+      { name = "inotify"; perm = "0666 root sys"; aliases = [ ]; }
+      { name = "zfd"; perm = null; aliases = [ ]; }
+      { name = "lx_ptm"; perm = null; aliases = [ ]; minorPerms = [ "lx_ptmajor 0666 root sys" ]; }
+      { name = "lx_systrace"; perm = "0644 root sys"; aliases = [ ]; }
+      { name = "lxautofs"; perm = null; aliases = [ ]; minorPerms = [ "lxautofs 0600 root sys" ]; }
+    ] else finalDb1;
+  # ThinkPad hotkeys (options in ./thinkpad-hotkeys.nix) after everything else, so no existing major moves.
+  wantTphkey = config.hardware.thinkpad.hotkeys.enable;
+  finalDb3 = if wantTphkey then s.mkTphkeyDriversDb finalDb2 else finalDb2;
+  # UCSI USB-C DP alt mode (options in ./usbc-dp-altmode.nix) after tphkey, so no existing major moves.
+  wantUcsi = config.hardware.usbc.dpAltMode.enable;
+  finalDb3b = if wantUcsi then s.mkUcsiDriversDb finalDb3 true else finalDb3;
+  # Thunderbolt/USB4 NHI probe (options in ./thunderbolt-probe.nix) after ucsi, so no existing major moves.
+  wantTbtNhi = config.hardware.thunderbolt.probe.enable;
+  finalDb3c = if wantTbtNhi then s.mkTbtNhiDriversDb finalDb3b true else finalDb3b;
+  # fingerprint readers bound to ugen (services.fprintd.usbIds, ./fprintd.nix): ugen has a major and no stock aliases.
+  ugenIds = if config.services.fprintd.enable then config.services.fprintd.usbIds else [ ];
+  wantUgen = ugenIds != [ ];
+  finalDb4 = if wantUgen then s.mkDriversDbWith finalDb3c [ { name = "ugen"; perm = null; aliases = ugenIds; } ] else finalDb3c;
+  # the USB touchscreen + pen (options in ./touchscreen-usb-digitizer.nix) after everything else, as tphkey.
+  wantDigi = config.hardware.touchscreen.usbDigitizer.enable;
+  finalDb5 = if wantDigi then s.mkUsbdigiDriversDb finalDb4 else finalDb4;
+  # Bluetooth (options in ./bluetooth-ubt.nix) after everything else, so no existing major moves.
+  bt = config.hardware.bluetoothUbt;
+  finalDb = if bt.enable then s.mkBluetoothDriversDb finalDb5 bt.attachAtBoot else finalDb5;
+  uvmKern = if nvUvm then s.mkNvidiaUvmKernel gpuKern else gpuKern;
+  tpKern = if wantTouchpad then s.mkTouchpadKernel uvmKern else uvmKern;
+  hkKern0 = if wantTphkey then s.mkTphkeyKernel tpKern else tpKern;
+  ucsiKern = if wantUcsi then s.mkUcsiKernel hkKern0 1 else hkKern0;
+  tbtKern = if wantTbtNhi then s.mkTbtNhiKernel ucsiKern else ucsiKern;
+  hkKern = if wantDigi then s.mkUsbdigiKernel tbtKern else tbtKern;
+  # audiohd's DSP microphones (hardware.audio.sofDmic, ./audio-hda.nix): audiohd swapped for kernelNdSof's, last.
+  wantSof = config.hardware.audio.sofDmic.enable;
+  sofKern = if wantSof then s.mkSofKernel hkKern else hkKern;
+  finalKern = if bt.enable then s.mkBluetoothKernel sofKern else sofKern;
 
   # Networks highest priority first; each line "SSID<TAB>pskFile".
   sortNets = nets: lib.sort (a: b: a.priority > b.priority)
     (lib.mapAttrsToList (ssid: n: { inherit ssid; inherit (n) pskFile priority; }) nets);
   # One join script per driver: the link (iwm0 / iwx0) and that driver's networks. Both drivers run WPA2's 4-way
   # in-kernel through the same OpenBSD net80211 port, so the mechanism below is shared.
+  # networks saved from COSMIC (services.solnix-nm), tried after the declared ones; "" when it is off, so the script is unchanged
+  savedNets = lib.optionalString config.services.solnix-nm.enable ''
+    # networks saved from COSMIC (services.solnix-nm): uuid<TAB>ssid-hex<TAB>pskfile
+    if [ -r /var/lib/solnix-nm/networks ]; then
+      while IFS='	' read -r _u h f; do
+        s=$(printf '%s' "$h" | sed 's/../\\x&/g'); s=$(printf "$s")
+        [ -n "$s" ] && [ -n "$f" ] && try "$s" "$f" && exit 0
+      done < /var/lib/solnix-nm/networks
+    fi
+  '';
   mkWifiJoinScript = link: nets: pkgs.writeText "solnix-wifi-join-${link}.sh" ''
     # Join the first configured SSID that is in range. PSKs are read at RUN
     # time from their 0600 files (never baked into this store-readable script).
@@ -133,7 +208,7 @@ let
       return 1
     }
     ${lib.concatMapStringsSep "\n    " (n: ''try ${lib.escapeShellArg n.ssid} ${lib.escapeShellArg n.pskFile} && exit 0'') (sortNets nets)}
-    echo "solnix-wifi-join: no configured SSID in range"; exit 0
+    ${savedNets}echo "solnix-wifi-join: no configured SSID in range"; exit 0
   '';
 in
 {
@@ -162,7 +237,7 @@ in
 
         Defaults to false (opt-in): the driver has never attached on hardware
         (src/ports/wifi/iwm/STATUS.md rung 24 is PLANNED), and the module build
-        needs the illumos toolchain (dixi/EC2), so a config does not pull it
+        needs the illumos toolchain (a solnix build host or EC2), so a config does not pull it
         unless the wifi is actually wanted. Requires allowUnfreeFirmware (the
         firmware is laid into the kernel tree). Set it true on a system where the
         attach has been approved.
@@ -194,7 +269,7 @@ in
           };
         };
       });
-      example = lib.literalExpression ''{ sedgwick.pskFile = "/etc/wifi/sedgwick.psk"; }'';
+      example = lib.literalExpression ''{ example-net.pskFile = "/etc/wifi/example-net.psk"; }'';
     };
   };
 
@@ -261,7 +336,7 @@ in
         service (DNS from the lease when networking.nameservers is empty).
       '';
       type = options.hardware.wirelessIwm.networks.type;
-      example = lib.literalExpression ''{ sedgwick.pskFile = "/etc/wifi/sedgwick.psk"; }'';
+      example = lib.literalExpression ''{ example-net.pskFile = "/etc/wifi/example-net.psk"; }'';
     };
   };
 
@@ -399,7 +474,8 @@ in
   ]))
   # The driver DB and kernel tree, rendered from iwm/iwx/onMedia and the GPU
   # options together so the drivers compose instead of overriding each other.
-  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda) {
+  (lib.mkIf (wantIwm || wantIwx || wantGpu || wantTouchpad || wantHda || wantLx || wantTphkey || wantUcsi || wantSof || wantUgen
+    || wantDigi || bt.enable) {
     system.build.driversDb = finalDb;
     system.build.kernelTree = finalKern;
   })
@@ -412,8 +488,13 @@ in
   # from as early as SMF starts anything (a single-user dependent, like the early services that need no /nix
   # writes) and reboots at maxTempC or an unreadable sensor. The bring-up waits for the guard and the dump device,
   # so a first-attach panic leaves a dump.
-  (lib.mkIf nvBound {
-    environment.systemPackages = [ s.nvidia-probe ];
+  # One PCI function binds one driver, and neither nvidia nor nouveau can attach while the other holds the dGPU.
+  # So the driver cannot change under a running system (system.switch.inhibitors): boot the new generation.
+  {
+    system.switch.inhibitors.dgpu-driver =
+      if nouveauBound then "nouveau" else if nvBound then "nvidia" else "none";
+  }
+  (lib.mkIf (nvBound || nouveauBound) {
     smf.services.solnix-nvidia-guard = {
       enable = true;
       category = "site";
@@ -422,12 +503,58 @@ in
       dependents = [ "svc:/milestone/single-user:default" ];
       environment = {
         MAXT = toString gfx.nvidia.maxTempC;
-        INTERVAL = "3";
+        INTERVAL = "1";
         LOG = "/var/log/solnix-nvidia.log";
-      };
+      } // lib.optionalAttrs (gfx.nvidia.rtd3 || nouveauPr3) { EXPECT_OFF = "1"; }
+        # nouveau: GSP-RM's kstat and nouveau's two nodes (mkNouveauBootKernel's drm-card-base). With nvidia.pr3
+        # tzmon keeps its boot cut (as rtd3), so EXPECT_OFF=1 makes the guard's first sample expect the GPU off.
+        // lib.optionalAttrs nouveauBound {
+          DRIVER = "nouveau";
+          DRMNODES = if i915Bound then "/dev/dri/card1 /dev/dri/renderD129" else "/dev/dri/card0 /dev/dri/renderD128";
+        };
       start.exec = "/bin/sh ${./nvidia-guard.sh} &";
       stop.exec = ":kill";
     };
+  })
+  (lib.mkIf nouveauBound {
+    # nvrun: a Vulkan or GL program on NVK, shown through the WSI's wl_shm path (docs/gpu-offload-g2.md).
+    # libdrm-tests (modetest) and drm_info read the dGPU's KMS connectors and EDID and can set a mode on
+    # the dGPU's own ports (modetest -D /dev/dri/card1); hold-dgpu holds the GPU attached for that probe,
+    # since nouveau idle-parks it ~5 s after the last client lets go.  modetest sees connectors only on a
+    # BE built with hardware.graphics.nvidia.nouveauDisplay = true (nouveau.conf modeset=1, full KMS);
+    # the default modeset=2 is headless (docs/lixi-dgpu-hdmi-probe.md).
+    environment.systemPackages = [ s.nvrun s.hold-dgpu s.libdrm-tests s.drm_info ];
+  })
+  # nouveau _PR3 cold attach (hardware.graphics.nvidia.pr3): tzmon cut the slot at boot, so after the thermal
+  # guard is sampling and the dump device is up, open the pseudo node's nouveau-poweron minor once to run the
+  # cold attach (src/drm-port/dgpu-pr3), the nouveau analog of site/solnix-nvidia's RTD3 path.
+  (lib.mkIf nouveauPr3 {
+    smf.services.solnix-nouveau-up = {
+      enable = true;
+      category = "site";
+      description = "solnix nouveau dGPU _PR3 cold attach after the dump device";
+      # transient, not contract: this is a one-shot that opens the nouveau-poweron minor, runs the cold
+      # attach, and exits.  A contract model treats the start method exiting as the service dying and
+      # restarts it until SMF gives up and marks it maintenance (seen on lixi: the attach succeeded,
+      # 'cold attach: ok', but the service still went to maintenance).  transient = done when start exits 0.
+      model = "transient";
+      requires = [ "svc:/site/solnix-nvidia-guard:default" "svc:/system/dumpadm:default" "svc:/system/filesystem/local:default" ];
+      environment = {
+        LOG = "/var/log/solnix-nvidia.log";
+      };
+      # nouveau-up.sh backgrounds the slow cold attach (the poweron open runs ndi_devi_online, which
+      # synchronously drives nouveau's GPU attach; with nouveauDisplay that includes the display engine,
+      # slow and boot-hang-prone on an unwired output) and the start method exits 0 at once, so the boot
+      # never blocks on the dGPU and the greeter comes up on the iGPU regardless.  With the method now
+      # near-instant the default 60 s timeout is ample; the generous value is belt-and-braces so the
+      # timeout can never be what gates the attach (the whole bug on lixi solnix-98 was the timeout firing
+      # while the attach was still running synchronously, 'Method ... exit timed out. Killing contract').
+      start = { exec = "/bin/sh ${./nouveau-up.sh}"; timeoutSeconds = 300; };
+      stop.exec = ":true";   # transient one-shot: no process to kill after the start method exits
+    };
+  })
+  (lib.mkIf nvBound {
+    environment.systemPackages = [ s.nvidia-probe ] ++ lib.optional gfx.nvidia.drm s.libdrm-tests;   # modetest -D /dev/dri/card1
     smf.services.solnix-nvidia = {
       enable = true;
       category = "site";
@@ -437,9 +564,24 @@ in
       environment = {
         PROBE = "${s.nvidia-probe}/bin/nvidia-probe";
         LOG = "/var/log/solnix-nvidia.log";
-      };
+      } // lib.optionalAttrs gfx.nvidia.rtd3 { RTD3 = "1"; }
+        // lib.optionalAttrs gfx.nvidia.modeset { MODESET = "1"; }
+        // lib.optionalAttrs gfx.nvidia.drm { DRM = "1"; };
       start.exec = "/bin/sh ${./nvidia-up.sh} &";
       stop.exec = ":kill";
+    };
+  })
+  # nvidia_uvm (hardware.graphics.nvidia.uvm): configured once site/solnix-nvidia has started. It is a pseudo
+  # driver and needs no GPU to attach; its first ioctl from a client goes through RM, which powers the GPU on.
+  (lib.mkIf nvUvm {
+    smf.services.solnix-nvidia-uvm = {
+      enable = true;
+      category = "site";
+      description = "solnix nvidia_uvm nodes (/dev/nvidia-uvm)";
+      model = "transient";
+      requires = [ "svc:/site/solnix-nvidia:default" ];
+      start.exec = "/usr/sbin/devfsadm -i nvidia_uvm";
+      stop.exec = ":true";
     };
   })
   ];

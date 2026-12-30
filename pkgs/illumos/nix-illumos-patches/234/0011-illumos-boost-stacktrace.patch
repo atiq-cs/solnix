@@ -1,0 +1,20 @@
+Subject: illumos: boost.stacktrace without _GNU_SOURCE
+
+Boost.Stacktrace's unwind backend refuses to compile unless _GNU_SOURCE or
+BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED is defined. illumos, like Darwin and
+FreeBSD, has _Unwind_Backtrace (gcc's libgcc_s) without _GNU_SOURCE. New in
+2.34 (crash-handler.cc did not exist in 2.24).
+--- a/src/nix/crash-handler.cc
++++ b/src/nix/crash-handler.cc
+@@ -7,8 +7,9 @@
+ #include <exception>
+ #include <sstream>
+ 
+-// Darwin and FreeBSD stdenv do not define _GNU_SOURCE but do have _Unwind_Backtrace.
+-#if defined(__APPLE__) || defined(__FreeBSD__)
++// Darwin, FreeBSD and illumos do not define _GNU_SOURCE but do have _Unwind_Backtrace
++// (illumos: from gcc's libgcc_s).
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__sun)
+ #  define BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED
+ #endif
+ 

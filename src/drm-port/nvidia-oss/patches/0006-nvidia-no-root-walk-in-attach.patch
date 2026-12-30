@@ -1,0 +1,76 @@
+nvidia: no device-tree walk from the root while nvidia attaches, which deadlocked a reconfiguration boot
+
+A reconfiguration boot (/reconfigure exists, as add_drv leaves it) of a g5.2xlarge hung at "Configuring devices." 2
+boots out of 2, and booted once /reconfigure was gone.  An NMI crash dump of the hang shows three threads in a cycle.
+devfsadm's forced attach of /pseudo/nvidia@0 holds nv_global_lock in nvidia_attach(), and RM's init asks
+os_is_nvswitch_present(), which takes ndi_devi_enter() of the root to walk the whole tree.  amdzen_stub_scan's
+ddi_walk_devs() owns the root and waits for /pci@0,0.  The thread attaching the GPU owns /pci@0,0 and waits for
+nv_global_lock.  ddi_walk_devs() from the root must not be called from attach(9E) for this reason.
+
+The port walked from the root in three places, and none of them needs the tree.  Upstream 5242335 ("Access PCI
+config by BDF during GPU attach") removed the one in os_pci_init_handle(): it now makes a BDF-only handle with
+pci_cfgacc and promotes it in place when its node attaches.  Two remain, and this patch replaces them:
+
+os_is_nvswitch_present() looks for an NVIDIA bridge-class function, and every NVSwitch binds to nvidia
+(kernel-illumos/Makefile, NVSWITCH_IDS).  It now walks nvidia's per-driver list with e_ddi_walk_driver(), which
+takes only the list's lock and a hold on each node.  This is the walk in the deadlock above: it runs under
+nv_global_lock in RM's init.
+
+nv_cold_poweron() (patch 0003, the open of nvidia-poweron) looks for an offline display node bound to nvidia.  An
+offlined node stays bound and on the driver list, so it uses e_ddi_walk_driver() too.  It runs from open, not attach,
+but the open can race a GPU attach in the same way.
+
+--- a/kernel-illumos/nvidia/nvidia_cold.c
++++ b/kernel-illumos/nvidia/nvidia_cold.c
+@@ -70,6 +70,7 @@
+ #include <sys/pcie.h>
+ #include <sys/ddi_impldefs.h>
+ #include <sys/ddi_implfuncs.h>
++#include <sys/esunddi.h>
+ 
+ #define NV_COLD_LINK_WAIT_MS    5000
+ #define NV_COLD_VENDOR          0x10de
+@@ -419,9 +420,12 @@
+     if (f.major == DDI_MAJOR_T_NONE)
+         return (ENXIO);
+     mutex_enter(&nv_cold_lock);
+-    ndi_devi_enter(ddi_root_node());
+-    ddi_walk_devs(ddi_get_child(ddi_root_node()), nv_cold_walk, &f);
+-    ndi_devi_exit(ddi_root_node());
++    /*
++     * nvidia's own nodes, from the per-driver list: a walk of the tree from
++     * the root would hold the root busy behind every nexus a device attach
++     * holds, and this open may run while a GPU attaches.
++     */
++    e_ddi_walk_driver("nvidia", nv_cold_walk, &f);
+     if ((dip = f.dip) == NULL)
+     {
+         mutex_exit(&nv_cold_lock);
+--- a/kernel-illumos/nvidia/nvidia_os_platform.c
++++ b/kernel-illumos/nvidia/nvidia_os_platform.c
+@@ -34,6 +34,7 @@
+ #include <sys/uio.h>
+ #include <sys/file.h>
+ #include <sys/sunndi.h>
++#include <sys/esunddi.h>
+ #include <sys/gfx_private.h>
+ 
+ static NvBool os_verify_checksum(const NvU8 *pMappedAddr, NvU32 length)
+@@ -260,9 +261,14 @@
+ {
+     NvBool found = NV_FALSE;
+ 
+-    ndi_devi_enter(ddi_root_node());
+-    ddi_walk_devs(ddi_get_child(ddi_root_node()), os_nvswitch_walk, &found);
+-    ndi_devi_exit(ddi_root_node());
++    /*
++     * An NVSwitch binds to nvidia (kernel-illumos/Makefile NVSWITCH_IDS), so
++     * nvidia's per-driver list holds every one.  RM asks this from
++     * nvidia_attach() with nv_global_lock held: a ddi_walk_devs() from the
++     * root there waits for every nexus busy with an attach, and one of those
++     * attaches can be a GPU's, waiting for nv_global_lock.
++     */
++    e_ddi_walk_driver("nvidia", os_nvswitch_walk, &found);
+ 
+     return found;
+ }

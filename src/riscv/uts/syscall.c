@@ -150,6 +150,8 @@ extern long copyout(const void *kaddr, void *uaddr, unsigned long n);
  * is implemented; other subcodes return EINVAL rather than a plausible lie.
  */
 #define	SYS_nanosleep	101
+/* getcpu(&cpu, &node, cache): the hart this thread is running on, node 0. */
+#define	SYS_getcpu	168
 #define	SYS_pset	207
 #define	PSET_INFO	3
 /*
@@ -198,6 +200,12 @@ extern long copyout(const void *kaddr, void *uaddr, unsigned long n);
 #define	SYS_fork	220
 #define	SYS_execve	221
 #define	SYS_wait4	260
+/*
+ * Linux's riscv_flush_icache(start, end, flags), at Linux's number. libc's
+ * sync_instruction_memory(3C) calls it after a JIT or a libffi trampoline
+ * writes code, since only S-mode can reach the other harts' I-caches.
+ */
+#define	SYS_riscv_flush_icache	259
 #define	SYS_getrandom	278	/* rvlogin: viornd.c */
 #define	SYS_setpgid	154	/* rvtty3b */
 #define	SYS_getpgid	155	/* rvlogin */
@@ -699,6 +707,41 @@ syscall_trap(struct regs *tf)
 		ret = sys_getrandom(tf->r_a0, tf->r_a1, (unsigned int)tf->r_a2);
 		break;
 	}
+	case SYS_getcpu: {
+		/* In S-mode tp holds the hart id (trap.S swaps the user's out). */
+		unsigned int cpu, node = 0;
+		unsigned long id;
+
+		__asm__ __volatile__("mv %0, tp" : "=r"(id));
+		cpu = (unsigned int)id;
+		ret = 0;
+		if (tf->r_a0 != 0 &&
+		    copyout(&cpu, (void *)tf->r_a0, sizeof (cpu)) != 0)
+			ret = -EFAULT;
+		if (tf->r_a1 != 0 &&
+		    copyout(&node, (void *)tf->r_a1, sizeof (node)) != 0)
+			ret = -EFAULT;
+		break;
+	}
+	case SYS_riscv_flush_icache:
+		/*
+		 * a0=start, a1=end, a2=flags. fence.i has no address operand, so
+		 * the range is accepted and not used, as on Linux. Linux's one
+		 * flag, SYS_RISCV_FLUSH_ICACHE_LOCAL (1), lets it defer the
+		 * other harts until the thread migrates; flushing every hart now
+		 * gives at least that guarantee, so it's accepted too. Unknown
+		 * flags get EINVAL, as on Linux.
+		 *
+		 * The fence makes this hart's stores visible to the others
+		 * before they fence.i, as the ISA manual asks.
+		 */
+		if ((tf->r_a2 & ~1UL) != 0) {
+			ret = -22 /* EINVAL */;
+			break;
+		}
+		__asm__ __volatile__("fence rw, rw\n\tfence.i" ::: "memory");
+		ret = (sbi_remote_fence_i_all() == 0) ? 0 : -5 /* EIO */;
+		break;
 	case SYS_cowreport: {
 		extern void kputdec(unsigned long v);
 		sbi_console_puts("COW fork OK: ");

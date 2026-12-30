@@ -43,16 +43,19 @@
         "solnix-pkgs": "solnix-pkgs"
       },
       "locked": {
-        "lastModified": 1791580569,
-        "narHash": "sha256-GzuKy8a5Ow9DQqBb0xVv3pXLC89rUxtSd52g42HaMVE=",
+        "lastModified": 1795455303,
+        "narHash": "sha256-xFiS9oSgQiclJ6mlslBdtnLXdOY/OJot1bPgS7+ucMo=",
         "ref": "main",
-        "rev": "202208a7859776bc4ebc934f506465e478c7a104",
-        "revCount": 1791,
+        "rev": "446aa3342f37335405fc29812cd455cad6ff3ef6",
+        "revCount": 1903,
+        "shallow": false,
         "type": "git",
         "url": "https://git.solnix.io/solnix.git"
       },
       "original": {
         "ref": "main",
+        "rev": "446aa3342f37335405fc29812cd455cad6ff3ef6",
+        "shallow": false,
         "type": "git",
         "url": "https://git.solnix.io/solnix.git"
       }
@@ -67,11 +70,13 @@
         "ref": "main",
         "rev": "2678fafe6b517199cb35b90e52cbd09a0335fbdf",
         "revCount": 110,
+        "shallow": false,
         "type": "git",
         "url": "https://git.solnix.io/solnix-pkgs.git"
       },
       "original": {
         "ref": "main",
+        "shallow": false,
         "type": "git",
         "url": "https://git.solnix.io/solnix-pkgs.git"
       }

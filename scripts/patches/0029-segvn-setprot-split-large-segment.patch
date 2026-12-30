@@ -1,0 +1,87 @@
+solnix: segvn: split a large segment for a partial protection change instead of giving every page a vpage.
+
+PROBLEM: one mprotect(2) of part of a large MAP_PRIVATE segment allocates a vpage (2 bytes) for every page of the
+whole segment, held until the segment is unmapped.  For V8's 1.28 TB PROT_NONE MAP_NORESERVE pointer cage that is
+656 MB of kmem_oversize per Chromium process, from the first page the renderer opens up; seven renderers held 4.6 GB.
+
+CAUSE: segvn_setprot() records a partial change per page: segvn_vpage() allocates seg_pages(seg) vpages and refuses
+only above 5/8 of physical memory.  It never splits the segment for a szc 0 change, though segvn_setpagesize() and
+segvn_advise() split at the range and return IE_RETRY.
+
+FIX: when a partial change hits a MAP_PRIVATE szc 0 segment that has no vpages yet and is larger than
+segvn_setprot_split_size (1 GB, patchable), split the segment and return IE_RETRY: at the range itself when the range
+is at least that size, otherwise at the segvn_setprot_split_size boundaries around it, so a run of small changes does
+not cut the segment into a piece per call.  The retry computes the same boundaries, finds them at the ends of its
+piece, and proceeds as before, so setprot now allocates vpages only for segments of at most twice the split size
+(1 MB of vpages).  The split runs with the address space lock held as a writer (as_setprot() retries with it on
+IE_RETRY; the other callers already hold it) and before setprot reserves swap, so the retried change reserves for
+exactly its piece.  segvn_split_seg() carries the anon_map, the swap reservation (MAP_NORESERVE recounts it from the
+anon pages) and the vnode offset to the new pieces, as it does for munmap(2) of part of a segment.  The address space
+gets more segments (pmap shows the cage as several mappings, as Linux shows VMAs split by mprotect).  Note that the
+split of a MAP_NORESERVE segment that has an anon_map recounts its reservation with anon_pages(), which reads every
+slot of both pieces, empty second-level chunks included: about 335M reads for a 1.28 TB segment, under the address
+space lock.  V8's cage never gets there (its untouched remainder has no anon_map); stock code pays a comparable cost
+in segvn_vpage() for the same call.  Test: scripts/test-segvn-reserve.sh.
+
+diff --git a/usr/src/uts/common/vm/seg_vn.c b/usr/src/uts/common/vm/seg_vn.c
+--- a/usr/src/uts/common/vm/seg_vn.c
++++ b/usr/src/uts/common/vm/seg_vn.c
+@@ -190,6 +190,13 @@
+ uint_t	segvn_pglock_comb_bshift;
+ size_t	segvn_pglock_comb_palign;
+ 
++/*
++ * segvn_setprot() splits a MAP_PRIVATE segment larger than this, rather
++ * than give every page of it a vpage, when a protection change covers only
++ * part of it.  A power of two, and at least PAGESIZE.
++ */
++size_t	segvn_setprot_split_size = 1UL << 30;	/* 1G */
++
+ static int	segvn_concat(struct seg *, struct seg *, int);
+ static int	segvn_extend_prev(struct seg *, struct seg *,
+ 		    struct segvn_crargs *, size_t);
+@@ -5788,6 +5795,44 @@
+ 
+ 
+ 	/*
++	 * A change to part of a large segment without vpages would allocate a
++	 * vpage for every page of the segment, held until it is unmapped: 640M
++	 * for a 1.28T PROT_NONE reservation such as V8's pointer cage.  Split
++	 * the segment instead, at the range itself when the range is large,
++	 * else at the segvn_setprot_split_size boundaries around it, and have
++	 * the caller retry.  The retry computes the same boundaries, finds
++	 * them at the ends of the piece, and does not split again.
++	 */
++	if (svd->type == MAP_PRIVATE && svd->vpage == NULL &&
++	    seg->s_szc == 0 && seg->s_size > segvn_setprot_split_size &&
++	    (addr != seg->s_base || len != seg->s_size)) {
++		caddr_t segend = seg->s_base + seg->s_size;
++		caddr_t lo = addr;
++		caddr_t hi = addr + len;
++		struct seg *nseg;
++
++		if (len < segvn_setprot_split_size) {
++			lo = (caddr_t)P2ALIGN((uintptr_t)lo,
++			    segvn_setprot_split_size);
++			hi = (caddr_t)P2ROUNDUP((uintptr_t)hi,
++			    segvn_setprot_split_size);
++			lo = MAX(lo, seg->s_base);
++			if (hi == NULL || hi > segend)
++				hi = segend;	/* NULL: wrapped */
++		}
++		if (lo != seg->s_base || hi != segend) {
++			if (AS_READ_HELD(seg->s_as)) {
++				SEGVN_LOCK_EXIT(seg->s_as, &svd->lock);
++				return (IE_RETRY);
++			}
++			nseg = segvn_split_seg(seg, lo);
++			(void) segvn_split_seg(nseg, hi);
++			SEGVN_LOCK_EXIT(seg->s_as, &svd->lock);
++			return (IE_RETRY);
++		}
++	}
++
++	/*
+ 	 * If it's a private mapping and we're making it writable then we
+ 	 * may have to reserve the additional swap space now. If we are
+ 	 * making writable only a part of the segment then we use its vpage

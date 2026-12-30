@@ -61,6 +61,7 @@
  */
 
 #include "k1.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -384,8 +385,8 @@ mmio_rd(unsigned int off, int width)
 		return (v);
 	}
 	if (width == 2)
-		return (*(volatile unsigned short *)(sdhci_base + off));
-	return (*(volatile unsigned int *)(sdhci_base + off));
+		return (mmio_read16(sdhci_base + off));
+	return (mmio_read32(sdhci_base + off));
 }
 
 static inline void
@@ -396,13 +397,11 @@ mmio_wr(unsigned int off, unsigned int val, int width)
 		return;
 	}
 	if (width == 1)
-		*(volatile unsigned char *)(sdhci_base + off) =
-		    (unsigned char)val;
+		mmio_write8(sdhci_base + off, (unsigned char)val);
 	else if (width == 2)
-		*(volatile unsigned short *)(sdhci_base + off) =
-		    (unsigned short)val;
+		mmio_write16(sdhci_base + off, (unsigned short)val);
 	else
-		*(volatile unsigned int *)(sdhci_base + off) = val;
+		mmio_write32(sdhci_base + off, val);
 }
 
 /* Bounded spin waiting for `mask` to appear in Normal Int Status. */

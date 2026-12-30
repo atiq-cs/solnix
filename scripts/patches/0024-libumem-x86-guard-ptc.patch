@@ -1,0 +1,41 @@
+solnix: libumem: malloc.c tests _x86, which no C compilation defines, so the per-thread cache hangs on link order.
+
+PROBLEM: malloc.c gives malloc and free weak aliases to umem_malloc and umem_malloc_free under `#ifndef _x86`
+("we do not support ptcumem on non-x86 today").  _x86 is a mapfile token; the C macro is __x86, so the aliases are
+emitted on x86 too, beside asm_subr.S's weak .ptctext stubs that umem_genasm() rewrites into the per-thread cache.
+The link editor keeps the first weak definition it sees.  The gate's link lists asm_subr.o first and works; a link
+with malloc.o first binds malloc to umem_malloc, and the per-thread cache is silently off (umem_ptc_enabled still 1).
+
+FIX: test __x86.  In the gate's own link no instruction changes (only memalign()'s ASSERT line numbers move).
+
+SOURCE: the maintainer's illumos libumem series (wip/alloc4-r2, patch 1 of 4, d03a0816ae), for upstream; the illumos
+issue is not filed yet.  Carried here until it is integrated upstream.  Drop at the pin bump that integrates it.
+
+diff --git a/usr/src/lib/libumem/common/malloc.c b/usr/src/lib/libumem/common/malloc.c
+index 3d19e5b320..ba51c13f64 100644
+--- a/usr/src/lib/libumem/common/malloc.c
++++ b/usr/src/lib/libumem/common/malloc.c
+@@ -24,6 +24,10 @@
+  * Use is subject to license terms.
+  */
+ 
++/*
++ * Copyright 2026 Greg Burd
++ */
++
+ #include <unistd.h>
+ #include <errno.h>
+ #include <string.h>
+@@ -52,10 +56,10 @@ typedef struct malloc_data {
+  * Because we do not support ptcumem on non-x86 today, we have to create these
+  * weak aliases.
+  */
+-#ifndef _x86
++#if !defined(__x86)
+ #pragma weak malloc = umem_malloc
+ #pragma weak free = umem_malloc_free
+-#endif /* !_x86 */
++#endif /* !__x86 */
+ 
+ void *
+ umem_malloc(size_t size_arg)

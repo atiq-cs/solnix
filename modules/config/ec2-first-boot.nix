@@ -54,7 +54,7 @@ in
   config = lib.mkIf cfg.firstBootAuthKeys {
     # IMDS answers the IMDSv2 token PUT with IP TTL = HttpPutResponseHopLimit (1), and ipf tags any inbound packet with
     # TTL < fr_minttl (4) low-ttl, which breaks its `keep state` match (FI_LOWTTL is in FI_CMP): the reply hit `block in`
-    # and the token PUT timed out (measured on dixi, ipmon "IN low-ttl"). NixOS's conntrack has no TTL check.
+    # and the token PUT timed out (measured on a solnix build host, ipmon "IN low-ttl"). NixOS's conntrack has no TTL check.
     solnix.firewall.extraRules = "pass in quick proto tcp from 169.254.169.254/32 port = 80 to any";
     smf.services.solnix-ec2-first-boot = {
       enable = true;
@@ -64,12 +64,15 @@ in
       model = "transient";
       start = {
         exec = "/bin/sh -c 'SOLNIX_CURL=${curlBin} ${firstBootScript}'";
-        timeoutSeconds = 120;
+        # off EC2 the IMDS probe is 20 x (token PUT + GET, 5 s each where nothing answers) + 3 s, about 260 s: under
+        # 120 s SMF killed it three times and left it in maintenance on every non-EC2 boot (measured under KVM).
+        timeoutSeconds = 420;
       };
       stop.exec = ":true";
       # The network must be up (DHCP done) before 169.254.169.254 answers; the
-      # solnix networking bringup (solnix-net) runs the DHCP, so order after the
-      # network milestone + physical, exactly as the MTU service does.
+      # solnix networking bringup (solnix-net) runs the DHCP. milestone/network and
+      # physical return before the lease, so the network-online group orders us after solnix-net.
+      dependencies = [ config.smf.networkOnline ];
       requires = [
         "svc:/milestone/network:default"
         "svc:/network/physical:default"

@@ -1,0 +1,698 @@
+solnix: nvme -- DDI_SUSPEND and DDI_RESUME, so the system can suspend to RAM with an NVMe disk.
+
+PROBLEM: nvme_detach() returns DDI_FAILURE for anything but DDI_DETACH, and nvme_attach() for anything but
+DDI_ATTACH, so cpr's device suspend stops at the first nvme instance and uadmin(A_FREEZE, AD_SUSPEND_TO_RAM) fails
+on any machine with an NVMe disk (every current laptop, lixi included).  Supporting it takes more than saying yes.
+On x86, cpr_suspend() does not sync file systems (its vfs_sync() and sync() calls sit inside #if defined(__sparc)),
+and it stops kernel threads only after the devices, so ZFS can still be issuing I/O (a txg sync) when DDI_SUSPEND
+arrives.  blkdev's own DDI_SUSPEND does nothing, so the driver is where I/O has to stop, and it must hold that I/O,
+not fail it, or the error reaches the pool.  The MSI-X table lives in the controller's BAR, which the nexus's config
+save and restore don't cover, and the platform reprograms enabled vectors before devices resume.
+
+FIX: a new n_suspended flag.  While it is set, nvme_submit_cmd_common() puts I/O on a per-queue held list
+(nq_held) instead of the ring, under nq_mutex, without blocking the submitter; admin commands pass.  A polled
+transfer (a panic dump) fails with EIO instead.  nvme_suspend() sets the flag, waits up to 30 s
+(nvme_suspend_drain_timeout, sd's figure) for outstanding I/O and then for the completion taskqs, deletes the I/O
+SQs and then the CQs, does a normal shutdown (CC.SHN) and waits for SHST complete for the drive's RTD3 entry
+latency or 5 s, whichever is longer, as Linux and FreeBSD do, then disables our interrupts.  If the drain times
+out it undoes the flag, resubmits what it held, and fails the suspend.  nvme_resume() resets the controller,
+resets every queue pair to its post-allocation state (empty rings, phase 0, the old AERs freed), enables the
+interrupts, re-enables the controller through nvme_ctrl_enable() (split out of nvme_init(), same admin queue),
+asks for the same number of queues (fewer than at attach is fatal: blkdev keeps its d_qcount), restores the
+volatile write cache setting, re-creates the I/O queues, re-sends host behavior, clears the flag, resubmits the
+held I/O and posts new AERs.  A controller that won't come back is marked dead and the resume still returns
+DDI_SUCCESS (cpr panics on a failed DDI_RESUME; a dead controller fails its I/O), which is FreeBSD's choice too.
+
+diff -u a/usr/src/uts/common/io/nvme/nvme.c b/usr/src/uts/common/io/nvme/nvme.c
+--- a/usr/src/uts/common/io/nvme/nvme.c
++++ b/usr/src/uts/common/io/nvme/nvme.c
+@@ -707,6 +707,10 @@
+ static int nvme_attach(dev_info_t *, ddi_attach_cmd_t);
+ static int nvme_detach(dev_info_t *, ddi_detach_cmd_t);
+ static int nvme_quiesce(dev_info_t *);
++static int nvme_suspend(nvme_t *);
++static int nvme_resume(nvme_t *);
++static void nvme_resubmit_held(nvme_t *);
++static int nvme_ctrl_enable(nvme_t *);
+ static int nvme_fm_errcb(dev_info_t *, ddi_fm_error_t *, const void *);
+ static int nvme_setup_interrupts(nvme_t *, int, int);
+ static void nvme_release_interrupts(nvme_t *);
+@@ -1655,8 +1659,10 @@
+ 			if (qp->nq_cmd[i] != NULL)
+ 				nvme_free_cmd(qp->nq_cmd[i]);
+ 
+-	if (qp->nq_cmd != NULL)
++	if (qp->nq_cmd != NULL) {
+ 		kmem_free(qp->nq_cmd, sizeof (nvme_cmd_t *) * qp->nq_nentry);
++		list_destroy(&qp->nq_held);
++	}
+ 
+ 	kmem_free(qp, sizeof (nvme_qpair_t));
+ }
+@@ -1797,6 +1803,8 @@
+ 
+ 	qp->nq_cmd = kmem_zalloc(sizeof (nvme_cmd_t *) * nentry, KM_SLEEP);
+ 	qp->nq_next_cmd = 0;
++	list_create(&qp->nq_held, sizeof (nvme_cmd_t),
++	    offsetof(nvme_cmd_t, nc_list));
+ 
+ 	*nqp = qp;
+ 	return (DDI_SUCCESS);
+@@ -1930,6 +1938,24 @@
+ 	}
+ 
+ 	/*
++	 * While the controller is suspended, or on its way there, I/O is held
++	 * rather than failed: blkdev and ZFS above us know nothing of
++	 * DDI_SUSPEND, so an error would reach the pool.  nvme_suspend() sets
++	 * n_suspended and then counts what is outstanding under each
++	 * nq_mutex, so a command is either counted by then or held here.
++	 * nvme_resume() submits the held commands again.
++	 * The submitter does not block, so a held write never keeps cpr from
++	 * stopping kernel threads.  Admin commands are not held: the suspend
++	 * and resume paths issue their own.
++	 */
++	if (cmd->nc_nvme->n_suspended && qp != cmd->nc_nvme->n_adminq) {
++		list_insert_tail(&qp->nq_held, cmd);
++		sema_v(&qp->nq_sema);
++		mutex_exit(&qp->nq_mutex);
++		return;
++	}
++
++	/*
+ 	 * Try to insert the cmd into the active cmd array at the nq_next_cmd
+ 	 * slot. If the slot is already occupied advance to the next slot and
+ 	 * try again. This can happen for long running commands like async event
+@@ -2933,6 +2959,15 @@
+ 	}
+ 
+ 	/*
++	 * While suspended, don't send the request again: the controller is
++	 * going down, and nvme_resume() posts fresh ones.
++	 */
++	if (nvme->n_suspended) {
++		nvme_free_cmd(cmd);
++		return;
++	}
++
++	/*
+ 	 * Check for errors associated with the async request itself. The only
+ 	 * command-specific error is "async event limit exceeded", which
+ 	 * indicates a programming error in the driver and causes a panic in
+@@ -4495,17 +4530,82 @@
+ 	kmem_free(hb, sizeof (nvme_host_behavior_t));
+ }
+ 
++/*
++ * Program the admin queue registers, enable the controller and wait for it to
++ * become ready.  nvme_init() calls this at attach and nvme_resume() after a
++ * suspend, with the same admin queue pair (its rings already reset), so the
++ * controller comes back with the same admin queue id, size and address.  The
++ * caller decides what a failure means.
++ */
+ static int
+-nvme_init(nvme_t *nvme)
++nvme_ctrl_enable(nvme_t *nvme)
+ {
+-	nvme_ioctl_identify_t id = { 0 };
+ 	nvme_reg_cc_t cc = { 0 };
+ 	nvme_reg_aqa_t aqa = { 0 };
+ 	nvme_reg_asq_t asq = { 0 };
+ 	nvme_reg_acq_t acq = { 0 };
++	nvme_reg_csts_t csts;
++	int i;
++
++	aqa.b.aqa_asqs = aqa.b.aqa_acqs = nvme->n_admin_queue_len - 1;
++	asq = nvme->n_adminq->nq_sqdma->nd_cookie.dmac_laddress;
++	acq = nvme->n_adminq->nq_cq->ncq_dma->nd_cookie.dmac_laddress;
++
++	ASSERT((asq & (nvme->n_pagesize - 1)) == 0);
++	ASSERT((acq & (nvme->n_pagesize - 1)) == 0);
++
++	nvme_put32(nvme, NVME_REG_AQA, aqa.r);
++	nvme_put64(nvme, NVME_REG_ASQ, asq);
++	nvme_put64(nvme, NVME_REG_ACQ, acq);
++
++	cc.b.cc_ams = 0;	/* use Round-Robin arbitration */
++	cc.b.cc_css = 0;	/* use NVM command set */
++	cc.b.cc_mps = nvme->n_pageshift - 12;
++	cc.b.cc_shn = 0;	/* no shutdown in progress */
++	cc.b.cc_en = 1;		/* enable controller */
++	cc.b.cc_iosqes = 6;	/* submission queue entry is 2^6 bytes long */
++	cc.b.cc_iocqes = 4;	/* completion queue entry is 2^4 bytes long */
++
++	nvme_put32(nvme, NVME_REG_CC, cc.r);
++
++	/*
++	 * Wait for the controller to become ready.
++	 */
++	csts.r = nvme_get32(nvme, NVME_REG_CSTS);
++	if (csts.b.csts_rdy == 0) {
++		for (i = 0; i != nvme->n_timeout * 10; i++) {
++			delay(drv_usectohz(50000));
++			csts.r = nvme_get32(nvme, NVME_REG_CSTS);
++
++			if (csts.b.csts_cfs == 1) {
++				dev_err(nvme->n_dip, CE_WARN,
++				    "!controller fatal status at init "
++				    "(STATUS = 0x%x)", csts.r);
++				ddi_fm_service_impact(nvme->n_dip,
++				    DDI_SERVICE_LOST);
++				return (DDI_FAILURE);
++			}
++
++			if (csts.b.csts_rdy == 1)
++				break;
++		}
++	}
++
++	if (csts.b.csts_rdy == 0) {
++		dev_err(nvme->n_dip, CE_WARN, "!controller not ready");
++		ddi_fm_service_impact(nvme->n_dip, DDI_SERVICE_LOST);
++		return (DDI_FAILURE);
++	}
++
++	return (DDI_SUCCESS);
++}
++
++static int
++nvme_init(nvme_t *nvme)
++{
++	nvme_ioctl_identify_t id = { 0 };
+ 	nvme_reg_cap_t cap;
+ 	nvme_reg_vs_t vs;
+-	nvme_reg_csts_t csts;
+ 	nvme_nqueues_t nq;
+ 	int i = 0;
+ 	uint_t tq_threads;
+@@ -4607,54 +4707,7 @@
+ 	(void) ddi_prop_update_int(DDI_DEV_T_NONE, nvme->n_dip,
+ 	    "admin-queue-len", nvme->n_admin_queue_len);
+ 
+-	aqa.b.aqa_asqs = aqa.b.aqa_acqs = nvme->n_admin_queue_len - 1;
+-	asq = nvme->n_adminq->nq_sqdma->nd_cookie.dmac_laddress;
+-	acq = nvme->n_adminq->nq_cq->ncq_dma->nd_cookie.dmac_laddress;
+-
+-	ASSERT((asq & (nvme->n_pagesize - 1)) == 0);
+-	ASSERT((acq & (nvme->n_pagesize - 1)) == 0);
+-
+-	nvme_put32(nvme, NVME_REG_AQA, aqa.r);
+-	nvme_put64(nvme, NVME_REG_ASQ, asq);
+-	nvme_put64(nvme, NVME_REG_ACQ, acq);
+-
+-	cc.b.cc_ams = 0;	/* use Round-Robin arbitration */
+-	cc.b.cc_css = 0;	/* use NVM command set */
+-	cc.b.cc_mps = nvme->n_pageshift - 12;
+-	cc.b.cc_shn = 0;	/* no shutdown in progress */
+-	cc.b.cc_en = 1;		/* enable controller */
+-	cc.b.cc_iosqes = 6;	/* submission queue entry is 2^6 bytes long */
+-	cc.b.cc_iocqes = 4;	/* completion queue entry is 2^4 bytes long */
+-
+-	nvme_put32(nvme, NVME_REG_CC, cc.r);
+-
+-	/*
+-	 * Wait for the controller to become ready.
+-	 */
+-	csts.r = nvme_get32(nvme, NVME_REG_CSTS);
+-	if (csts.b.csts_rdy == 0) {
+-		for (i = 0; i != nvme->n_timeout * 10; i++) {
+-			delay(drv_usectohz(50000));
+-			csts.r = nvme_get32(nvme, NVME_REG_CSTS);
+-
+-			if (csts.b.csts_cfs == 1) {
+-				dev_err(nvme->n_dip, CE_WARN,
+-				    "!controller fatal status at init "
+-				    "(STATUS = 0x%x)", csts.r);
+-				ddi_fm_service_impact(nvme->n_dip,
+-				    DDI_SERVICE_LOST);
+-				nvme->n_dead = B_TRUE;
+-				goto fail;
+-			}
+-
+-			if (csts.b.csts_rdy == 1)
+-				break;
+-		}
+-	}
+-
+-	if (csts.b.csts_rdy == 0) {
+-		dev_err(nvme->n_dip, CE_WARN, "!controller not ready");
+-		ddi_fm_service_impact(nvme->n_dip, DDI_SERVICE_LOST);
++	if (nvme_ctrl_enable(nvme) != DDI_SUCCESS) {
+ 		nvme->n_dead = B_TRUE;
+ 		goto fail;
+ 	}
+@@ -5254,6 +5307,11 @@
+ 	off_t regsize;
+ 	char name[32];
+ 
++	if (cmd == DDI_RESUME) {
++		nvme = ddi_get_soft_state(nvme_state, ddi_get_instance(dip));
++		return (nvme == NULL ? DDI_FAILURE : nvme_resume(nvme));
++	}
++
+ 	if (cmd != DDI_ATTACH)
+ 		return (DDI_FAILURE);
+ 
+@@ -5606,7 +5664,7 @@
+ 	int instance;
+ 	nvme_t *nvme;
+ 
+-	if (cmd != DDI_DETACH)
++	if (cmd != DDI_DETACH && cmd != DDI_SUSPEND)
+ 		return (DDI_FAILURE);
+ 
+ 	instance = ddi_get_instance(dip);
+@@ -5616,6 +5674,9 @@
+ 	if (nvme == NULL)
+ 		return (DDI_FAILURE);
+ 
++	if (cmd == DDI_SUSPEND)
++		return (nvme_suspend(nvme));
++
+ 	/*
+ 	 * Remove all minor nodes from the device regardless of the source in
+ 	 * one swoop.
+@@ -5759,6 +5820,390 @@
+ 	return (DDI_SUCCESS);
+ }
+ 
++/*
++ * Ask the controller to delete one I/O queue (an SQ or a CQ, by opcode).
++ * Used only by nvme_suspend().
++ */
++static int
++nvme_delete_queue(nvme_t *nvme, uint8_t opc, uint16_t qid)
++{
++	nvme_cmd_t *cmd = nvme_alloc_admin_cmd(nvme, KM_SLEEP);
++	nvme_create_queue_dw10_t dw10 = { 0 };
++	int ret;
++
++	dw10.b.q_qid = qid;
++
++	cmd->nc_sqid = 0;
++	cmd->nc_callback = nvme_wakeup_cmd;
++	cmd->nc_sqe.sqe_opc = opc;
++	cmd->nc_sqe.sqe_cdw10 = dw10.r;
++	cmd->nc_flags |= NVME_CMD_F_DONTPANIC;
++
++	nvme_admin_cmd(cmd, nvme_admin_cmd_timeout);
++
++	if ((ret = nvme_check_cmd_status(cmd)) != 0) {
++		dev_err(nvme->n_dip, CE_WARN,
++		    "!DELETE %cQUEUE %u failed with sct = %x, sc = %x",
++		    opc == NVME_OPC_DELETE_SQUEUE ? 'S' : 'C', qid,
++		    cmd->nc_cqe.cqe_sf.sf_sct, cmd->nc_cqe.cqe_sf.sf_sc);
++	}
++
++	nvme_free_cmd(cmd);
++
++	return (ret);
++}
++
++/*
++ * Send the I/O that nvme_submit_cmd_common() held while we were suspended.
++ * Each command goes through the normal submission path, so on a controller
++ * that came back dead it completes with EIO from its callback.  The caller
++ * has already cleared n_suspended.
++ */
++static void
++nvme_resubmit_held(nvme_t *nvme)
++{
++	for (uint_t i = 1; i <= nvme->n_ioq_count; i++) {
++		nvme_qpair_t *qp = nvme->n_ioq[i];
++		list_t held;
++		nvme_cmd_t *cmd;
++
++		list_create(&held, sizeof (nvme_cmd_t),
++		    offsetof(nvme_cmd_t, nc_list));
++		mutex_enter(&qp->nq_mutex);
++		list_move_tail(&held, &qp->nq_held);
++		mutex_exit(&qp->nq_mutex);
++
++		while ((cmd = list_remove_head(&held)) != NULL) {
++			sema_p(&qp->nq_sema);
++			nvme_submit_cmd_common(qp, cmd, NULL);
++		}
++		list_destroy(&held);
++	}
++}
++
++/*
++ * DDI_SUSPEND and DDI_RESUME.
++ *
++ * cpr calls nvme_suspend() after it has stopped user threads but before it
++ * stops kernel threads, so ZFS can still be issuing I/O (a txg sync, say)
++ * when we get here.  blkdev's own DDI_SUSPEND does nothing ("our parent
++ * does"), so this driver is where I/O stops.  We do not fail I/O that arrives
++ * while suspended: an error would reach the pool.  Instead
++ * nvme_submit_cmd_common() holds it, and nvme_resume() sends it once the
++ * controller is back.  The order follows the NVMe spec's shutdown (section
++ * 7.6.2 of 1.4: delete the I/O queues, then a normal shutdown, so the drive
++ * flushes and doesn't count an unsafe shutdown), Linux's nvme_dev_disable()
++ * and nvme_reset_work(), and FreeBSD's nvme_ctrlr_suspend() and
++ * nvme_ctrlr_resume().
++ *
++ * NB: the MSI-X table lives in the controller's BAR, not in config space, so
++ * cpr's config restore does not bring it back, and the platform reprograms
++ * enabled vectors before devices resume.  So suspend disables our interrupts
++ * and resume enables them again, which writes the table afresh.
++ */
++
++/*
++ * How long nvme_suspend() waits for outstanding I/O to finish before it gives
++ * up and fails the suspend, in seconds.  sd uses the same 30 s
++ * (SD_WAIT_CMDS_COMPLETE).
++ */
++uint32_t nvme_suspend_drain_timeout = 30;
++
++/*
++ * Count the commands the controller still owns on the I/O queues.  Commands
++ * on a completion taskq are already off the queues and are finished by the
++ * time the taskq is drained.
++ */
++static uint_t
++nvme_io_active(nvme_t *nvme)
++{
++	uint_t active = 0;
++
++	for (uint_t i = 1; i <= nvme->n_ioq_count; i++) {
++		nvme_qpair_t *qp = nvme->n_ioq[i];
++
++		mutex_enter(&qp->nq_mutex);
++		active += qp->nq_active_cmds;
++		mutex_exit(&qp->nq_mutex);
++	}
++
++	return (active);
++}
++
++/*
++ * Delete the I/O submission queues, then the completion queues, as the spec
++ * requires (a CQ can't be deleted while an SQ still uses it).  The queues are
++ * empty, so this only tells the controller to forget them.
++ */
++static int
++nvme_delete_io_queues(nvme_t *nvme)
++{
++	uint_t i;
++	int ret;
++
++	for (i = 1; i <= nvme->n_ioq_count; i++) {
++		ret = nvme_delete_queue(nvme, NVME_OPC_DELETE_SQUEUE, i);
++		if (ret != 0)
++			return (ret);
++	}
++
++	for (i = 1; i < nvme->n_cq_count; i++) {
++		ret = nvme_delete_queue(nvme, NVME_OPC_DELETE_CQUEUE,
++		    nvme->n_cq[i]->ncq_id);
++		if (ret != 0)
++			return (ret);
++	}
++
++	return (0);
++}
++
++/*
++ * Enable or disable all of our interrupt vectors, the way
++ * nvme_setup_interrupts() and nvme_release_interrupts() do.
++ */
++static void
++nvme_intr_set(nvme_t *nvme, boolean_t enable)
++{
++	for (int i = 0; i < nvme->n_intr_cnt; i++) {
++		ddi_intr_handle_t *h = &nvme->n_inth[i];
++
++		if (nvme->n_intr_cap & DDI_INTR_FLAG_BLOCK) {
++			if (enable)
++				(void) ddi_intr_block_enable(h, 1);
++			else
++				(void) ddi_intr_block_disable(h, 1);
++		} else if (enable) {
++			(void) ddi_intr_enable(nvme->n_inth[i]);
++		} else {
++			(void) ddi_intr_disable(nvme->n_inth[i]);
++		}
++	}
++}
++
++/*
++ * Put a queue pair and its completion queue back in the state they had right
++ * after allocation: empty rings, phase 0, no commands.  The controller is
++ * disabled, so nothing writes the rings while we do this.  Outstanding
++ * asynchronous event requests die with the old admin queue and are freed
++ * here; nvme_resume() posts new ones.
++ */
++static void
++nvme_qpair_reset(nvme_t *nvme, nvme_qpair_t *qp)
++{
++	nvme_cq_t *cq = qp->nq_cq;
++
++	mutex_enter(&qp->nq_mutex);
++	for (uint_t j = 0; j < qp->nq_nentry; j++) {
++		nvme_cmd_t *cmd = qp->nq_cmd[j];
++
++		if (cmd == NULL)
++			continue;
++
++		/*
++		 * Only AERs can be left: suspend waited for everything else.
++		 */
++		VERIFY3U(cmd->nc_sqe.sqe_opc, ==, NVME_OPC_ASYNC_EVENT);
++		(void) nvme_unqueue_cmd(nvme, qp, cmd->nc_sqe.sqe_cid);
++		nvme_free_cmd(cmd);
++	}
++	qp->nq_sqhead = qp->nq_sqtail = 0;
++	qp->nq_next_cmd = 0;
++	bzero(qp->nq_sq, qp->nq_sqdma->nd_len);
++	(void) ddi_dma_sync(qp->nq_sqdma->nd_dmah, 0, 0, DDI_DMA_SYNC_FORDEV);
++	mutex_exit(&qp->nq_mutex);
++
++	mutex_enter(&cq->ncq_mutex);
++	cq->ncq_head = 0;
++	cq->ncq_phase = 0;
++	bzero(cq->ncq_cq, cq->ncq_dma->nd_len);
++	(void) ddi_dma_sync(cq->ncq_dma->nd_dmah, 0, 0, DDI_DMA_SYNC_FORDEV);
++	mutex_exit(&cq->ncq_mutex);
++}
++
++static void
++nvme_taskq_wait_all(nvme_t *nvme)
++{
++	for (uint_t i = 0; i < nvme->n_cq_count; i++)
++		taskq_wait(nvme->n_cq[i]->ncq_cmd_taskq);
++}
++
++/*
++ * Undo a suspend that failed before the controller was touched: let I/O
++ * flow again and send what was held.
++ */
++static void
++nvme_suspend_undo(nvme_t *nvme)
++{
++	nvme->n_suspended = B_FALSE;
++	nvme_resubmit_held(nvme);
++}
++
++static int
++nvme_suspend(nvme_t *nvme)
++{
++	nvme_reg_csts_t csts;
++	hrtime_t deadline;
++
++	/*
++	 * A dead controller can't be touched, and is as quiet as it gets.
++	 */
++	if (nvme->n_dead)
++		return (DDI_SUCCESS);
++
++	/*
++	 * Hold new I/O.  A submitter tests n_suspended under nq_mutex and
++	 * holds that lock until its command is counted in nq_active_cmds, so
++	 * nvme_io_active(), which takes each nq_mutex, sees every command
++	 * that got past the test.
++	 */
++	nvme->n_suspended = B_TRUE;
++
++	/*
++	 * Wait for outstanding I/O, then for the completion callbacks, so
++	 * blkdev has seen every completion before the controller goes.  The
++	 * wait on the admin queue's taskq also lets an asynchronous event
++	 * task that is reading a log page finish before the shutdown.
++	 */
++	deadline = gethrtime() + (hrtime_t)nvme_suspend_drain_timeout * NANOSEC;
++	while (nvme_io_active(nvme) != 0) {
++		if (gethrtime() > deadline) {
++			dev_err(nvme->n_dip, CE_WARN, "!suspend: %u I/O "
++			    "commands still outstanding after %u s",
++			    nvme_io_active(nvme), nvme_suspend_drain_timeout);
++			nvme_suspend_undo(nvme);
++			return (DDI_FAILURE);
++		}
++		delay(drv_usectohz(10000));
++	}
++	nvme_taskq_wait_all(nvme);
++
++	/*
++	 * From here on the suspend can't be undone short of the full
++	 * re-initialisation that nvme_resume() does.  A failed queue deletion
++	 * is reported but not fatal (Linux and FreeBSD ignore it too): the
++	 * shutdown that follows is what makes the data safe.
++	 */
++	if (nvme_delete_io_queues(nvme) != 0) {
++		dev_err(nvme->n_dip, CE_WARN, "!suspend: failed to delete the "
++		    "I/O queues");
++	}
++
++	/*
++	 * nvme_shutdown() waits 1 s.  Power goes away next, so wait longer
++	 * here: the drive's RTD3 entry latency, or 5 s if it is shorter or
++	 * not reported, as Linux and FreeBSD do.
++	 */
++	nvme_shutdown(nvme, B_FALSE);
++	deadline = gethrtime() + MAX((hrtime_t)nvme->n_idctl->id_rtd3e * 1000,
++	    5 * (hrtime_t)NANOSEC);
++	for (;;) {
++		csts.r = nvme_get32(nvme, NVME_REG_CSTS);
++		if (csts.b.csts_shst == NVME_CSTS_SHN_COMPLETE ||
++		    gethrtime() > deadline)
++			break;
++		delay(drv_usectohz(10000));
++	}
++	if (csts.b.csts_shst != NVME_CSTS_SHN_COMPLETE) {
++		dev_err(nvme->n_dip, CE_WARN, "!suspend: shutdown did not "
++		    "complete (CSTS = 0x%x)", csts.r);
++	}
++
++	/*
++	 * Stop interrupts last, then let any completion they queued run.
++	 * Asynchronous event requests the controller still holds are freed
++	 * by nvme_resume().
++	 */
++	nvme_intr_set(nvme, B_FALSE);
++	nvme_taskq_wait_all(nvme);
++
++	return (DDI_SUCCESS);
++}
++
++/*
++ * Bring a suspended controller back: the same admin and I/O queues (ids,
++ * sizes and DMA memory as at attach), the same Set Features, then the held
++ * I/O.  Note that we return DDI_SUCCESS even when the controller won't come
++ * back: cpr panics on a failed DDI_RESUME, while a dead controller fails its
++ * I/O and lets the rest of the system run, which is FreeBSD's choice too.
++ */
++static int
++nvme_resume(nvme_t *nvme)
++{
++	nvme_nqueues_t nq = { 0 };
++	uint_t i;
++
++	if (nvme->n_dead)
++		return (DDI_SUCCESS);
++
++	/*
++	 * S3 usually removes the controller's power, but a resume after a
++	 * suspend that never slept finds it as we left it, shut down.  Reset
++	 * it either way, then start from empty rings, as attach does.
++	 */
++	if (!nvme_reset(nvme, B_FALSE))
++		goto dead;
++	for (i = 0; i <= nvme->n_ioq_count; i++)
++		nvme_qpair_reset(nvme, nvme->n_ioq[i]);
++	if (nvme->n_quirks & NVME_QUIRK_START_CID)
++		nvme->n_adminq->nq_next_cmd++;
++
++	nvme_intr_set(nvme, B_TRUE);
++	if (nvme_ctrl_enable(nvme) != DDI_SUCCESS)
++		goto dead;
++
++	/*
++	 * Number of queues: the controller must grant what it granted at
++	 * attach, since blkdev was told that count (d_qcount) and keeps it.
++	 * The resume path asks with B_TRUE ("user") for this and the
++	 * commands below, so a refusal marks the controller dead instead of
++	 * panicking.
++	 */
++	nq.b.nq_nsq = nvme->n_submission_queues - 1;
++	nq.b.nq_ncq = nvme->n_completion_queues - 1;
++	if (nvme_set_features(nvme, B_TRUE, 0, NVME_FEAT_NQUEUES, nq.r,
++	    &nq.r) != 0 || nq.b.nq_nsq + 1 < nvme->n_submission_queues ||
++	    nq.b.nq_ncq + 1 < nvme->n_completion_queues) {
++		dev_err(nvme->n_dip, CE_WARN, "!resume: controller granted "
++		    "fewer I/O queues than at attach");
++		goto dead;
++	}
++
++	if (nvme->n_write_cache_present &&
++	    nvme_write_cache_set(nvme, nvme->n_write_cache_enabled) != 0) {
++		dev_err(nvme->n_dip, CE_WARN, "!resume: failed to %sable "
++		    "the volatile write cache",
++		    nvme->n_write_cache_enabled ? "en" : "dis");
++	}
++
++	for (i = 1; i <= nvme->n_ioq_count; i++) {
++		if (nvme_create_io_qpair(nvme, nvme->n_ioq[i], i) != 0) {
++			dev_err(nvme->n_dip, CE_WARN, "!resume: unable to "
++			    "re-create I/O qpair %u", i);
++			goto dead;
++		}
++	}
++
++	nvme_enable_host_behavior(nvme);
++
++	nvme->n_suspended = B_FALSE;
++	nvme_resubmit_held(nvme);
++
++	if (nvme->n_async_event_supported) {
++		for (uint16_t j = 0; j < nvme->n_async_event_limit; j++)
++			nvme_async_event(nvme);
++	}
++
++	return (DDI_SUCCESS);
++
++dead:
++	dev_err(nvme->n_dip, CE_WARN, "controller did not come back from "
++	    "suspend");
++	nvme_ctrl_mark_dead(nvme, B_FALSE);
++	nvme->n_suspended = B_FALSE;
++	nvme_resubmit_held(nvme);
++	return (DDI_SUCCESS);
++}
++
+ static int
+ nvme_quiesce(dev_info_t *dip)
+ {
+@@ -6088,7 +6533,12 @@
+ 	boolean_t poll;
+ 	int ret;
+ 
+-	if (nvme->n_dead) {
++	/*
++	 * A polled command (a panic dump) would spin forever waiting for a
++	 * suspended controller, so it fails instead of being held.
++	 */
++	if (nvme->n_dead ||
++	    (nvme->n_suspended && (xfer->x_flags & BD_XFER_POLL) != 0)) {
+ 		return (EIO);
+ 	}
+ 
+diff -u a/usr/src/uts/common/io/nvme/nvme_var.h b/usr/src/uts/common/io/nvme/nvme_var.h
+--- a/usr/src/uts/common/io/nvme/nvme_var.h
++++ b/usr/src/uts/common/io/nvme/nvme_var.h
+@@ -274,6 +274,7 @@
+ 
+ 	kmutex_t nq_mutex;	/* protects shared state */
+ 	ksema_t nq_sema; /* semaphore to ensure q always has >= 1 empty slot */
++	list_t nq_held;		/* I/O held while suspended */
+ };
+ 
+ typedef struct nvme_mgmt_lock {
+@@ -391,6 +392,7 @@
+ 
+ 	nvme_version_t n_version;
+ 	boolean_t n_dead;
++	boolean_t n_suspended;	/* DDI_SUSPEND'ed: I/O is held, not sent */
+ 	nvme_ioctl_errno_t n_dead_status;
+ 	taskq_ent_t n_dead_tqent;
+ 	boolean_t n_strict_version;

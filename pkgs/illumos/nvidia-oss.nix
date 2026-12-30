@@ -1,23 +1,21 @@
 # pkgs.solnix.nvidia-oss / nvidia-oss-cuda -- the vendored NVIDIA
-# open-kernel-module illumos port (MNX / Nick Wilkens, pin 8da2326, NVIDIA
+# open-kernel-module illumos port (MNX / Nick Wilkens, pin 822ece7, NVIDIA
 # 615.71.09), built through its OFF-HARDWARE compile gate. This is the
 # "vendor-open-kernel-module" driver-port pattern: a verbatim upstream
 # kernel-module tree + a solnix compile gate that proves the glue compiles
 # against OUR illumos headers, WITHOUT a GPU.
 #
-# This file exposes TWO LICENSE-GATED ATTRIBUTES (the NixOS allowUnfree model):
+# This file exposes two compile-gate attributes, both MIT:
 #
-#   nvidia-oss        DEFAULT. nvidia + nvidia_modeset + nvidia_i2c.
-#                     meta.license = MIT. ZERO GPL obligation. The display /
+#   nvidia-oss        nvidia + nvidia_modeset + nvidia_i2c. The display /
 #                     KMS / i2c / graphics path. Compile gate: gate-mit.
 #
-#   nvidia-oss-cuda   OPT-IN. adds nvidia_uvm (CUDA Unified Memory), which
-#                     compiles NVIDIA's GPLv2 kernel-open/nvidia-uvm/
-#                     uvm_common.c. meta.license = gpl2Only. GATED behind an
-#                     explicit allowance (`enableCuda` / `allowGplv2Kernel`,
-#                     default FALSE): a system that forbids GPL-only in
-#                     kernel/base never realises it; a system that opts in gets
-#                     it. Compile gate: gate-uvm.
+#   nvidia-oss-cuda   adds nvidia_uvm (CUDA Unified Memory). Compile gate:
+#                     gate-uvm. NVIDIA's one GPL-2.0-only UVM file,
+#                     kernel-open/nvidia-uvm/uvm_common.c, is not built:
+#                     kernel-illumos/nvidia-uvm/uvm_common_mit.c, a clean-room
+#                     MIT implementation, replaces it (src/drm-port/nvidia-oss/
+#                     PROVENANCE.md).
 #
 # The gate does NOT build a loadable module (that needs nv-kernel.o from the
 # ~2M-line RM in src/, a full link, and Turing+ hardware). Its job is the GATE:
@@ -34,6 +32,8 @@
 # gate master): gate-mit = 34/34 objects CLEAN; gate-uvm = 130 objects, 1 file
 # (uvm_illumos_stack.c) needs the thread_splitstack KPI reconciled against our
 # headers (see PROVENANCE.md "Header delta"). Negative control FAILS as required.
+# nvidia-oss-cuda-modules (below) builds on kernelNd's patched source, whose
+# <sys/proc.h> declares thread_splitstack() (kernel patch 0015).
 #
 # THE REAL MODULES: `nvidia-oss-modules` (MIT: nvidia, nvidia_modeset,
 # nvidia_i2c) builds nv-kernel.o and nv-modeset-kernel.o from the RM source
@@ -45,6 +45,11 @@
 # nvidia-oss/patches/*.patch) are applied to the copy at build time; the
 # vendored tree is never edited. Not bound to any device: no image installs or
 # add_drv's these (docs: X1E-NVIDIA-STATUS.md, the supervised first attach).
+# Built from store tools only (gcc 15, binutils-ld, the illumos ld), so a solnix
+# host builds them. Measured 2026-11-10 on the X1 Extreme Gen 5: unresolved=0, and against the
+# OI-gcc-14 modules of BE 34 the same NEEDED, exports and data/bss sizes; the
+# symbol deltas are gcc 15 inlining (2 RM globals with no outside caller gone,
+# 1 C++ method out of line) and __x86_indirect_thunk_rsi (a unix retpoline).
 
 { illumosSrc                 # store path to an illumos-gate SOURCE tree with
                              # usr/src/uts/{i86pc,intel,common} (the kernel
@@ -55,26 +60,31 @@
                              # reference for nvidia-oss-modules (required there)
 , gate ? null                # the gate proto: usr/include for the headers the
                              # gate build generates (sys/priv_names.h, ...)
-  # The kernel C flags carry -msave-args (illumos amd64 ABI, for mdb/DTrace
-  # argument recovery), an illumos-only gcc option: solnix's from-source gcc
-  # (upstream 14.3.0) rejects it, the build host's OpenIndiana gcc 14 accepts
-  # it. A build tool, like kernel-nd's host gcc 10; nothing it links ships.
-, kernelGcc ? "/usr/gcc/14"
+  # nvidia-oss-modules' tools, all from the store (no OpenIndiana host): the
+  # kernel C flags carry -msave-args (illumos amd64 ABI, for mdb/DTrace
+  # argument recovery), which the store gcc 15 has (its illumos patch series,
+  # gcc15-src.nix) and gcc 14.3.0 lacks. kmodDev = the bin dirs of that gcc's
+  # wrapper, GNU make and binutils-ld (gld/gobjcopy for the RM's pre-links, see
+  # below), each a served out: a merged profile of them would be one more
+  # build-only out to publish (docs/build-only-inputs.md);
+  # ld = the illumos link-editor for the .kmod links; kmodPath = the store
+  # coreutils/sed/grep/patch + the world's illumos tools (nm elfdump awk).
+, kmodDev ? [ ]
+, ld ? null
+, xz ? null
+, kmodPath ? null
+, pathGate ? null
   # The upstream tree at the pin, which carries the RM source src/ (107 MB, not
   # vendored; src-FETCH.md). nix-prefetch-url --unpack of the archive URL.
 , rmSrc ? import ./fetch-tarball.nix {
-    url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/8da2326c626cdd08130538f0f5f9a1f985054f4a.tar.gz";
-    sha256 = "386540bc01e99bae3bc1d7a137fa04969e33f77bb3e2eb9991445947806ceb00";
-    narHash = "19r6wrm4067pq89nr63dppnbv85q5rmpwb2pp0kz85ymn69lg4lh";
+    url = "https://github.com/nwilkens/open-gpu-kernel-modules/archive/822ece714e0a118e1861bdbdacae81dcbeac4f2a.tar.gz";
+    sha256 = "a8106727a6eb774771000f10d318a077ad5ded93848a0edef93452536c05d92b";
+    narHash = "1864xfpgnz55sqvzaxsblarznv8q2ffznchib58hii8s8d0q2wcn";
+    tools = kmodPath;   # store-only fetcher (gate A1/A4), as home-manager's hmSrc; null (the seed instance) = /usr/bin
   }
 , patchDir ? ../../src/drm-port/nvidia-oss/patches
 , binutils ? null            # GNU binutils slice (gld/gobjcopy). null => host g*.
 , lib ? null                 # nixpkgs lib for lib.licenses; null => string tags.
-  # LICENSE GATE (NixOS allowUnfree model). nvidia-oss-cuda is only realisable
-  # when the caller opts in; otherwise forcing it is an eval error naming the
-  # license, exactly like allowUnfree. Default FALSE keeps base MIT-clean.
-, enableCuda ? false         # opt in to the CUDA/UVM package (nvidia_uvm)
-, allowGplv2Kernel ? false   # alias: accept a GPLv2-only kernel module in base
 , system ? "x86_64-solaris"
 , nvossSrc ? builtins.path {
     # The vendored tree lives under src/drm-port/nvidia-oss, NOT next to this
@@ -98,7 +108,6 @@
 let
   # license tags: use lib.licenses when a nixpkgs lib is supplied, else strings.
   mit      = if lib != null then lib.licenses.mit      else "mit";
-  gpl2Only = if lib != null then lib.licenses.gpl2Only else "gpl2Only";
 
   # the shared compile-gate derivation; `goal` selects the license set.
   mkGate = { goal, license, pname }:
@@ -150,7 +159,7 @@ let
         objs=$(find "$KI/_out" -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
         {
           echo "nvidia-oss compile gate: pname=${pname} goal=$goal objects=$objs"
-          echo "license=${if lib != null then license.spdxId or "GPL-2.0-only" else license}"
+          echo "license=${if lib != null then license.spdxId else license}"
           echo "illumosSrc=$illumosSrc"
           echo "NOTE: COMPILE gate (no nv-kernel.o link, no GPU). Turing+ only; not Pascal/X1."
         } > "$out/GATE-RESULT.txt"
@@ -170,60 +179,66 @@ let
     };
   };
 
-  # OPT-IN: CUDA/UVM path. Adds nvidia_uvm (GPLv2 uvm_common.c). GATED.
-  # Forcing this attribute without opting in is an eval error naming the
-  # license -- the NixOS allowUnfree pattern applied to a GPLv2-only kernel
-  # module in base.
-  cudaAllowed = enableCuda || allowGplv2Kernel;
-  nvidia-oss-cuda =
-    if !cudaAllowed then
-      throw ("nvidia-oss-cuda includes nvidia_uvm, whose "
-        + "kernel-open/nvidia-uvm/uvm_common.c is GPL-2.0-only (NVIDIA CUDA "
-        + "Unified Memory). It is refused by default so base stays MIT-clean. "
-        + "To build it, pass enableCuda = true (or allowGplv2Kernel = true), "
-        + "e.g. `pkgs.solnix.nvidia-oss-cuda.override { enableCuda = true; }` "
-        + "or set it in your system config. See src/drm-port/nvidia-oss/"
-        + "LICENSE-AUDIT.md.")
-    else
-      (mkGate { goal = "gate-uvm"; license = gpl2Only; pname = "nvidia-oss-cuda"; }) // {
-        meta = {
-          description = "NVIDIA open-kernel-module illumos port + nvidia_uvm (CUDA UVM) -- GPLv2 opt-in";
-          license = gpl2Only;
-          platforms = [ "x86_64-solaris" ];
-        };
-      };
-  # THE REAL MIT MODULES, linked and checked against `kernel` (see header).
-  # nvidia_uvm is not built here: it is GPLv2 (nvidia-oss-cuda's opt-in) and at
-  # gate rev ac45d71 it does not compile (thread_splitstack, PROVENANCE.md).
-  nvidia-oss-modules =
+  # The CUDA/UVM path: adds nvidia_uvm, with uvm_common_mit.c for the
+  # GPL-2.0-only uvm_common.c.
+  nvidia-oss-cuda = (mkGate { goal = "gate-uvm"; license = mit; pname = "nvidia-oss-cuda"; }) // {
+    meta = {
+      description = "NVIDIA open-kernel-module illumos port + nvidia_uvm (CUDA UVM)";
+      license = mit;
+      platforms = [ "x86_64-solaris" ];
+    };
+  };
+  # THE REAL MODULES, linked and checked against `kernel` (see header).
+  # mkModules false is nvidia-oss-modules, the MIT set.  mkModules true is
+  # nvidia-oss-cuda-modules: the same three plus nvidia_uvm, with the
+  # patches in src/drm-port/nvidia-oss-uvm-patches on top.  Every uvm-only
+  # piece of the builder below expands to "" when uvm is false, so the MIT
+  # derivation is the same with or without this function.
+  mkModules = uvm:
     if kernel == null || gate == null then
       throw "nvidia-oss-modules needs kernel (pkgs.solnix.kernelNd) and gate (the gate proto)"
-    else derivation {
-      name = "nvidia-oss-modules-615.71.09";
-      inherit system illumosSrc kernel gate rmSrc kernelGcc;
+    else derivation ({
+      name = if uvm then "nvidia-oss-cuda-modules-615.71.09" else "nvidia-oss-modules-615.71.09";
+      pname = if uvm then "nvidia-oss-cuda-modules" else "nvidia-oss-modules"; version = "615.71.09";
+      inherit system illumosSrc kernel gate rmSrc ld xz;
+      kmodDev = builtins.concatStringsSep ":" kmodDev;
       nvossSrc = nvossSrc;
+      # the modules are object code: no store path in them (the __FILE__ and
+      # DWARF paths are mapped below), so a BE does not pull the sources in.
+      allowedReferences = [ ];
       patches = builtins.concatStringsSep " "
         (map (p: "${patchDir}/${p}")
           (builtins.filter (p: builtins.match ".*\\.patch" p != null)
             (builtins.attrNames (builtins.readDir patchDir))));
       negctl = ../../src/drm-port/nvidia-oss/kernel-illumos/negctl-unresolved.c;
       builder = "/usr/bin/bash";
-      PATH = "/usr/bin:/usr/sbin:/usr/gnu/bin";
+      PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
+      pathGate = if pathGate == null then "" else pathGate;
       args = [ "-c" ''
         set -eu
-        export PATH="$kernelGcc/bin:/usr/gnu/bin:/usr/bin:/usr/sbin"
-        for t in gcc gmake gld gobjcopy patch; do
+        # GNU ld (gld) and objcopy (gobjcopy) only for the RM's relocatable
+        # pre-links, as upstream's utils.mk names them on SunOS: nv-kernel.o is
+        # `gld -r -T nv-kernel.ld --gc-sections` + `gobjcopy --localize-symbol=
+        # memset/memcpy --remove-section=.note.gnu.property`; the shader blobs are
+        # `gld -r --format=binary` + `gobjcopy --rename-section .data=.rodata`.
+        # The illumos ld has no linker scripts, --gc-sections or binary input.
+        # The three .kmod links are the illumos ld (-ztype=kmod), LD= below.
+        export PATH="$kmodDev:$xz/bin:$ld/usr/bin:$ld/bin:$PATH"
+        [ -z "$pathGate" ] || PATH_GATE_ALLOW="" /usr/bin/bash "$pathGate"
+        for t in gcc g++ gmake gld gobjcopy patch xz nm elfdump awk; do
           command -v $t >/dev/null || { echo "FATAL: no $t on PATH" >&2; exit 1; }
         done
+        LDBIN="$ld/usr/bin/ld"; [ -x "$LDBIN" ] || LDBIN=/usr/bin/ld
+        "$LDBIN" -V 2>&1 | grep -q 'Solaris Link Editors\|illumos' || { echo "FATAL: $LDBIN is not the illumos ld" >&2; exit 1; }
         echo 'int x;' | gcc -msave-args -mcmodel=kernel -c -x c - -o /dev/null \
-          || { echo "FATAL: $kernelGcc/bin/gcc lacks -msave-args (needs the illumos gcc)" >&2; exit 1; }
+          || { echo "FATAL: gcc lacks -msave-args (needs the illumos gcc 15)" >&2; exit 1; }
         [ -d "$illumosSrc/usr/src/uts/common/sys/i2c" ] || { echo "FATAL: illumosSrc lacks sys/i2c" >&2; exit 1; }
         U=$kernel/platform/i86pc/kernel/amd64/unix; G=$kernel/kernel/amd64/genunix
         for f in $U $G; do [ -f $f ] || { echo "FATAL: no $f" >&2; exit 1; }; done
 
         # The upstream tree (with src/) plus the solnix files of the vendored
         # copy: one tree, so the build is the upstream `gmake modules` layout.
-        W=$(mktemp -d /tmp/nvoss-mods.XXXXXX); T=$W/nv
+        W=$(mktemp -d "''${TMPDIR:-/tmp}/nvoss-mods.XXXXXX"); T=$W/nv
         cp -r "$rmSrc" $T; chmod -R u+w $T
         # the vendored copy must be the same tree as the fetched pin (minus src/)
         for f in kernel-illumos/Makefile kernel-illumos/nvidia/nvidia_ddi.c \
@@ -236,14 +251,19 @@ let
           patch -p1 --fuzz=0 --no-backup-if-mismatch < $p
         done
         grep -q 'nv_rm_is_initialized()' kernel-illumos/nvidia-modeset/nvidia_modeset_illumos.c \
-          || { echo "FATAL: nvidia_modeset RM-init guard not applied" >&2; exit 1; }
+          || { echo "FATAL: nvidia_modeset RM-init guard not applied" >&2; exit 1; }${lib'.optionalString uvm uvmPatchStep}
 
         # Fixed id string: the default embeds whoami@hostname and the date.
+        # Store paths in __FILE__ and DWARF map to fixed names (the build dir,
+        # the illumos source, the gate proto and the compiler's own headers).
+        GP=$(gcc -print-file-name=include | sed 's|^\(/nix/store/[^/]*\)/.*|\1|')
+        case "$GP" in /nix/store/*) ;; *) echo "FATAL: gcc is not a store gcc ($GP)" >&2; exit 1;; esac
+        PM="-ffile-prefix-map=$W/=/build/ -ffile-prefix-map=$illumosSrc/=/illumos/ -ffile-prefix-map=$gate/=/proto/ -ffile-prefix-map=$GP/=/gcc/"
         mk="NV_BUILD_USER=solnix NV_BUILD_HOST=nix DATE=true TARGET_OS=SunOS TARGET_ARCH=x86_64"
-        J=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-        gmake -C src/nvidia -j$J $mk >$W/nvk.log 2>&1 \
+        J=''${NIX_BUILD_CORES:-0}; [ "$J" -gt 0 ] 2>/dev/null || J=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+        gmake -C src/nvidia -j$J $mk EXTRA_CFLAGS="$PM" >$W/nvk.log 2>&1 \
           || { echo "FATAL: nv-kernel.o" >&2; tail -40 $W/nvk.log >&2; exit 1; }
-        gmake -C src/nvidia-modeset -j$J $mk >$W/nvm.log 2>&1 \
+        gmake -C src/nvidia-modeset -j$J $mk EXTRA_CFLAGS="$PM" >$W/nvm.log 2>&1 \
           || { echo "FATAL: nv-modeset-kernel.o" >&2; tail -40 $W/nvm.log >&2; exit 1; }
         O=kernel-illumos/_out/SunOS_x86_64
         # CTFCONVERT= : the RM objects carry no DWARF, ctfconvert refuses them.
@@ -252,9 +272,9 @@ let
         KINC="-nostdinc -I$illumosSrc/usr/src/uts/i86pc -I$illumosSrc/usr/src/uts/intel"
         KINC="$KINC -I$illumosSrc/usr/src/uts/common -isystem $(gcc -print-file-name=include)"
         KINC="$KINC -idirafter $gate/usr/include"
-        gmake -C kernel-illumos -j$J ILLUMOS_SRC=$illumosSrc CTFCONVERT= KERNEL_INC="$KINC" \
+        gmake -C kernel-illumos -j$J ILLUMOS_SRC=$illumosSrc CTFCONVERT= KERNEL_INC="$KINC" LD="$LDBIN" EXTRA_CFLAGS="$PM" \
           _out/SunOS_x86_64/nvidia.kmod _out/SunOS_x86_64/nvidia_modeset.kmod \
-          _out/SunOS_x86_64/nvidia_i2c.kmod _out/SunOS_x86_64/nvidia.aliases >$W/ki.log 2>&1 \
+          _out/SunOS_x86_64/nvidia_i2c.kmod ${lib'.optionalString uvm "_out/SunOS_x86_64/nvidia_uvm.kmod "}_out/SunOS_x86_64/nvidia.aliases >$W/ki.log 2>&1 \
           || { echo "FATAL: kernel-illumos modules" >&2; tail -40 $W/ki.log >&2; exit 1; }
 
         # --- GATE: unresolved = 0 against the kernel, fail closed ------------
@@ -262,7 +282,7 @@ let
         # Each module's deps are unix + genunix + its DT_NEEDED modules, found
         # along krtld's default path. __dtrace_probe_* are not counted: krtld
         # rewrites those calls to nops (intel/amd64/krtld/kobj_reloc.c).
-        NM=/usr/bin/nm
+        NM=$(command -v nm)
         unres() {  # <module> <out-list>; prints "<undefined> <unresolved>"
           m=$1; deps="$U $G"
           for d in $(elfdump -d $m | awk '$2=="NEEDED"{print $4}'); do
@@ -286,7 +306,7 @@ let
           -I$illumosSrc/usr/src/uts/i86pc -I$illumosSrc/usr/src/uts/intel \
           -I$illumosSrc/usr/src/uts/common -isystem "$(gcc -print-file-name=include)" \
           -c $negctl -o $W/negctl.o
-        /usr/bin/ld -ztype=kmod -o $W/negctl $W/negctl.o
+        "$LDBIN" -ztype=kmod -o $W/negctl $W/negctl.o
         unres $W/negctl $W/negctl.unres > $W/cnt; set -- $(cat $W/cnt)
         [ "$2" = 1 ] && grep -qx solnix_negctl_no_such_symbol $W/negctl.unres \
           || { echo "FATAL: negative control counted $2 unresolved, expected 1" >&2; exit 1; }
@@ -294,7 +314,7 @@ let
 
         mkdir -p $out/kernel/drv/amd64 $out/share/nvidia-oss
         : > $out/share/nvidia-oss/GATE-RESULT.txt
-        for mod in nvidia nvidia_modeset nvidia_i2c; do
+        ${lib'.optionalString uvm uvmSplitStep}for mod in nvidia nvidia_modeset nvidia_i2c${lib'.optionalString uvm " nvidia_uvm"}; do
           f=$O/$mod.kmod
           unres $f $W/$mod.unres > $W/cnt; set -- $(cat $W/cnt)
           # a kernel module has kernel references; few means nm printed nothing
@@ -305,23 +325,80 @@ let
           cp $f $out/kernel/drv/amd64/$mod
         done
         cp kernel-illumos/nvidia/nvidia.conf kernel-illumos/nvidia-modeset/nvidia_modeset.conf \
-           kernel-illumos/nvidia-i2c/nvidia_i2c.conf $out/share/nvidia-oss/
+           kernel-illumos/nvidia-i2c/nvidia_i2c.conf ${lib'.optionalString uvm "kernel-illumos/nvidia-uvm/nvidia_uvm.conf "}$out/share/nvidia-oss/
         cp $O/nvidia.aliases kernel-illumos/devlink.tab kernel-illumos/README.md $out/share/nvidia-oss/
-        echo "kernel=$kernel" >> $out/share/nvidia-oss/GATE-RESULT.txt
+        echo "kernel=''${kernel#/nix/store/????????????????????????????????-}" >> $out/share/nvidia-oss/GATE-RESULT.txt   # the name, not a reference
         chmod 0555 $out/kernel/drv/amd64/*
+        # allowedReferences fails the build on a store path too; name the files first
+        if grep -rl /nix/store/ $out > $W/refs 2>/dev/null; then
+          echo "FATAL: store paths in the modules (unmapped __FILE__/DWARF):" >&2
+          while read -r f; do echo "  $f: $(strings -a "$f" | grep -o '/nix/store/[^/]*' | sort -u | tr '\n' ' ')" >&2; done < $W/refs; exit 1
+        fi
         cd /; find $W -delete || true
-        echo "=== nvidia-oss-modules: 3 modules, unresolved=0, negative control green ===" >&2
+        echo "=== nvidia-oss-modules: ${if uvm then "4" else "3"} modules, unresolved=0, negative control green ===" >&2
       '' ];
-    } // {
+    } // lib'.optionalAttrs uvm { inherit uvmPatches; }) // {
       meta = {
-        description = "NVIDIA open GPU kernel modules for illumos (nvidia, nvidia_modeset, nvidia_i2c), linked against kernelNd";
+        description = if uvm
+          then "NVIDIA open GPU kernel modules for illumos plus nvidia_uvm (CUDA UVM), linked against kernelNd"
+          else "NVIDIA open GPU kernel modules for illumos (nvidia, nvidia_modeset, nvidia_i2c), linked against kernelNd";
         license = mit;
         platforms = [ "x86_64-solaris" ];
       };
     };
+
+  # Tiny local stand-ins for lib.optionalString/optionalAttrs (lib may be null here).
+  lib' = {
+    optionalString = c: x: if c then x else "";
+    optionalAttrs = c: x: if c then x else { };
+  };
+
+  # nvidia_uvm's patches, a separate input so the MIT modules do not move.
+  uvmPatchDir = ../../src/drm-port/nvidia-oss-uvm-patches;
+  uvmPatches = builtins.concatStringsSep " "
+    (map (p: "${uvmPatchDir}/${p}")
+      (builtins.filter (p: builtins.match ".*\\.patch" p != null)
+        (builtins.attrNames (builtins.readDir uvmPatchDir))));
+
+  # The pinned upstream tree carries NVIDIA's GPL-2.0-only uvm_common.c:
+  # remove it, add the vendored copy's uvm_common_mit.c (the clean-room MIT
+  # implementation patch 0003 builds in its place), and fail if any UVM
+  # source left carries a GPL notice.  The uvm patches follow, then the
+  # source assertion: uvm_illumos_stack.c
+  # calls thread_splitstack(), which kernel patch 0015 (lx) adds to
+  # <sys/proc.h> and genunix.  Stock illumos-gate has neither, and the module
+  # does not compile there.
+  uvmPatchStep = ''
+
+        unlink kernel-open/nvidia-uvm/uvm_common.c
+        cp $nvossSrc/kernel-illumos/nvidia-uvm/uvm_common_mit.c kernel-illumos/nvidia-uvm/
+        if grep -rl 'GNU General Public' kernel-open/nvidia-uvm kernel-illumos/nvidia-uvm > $W/gpl; then
+          echo "FATAL: GPL notices in the nvidia_uvm sources:" >&2; sed 's/^/  /' $W/gpl >&2; exit 1
+        fi
+        for p in $uvmPatches; do
+          echo "=== uvm patch $p" >&2
+          patch -p1 --fuzz=0 --no-backup-if-mismatch < $p
+        done
+        grep -q '^extern[[:space:]]*void[[:space:]]*thread_splitstack(void (\*)(void \*), void \*, size_t);$' \
+            $illumosSrc/usr/src/uts/common/sys/proc.h \
+          || { echo "FATAL: $illumosSrc <sys/proc.h> does not declare thread_splitstack() (kernel patch 0015)" >&2; exit 1; }'';
+
+  # The vendored file keeps its "#pragma weak thread_splitstack", so krtld
+  # would resolve a missing function to 0 and UVM would quietly run on the
+  # caller's stack.  The gate below counts that reference like any other, so
+  # the module fails unless the kernel defines thread_splitstack(); this
+  # makes it explicit.
+  uvmSplitStep = ''
+        unres $O/nvidia_uvm.kmod $W/uvm.unres > /dev/null
+        grep -qx thread_splitstack $W/u && grep -qx thread_splitstack $W/ks \
+          || { echo "FATAL: nvidia_uvm's thread_splitstack() is not defined by $kernel" >&2; exit 1; }
+        echo "nvidia_uvm: thread_splitstack resolves against the kernel" >&2
+        '';
+
+  nvidia-oss-modules = mkModules false;
+  nvidia-oss-cuda-modules = mkModules true;
 in
 {
-  inherit nvidia-oss nvidia-oss-cuda nvidia-oss-modules;
-  # default attribute is the MIT package.
+  inherit nvidia-oss nvidia-oss-cuda nvidia-oss-modules nvidia-oss-cuda-modules;
   default = nvidia-oss;
 }

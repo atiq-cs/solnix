@@ -62,6 +62,13 @@ src/drm-port/netbsd-ref/src/
 src/drm-port/**/drm
 # the vendored upstream id list i915_pciid.c builds from (openbsd-orig is read-only upstream)
 !src/drm-port/i915/openbsd-orig/include/drm
+# the vendored Linux nouveau keeps its upstream layout (src/drm-port/nouveau/PROVENANCE.md)
+!src/drm-port/nouveau/linux/drivers/gpu/drm
+# nouveau's own drm/ headers (Linux 7.0 names OpenBSD's drm core lacks)
+!src/drm-port/nouveau/port/include/drm
+!src/drm-port/nouveau/linux/include/uapi/drm
+# nouveau's nvkm/core/ and include/nvkm/core/ are source dirs; a global `core` (core dump) ignore must not drop them
+!src/drm-port/nouveau/linux/**/core/
 src/riscv/**/*.linked
 src/riscv/**/toolchain-sol/
 src/riscv/**/sysroot-riscv-sol/
@@ -212,3 +219,8 @@ docs/registry/real-derivations-224.tsv
 src/drm-port/nvidia-oss/nouveau/*.ods
 installer/screenshot-*.png
 docs/hardware/x1-gen5-install/*.png
+__pycache__/
+
+# private, never committed: host table, addresses, account ids (AGENTS.md points here), operator SG CIDRs
+.agent-steering-domains.md
+scripts/operator-cidrs.txt

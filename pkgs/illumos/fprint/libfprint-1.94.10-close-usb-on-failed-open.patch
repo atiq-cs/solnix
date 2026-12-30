@@ -1,0 +1,228 @@
+From: solnix <solnix@solnix.io>
+Subject: [PATCH] device: Close the USB device when a driver's open fails
+
+Backport of upstream merge request !691 (Mohammad Nauman, "device: Close
+the USB device when a driver's open fails", commit a9957d6cee970d1c5641f
+363d258f4bc432da513, open and not yet merged on 2026-12-04; it closes
+upstream issue #905), plus a test.
+
+fp_device_open() opens the GUsbDevice before it calls the driver's open,
+and only fpi_device_close_complete() closes it.  When the driver reports
+the open as failed, nothing closes it: the device never counted as open,
+so fp_device_close() refuses, and every later fp_device_open() fails in
+g_usb_device_open() with "Device xxxx:xxxx is already open" before it
+reaches the driver.  On lixi's 27c6:6594 one bad read during goodixmoc's
+open ("Package crc read failed") left fprintd unable to claim the reader
+until it restarted (2026-12-04).  The fix closes the device in
+fpi_device_open_complete() on error, and only warns if that close fails,
+since the open error is the one the caller needs.  It sits in the core,
+so it covers every USB driver's open failures, not only goodixmoc's.
+
+The test fakes GUsb's open, close and bulk transfers (the test's
+definitions take precedence over libgusb's) and opens a goodixmoc device
+twice.  The first open's first read is lixi's 2048 bytes of 0xbaddcafe
+and fails; the second gets a working sensor's replies and must succeed.
+Without the fix the second open fails with GUsb's "is already open".
+
+solnix (lane fp8, 2026-12-04): applied by pkgs/illumos/fprint/default.nix
+to libfprint 1.94.10 after the goodixmoc CRC read patch, whose test file
+this extends.
+---
+diff --git a/libfprint/fpi-device.c b/libfprint/fpi-device.c
+index bcba36c..9a9c0ac 100644
+--- a/libfprint/fpi-device.c
++++ b/libfprint/fpi-device.c
+@@ -1165,6 +1165,7 @@ fpi_device_probe_complete (FpDevice    *device,
+ void
+ fpi_device_open_complete (FpDevice *device, GError *error)
+ {
++  g_autoptr(GError) nested_error = NULL;
+   FpDevicePrivate *priv = fp_device_get_instance_private (device);
+ 
+   g_return_if_fail (FP_IS_DEVICE (device));
+@@ -1176,10 +1177,21 @@ fpi_device_open_complete (FpDevice *device, GError *error)
+   fpi_device_report_finger_status (device, FP_FINGER_STATUS_NONE);
+ 
+   if (!error)
+-    fpi_device_return_task_in_idle (device, FP_DEVICE_TASK_RETURN_BOOL,
+-                                    GUINT_TO_POINTER (TRUE));
+-  else
+-    fpi_device_return_task_in_idle (device, FP_DEVICE_TASK_RETURN_ERROR, error);
++    {
++      fpi_device_return_task_in_idle (device, FP_DEVICE_TASK_RETURN_BOOL,
++                                      GUINT_TO_POINTER (TRUE));
++      return;
++    }
++
++  /* fp_device_open () opened the USB device before calling the driver. The
++   * device never became open as far as the API is concerned, so no close
++   * will follow: close it here, or the handle is leaked. */
++  if (priv->type == FP_DEVICE_TYPE_USB &&
++      !g_usb_device_close (priv->usb_device, &nested_error))
++    g_warning ("Could not close the USB device after a failed open: %s",
++               nested_error->message);
++
++  fpi_device_return_task_in_idle (device, FP_DEVICE_TASK_RETURN_ERROR, error);
+ }
+ 
+ /**
+diff --git a/tests/test-goodixmoc-receive.c b/tests/test-goodixmoc-receive.c
+index 2a6ffa0..80343c5 100644
+--- a/tests/test-goodixmoc-receive.c
++++ b/tests/test-goodixmoc-receive.c
+@@ -91,6 +91,146 @@ test_receive_package_too_long (void)
+   fpi_usb_transfer_unref (transfer);
+ }
+ 
++/* A fake USB device for a whole open.  These definitions take precedence over
++ * libgusb's: fp_device_open() opens the device and the core closes it, and
++ * open_calls proves the fake open is the one reached.  Like libgusb, the fake
++ * refuses to open a device twice. */
++static gboolean usb_open = FALSE;
++static guint open_calls = 0;
++static GQueue replies = G_QUEUE_INIT;
++
++gboolean
++g_usb_device_open (GUsbDevice *device, GError **error)
++{
++  open_calls++;
++  if (usb_open)
++    {
++      g_set_error (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_ALREADY_OPEN,
++                   "Device %04x:%04x is already open",
++                   g_usb_device_get_vid (device), g_usb_device_get_pid (device));
++      return FALSE;
++    }
++  usb_open = TRUE;
++  return TRUE;
++}
++
++gboolean
++g_usb_device_close (GUsbDevice *device, GError **error)
++{
++  if (!usb_open)
++    {
++      g_set_error (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_NOT_OPEN,
++                   "Device %04x:%04x has not been opened",
++                   g_usb_device_get_vid (device), g_usb_device_get_pid (device));
++      return FALSE;
++    }
++  usb_open = FALSE;
++  return TRUE;
++}
++
++/* Writes always succeed; each read returns the next queued reply. */
++void
++g_usb_device_bulk_transfer_async (GUsbDevice         *device,
++                                  guint8              endpoint,
++                                  guint8             *data,
++                                  gsize               length,
++                                  guint               timeout,
++                                  GCancellable       *cancellable,
++                                  GAsyncReadyCallback callback,
++                                  gpointer            user_data)
++{
++  g_autoptr(GTask) task = g_task_new (device, cancellable, callback, user_data);
++  g_autoptr(GBytes) reply = NULL;
++
++  if (!(endpoint & FPI_USB_ENDPOINT_IN))
++    {
++      g_task_return_int (task, length);
++      return;
++    }
++
++  reply = g_queue_pop_head (&replies);
++  g_assert_nonnull (reply);
++  g_assert_cmpuint (g_bytes_get_size (reply), <=, length);
++  memcpy (data, g_bytes_get_data (reply, NULL), g_bytes_get_size (reply));
++  g_task_return_int (task, g_bytes_get_size (reply));
++}
++
++gssize
++g_usb_device_bulk_transfer_finish (GUsbDevice *device, GAsyncResult *res, GError **error)
++{
++  return g_task_propagate_int (G_TASK (res), error);
++}
++
++static void
++queue_package (guint8 cmd0, guint8 cmd1, const guint8 *payload, guint32 payload_len)
++{
++  guint32 len = PACKAGE_HEADER_SIZE + payload_len + PACKAGE_CRC_SIZE;
++  guint8 *package = g_malloc0 (len);
++
++  g_assert_cmpint (gx_proto_build_package (package, &len, MAKE_CMD_EX (cmd0, cmd1),
++                                           payload, payload_len), ==, 0);
++  g_queue_push_tail (&replies, g_bytes_new_take (package, len));
++}
++
++/* The sensor's ack for cmd0, then its data reply. */
++static void
++queue_command (guint8 cmd0, const guint8 *payload, guint32 payload_len)
++{
++  const guint8 ack[] = { GX_SUCCESS, cmd0 };
++
++  queue_package (RESPONSE_PACKAGE_CMD, MOC_CMD1_DEFAULT, ack, sizeof (ack));
++  queue_package (cmd0, MOC_CMD1_DEFAULT, payload, payload_len);
++}
++
++/* An open that fails partway must not leave the USB device open.  The first
++ * open's first read is the 0xbaddcafe one from lixi, so it fails with
++ * "Package crc read failed" as lixi's did.  The second open gets the replies
++ * of a working sensor (version, config, empty template list), and must
++ * succeed rather than fail with GUsb's "is already open". */
++static void
++test_open_after_failed_open (void)
++{
++  g_autoptr(GUsbDevice) usb_device = g_object_new (G_USB_TYPE_DEVICE, NULL);
++  g_autoptr(FpDevice) device = NULL;
++  g_autoptr(GError) error = NULL;
++  guint8 version[1 + sizeof (gxfp_version_info_t)] = { GX_SUCCESS };
++  const guint8 config[] = { GX_SUCCESS };
++  const guint8 list[] = { GX_SUCCESS, 0 };
++  gboolean opened;
++  guint32 *bad_read;
++  gsize i;
++
++  device = g_object_new (fpi_device_goodixmoc_get_type (),
++                         "fpi-usb-device", usb_device, NULL);
++
++  bad_read = g_malloc (RECEIVED_LEN);
++  for (i = 0; i < RECEIVED_LEN / sizeof (*bad_read); i++)
++    bad_read[i] = GUINT32_TO_LE (0xbaddcafe);
++  g_queue_push_tail (&replies, g_bytes_new_take (bad_read, RECEIVED_LEN));
++
++  g_assert_false (fp_device_open_sync (device, NULL, &error));
++  g_assert_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO);
++  g_assert_cmpstr (error->message, ==, "Package crc read failed");
++  g_clear_error (&error);
++  g_assert_false (fp_device_is_open (device));
++
++  memcpy (version + 1 + G_STRUCT_OFFSET (gxfp_version_info_t, fwtype), "APP", 3);
++  queue_command (MOC_CMD0_GET_VERSION, version, sizeof (version));
++  queue_command (MOC_CMD0_UPDATE_CONFIG, config, sizeof (config));
++  queue_command (MOC_CMD0_GETFINGERLIST, list, sizeof (list));
++
++  opened = fp_device_open_sync (device, NULL, &error);
++  g_assert_no_error (error);
++  g_assert_true (opened);
++  g_assert_cmpuint (open_calls, ==, 2);
++  g_assert_true (usb_open);
++  g_assert_true (g_queue_is_empty (&replies));
++
++  g_assert_true (fp_device_close_sync (device, NULL, &error));
++  g_assert_no_error (error);
++  g_assert_false (usb_open);
++}
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -98,6 +238,8 @@ main (int argc, char *argv[])
+ 
+   g_test_add_func ("/goodixmoc/receive/package_too_long",
+                    test_receive_package_too_long);
++  g_test_add_func ("/goodixmoc/open/after_failed_open",
++                   test_open_after_failed_open);
+ 
+   return g_test_run ();
+ }

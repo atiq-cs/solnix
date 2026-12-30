@@ -7,7 +7,7 @@
 +#ifdef __sun
 +/* PCI info per DRM device instance, learned through fds this process holds. A seatd client
 + * gets card0 as an fd while /dev/dri/* stay 0600 root (logindevperm), so the OpenBSD arm's
-+ * by-path reopen fails with EACCES and Mesa falls back to softpipe (gpu7, measured on lixi).
++ * by-path reopen fails with EACCES and Mesa falls back to softpipe (gpu7, measured on the X1 Extreme Gen 5).
 + * Linux reads world-readable sysfs instead. drmGetDevice2(fd) asks the fd it was given and
 + * records the answer; a lookup for any node of that instance (cardN or renderD128+N) uses it
 + * before opening anything. The PCI device behind an attached instance does not change. */

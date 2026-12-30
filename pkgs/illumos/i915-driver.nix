@@ -13,7 +13,7 @@
 #
 # GATE (fail closed). The build FAILS unless:
 #   * unresolved = 0 against the gate proto kernel and against kernelNd
-#     (unix + genunix + misc/gfx_private, the module's _depends_on);
+#     (unix + genunix + misc/gfx_private + misc/dmabuf, the module's _depends_on);
 #   * the module exports no global but _init/_fini/_info/_depends_on (krtld
 #     looks _depends_on up by name, kobj.c depends_on; it must stay global);
 #   * no module global collides with a global of kernelNd's unix, genunix or
@@ -32,6 +32,9 @@
 #     -msse must fail simd-gate.sh's object and function checks;
 #   * simd-unbracketed: the module relinked with i915_memcpy.c rebuilt so
 #     kernel_fpu_begin/end are no-ops must fail simd-gate.sh's bracket check.
+#   * backlight: i915_backlight.h's write parser built to accept a level above
+#     max_brightness must fail test/test_backlight.c (src/drm-port/i915/Makefile
+#     test-backlight, run before the compile).
 #
 # OUTPUT:
 #   $out/kernel/drv/amd64/i915  the loadable kernel module
@@ -40,24 +43,28 @@
 , kernelNd                   # pkgs.solnix.kernelNd: the kernel the images ship
 , solnixDev                  # gcc 14.3.0 + binutils (gobjdump) + gmake on PATH
 , ld                         # pkgs.solnix.ld: the gate link-editor slice
+, dmabuf                     # pkgs.solnix.dmabuf-module: misc/dmabuf, a _depends_on (its exports resolve here)
+, kmodPath ? null             # wave6: store bin dirs replacing /usr/bin:/usr/sbin:/usr/gnu/bin (default.nix kmodTools); null = old
+, pathGate ? null
 , system ? "x86_64-solaris"
 , portSrc ? builtins.path {
     path = ../../src/drm-port;
     name = "solnix-drm-port-i915-src";
-    # only the two directories the module is built from, without objects
+    # the directories the module is built from, without objects
     filter = path: type:
       let
         base = toString ../../src/drm-port;
         rel = builtins.substring (builtins.stringLength base + 1) 1000 (toString path);
         top = builtins.head (builtins.split "/" rel);
-      in (top == "i915" || top == "obsd-compat")
+      in (top == "i915" || top == "obsd-compat" || top == "dmabuf")
          && !(type == "regular" && builtins.match ".*\\.o" (baseNameOf path) != null);
   }
 , obsdDrm ? derivation {
     name = "openbsd-drm-37a498de";
     inherit system;
     builder = "/usr/bin/bash";
-    PATH = "/usr/bin:/usr/gnu/bin";
+    # store fetch tools (gate A1/A4): git (https through the store curl's CA bundle), coreutils, findutils, the world's sh
+    PATH = if kmodPath == null then "/usr/bin:/usr/gnu/bin" else kmodPath;
     fetcher = ../../src/drm-port/i915/fetch-obsd-drm.sh;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
@@ -73,17 +80,19 @@
 }:
 
 derivation {
-  name = "i915-driver";
-  inherit system gate kernelNd solnixDev ld portSrc obsdDrm;
+  name = "i915-driver"; pname = "i915-driver";
+  inherit system gate kernelNd solnixDev ld portSrc obsdDrm dmabuf;
   # The module is a copy of object code: it must name no store path (gcc's
   # __FILE__ of a gate header would otherwise pull the whole proto in).
   allowedReferences = [ ];
   builder = "/usr/bin/bash";
-  PATH = "/usr/bin:/usr/sbin:/usr/gnu/bin";
+  PATH = if kmodPath == null then "/usr/bin:/usr/sbin:/usr/gnu/bin" else kmodPath;
+  pathGate = if pathGate == null then "" else pathGate;
 
   args = [ "-c" ''
     set -eu
-    export PATH="$solnixDev/bin:$ld/usr/bin:$ld/bin:/usr/bin:/usr/sbin:/usr/gnu/bin"
+    export PATH="$solnixDev/bin:$ld/usr/bin:$ld/bin:$PATH"   # $PATH = the drv's: store tools (kmodPath), or the old host dirs
+    [ -z "$pathGate" ] || PATH_GATE_ALLOW="" /usr/bin/bash "$pathGate"
     G="$gate/usr/include"
     [ -d "$G/sys" ] || { echo "FATAL: gate proto has no usr/include/sys" >&2; exit 1; }
     for t in gcc gmake gnm gobjdump; do
@@ -92,30 +101,62 @@ derivation {
     LDBIN="$ld/usr/bin/ld"
     [ -x "$LDBIN" ] || LDBIN=/usr/bin/ld
     [ -x "$LDBIN" ] || { echo "FATAL: no ld" >&2; exit 1; }
-    NM=/usr/bin/nm                         # illumos nm (see iwx-driver.nix)
-    [ -x "$NM" ] || { echo "FATAL: no /usr/bin/nm" >&2; exit 1; }
+    NM=$(command -v nm || echo /usr/bin/nm)                         # illumos nm (see iwx-driver.nix)
+    [ -x "$NM" ] || { echo "FATAL: no illumos nm" >&2; exit 1; }
     J=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
-    W=$(mktemp -d /tmp/i915-driver.XXXXXX)
+    W=$(mktemp -d "''${TMPDIR:-/tmp}"/i915-driver.XXXXXX)
     cp -r "$portSrc" "$W/port"; chmod -R u+w "$W/port"
     cp -r "$obsdDrm" "$W/obsd"; chmod -R u+w "$W/obsd"
     P=$W/port; O=$W/obsd; C=$P/obsd-compat
     # kmap_atomic_prot / kunmap_atomic come from obsd-compat/obsd_vm.c (direct map;
-    # OpenBSD's one shared VA raced across CPUs here, lixi vmdump.2). Rename the
+    # OpenBSD's one shared VA raced across CPUs here, the test laptop's vmdump.2). Rename the
     # OpenBSD definitions away; fail if the anchors moved.
-    /usr/gnu/bin/sed -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$/obsd_orig_kunmap_atomic(void *addr)/' "$O/drm_linux.c"
+    sed -i 's/^kmap_atomic_prot(struct vm_page \*pg, pgprot_t prot)$/obsd_orig_kmap_atomic_prot(struct vm_page *pg, pgprot_t prot)/; s/^kunmap_atomic(void \*addr)$/obsd_orig_kunmap_atomic(void *addr)/' "$O/drm_linux.c"
     [ "$(grep -c '^obsd_orig_k' "$O/drm_linux.c")" -eq 2 ] \
       || { echo "FATAL: drm_linux.c kmap_atomic anchors not found" >&2; exit 1; }
     # The compat has no RCU (kfree_rcu frees at once): take frontbuffer
     # references under fb_tracking.lock, and make kref_get_unless_zero one CAS
-    # (lixi vmdump.3). Fails if the patch does not apply exactly.
-    ( cd "$O" && /usr/gnu/bin/patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-norcu.patch" ) >&2
+    # (the test laptop's vmdump.3). Fails if the patch does not apply exactly.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-norcu.patch" ) >&2
     # Linux errnos at their illumos (= Linux-meaning) values, not OpenBSD's aliases: userland (Mesa, libdrm) is built
-    # against illumos <errno.h>. ETIME -> ETIMEDOUT made iris_bo_busy() never see a busy BO (rcs0 CS errors, lixi).
-    ( cd "$O" && /usr/gnu/bin/patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-errno.patch" ) >&2
+    # against illumos <errno.h>. ETIME -> ETIMEDOUT made iris_bo_busy() never see a busy BO (rcs0 CS errors, the test laptop).
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-errno.patch" ) >&2
+    # KERNEL_LOCK is a no-op here and drm ioctls run in parallel: a leaf lock over the idr/xarray splay trees (a lookup
+    # rotates them) and the shared idr preload entry, and the RCU-only object/context/vma lookups take their writers' lock
+    # (the compat has no RCU). the test laptop's vmdump.4: a GEM object over-released and freed ~10.5M times (drmobj bufctl panic).
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-idrlock.patch" ) >&2
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-rculookup.patch" ) >&2
+    [ "$(grep -c 'mtx_enter(&obsd_idr_mtx)' "$O/drm_linux.c")" -ge 20 ] || { echo "FATAL: obsd-idrlock.patch not applied" >&2; exit 1; }
+    # Linux refcount_t semantics for kref: a get from 0 or a put below 0 WARNs once with the caller's stack and
+    # saturates, so a stray put leaks the object instead of freeing it again (obsd_refcount_warn, obsd_kern.c).
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-refcount.patch" ) >&2
+    # atomic_dec_and_lock with Linux semantics: OpenBSD's tests the count and then decrements, safe only under KERNEL_LOCK.
+    # A get in between made i915_active retire twice, so a context's state object was put twice and freed while the
+    # context still used it (the test laptop's vmdump.5: uvm_obj_wire on the freed uao).
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-declock.patch" ) >&2
+    grep -q 'if (atomic_add_unless(v, -1, 1))' "$O/include/linux/spinlock.h" || { echo "FATAL: obsd-declock.patch not applied" >&2; exit 1; }
+    # drmopen's minor carries the cdev's clone index (i915_il_ominor), so it must not overwrite drm_minor.index, the
+    # drm_minors_xa key: drm_minor_alloc_release then erased the wrong key, and every detach leaked ids 0 and 128.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-minorindex.patch" ) >&2
+    # jiffies is read from lbolt on each use (obsd-compat/obsd_time.c), not a variable a 10 ms ddi_periodic refreshed.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/i915/obsd-jiffies.patch" ) >&2
+    # misc/dmabuf hands every registered driver a foreign dma-buf: its import is EOPNOTSUPP, never the notyet panic.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/dmabuf/obsd-primeimport.patch" ) >&2
+    ! grep -q 'panic(__func__)' "$O/drm_prime.c" "$O/i915/gem/i915_gem_dmabuf.c" || { echo "FATAL: obsd-primeimport.patch not applied" >&2; exit 1; }
+    # ... and a foreign dma-buf with misc/dmabuf's page hand-off (nouveau's) imports over the exporter's pinned pages.
+    ( cd "$O" && patch -p1 --no-backup-if-mismatch -F0 < "$P/dmabuf/obsd-i915import.patch" ) >&2
+    grep -q 'i915_gem_prime_import_foreign(dev, dma_buf' "$O/i915/gem/i915_gem_dmabuf.c" \
+      || { echo "FATAL: obsd-i915import.patch not applied" >&2; exit 1; }
+    grep -q 'obsd_jiffies()$' "$O/include/linux/jiffies.h" || { echo "FATAL: obsd-jiffies.patch not applied" >&2; exit 1; }
     grep -q '^#define ETIME' "$O/include/linux/errno.h" && { echo "FATAL: linux/errno.h still aliases ETIME" >&2; exit 1; }
 
     echo "obsd drm $(cat "$O/OPENBSD_REV")" >&2
+    # the backlight nodes' text (i915_backlight.h) and its negative control, before anything is built from it
+    ( cd "$P/i915" && gmake test-backlight ) > "$W/test-backlight.log" 2>&1 \
+      || { cat "$W/test-backlight.log" >&2; echo "FATAL: backlight text test" >&2; exit 1; }
+    grep -q 'backlight text: PASS' "$W/test-backlight.log" && grep -q 'FAILS as required' "$W/test-backlight.log" \
+      || { cat "$W/test-backlight.log" >&2; echo "FATAL: backlight test or its negative control did not run" >&2; exit 1; }
 
     # --- compile ---------------------------------------------------------------
     awk '$1=="file" && ($3=="drm" || $0 ~ /inteldrm/ || ($3=="ttm" && NF==3)) {sub("dev/pci/drm/","",$2); print $2}' \
@@ -130,7 +171,7 @@ derivation {
     F="$F -fno-strict-aliasing -D__HAVE_ACPI -DNACPI=1 -include $C/obsd_prelude.h -I$C"
     # __FILE__ (WARN/BUG strings) names the mktemp dir and the gate path; map
     # both away so the module is the same bytes on every build.
-    F="$F -I$O/include -I$O/include/uapi -I$O -I$O/i915 -I$G -fmacro-prefix-map=$W/= -fmacro-prefix-map=$gate/=/"
+    F="$F -I$O/include -I$O/include/uapi -I$O -I$O/i915 -I$P/dmabuf -I$G -fmacro-prefix-map=$W/= -fmacro-prefix-map=$gate/=/"
     mkdir -p "$W/obj"
     cd "$O"
     n=0
@@ -146,8 +187,10 @@ derivation {
     fi
     nobj=$(ls "$W"/obj/*.o | grep -c .)
     [ "$nobj" -eq "$nf" ] || { echo "FATAL: $nobj objects for $nf files" >&2; exit 1; }
-    ( cd "$C" && gmake obj GATE_INC="$G" ) > "$W/compat.log" 2>&1 || { tail -20 "$W/compat.log" >&2; exit 1; }
+    # misc/dmabuf's slot table (dmabuf/obsd_dmabuf.c) in place of obsd_file.c's private one
+    ( cd "$C" && gmake -f Makefile -f "$P/dmabuf/compat.mk" shared GATE_INC="$G" ) > "$W/compat.log" 2>&1 || { tail -20 "$W/compat.log" >&2; exit 1; }
     grep -q -- '-mno-sse' "$W/compat.log" || { echo "FATAL: obsd-compat built without -mno-sse" >&2; exit 1; }
+    [ -f "$C/obsd_dmabuf.o" ] && [ ! -f "$C/obsd_file.o" ] || { echo "FATAL: compat is not the shared-table set" >&2; exit 1; }
     gcc $F -I$P/i915 -I$P/i915/openbsd-orig/include -Werror -Wall \
       -c "$P/i915/i915_illumos.c" -o "$W/i915_illumos.o"
     gcc $F -I$P/i915 -c "$P/i915/i915_drmglue.c" -o "$W/i915_drmglue.o" > "$W/drmglue.log" 2>&1 \
@@ -166,9 +209,9 @@ derivation {
 
     # --- GATE: symbols --------------------------------------------------------
     cd "$W"
-    ksyms() {   # exported globals of unix + genunix + misc/gfx_private under $1
+    ksyms() {   # exported globals of unix + genunix + misc/gfx_private under $1, + misc/dmabuf
       for k in "$1/platform/i86pc/kernel/amd64/unix" "$1/kernel/amd64/genunix" \
-               "$1/platform/i86pc/kernel/misc/amd64/gfx_private"; do
+               "$1/platform/i86pc/kernel/misc/amd64/gfx_private" "$dmabuf/kernel/misc/amd64/dmabuf"; do
         [ -f "$k" ] || { echo "FATAL: reference kernel $k missing" >&2; exit 1; }
         $NM -p "$k"
       done | awk '$2 ~ /^[TDBRC]$/ {print $3}' | sort -u
@@ -220,6 +263,11 @@ derivation {
     ncol=$(grep -c . collide.txt || true)
     echo "gate: collisions vs $nall kernelNd globals=$ncol" >&2
     [ "$ncol" -eq 0 ] || { sed 's/^/  /' collide.txt >&2; echo "FATAL: name collisions" >&2; exit 1; }
+    # jiffies is lbolt read on each use (obsd-jiffies.patch): no jiffies variable, and no ddi_periodic, whose 10 ms
+    # resolution made a refreshed variable step by 10 with hz = 1000.
+    $NM -p i915 | awk '$3 == "jiffies" || $3 == "ddi_periodic_add" {print $3}' > jiffies-syms.txt
+    [ ! -s jiffies-syms.txt ] || { sed 's/^/  /' jiffies-syms.txt >&2; echo "FATAL: jiffies kept by a periodic" >&2; exit 1; }
+    $NM -p i915 | awk '$3 == "obsd_jiffies" && ($2 == "t" || $2 == "T")' | grep -q . || { echo "FATAL: no obsd_jiffies" >&2; exit 1; }
 
     # --- GATE: SIMD -------------------------------------------------------------
     SG="$P/i915/simd-gate.sh"
@@ -262,7 +310,8 @@ derivation {
     chmod 0555 "$out/kernel/drv/amd64/i915"
     {
       echo "objects=$nobj undefined=$nund unresolved-proto=$np unresolved-kernel-nd=$nn non-interface-globals=$nleak collisions=$ncol/$nall"
-      echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL negctl-simd-unbracketed=FAIL"
+      echo "negctl-unresolved=$nneg negctl-simd-sse=FAIL negctl-simd-unbracketed=FAIL negctl-backlight=FAIL"
+      grep '^backlight text:' "$W/test-backlight.log"
       grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log
       echo "obsd-drm=$(cat "$O/OPENBSD_REV")"
     } > "$out/.i915-gate"

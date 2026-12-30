@@ -12,11 +12,11 @@ Pin (verbatim, byte-identical, sha256-verified by the vendoring run):
 
     upstream : github.com/nwilkens/open-gpu-kernel-modules
     branch   : illumos
-    commit   : 8da2326
+    commit   : 822ece7 (822ece714e0a118e1861bdbdacae81dcbeac4f2a; previously 8da2326)
     version  : NVIDIA 615.71.09
     path     : src/   (relative to the repo root)
 
-To build nv-kernel.o (link stage only): fetch the upstream tree at commit 8da2326,
+To build nv-kernel.o (link stage only): fetch the upstream tree at commit 822ece7,
 extract its src/ into this directory, then `gmake modules`. pkgs/illumos/nvidia-oss.nix
 carries the FOD (fetchGit/fetchzip at the pin + sha) for the link/hardware target;
 the default `gmake objs` gate does not use it.

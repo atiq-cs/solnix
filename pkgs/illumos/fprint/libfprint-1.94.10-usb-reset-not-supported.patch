@@ -1,0 +1,338 @@
+From: solnix <solnix@solnix.io>
+Subject: [PATCH] usb: Carry on when the platform cannot reset a USB device
+
+goodixmoc, synaptics and eight other drivers reset the reader in probe or
+open with g_usb_device_reset() and give up when it fails.  libusb has no
+device reset on several platforms: its illumos (os/sunos_usb.c), Haiku,
+NetBSD and OpenBSD backends leave reset_device unset, so
+libusb_reset_device() returns LIBUSB_ERROR_NOT_SUPPORTED and fprintd drops
+the reader ("Ignoring device due to initialization error: USB error on
+device 27c6:6594 : Operation not supported or unimplemented on this
+platform [-12]").
+
+The drivers reset to start from a known state, not because the protocol
+needs a bus reset, and they work without one where a reset is a no-op.
+Add fpi_usb_device_reset(), which calls g_usb_device_reset() and turns
+G_USB_DEVICE_ERROR_NOT_SUPPORTED into success with a debug message, and
+use it in every driver.  Every other error still fails as before.
+
+The test replaces g_usb_device_reset() with a fake (the test executable's
+definition takes precedence over libgusb's) and checks that success
+passes, NOT_SUPPORTED passes, and NO_DEVICE still fails.  Without the
+NOT_SUPPORTED case the second test fails.
+
+solnix (lane fp3, 2026-12-02): applied by pkgs/illumos/fprint/default.nix to
+libfprint 1.94.10 after the wakeup patch; upstream master has the same
+reset calls (goodixmoc/goodix.c:1369 and :1472).
+---
+diff --git a/doc/libfprint-2-sections.txt b/doc/libfprint-2-sections.txt
+index 0fb0cfa..33e8741 100644
+--- a/doc/libfprint-2-sections.txt
++++ b/doc/libfprint-2-sections.txt
+@@ -286,6 +286,7 @@ fpi_usb_transfer_fill_interrupt
+ fpi_usb_transfer_fill_interrupt_full
+ fpi_usb_transfer_submit
+ fpi_usb_transfer_submit_sync
++fpi_usb_device_reset
+ <SUBSECTION Standard>
+ FPI_TYPE_USB_TRANSFER
+ fpi_usb_transfer_get_type
+diff --git a/libfprint/drivers/egismoc/egismoc.c b/libfprint/drivers/egismoc/egismoc.c
+index 06f445d..0f979f8 100644
+--- a/libfprint/drivers/egismoc/egismoc.c
++++ b/libfprint/drivers/egismoc/egismoc.c
+@@ -1484,7 +1484,7 @@ egismoc_probe (FpDevice *device)
+       return;
+     }
+ 
+-  if (!g_usb_device_reset (usb_dev, &error))
++  if (!fpi_usb_device_reset (usb_dev, &error))
+     {
+       fp_dbg ("%s g_usb_device_reset failed %s", G_STRFUNC, error->message);
+       g_usb_device_close (usb_dev, NULL);
+@@ -1539,7 +1539,7 @@ egismoc_open (FpDevice *device)
+ 
+   self->interrupt_cancellable = g_cancellable_new ();
+ 
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     {
+       fpi_device_open_complete (device, error);
+       return;
+diff --git a/libfprint/drivers/elanmoc/elanmoc.c b/libfprint/drivers/elanmoc/elanmoc.c
+index 1b441bd..8ac5daa 100644
+--- a/libfprint/drivers/elanmoc/elanmoc.c
++++ b/libfprint/drivers/elanmoc/elanmoc.c
+@@ -1081,7 +1081,7 @@ elanmoc_open (FpDevice *device)
+   GError *error = NULL;
+   gint productid = 0;
+ 
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     goto error;
+ 
+   if (!g_usb_device_claim_interface (fpi_device_get_usb_device (device), 0, 0, &error))
+diff --git a/libfprint/drivers/focaltech_moc/focaltech_moc.c b/libfprint/drivers/focaltech_moc/focaltech_moc.c
+index 2d410f8..403fed2 100644
+--- a/libfprint/drivers/focaltech_moc/focaltech_moc.c
++++ b/libfprint/drivers/focaltech_moc/focaltech_moc.c
+@@ -628,7 +628,7 @@ focaltech_moc_open (FpDevice *device)
+   FpiDeviceFocaltechMoc *self = FPI_DEVICE_FOCALTECH_MOC (device);
+   GError *error = NULL;
+ 
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     {
+       fpi_device_open_complete (FP_DEVICE (self), g_steal_pointer (&error));
+       return;
+diff --git a/libfprint/drivers/fpcmoc/fpc.c b/libfprint/drivers/fpcmoc/fpc.c
+index 6547a64..447bacc 100644
+--- a/libfprint/drivers/fpcmoc/fpc.c
++++ b/libfprint/drivers/fpcmoc/fpc.c
+@@ -1601,7 +1601,7 @@ fpc_dev_probe (FpDevice *device)
+       return;
+     }
+ 
+-  if (!g_usb_device_reset (usb_dev, &error))
++  if (!fpi_usb_device_reset (usb_dev, &error))
+     {
+       fp_dbg ("%s g_usb_device_reset failed %s", G_STRFUNC, error->message);
+       g_usb_device_close (usb_dev, NULL);
+@@ -1669,7 +1669,7 @@ fpc_dev_open (FpDevice *device)
+   GError *error = NULL;
+ 
+   fp_dbg ("%s enter -->", G_STRFUNC);
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     {
+       fpi_device_open_complete (FP_DEVICE (self), error);
+       return;
+diff --git a/libfprint/drivers/goodixmoc/goodix.c b/libfprint/drivers/goodixmoc/goodix.c
+index 976675b..518aeea 100644
+--- a/libfprint/drivers/goodixmoc/goodix.c
++++ b/libfprint/drivers/goodixmoc/goodix.c
+@@ -1344,7 +1344,7 @@ gx_fp_probe (FpDevice *device)
+       return;
+     }
+ 
+-  if (!g_usb_device_reset (usb_dev, &error))
++  if (!fpi_usb_device_reset (usb_dev, &error))
+     goto err_close;
+ 
+   if (!g_usb_device_claim_interface (usb_dev, 0, 0, &error))
+@@ -1438,7 +1438,7 @@ gx_fp_init (FpDevice *device)
+     }
+   self->sensorcfg->config[6] = self->max_enroll_stage;
+ 
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     {
+       fpi_device_open_complete (FP_DEVICE (self), error);
+       return;
+diff --git a/libfprint/drivers/realtek/realtek.c b/libfprint/drivers/realtek/realtek.c
+index 4a0ddbc..cbf3f57 100644
+--- a/libfprint/drivers/realtek/realtek.c
++++ b/libfprint/drivers/realtek/realtek.c
+@@ -1231,7 +1231,7 @@ dev_probe (FpDevice *device)
+       return;
+     }
+ 
+-  if (!g_usb_device_reset (usb_dev, &error))
++  if (!fpi_usb_device_reset (usb_dev, &error))
+     {
+       g_usb_device_close (usb_dev, NULL);
+       fpi_device_probe_complete (device, NULL, NULL, error);
+@@ -1268,7 +1268,7 @@ dev_init (FpDevice *device)
+   GError *error = NULL;
+ 
+   G_DEBUG_HERE ();
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (device), &error))
+     {
+       fpi_device_open_complete (FP_DEVICE (self), error);
+       return;
+diff --git a/libfprint/drivers/synaptics/synaptics.c b/libfprint/drivers/synaptics/synaptics.c
+index 0d91805..75a02ca 100644
+--- a/libfprint/drivers/synaptics/synaptics.c
++++ b/libfprint/drivers/synaptics/synaptics.c
+@@ -1260,7 +1260,7 @@ dev_probe (FpDevice *device)
+       return;
+     }
+ 
+-  if (!g_usb_device_reset (usb_dev, &error))
++  if (!fpi_usb_device_reset (usb_dev, &error))
+     {
+       fp_dbg ("%s g_usb_device_reset failed %s", G_STRFUNC, error->message);
+       goto err_close;
+diff --git a/libfprint/drivers/vfs7552.c b/libfprint/drivers/vfs7552.c
+index 53b4d3f..bd82462 100644
+--- a/libfprint/drivers/vfs7552.c
++++ b/libfprint/drivers/vfs7552.c
+@@ -1020,7 +1020,7 @@ dev_open (FpImageDevice *dev)
+   GError *error = NULL;
+ 
+   // First we need to reset the device, otherwise opening will fail at state 13
+-  if (!g_usb_device_reset (fpi_device_get_usb_device (FP_DEVICE (dev)), &error))
++  if (!fpi_usb_device_reset (fpi_device_get_usb_device (FP_DEVICE (dev)), &error))
+     {
+       fpi_image_device_open_complete (dev, error);
+       return;
+diff --git a/libfprint/fpi-usb-transfer.c b/libfprint/fpi-usb-transfer.c
+index ac4f60c..811830e 100644
+--- a/libfprint/fpi-usb-transfer.c
++++ b/libfprint/fpi-usb-transfer.c
+@@ -548,3 +548,36 @@ fpi_usb_transfer_submit_sync (FpiUsbTransfer *transfer,
+ 
+   return res;
+ }
++
++/**
++ * fpi_usb_device_reset:
++ * @device: The #GUsbDevice to reset, which must be open
++ * @error: Location to store #GError to
++ *
++ * Reset the USB device the way g_usb_device_reset() does, but treat a
++ * platform that cannot reset a USB device as success.  libusb has no device
++ * reset on some platforms (its illumos, Haiku, NetBSD and OpenBSD backends),
++ * and drivers only reset to start from a known state, so they carry on
++ * without one.
++ *
++ * Returns: #TRUE on success or when resetting is not supported, otherwise
++ *   #FALSE and @error will be set
++ */
++gboolean
++fpi_usb_device_reset (GUsbDevice *device,
++                      GError    **error)
++{
++  g_autoptr(GError) local_error = NULL;
++
++  if (g_usb_device_reset (device, &local_error))
++    return TRUE;
++
++  if (g_error_matches (local_error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_NOT_SUPPORTED))
++    {
++      g_debug ("USB device reset is not supported on this platform, continuing without it");
++      return TRUE;
++    }
++
++  g_propagate_error (error, g_steal_pointer (&local_error));
++  return FALSE;
++}
+diff --git a/libfprint/fpi-usb-transfer.h b/libfprint/fpi-usb-transfer.h
+index 3770003..b8ae1f2 100644
+--- a/libfprint/fpi-usb-transfer.h
++++ b/libfprint/fpi-usb-transfer.h
+@@ -153,6 +153,9 @@ gboolean           fpi_usb_transfer_submit_sync (FpiUsbTransfer *transfer,
+                                                  guint           timeout_ms,
+                                                  GError        **error);
+ 
++gboolean           fpi_usb_device_reset (GUsbDevice *device,
++                                         GError    **error);
++
+ 
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC (FpiUsbTransfer, fpi_usb_transfer_unref)
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 07c924b..d4fc4db 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -256,6 +256,7 @@ unit_tests = [
+     'fpi-device',
+     'fpi-ssm',
+     'fpi-assembling',
++    'fpi-usb',
+ ]
+ 
+ if 'virtual_image' in drivers
+diff --git a/tests/test-fpi-usb.c b/tests/test-fpi-usb.c
+new file mode 100644
+index 0000000..db62b4b
+--- /dev/null
++++ b/tests/test-fpi-usb.c
+@@ -0,0 +1,86 @@
++/*
++ * FpiUsb unit tests
++ * Copyright (C) 2026 solnix
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include "drivers_api.h"
++
++/* The GUsbDeviceError the fake reset below fails with, or -1 to succeed. */
++static gint reset_error_code = -1;
++static guint reset_calls = 0;
++
++/* This executable's definition takes precedence over libgusb's, so
++ * fpi_usb_device_reset() calls this fake.  It lets the test stand in for a
++ * libusb backend without a device reset (illumos, Haiku, NetBSD, OpenBSD). */
++gboolean
++g_usb_device_reset (GUsbDevice *device, GError **error)
++{
++  reset_calls++;
++  if (reset_error_code < 0)
++    return TRUE;
++
++  g_set_error (error, G_USB_DEVICE_ERROR, reset_error_code,
++               "Fake reset error %d", reset_error_code);
++  return FALSE;
++}
++
++static void
++check_reset (gint error_code, gboolean expected_result)
++{
++  g_autoptr(GUsbDevice) usb_device = g_object_new (G_USB_TYPE_DEVICE, NULL);
++  g_autoptr(GError) error = NULL;
++
++  reset_calls = 0;
++  reset_error_code = error_code;
++  g_assert_cmpint (fpi_usb_device_reset (usb_device, &error), ==, expected_result);
++  g_assert_cmpuint (reset_calls, ==, 1);
++
++  if (expected_result)
++    g_assert_no_error (error);
++  else
++    g_assert_error (error, G_USB_DEVICE_ERROR, error_code);
++}
++
++static void
++test_usb_device_reset (void)
++{
++  check_reset (-1, TRUE);
++}
++
++static void
++test_usb_device_reset_not_supported (void)
++{
++  check_reset (G_USB_DEVICE_ERROR_NOT_SUPPORTED, TRUE);
++}
++
++static void
++test_usb_device_reset_error (void)
++{
++  check_reset (G_USB_DEVICE_ERROR_NO_DEVICE, FALSE);
++}
++
++int
++main (int argc, char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/usb/device_reset", test_usb_device_reset);
++  g_test_add_func ("/usb/device_reset/not_supported", test_usb_device_reset_not_supported);
++  g_test_add_func ("/usb/device_reset/error", test_usb_device_reset_error);
++
++  return g_test_run ();
++}

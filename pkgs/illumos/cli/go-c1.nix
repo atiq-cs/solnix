@@ -7,8 +7,8 @@ let
   ioctl = f: "${python3}/bin/python3 ${../go-ioctl-fixup.py} ${f} terminal 'const ioctlReadTermios = unix.TCGETS; const ioctlWriteTermios = unix.TCSETS'";
   survey = ioctl "vendor/github.com/AlecAivazis/survey/v2/terminal/runereader_posix.go";
 in {
-  git-lfs = goPkg { pname = "git-lfs"; version = "3.7.1"; src = gh "git-lfs/git-lfs" "v3.7.1" "0e83566a9e2477e03627e7fd6bf81f01fadbf93dcaf6abd2686fca90f6bac7dd"; vendorHash = "sha256-95QUAZ6Bwicc8PUJYm8agdHhRfmBLfM+MlymaUvVCfM=";
-    subPkgs = "."; ldflags = "-X github.com/git-lfs/git-lfs/v3/config.Vendor=3.7.1"; check = chk ''"$out/bin/git-lfs" version'' "^git-lfs/3\\.7\\.1"; };
+  git-lfs = goPkg { pname = "git-lfs"; version = "3.8.1"; src = gh "git-lfs/git-lfs" "v3.8.1" "6ab3e7ffa03014f3ca574f06c1df835ccf9e8c079a3c5c1134b95bdff9c106c0"; vendorHash = "sha256-up1l/XZSVFHemEbza4VjTu7i9s7gulsfx2Z/t0gwlnM=";
+    subPkgs = "."; ldflags = "-X github.com/git-lfs/git-lfs/v3/config.Vendor=3.8.1"; check = chk ''"$out/bin/git-lfs" version'' "^git-lfs/3\\.8\\.1"; };
   dasel = goPkg { pname = "dasel"; version = "3.8.1"; src = gh "TomWright/dasel" "v3.8.1" "92711ddecfad9a1e97a41011d12ea88e9bb3c37827e5d5a718c3a8e8eaa88eaa"; vendorHash = "sha256-b5fbsSWPY4z4a6MWlQHgTZdK2B5a+hLUar6G9YiuD1s=";
     subPkgs = "./cmd/dasel"; ldflags = "-X github.com/tomwright/dasel/v3/internal.Version=v3.8.1"; check = chk ''echo '{"a":{"b":7}}' | "$out/bin/dasel" -i json 'a.b' '' "^7$"; };
   # duf: no illumos backend upstream (mounts_*.go: linux/bsd/darwin/windows); ./go-fixups/duf-illumos.go reads mnttab(5) + statvfs(2).
@@ -17,8 +17,10 @@ in {
     check = chk ''"$out/bin/duf" -json /'' "\"mount_point\": \"/\""; };
   timer = goPkg { pname = "timer"; version = "1.4.6"; src = gh "caarlos0/timer" "v1.4.6" "b8286a449fb2fcaa685f2c4bd0300494414ce168e0123ba33ef6e15de9bb3a3a"; vendorHash = "sha256-NmkII1zv/0zdvzYki0vD4NxCY8zw7+xUPfnFKRx2GD0=";
     subPkgs = "."; ldflags = "-X main.version=1.4.6"; check = chk ''"$out/bin/timer" --version'' "1\\.4\\.6"; };
-  act = goPkg { pname = "act"; version = "0.2.88"; src = gh "nektos/act" "v0.2.88" "a70c187ee403b53ead14b53296671528787734980b99d6deba029191c69ab131"; vendorHash = "sha256-R7BHWiM53Zk2FejhxLH89LxSBjhoS8ErYUsbqBZbPrA=";
-    subPkgs = "."; ldflags = "-X main.version=0.2.88"; prep = survey; check = chk ''"$out/bin/act" --version'' "^act version 0\\.2\\.88"; };
+  # act 0.2.99: GHSA-jpm2-x6wf-fxjc, -9j7q-g3ch-2283, -7x4h-3p32-rrc3, -hq2j-cfvm-66rg (High) and four Medium, all fixed by 0.2.99.
+  # Its go.mod wants go 1.26.11 (go_1_26 is 1.26.10), so it builds on go_1_27.
+  act = goPkg { goPkgs = go_1_27; pname = "act"; version = "0.2.99"; src = gh "nektos/act" "v0.2.99" "4dd92764a93c82e8a6a088424677b8eac4f77456e52d3de2b91bb9b21f43232c"; vendorHash = "sha256-5VEleHO++A6djRIXKOisEqtDxMj6+V2pKaxBQxyGCIs=";
+    subPkgs = "."; ldflags = "-X main.version=0.2.99"; prep = survey; check = chk ''"$out/bin/act" --version'' "^act version 0\\.2\\.99"; };
   cfssl = goPkg { pname = "cfssl"; version = "1.6.5"; src = gh "cloudflare/cfssl" "v1.6.5" "b682452402f403b6ee668bb042bd9b753fe48df84fa7a18a1c32606ffd4918af"; vendorHash = null;  # ships vendor/
     subPkgs = "./cmd/cfssl ./cmd/cfssljson ./cmd/cfssl-bundle ./cmd/cfssl-certinfo ./cmd/cfssl-newkey ./cmd/cfssl-scan ./cmd/multirootca ./cmd/mkbundle";
     ldflags = "-X github.com/cloudflare/cfssl/cli/version.version=v1.6.5"; check = chk ''"$out/bin/cfssl" version'' "^Version: v?1\\.6\\.5"; };

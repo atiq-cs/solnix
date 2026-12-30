@@ -1,0 +1,231 @@
+Subject: libutil: bound NAR depth, tag, name and target lengths; guard coroutine stacks
+
+Backport of upstream e450709c1fd6 ("libutil: Bound NAR directory depth and
+guard coroutine stacks"), 626f0b2ee9ca ("libutil: Bound string lengths in the
+NAR parser") and 53860a638899 ("libutil: Reject empty and NUL-containing
+symlink targets in NARs"), as merged into 2.28-maintenance for 2.28.7
+(8f92c45dd0ff, the nix-ghsa-vh5x-56v6-4368 hardening-2.28 branch), to
+2.24.15. Fixes GHSA-vh5x-56v6-4368 (CVE-2026-44028).
+
+parse() recursed once per NAR directory level with no limit, and the daemon
+runs it on a boost coroutine stack (sinkToSource/sourceToSink) that had no
+guard page, so a client that sends a deeply nested NAR (AddToStoreNar, an
+import, a substitution) overflows that stack into the heap of the root
+daemon worker.  2.24.4 introduced the coroutine use (upstream PR 11360).
+
+parse() and dumpPath() now stop at 64 directory levels, the coroutines get
+a protected_fixedsize_stack (a guard page, so an overflow faults instead of
+writing the heap), tags are read with a 32-byte bound, entry names with 255
+and symlink targets with 4095, and an empty or NUL-containing symlink target
+is refused.  2.24's parse() is the older shape (one loop over tags, not 2.28's
+split helpers) and its badArchive() takes a string, so the hunks are applied
+by hand; each bound and check is upstream's, at the same place in the parse.
+diff --git a/src/libutil/archive.cc b/src/libutil/archive.cc
+index 458438c..16d3d28 100644
+--- a/src/libutil/archive.cc
++++ b/src/libutil/archive.cc
+@@ -32,6 +32,12 @@ static GlobalConfig::Register rArchiveSettings(&archiveSettings);
+ 
+ PathFilter defaultPathFilter = [](const Path &) { return true; };
+ 
++/* Maximum directory nesting depth for dumpPath()/parseDump(). Bounds
++   stack usage so deep trees cannot overflow the (possibly coroutine)
++   stack these run on. Chosen to fit comfortably in the default 128 KiB
++   boost coroutine stack. */
++static constexpr size_t narMaxDepth = 64;
++
+ 
+ void SourceAccessor::dumpPath(
+     const CanonPath & path,
+@@ -51,9 +57,12 @@ void SourceAccessor::dumpPath(
+         writePadding(*size, sink);
+     };
+ 
+-    std::function<void(const CanonPath & path)> dump;
++    std::function<void(const CanonPath & path, size_t depth)> dump;
++
++    dump = [&](const CanonPath & path, size_t depth) {
++        if (depth >= narMaxDepth)
++            throw Error("path '%s' exceeds maximum NAR directory depth of %d", showPath(path), narMaxDepth);
+ 
+-    dump = [&](const CanonPath & path) {
+         checkInterrupt();
+ 
+         auto st = lstat(path);
+@@ -91,7 +100,7 @@ void SourceAccessor::dumpPath(
+             for (auto & i : unhacked)
+                 if (filter((path / i.first).abs())) {
+                     sink << "entry" << "(" << "name" << i.first << "node";
+-                    dump(path / i.second);
++                    dump(path / i.second, depth + 1);
+                     sink << ")";
+                 }
+         }
+@@ -105,7 +114,7 @@ void SourceAccessor::dumpPath(
+     };
+ 
+     sink << narVersionMagic1;
+-    dump(path);
++    dump(path, 0);
+ }
+ 
+ 
+@@ -165,22 +174,34 @@ struct CaseInsensitiveCompare
+ };
+ 
+ 
+-static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath & path)
++static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath & path, size_t depth)
+ {
++    if (depth >= narMaxDepth)
++        throw badArchive(fmt("NAR directory nesting exceeds maximum depth of %d", narMaxDepth));
++
++    /* NAR keywords are all <= 10 bytes; a little slack keeps error
++       messages useful for short garbage without allowing large
++       allocations. */
++    constexpr size_t narMaxTag = 32;
++    /* Format-defined bounds, intentionally independent of host
++       NAME_MAX/PATH_MAX. */
++    constexpr size_t narMaxName = 255;
++    constexpr size_t narMaxTarget = 4095;
++
+     std::string s;
+ 
+-    s = readString(source);
++    s = readString(source, narMaxTag);
+     if (s != "(") throw badArchive("expected open tag");
+ 
+     std::map<Path, int, CaseInsensitiveCompare> names;
+ 
+-    auto getString = [&]() {
++    auto getString = [&](size_t max) {
+         checkInterrupt();
+-        return readString(source);
++        return readString(source, max);
+     };
+ 
+     // For first iteration
+-    s = getString();
++    s = getString(narMaxTag);
+ 
+     while (1) {
+ 
+@@ -189,19 +210,19 @@ static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath
+         }
+ 
+         else if (s == "type") {
+-            std::string t = getString();
++            std::string t = getString(narMaxTag);
+ 
+             if (t == "regular") {
+                 sink.createRegularFile(path, [&](auto & crf) {
+                     while (1) {
+-                        s = getString();
++                        s = getString(narMaxTag);
+ 
+                         if (s == "contents") {
+                             parseContents(crf, source);
+                         }
+ 
+                         else if (s == "executable") {
+-                            auto s2 = getString();
++                            auto s2 = getString(0);
+                             if (s2 != "") throw badArchive("executable marker has non-empty value");
+                             crf.isExecutable();
+                         }
+@@ -217,21 +238,21 @@ static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath
+                 std::string prevName;
+ 
+                 while (1) {
+-                    s = getString();
++                    s = getString(narMaxTag);
+ 
+                     if (s == "entry") {
+                         std::string name;
+ 
+-                        s = getString();
++                        s = getString(narMaxTag);
+                         if (s != "(") throw badArchive("expected open tag");
+ 
+                         while (1) {
+-                            s = getString();
++                            s = getString(narMaxTag);
+ 
+                             if (s == ")") {
+                                 break;
+                             } else if (s == "name") {
+-                                name = getString();
++                                name = getString(narMaxName);
+                                 if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos || name.find((char) 0) != std::string::npos)
+                                     throw Error("NAR contains invalid file name '%1%'", name);
+                                 if (name <= prevName)
+@@ -251,7 +272,7 @@ static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath
+                                 }
+                             } else if (s == "node") {
+                                 if (name.empty()) throw badArchive("entry name missing");
+-                                parse(sink, source, path / name);
++                                parse(sink, source, path / name, depth + 1);
+                             } else
+                                 throw badArchive("unknown field " + s);
+                         }
+@@ -262,16 +283,18 @@ static void parse(FileSystemObjectSink & sink, Source & source, const CanonPath
+             }
+ 
+             else if (t == "symlink") {
+-                s = getString();
++                s = getString(narMaxTag);
+ 
+                 if (s != "target")
+                     throw badArchive("expected 'target' got " + s);
+ 
+-                std::string target = getString();
++                std::string target = getString(narMaxTarget);
++                if (target.empty() || target.find((char) 0) != std::string::npos)
++                    throw badArchive("NAR contains invalid symlink target");
+                 sink.createSymlink(path, target);
+ 
+                 // for the next iteration
+-                s = getString();
++                s = getString(narMaxTag);
+             }
+ 
+             else throw badArchive("unknown file type " + t);
+@@ -295,7 +318,7 @@ void parseDump(FileSystemObjectSink & sink, Source & source)
+     }
+     if (version != narVersionMagic1)
+         throw badArchive("input doesn't look like a Nix archive");
+-    parse(sink, source, CanonPath::root);
++    parse(sink, source, CanonPath::root, 0);
+ }
+ 
+ 
+diff --git a/src/libutil/serialise.cc b/src/libutil/serialise.cc
+index 8a57858..b221db8 100644
+--- a/src/libutil/serialise.cc
++++ b/src/libutil/serialise.cc
+@@ -6,6 +6,7 @@
+ #include <memory>
+ 
+ #include <boost/coroutine2/coroutine.hpp>
++#include <boost/coroutine2/protected_fixedsize_stack.hpp>
+ 
+ #ifdef _WIN32
+ # include <fileapi.h>
+@@ -217,7 +218,7 @@ std::unique_ptr<FinishSink> sourceToSink(std::function<void(Source &)> fun)
+             cur = in;
+ 
+             if (!coro) {
+-                coro = coro_t::push_type([&](coro_t::pull_type & yield) {
++                coro = coro_t::push_type(boost::coroutines2::protected_fixedsize_stack(), [&](coro_t::pull_type & yield) {
+                     LambdaSource source([&](char * out, size_t out_len) {
+                         if (cur.empty()) {
+                             yield();
+@@ -275,7 +276,7 @@ std::unique_ptr<Source> sinkToSource(
+         size_t read(char * data, size_t len) override
+         {
+             if (!coro) {
+-                coro = coro_t::pull_type([&](coro_t::push_type & yield) {
++                coro = coro_t::pull_type(boost::coroutines2::protected_fixedsize_stack(), [&](coro_t::push_type & yield) {
+                     LambdaSink sink([&](std::string_view data) {
+                         if (!data.empty()) yield(std::string(data));
+                     });

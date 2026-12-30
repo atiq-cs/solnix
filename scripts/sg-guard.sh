@@ -157,12 +157,12 @@ cmd_selftest() {  # runnable check of the refusal logic; no AWS calls
   for bad in 0.0.0.0/0 10.0.0.0/8 172.16.0.0/4; do
     too_wide "$bad" || { echo "selftest: MISS too-wide '$bad'"; fail=1; }
   done
-  is_world_open <home-egress-ip>/32 && { echo "selftest: FALSE-POSITIVE on /32"; fail=1; }
-  too_wide <home-egress-ip>/32 && { echo "selftest: FALSE-POSITIVE too-wide on /32"; fail=1; }
-  for bad in 2000::/3 2605::/16 2605:59ca::/31; do
+  is_world_open 198.51.100.7/32 && { echo "selftest: FALSE-POSITIVE on /32"; fail=1; }
+  too_wide 198.51.100.7/32 && { echo "selftest: FALSE-POSITIVE too-wide on /32"; fail=1; }
+  for bad in 2000::/3 2605::/16 2001:db8::/31; do
     too_wide "$bad" || { echo "selftest: MISS too-wide v6 '$bad'"; fail=1; }
   done
-  too_wide <home-egress-ip6>::/40 && { echo "selftest: FALSE-POSITIVE too-wide on v6 /40"; fail=1; }
+  too_wide 2001:db8:4200::/40 && { echo "selftest: FALSE-POSITIVE too-wide on v6 /40"; fail=1; }
   [ "$fail" -eq 0 ] && echo "sg-guard selftest: PASS" || { echo "sg-guard selftest: FAIL"; return 1; }
 }
 

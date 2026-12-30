@@ -1,0 +1,21 @@
+Subject: illumos: fchmodat with AT_SYMLINK_NOFOLLOW
+
+fchmodatTryNoFollow() passes AT_SYMLINK_NOFOLLOW only on macOS and FreeBSD
+and 0 elsewhere off Linux, so on illumos it followed a symlink and changed
+the mode of its target (the unit test fchmodatTryNoFollow.works: a 0644
+target became 0777). deletePath() uses it to make directories writable
+before removing them, so a symlink in a tree being deleted could change
+the mode of a file outside it. illumos fchmodat() takes
+AT_SYMLINK_NOFOLLOW (uts/common/syscall/chmod.c passes it to fsetattrat).
+New in 2.34 (2.24 had no fchmodatTryNoFollow).
+--- a/src/libutil/unix/file-system-at.cc
++++ b/src/libutil/unix/file-system-at.cc
+@@ -122,7 +122,7 @@
+         dirFd,
+         path.rel_c_str(),
+         mode,
+-#if defined(__APPLE__) || defined(__FreeBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__sun)
+         AT_SYMLINK_NOFOLLOW
+ #else
+         0

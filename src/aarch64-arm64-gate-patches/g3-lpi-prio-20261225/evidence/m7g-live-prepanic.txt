@@ -1,0 +1,112 @@
+# live m7g.large i-0a418dfe3cf225c91, before any panic, 2026-12-26T00:48:04Z
+== uname
+SunOS solnix 5.11 arm64-gate-0-g6cd2521c armv8 aarch64 ARMH,sbbr
+arm64-gate-0-g6cd2521c
+== uptime
+00:48:05    up 11 min(s),  0 users,  load average: 0.00, 0.04, 0.04
+== dumpadm
+      Dump content: kernel pages
+       Dump device: /dev/zvol/dsk/ipool/dump (dedicated)
+Savecore directory: /var/crash/solnix
+  Savecore enabled: yes
+   Save compressed: on
+== dump zvol
+NAME        VOLSIZE   USED
+ipool/dump       2G  2.00G
+== crash dir
+/var/crash:
+total 3
+drwx------   2 root     root           2 Dec 26 00:37 solnix
+
+/var/crash/solnix:
+total 0
+== messages panic lines
+200
+197:Dec 26 00:37:43 solnix genunix: [ID 454863 kern.info] dump on /dev/zvol/dsk/ipool/dump size 2048 MB
+== which
+mdb: /run/current-system/sw/bin/mdb
+savecore: /run/current-system/sw/bin/savecore
+dumpadm: /usr/sbin/dumpadm
+intrstat: /usr/sbin/intrstat
+kstat: /run/current-system/sw/bin/kstat
+gzip: /run/current-system/sw/bin/gzip
+xz: /run/current-system/sw/bin/xz
+== df
+Filesystem             Size   Used  Available Capacity  Mounted on
+ipool/ROOT/solnix-1   9.20G 118.98M      6.72G     2%    /
+ipool/ROOT/solnix-1   9.20G 118.98M      6.72G     2%    /
+== mem
+Memory size: 8032 Megabytes
+zlib: /nix/store/dq7l9qnm60zh7hwzab0329wifwad4var-zlib-1.4/lib/libz.so.1
+debugging live kernel (64-bit) on solnix
+operating system: 5.11 arm64-gate-0-g6cd2521c (armv8)
+image uuid: (not set)
+ ID ADDR        FLG NRUN BSPL PRI RNRN KRNRN SWITCH THREAD      PROC
+  0 fffffffffe5e2868  1b    0    0  39   no    no t-1    ffff800443ace440 sshd-session
+  1 ffff8004312e0800  1b    0    0   0   no    no t-37   ffff800447431800 mdb
+cpu_id = 0
+cpu_intr_actv = 0
+cpu_base_spl = 0
+cpu_m.mcpu_pri = 0
+cpu_m.mcpu_softinfo.st_pending = 0
+cpu_id = 0x1
+cpu_intr_actv = 0
+cpu_base_spl = 0
+cpu_m.mcpu_pri = 0
+cpu_m.mcpu_softinfo.st_pending = 0x400
+gc_pri32 = 0x1
+gc_num_redist = 0x2
+gc_maxsources = 0x7f
+gc_gicd_typer = 0x7a3003
+gc_lpi_idbits = 0x10
+gc_lpi_count = 0xe000
+== sizes
+sizeof (struct av_head) = 0x10
+sizeof (struct autovec) = 0x58
+sizeof (cpu_t) = 0x628
+== modinfo gic
+ 28 fffffffffa0e8000   75c0   -   1  gicthree (Generic Interrupt Controller v3)
+ 28 fffffffffa0e8000   75c0 112   1  gicthree (Generic Interrupt Controller v3)
+ 91 fffffffffa6a7000   34e8 115   1  gicv3_its (GICv3 ITS MSI Controller)
+ 93 fffffffffa6b6000  17b90 195   1  nvme (NVMe driver)
+ 94 fffffffffa6ce000   4790  45   1  blkdev (Generic Block Device)
+178 fffffffffa969000   fbc0  93   1  ena (AWS ENA Ethernet)
+== intrstat-ish
+Vector    Type      Trigger   Priority  ISR                           Instance
+1         SGI       edge      15        xc_serv                       - 
+2         SGI       edge      11        xc_poke                       - 
+3         SGI       edge      14        cbe_fire_ipi                  arm_gtmr#0
+27        PPI       level     14        cbe_fire                      arm_gtmr#0
+8192      LPI       edge      5         nvme_intr                     nvme#0
+8193      LPI       edge      5         nvme_intr                     nvme#0
+8194      LPI       edge      6         ena_admin_intr                ena#0
+8195      LPI       edge      6         ena_io_intr                   ena#0
+== uptime
+00:48:06    up 11 min(s),  0 users,  load average: 0.00, 0.04, 0.04
+== lpi prop bytes (8192..8199)
+                   \/  1  2  3  4  5  6  7   8  9  a  b  c  d  e  f
+ffff80042940e000:  d1 d1 c9 c9 00 00 00 00  00 00 00 00 00 00 00 00
+== static fn symbols
+0x0000000000000184|intr_thread_prolog
+0x00000000000001a8|intr_thread_epilog
+0x0000000000000168|do_interrupt
+0x00000000000001dc|hilevel_intr_prolog
+0x0000000000000064|dispatch_hardint
+== dtrace
+/usr/sbin/dtrace
+       1
+dtrace: failed to initialize dtrace: DTrace device not available on system
+dtrace: failed to initialize dtrace: DTrace device not available on system
+dtrace: failed to initialize dtrace: DTrace device not available on system
+dtrace: failed to initialize dtrace: DTrace device not available on system
+== intr kstat per cpu
+cpu:0:intrstat:level-11-count	28851
+cpu:0:intrstat:level-14-count	681016
+cpu:0:intrstat:level-15-count	21
+cpu:0:intrstat:level-5-count	10475
+cpu:0:intrstat:level-6-count	1062
+cpu:1:intrstat:level-11-count	35791
+cpu:1:intrstat:level-14-count	41786
+cpu:1:intrstat:level-15-count	39
+cpu:1:intrstat:level-5-count	0
+cpu:1:intrstat:level-6-count	0

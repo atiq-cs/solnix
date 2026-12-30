@@ -22,7 +22,9 @@
 {
   imports = [ ./base.nix ];
 
-  networking.hostName = lib.mkDefault "solnix-pgfarm";
+  # A plain value, so it wins over base.nix's lib.mkDefault "solnix" (two mkDefaults conflict), and a
+  # machine importing this role can still set its own name with lib.mkForce.
+  networking.hostName = "solnix-pgfarm";
 
   # The role. Everything else about the animal follows from this module's
   # defaults (see modules/config/pgfarm.nix for the full option surface).
@@ -47,11 +49,11 @@
   #   solnix.pgfarm.secret = "...";
 
   # PG development host, not only an animal: the dev tools an operator expects on
-  # a machine they SSH into to work on PostgreSQL. Kept to the published
-  # real-derivation starter set (base.nix explains why that set and not more) —
-  # the PG build toolchain itself (gcc-14, gmake, bison, flex, ccache,
-  # IPS perl + IPC::Run, gnu-diffutils) is IPS-installed, not from here.
-  environment.systemPackages = with pkgs.solnix.starter; [ git diffutils ];
+  # a machine they SSH into to work on PostgreSQL.  base.nix already gives every
+  # system git; diffutils is the real derivation (the starter set was cache-only
+  # imports of paths nobody can rebuild).  The PG build toolchain itself (gcc-14,
+  # gmake, bison, flex, ccache, perl + IPC::Run) is IPS-installed, not from here.
+  environment.systemPackages = [ pkgs.solnix.diffutils ];
 
   # Time matters for a build farm: the buildfarm server rejects reports with
   # badly-skewed timestamps, and PG's own tests are timestamp-sensitive.

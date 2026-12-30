@@ -1,31 +1,41 @@
 # src.nix (aarch64) -- the from-source packages nix needs, built natively on aarch64 illumos with
 # the aarch64 gcc (./gcc-src.nix). Same recipes as ../base-src.nix + ../nix-src.nix; the shared
 # builder ../mk-src-pkg.nix runs with aarch64 = true (LP64: libs in lib/, arm64-gate target flags).
-{ gate, libcSlice, gcc, system ? "aarch64-solaris" }:
+{ gate, libcSlice, gcc, system ? "aarch64-solaris"
+, sharedChain ? { }   # nix-src.nix shared (the set's sqlite); {} = its own 3.46.1
+, a64 ? null   # ./tools.nix (store-only set: farm, defaultTools, shell, plain, perPkg); null = the stage0 seed, drvs unchanged
+}:
 # gateLibs: the few gate libraries (outside the libc slice) htop/wget link; on x86 they come
 # from the whole world (mk-proto-world.nix), which aarch64 does not have yet.
 
 let
-  mkSrcPkg = args: import ../mk-src-pkg.nix {
+  mkSrcPkg = args: import ../mk-src-pkg.nix ({
     inherit gate gcc;
     aarch64 = true;
     runtimeLibDirs = [ "${libcSlice}/lib" ];
-  } (args // { inherit system; });
+  } // (if a64 == null then { } else { buildTools = a64.farm; defaultTools = a64.defaultToolsFor args.pname; inherit (a64) shell; }))
+    (args // { inherit system; } // (if a64 == null then { } else a64.perPkg args));
+  plain = if a64 == null then (d: d) else a64.plain;
 in
 rec {
-  inherit mkSrcPkg;
+  inherit mkSrcPkg plain;
 
-  # as ../base-src.nix zlib (OI symbol-version mapfile), LP64 only. --libdir first: zlib's
-  # configure is not autoconf and rejects the --build that mk-src-pkg adds after "./configure --prefix=".
+  # as ../base-src.nix zlib (OI symbol-version mapfile, 1.4, zlib's own `make test`), LP64 only. --libdir first: zlib's
+  # configure is not autoconf and rejects the --build that mk-src-pkg adds after "./configure --prefix=". The seed's
+  # zlib (seed-main) stays 1.3.2.
   zlib = mkSrcPkg {
-    pname = "zlib"; version = "1.3.2";
-    src = { url = "https://zlib.net/fossils/zlib-1.3.2.tar.gz";
-            sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"; };
+    pname = "zlib"; version = "1.4";
+    src = { url = "https://zlib.net/fossils/zlib-1.4.tar.gz";
+            sha256 = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"; };
     build = ''
       CFLAGS="-O2 -fPIC" LDSHARED="$CC -shared -Wl,-h,libz.so.1 -Wl,-M,${../patches/zlib-illumos.mapfile}" \
         ./configure --libdir="$out/$LIBSUB" --prefix="$out" --sharedlibdir="$out/$LIBSUB" --includedir="$out/include"
-      gmake -j8 libz.so.1.3.2
+      gmake -j8 libz.so.1.4
       gmake install
+      gmake test > "$TMPDIR/zlib-test.out" 2>&1 || { cat "$TMPDIR/zlib-test.out" >&2; echo "FATAL: zlib make test failed" >&2; exit 1; }
+      for t in "zlib test OK" "zlib shared test OK"; do
+        grep -qF "*** $t ***" "$TMPDIR/zlib-test.out" || { cat "$TMPDIR/zlib-test.out" >&2; echo "FATAL: zlib make test: no '$t'" >&2; exit 1; }
+      done
     '';
   };
 
@@ -47,9 +57,9 @@ rec {
   # git: nix 2.24 runs the git CLI for git+https flake inputs (the registry). As ../base-src.nix's
   # git, but SHELL_PATH /bin/sh (no store bash on aarch64 yet; illumos sh is ksh93, POSIX).
   git = mkSrcPkg {
-    pname = "git"; version = "2.54.0";
-    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz";
-            sha256 = "f689162364c10de79ef89aa8dbf48731eb057e34edbbd20aca510ce0154681a3"; };
+    pname = "git"; version = "2.54.1";
+    src = { url = "https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz";
+            sha256 = "ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c"; };
     deps = [ zlib openssl nixChain.curl ];
     build = ''
       cat > config.mak <<EOF
@@ -75,7 +85,7 @@ rec {
       EOF
       gmake -j24 all
       gmake install
-      "$out/bin/git" --version | grep -q '^git version 2.54.0' || { echo "FATAL: git --version" >&2; exit 1; }
+      "$out/bin/git" --version | grep -q '^git version 2.54.1' || { echo "FATAL: git --version" >&2; exit 1; }
     '';
   };
 
@@ -150,7 +160,8 @@ rec {
     build = ''
       # support/shobj-conf picks gcc flags only when $CC's name says gcc ("solaris2*-*gcc*"), and
       # then runs `gcc -print-prog-name=ld`; mk-src-pkg's wrapper is cc64 -> SunPro's -K pic (measured).
-      mkdir -p "$SRC/.bin"; ln -s "$CC" "$SRC/.bin/gcc"; export PATH="$SRC/.bin:$PATH" CC="$SRC/.bin/gcc"
+      # by path: with CC=gcc by name (mk-src-pkg ccByName) a link to "$CC" would be gcc -> itself
+      mkdir -p "$SRC/.bin"; ln -s "$(command -v $CC)" "$SRC/.bin/gcc"; export PATH="$SRC/.bin:$PATH" CC="$SRC/.bin/gcc"
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --with-curses --enable-shared --disable-static
       gmake -j24 SHLIB_LIBS=-lncursesw
       gmake install SHLIB_LIBS=-lncursesw
@@ -197,12 +208,42 @@ rec {
   db1 = import ../db1.nix { inherit mkSrcPkg; };
   nvi = import ../nvi2.nix { inherit mkSrcPkg ncurses db1 libiconv; };
 
+  # OpenNTPD, the NTP daemon modules/config/ntp.nix wires into svc:/network/ntp;
+  # cloud-ec2-aarch64 enables it, so the aarch64 world must expose it as the x86
+  # world does (../base-src.nix). Same source and configure as x86 (6.8p1,
+  # --disable-https-constraint keeps the closure to libc + a few gate libs,
+  # ac_cv_header_sys_sensors_h=no selects the fake-sensors stub because illumos
+  # ships an unrelated <sys/sensors.h>). The x86 recipe links the whole world;
+  # the world-free aarch64 set instead links a focused gate-lib set for the two
+  # libraries ntpd NEEDs beyond libc: libsocket (NTP over UDP) and libnsl
+  # (getaddrinfo), copied from the proto with their NEEDED closure (as wget's).
+  openntpdWorld = mkGateLibs "illumos-gate-libs-openntpd" "libsocket.so.1 libnsl.so.1";
+  openntpd = mkSrcPkg {
+    pname = "openntpd"; version = "6.8p1";
+    src = { url = "https://cdn.openbsd.org/pub/OpenBSD/OpenNTPD/openntpd-6.8p1.tar.gz";
+            sha256 = "8582db838a399153d4a17f2a76518b638cc3020f58028575bf54127518f55a46"; };
+    deps = [ openntpdWorld ];
+    build = ''
+      ac_cv_header_sys_sensors_h=no \
+      ./configure --prefix="$out" --sysconfdir=/etc/inet --localstatedir=/var \
+        --with-privsep-path=/var/empty --with-privsep-user=ntp \
+        --disable-https-constraint --without-rpath
+      gmake -j6
+      # install-exec-hook writes a sample ntpd.conf into the runtime sysconfdir
+      # (/etc/inet), which the build sandbox cannot create. Redirect sysconfdir
+      # into $out for the install step only: the sample lands under $out and the
+      # runtime path stays /etc/inet, where ntp.nix installs the real config.
+      gmake install sysconfdir="$out/etc/inet"
+      [ -x "$out/sbin/ntpd" ] || { echo "FATAL: openntpd built no sbin/ntpd" >&2; exit 1; }
+    '';
+  };
+
   # gate libs htop (libkstat, libproc) and wget (libuuid) NEED, copied from the proto with their
   # NEEDED closure (measured on the aarch64 proto), RUNPATH -> itself + the libc slice.
   # mkGateLibs name roots: the roots' NEEDED closure from the proto (aarch64/home.nix uses it as the
   # "world" the x86 recipes link: libsec, libgen, libxnet ...).
   gateLibs = mkGateLibs "illumos-gate-libs" "libkstat.so.1 libproc.so.1";  # htop. (libuuid -> libdlpi -> libdladm -> ... -> libxml2 = the world; wget goes --without-libuuid)
-  mkGateLibs = name: roots: derivation {
+  mkGateLibs = name: roots: derivation (plain {
     inherit name roots system gate zlib;
     libc = libcSlice;
     builder = "/usr/bin/bash";
@@ -229,7 +270,7 @@ rec {
       bad=$(for f in $out/lib/*.so.[0-9]*; do /usr/bin/ldd $f 2>&1 | awk -v f=$f '/not found/ || (/=>/ && $NF !~ /^\/nix\/store\//) {print f": "$0}'; done)
       [ -z "$bad" ] || { echo "FATAL: gate libs leave the store: $bad" >&2; exit 1; }
     '' ];
-  };
+  });
 
   htop = mkSrcPkg {
     pname = "htop"; version = "3.4.1";
@@ -266,15 +307,15 @@ rec {
       /usr/bin/elfdump -d "$out/bin/wget" | grep -q 'NEEDED.*libssl' || { echo "FATAL: wget not linked to openssl" >&2; /usr/bin/elfdump -d "$out/bin/wget" | grep NEEDED >&2; exit 1; }
     '';
   };
-  top = derivation {
+  top = derivation (plain {
     name = "top-htop-3.4.1"; inherit system htop;
     builder = "/usr/bin/bash";
     args = [ "-c" "/usr/bin/mkdir -p $out/bin && /usr/bin/ln -s $htop/bin/htop $out/bin/top" ];
-  };
+  });
 
   # gcc wrapper (as ../base-src.nix gccWrapper): bin/gcc = the derivation gcc + RUNPATH to its lib.
   # No -B binutils: aarch64 uses the stage0 box's /usr/bin/gas + illumos ld (gcc-src --with-as/--with-ld).
-  gccWrapper = derivation {
+  gccWrapper = derivation (plain {
     name = "gcc-wrapper-14.3.0"; inherit system gcc; gccLib = gcc.lib;
     builder = "/usr/bin/bash";
     args = [ "-c" ''
@@ -284,13 +325,14 @@ rec {
         /usr/bin/chmod +x $out/bin/''${t%%:*}
       done
     '' ];
-  };
+  });
 
   # fetch(1), FreeBSD's (../bsdfetch.nix), with the aarch64 text rewrite.
-  bsdfetch = import ../bsdfetch.nix { inherit gate gccWrapper openssl libcSlice system; aarch64 = true; };
+  bsdfetch = import ../bsdfetch.nix { inherit gate gccWrapper openssl libcSlice system plain; aarch64 = true; };
 
   nixChain = import ../nix-src.nix {
-    inherit mkSrcPkg zlib openssl libcSlice system;
+    inherit mkSrcPkg zlib openssl libcSlice system plain;
+    shared = sharedChain;
     gccLib = gcc.lib;
     libSub = "lib";
     # No -ftls-model=initial-exec any more: the aa64tls proto's ld keeps an executable's GD TLS

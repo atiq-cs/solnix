@@ -1,0 +1,14 @@
+The aarch64 /etc driver database (the drivers attr of pkgs/illumos/aarch64; the x86 one is ../../../data/drivers).
+
+name_to_major and driver_aliases are the ones every booting aarch64 image has run: the v4c root's (ami-00aaaeab5319c1ce7,
+the aa64rb m4 lineage), copied 2026-11-30 from a running v4c instance (aimg1).  name_to_major equals
+src/aarch64-arm64-gate-patches/aa-name_to_major-pkgstyle.txt (scripts/aa-gen-drivertables.py's render of the arm64-gate
+pkg manifests).  driver_aliases is that render's aliases with three changes the boots needed: the 42 cpudrv "arm,..."
+CPU aliases, gicv2m "arm,gic-v2m-frame" and gicv3_its "arm,gic-v3-its" added, and ns16550a "arm,pl011" dropped (the
+console UART binds asy; p12, src/aarch64-arm64-gate-patches/nitro-vm-20261030).  The proto itself ships a 4-entry
+name_to_major, like the x86 gate.
+
+The other files (minor_perm, driver_classes, device_policy.add, devlink.tab.add, etc-var-attrs.tsv, setuid.tsv) come
+from the x86 database unchanged: the v4c root's /etc/minor_perm is byte-identical to x86's, and the rest describe
+userland paths the aarch64 proto shares.  setuid.tsv names some x86-only programs; install-be skips any the world
+does not have.

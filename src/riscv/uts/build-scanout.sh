@@ -63,7 +63,7 @@ for src in locore.S trap.S swtch.S copy.S; do
 	"$CC" $CFLAGS -c "$src" -o "$o"
 	KOBJS="$KOBJS $o"
 done
-for src in sbi trap hat_riscv timer plic aia fdt cmo vm_page kmem proc as elf \
+for src in sbi trap hat_riscv timer plic aia fdt cmo mmio vm_page kmem proc as elf \
 	   syscall uart sdhci uproc unixsock virtio vioblk blkfs vionet viornd rootfs \
 	   fp port startup main; do
 	"$CC" $CFLAGS -c "$src.c" -o "$src.o"

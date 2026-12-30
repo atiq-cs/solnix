@@ -67,7 +67,7 @@ SSLCERT=$NIXROOT/ca-bundle.crt
 [ -f "$SSLCERT" ] || SSLCERT=$NIXROOT/etc/ssl/certs/ca-bundle.crt
 cat > /etc/nix/nix.conf <<EOF
 substituters = https://cache.solnix.io https://cache.nixos.org
-trusted-public-keys = cache.solnix.io-1:5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+trusted-public-keys = cache.solnix.io-1:8UNrVAOSOrI9PGHc8/pD2Yqp265ZeYb3OId+gv4+wm8= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 ssl-cert-file = $SSLCERT
 sandbox = false
 build-users-group =
@@ -80,7 +80,7 @@ nix-store --init 2>/dev/null || true
 nix --version 2>&1 | head -1
 
 step "stage 3: illumos-gate source at the pinned rev"
-GATE_REV=ac45d71fc2b04a5422e72a14b54dd1e746e7be07
+GATE_REV=4a5822399e3fef44493aeafd9551614e8530b2e8
 mkdir -p /code && cd /code
 if [ ! -d illumos-gate/.git ]; then
   git clone --quiet https://github.com/illumos/illumos-gate.git illumos-gate > "$LOG/3-clone.log" 2>&1

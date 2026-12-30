@@ -1,0 +1,74 @@
+# btconfig(8) and libbluetooth for the solnix Bluetooth stack (bluetooth-phase1-plan.md P8; solnix).
+#   btconfig      NetBSD usr.sbin/btconfig + lib/libbluetooth (bt_dev.c, bluetooth.c) + libutil snprintb.c,
+#                 all vendored unmodified in upstream/, over compat/ (sys/cdefs.h, sys/endian.h, util.h,
+#                 sys/event.h + kevent.c on event ports, and netbt/bluetooth.h: the 16-byte sockaddr_bt).
+#                 libbluetooth is linked in as an archive; nothing else uses it yet.
+#   compat_test   the compat layer's unit test, run by `check` with negative-controls.sh.
+#   polltest      the regression test that sockbt's receive path wakes poll(2), run by fixture-test.sh.
+#   btfx          misc/btfx, the transcript-replay HCI unit (btfx.c) btconfig is tested against on a host
+#                 with no Bluetooth (fixture-test.sh), built against the kernel shim in ../kmod.
+# UTSINC = the gate proto's usr/include.
+UTSINC	?= /usr/include
+LD	?= /usr/bin/ld
+CC	 = gcc
+NETBT	 = ../netbt
+KMOD	 = ../kmod
+UP	 = upstream
+FX	?= fixtures/btconfig-up-inquiry.hcx
+
+WARN	 = -Wall -Werror
+# The vendored files: the warnings NetBSD's own build does not enable stay off.
+UPWARN	 = -Wno-unused-function -Wno-sign-compare -Wno-pointer-sign
+# POSIX 2008 + extensions: struct iovec's iov_base is void * (illumos makes it caddr_t otherwise).
+UCFLAGS	 = -m64 -O2 -std=gnu11 $(WARN) -D_XOPEN_SOURCE=700 -D__EXTENSIONS__ -Icompat -I$(UP)/libbluetooth -I$(NETBT)/upstream -idirafter $(UTSINC)
+LIBS	 = -lsocket -lnsl
+
+LIB_OBJS = bt_dev.o bluetooth.o snprintb.o kevent.o
+
+all: btconfig btfx polltest
+
+btconfig: btconfig.o libbluetooth.a
+	$(CC) -m64 -o $@ btconfig.o libbluetooth.a $(LIBS)
+libbluetooth.a: $(LIB_OBJS)
+	ar rc $@ $(LIB_OBJS)
+
+btconfig.o: $(UP)/btconfig/btconfig.c
+	$(CC) $(UCFLAGS) $(UPWARN) -c -o $@ $<
+bt_dev.o bluetooth.o: %.o: $(UP)/libbluetooth/%.c
+	$(CC) $(UCFLAGS) $(UPWARN) -c -o $@ $<
+snprintb.o: $(UP)/libutil/snprintb.c
+	$(CC) $(UCFLAGS) $(UPWARN) -c -o $@ $<
+kevent.o: compat/kevent.c compat/sys/event.h
+	$(CC) $(UCFLAGS) -c -o $@ $<
+
+polltest: polltest.c libbluetooth.a
+	$(CC) $(UCFLAGS) -o $@ polltest.c libbluetooth.a $(LIBS)
+
+compat_test: compat_test.c libbluetooth.a
+	$(CC) $(UCFLAGS) -I$(KMOD) -o $@ compat_test.c libbluetooth.a $(LIBS)
+
+# The kernel module: the kmod CORE flags (kshim_k.h force-included), linked against misc/netbt.
+KFLAGS	= -m64 -O2 -std=gnu11 -ffreestanding -mno-red-zone -mcmodel=kernel \
+	  -mno-mmx -mno-sse -fno-asynchronous-unwind-tables \
+	  -mindirect-branch=thunk-extern -mindirect-branch-register \
+	  -fstack-protector-strong -fno-strict-aliasing -fno-common -nostdinc \
+	  -Wall -Werror -Wno-unknown-pragmas
+KDEFS	= -D_KERNEL -D_SYSCALL32 -D_SYSCALL32_IMPL -D_ELF64 -D_DDI_STRICT -Dsun -D__sun -D__SVR4
+KINC	= -I. -I$(KMOD) -I$(KMOD)/shadow -I$(NETBT)/compat -I$(NETBT)/upstream -I$(UTSINC)
+
+btfx_fx.inc: $(FX) mkfx.sh hcx2c.awk
+	sh mkfx.sh $(FX) > $@.new && mv $@.new $@
+btfx.o: btfx.c btfx_fx.inc $(KMOD)/kshim_k.h $(KMOD)/sock_k.h $(KMOD)/btabi.h
+	$(CC) $(KFLAGS) $(KDEFS) $(KINC) -include kshim_k.h -c -o $@ btfx.c
+btfx: btfx.o $(KMOD)/mod.mapfile
+	$(LD) -r -Breduce -M $(KMOD)/mod.mapfile -o $@ btfx.o -dy -N misc/netbt
+
+check: compat_test btfx_fx.inc
+	./compat_test
+	UTSINC=$(UTSINC) ./negative-controls.sh
+
+clean:
+	find . -name "*.o" -type f -delete
+	for f in btconfig btfx polltest compat_test libbluetooth.a btfx_fx.inc; do [ ! -f $$f ] || mv -f $$f $$f.old; done
+
+.PHONY: all check clean

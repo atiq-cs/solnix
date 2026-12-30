@@ -1,0 +1,110 @@
+debugging crash dump vmcore.1 (64-bit) from solnix
+operating system: 5.11 arm64-gate-0-g6cd2521c (armv8)
+image uuid: 34f98192-735b-455d-8899-50d8765cbb6e
+panic message: assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+dump content: kernel pages only
+             cpu                0
+          thread ffff80004f0cbc20
+         message assertion failed: (cpu->cpu_intr_actv & (1 << pil)) == 0, file: ../../armv8/os/intr.c, line: 257
+              x0 fffffffffe8fda78
+              x1 ffff80004f0cb900
+              x2 ffff80004f0cb9b0
+              x3              101
+              x4             2004
+              x5                0
+              x6                0
+              x7                1
+              x8                0
+              x9         60000245
+             x10                2
+             x11  101010101010101
+             x12               30
+             x13                0
+             x14                0
+             x15             1b59
+             x16 ffff80004f0cbbe0
+             x17 fffffffffe05550c
+             x18               15
+             x19 fffffffffe13ba18
+             x20              101
+             x21 fffffffffe13b9d8
+             x22 ffff80004f0cbaa0
+             x23        93eafb64d
+             x24                6
+             x25 fffffffffe9d7960
+             x26           433c60
+             x27                6
+             x28               25
+             x29 ffff80004f0cb950
+             x30 fffffffffe0a6a68
+              sp ffff80004f0cb850
+              pc fffffffffe074550
+            spsr                0
+              tp ffff80004f0cbc20
+             esr         560000f2
+             far          22bb000
+          trapno               15
+       tpidr_el0     7fffee302c30
+       tpidr_el1 ffff80004f0cbc20
+           ttbr0  34400057ddaa000
+           ttbr1         40001000
+             tcr       15b5103510
+ffff80004f0cb950 vpanic()
+15 [no mapping for address]
+ ID ADDR        FLG NRUN BSPL PRI RNRN KRNRN SWITCH THREAD      PROC
+  0 fffffffffe686cc8  1b    0    0 105   no    no t-0    ffff80004f0cbc20 sched
+                  |         |
+       RUNNING <--+         +--> PIL THREAD
+         READY                     6 ffff80004f0cbc20
+        EXISTS                     - ffff80042ddddc00 ntpd
+        ENABLE         
+
+ ID ADDR        FLG NRUN BSPL PRI RNRN KRNRN SWITCH THREAD      PROC
+  1 ffff80043126e800  1f    1    0  -1   no    no t-14   ffff80004f8a5c20 (idle)
+                  |    |
+       RUNNING <--+    +-->  PRI THREAD      PROC
+         READY                60 ffff80004f143c20 sched
+      QUIESCED         
+        EXISTS         
+        ENABLE         
+
+t_flag = 0x809
+t_pil = 0x6
+t_pri = 0x69
+t_state = 0x4
+t_intr = 0xffff80042ddddc00
+t_intr_start = 0x93eafb43c
+t_stk = 0xffff80004f0cbc20
+mdb: failed to find member t_sp of kthread_t: no such member of structure or union
+cpu_id = 0
+cpu_intr_actv = 0x40
+cpu_base_spl = 0
+cpu_m.mcpu_pri = 0xc
+cpu_m.mcpu_softinfo.st_pending = 0
+cpu_thread = 0xffff80004f0cbc20
+cpu_intr_thread = 0xffff80004f0c2c20
+cpu_idle_thread = 0xffff80004f005c20
+cpu_intr_stack = 0xffff80004f0d2000
+cpu_kprunrun = '\0'
+cpu_runrun = '\0'
+cpu_id = 0x1
+cpu_intr_actv = 0x18000
+cpu_base_spl = 0
+cpu_m.mcpu_pri = 0xe
+cpu_m.mcpu_softinfo.st_pending = 0
+cpu_thread = 0xffff80004f8a5c20
+cpu_intr_thread = 0xffff80004f8ffc20
+cpu_idle_thread = 0xffff80004f8a5c20
+cpu_intr_stack = 0xffff80004f906000
+cpu_kprunrun = '\0'
+cpu_runrun = '\0'
+Vector    Type      Trigger   Priority  ISR                           Instance
+1         SGI       edge      15        xc_serv                       - 
+2         SGI       edge      11        xc_poke                       - 
+3         SGI       edge      14        cbe_fire_ipi                  arm_gtmr#0
+27        PPI       level     14        cbe_fire                      arm_gtmr#0
+8192      LPI       edge      5         nvme_intr                     nvme#0
+8193      LPI       edge      5         nvme_intr                     nvme#0
+8194      LPI       edge      6         ena_admin_intr                ena#0
+8195      LPI       edge      6         ena_io_intr                   ena#0
+8196      LPI       edge      6         ena_io_intr                   ena#0

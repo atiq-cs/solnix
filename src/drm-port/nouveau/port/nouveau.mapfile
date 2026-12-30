@@ -1,0 +1,14 @@
+# nouveau.mapfile -- scope every symbol of the linked nouveau module local except
+# the module interface krtld resolves by name (the reason and the shape are
+# src/drm-port/i915/i915.mapfile's: the OpenBSD compat layer and the drm core
+# carry global names that other modules define too).
+$mapfile_version 2
+SYMBOL_SCOPE {
+	global:
+		_init;
+		_fini;
+		_info;
+		_depends_on;
+	local:
+		*;
+};

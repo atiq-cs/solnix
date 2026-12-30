@@ -1,0 +1,65 @@
+diff -ruN orig/nixos_rebuild/__init__.py work/nixos_rebuild/__init__.py
+--- a/nixos_rebuild/__init__.py	2026-12-09 07:34:51.978089051 -0500
++++ b/nixos_rebuild/__init__.py	2026-12-09 07:36:10.164081691 -0500
+@@ -85,9 +85,11 @@
+     }
+ 
+     main_parser = argparse.ArgumentParser(
+-        prog="nixos-rebuild",
++        # solnix: the program name and description come from EXECUTABLE so the
++        # help output names solnix-rebuild-ng, not nixos-rebuild.
++        prog=EXECUTABLE,
+         parents=list(sub_parsers.values()),
+-        description="Reconfigure a NixOS machine",
++        description="Reconfigure a solnix machine",
+         add_help=False,
+         allow_abbrev=False,
+     )
+diff -ruN orig/nixos_rebuild/models.py work/nixos_rebuild/models.py
+--- a/nixos_rebuild/models.py	2026-12-09 07:34:51.978089051 -0500
++++ b/nixos_rebuild/models.py	2026-12-09 07:35:00.395354572 -0500
+@@ -104,7 +104,10 @@
+         m = cls._re.match(flake_str)
+         assert m is not None, f"got no matches for {flake_str}"
+         attr = m.group("attr")
+-        nixos_attr = f'nixosConfigurations."{attr or cls._get_hostname(target_host) or "default"}"'
++        # solnix: systems live under solnixConfigurations (nixos.nixosSystem
++        # analog), not nixosConfigurations. The Bash solnix-rebuild builds the
++        # same attr: <flake>#solnixConfigurations."<host>".config.system.build.toplevel.
++        nixos_attr = f'solnixConfigurations."{attr or cls._get_hostname(target_host) or "default"}"'
+         path = m.group("path")
+         return cls(path, nixos_attr)
+ 
+diff -ruN orig/nixos_rebuild/nix.py work/nixos_rebuild/nix.py
+--- a/nixos_rebuild/nix.py	2026-12-09 07:34:51.978089051 -0500
++++ b/nixos_rebuild/nix.py	2026-12-09 07:35:23.757928342 -0500
+@@ -642,8 +642,13 @@
+     if not os.environ.get(
+         "NIXOS_REBUILD_I_UNDERSTAND_THE_CONSEQUENCES_PLEASE_BREAK_MY_SYSTEM"
+     ):
++        # solnix: a solnix toplevel is marked by `activate` (its switch-to-
++        # configuration analog's entry point), not by a `nixos-version` file,
++        # which solnix does not create. `activate` is a symlink into the store,
++        # so test -e, not -f. The Bash solnix-rebuild makes the same check via
++        # bin/switch-to-configuration; `activate` sits beside it in the toplevel.
+         r = run_wrapper(
+-            ["test", "-f", path_to_config / "nixos-version"],
++            ["test", "-e", path_to_config / "activate"],
+             remote=target_host,
+             check=False,
+         )
+@@ -651,11 +656,11 @@
+             msg = dedent(
+                 # the lowercase for the first letter below is proposital
+                 f"""
+-                    your NixOS configuration path seems to be missing essential files.
+-                    To avoid corrupting your current NixOS installation, the activation will abort.
++                    your solnix configuration path seems to be missing essential files.
++                    To avoid corrupting your current solnix installation, the activation will abort.
+ 
+                     This could be caused by Nix bug: https://github.com/NixOS/nix/issues/13367.
+-                    This is the evaluated NixOS configuration path: {path_to_config}.
++                    This is the evaluated solnix configuration path: {path_to_config}.
+                     Change the directory to somewhere else (e.g., `cd $HOME`) before trying again.
+ 
+                     If you think this is a mistake, you can set the environment variable

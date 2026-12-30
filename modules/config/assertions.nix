@@ -5,14 +5,14 @@
 # modules/config/wireless-iwx.nix:44 both DEFINE `assertions`, and nothing in
 # solnix's module set DECLARED it. Every toplevel therefore failed to evaluate
 # with `error: The option 'assertions' does not exist` -- base, pgfarm, and any
-# new configuration alike. This is not a dixi-specific problem; it predates it.
+# new configuration alike. This is not a a solnix host-specific problem; it predates it.
 #
 # The declaration is the same shape as nixpkgs' nixos/modules/misc/assertions.nix
 # (listOf unspecified + listOf str, both internal). Upstream splits declaration
 # from ENFORCEMENT: the throw-on-failure lives in
 # nixos/modules/system/activation/top-level.nix, wrapping system.build.toplevel.
 # solnix does the same in modules/system/activation/default.nix, which reads
-# system.assertionsChecked below.
+# system.assertionsChecked below and shows `warnings` with lib.showWarnings.
 #
 # ⚠️ A DECLARATION ALONE WOULD BE WORSE THAN THE ERROR IT FIXES. Declaring the
 # option without enforcing it makes every `assertions = [{ assertion = false; }]`

@@ -1,0 +1,33 @@
+solnix: the uts half of 0026-vmem-create-shift.patch (the kernel's vmem_create_common()), for kernel-nd.nix.
+
+Same PROBLEM, FIX and SOURCE as 0026-vmem-create-shift.patch: this file is its usr/src/uts/common/os/vmem.c hunk
+alone, because kernel-nd.nix takes kernel patches only.  No behaviour change.
+
+diff --git a/usr/src/uts/common/os/vmem.c b/usr/src/uts/common/os/vmem.c
+index 7d2b89408a..d2cd90407f 100644
+--- a/usr/src/uts/common/os/vmem.c
++++ b/usr/src/uts/common/os/vmem.c
+@@ -26,6 +26,7 @@
+ /*
+  * Copyright (c) 2012, 2015 by Delphix. All rights reserved.
+  * Copyright (c) 2018, Joyent, Inc.
++ * Copyright 2026 Greg Burd
+  */
+ 
+ /*
+@@ -1491,14 +1492,13 @@ vmem_create_common(const char *name, void *base, size_t size, size_t quantum,
+ 
+ 	for (i = 0; i <= VMEM_FREELISTS; i++) {
+ 		vfp = &vmp->vm_freelist[i];
+-		vfp->vs_end = 1UL << i;
++		vfp->vs_end = (i < VMEM_FREELISTS) ? 1UL << i : 0;
+ 		vfp->vs_knext = (vmem_seg_t *)(vfp + 1);
+ 		vfp->vs_kprev = (vmem_seg_t *)(vfp - 1);
+ 	}
+ 
+ 	vmp->vm_freelist[0].vs_kprev = NULL;
+ 	vmp->vm_freelist[VMEM_FREELISTS].vs_knext = NULL;
+-	vmp->vm_freelist[VMEM_FREELISTS].vs_end = 0;
+ 	vmp->vm_hash_table = vmp->vm_hash0;
+ 	vmp->vm_hash_mask = VMEM_HASH_INITIAL - 1;
+ 	vmp->vm_hash_shift = highbit(vmp->vm_hash_mask);

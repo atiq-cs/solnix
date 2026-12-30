@@ -19,7 +19,6 @@ let
     mkEnableOption
     types
     literalExpression
-    filterAttrs
     mapAttrsToList
     concatStringsSep
     ;
@@ -133,6 +132,18 @@ let
             failure. A login daemon whose user sessions live in its contract needs
             [ "core" "signal" ], as the gate's network/ssh: a session child that dumps core
             or is killed must not restart the daemon (svc.startd(8)).
+          '';
+        };
+
+        restartIfChanged = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Whether a live switch restarts the service when its manifest changed (NixOS:
+            systemd.services.<name>.restartIfChanged). Set it false for a service whose
+            restart ends the user's session, as NixOS does for greetd and seatd. The changed
+            manifest is still imported; the running processes keep the old start method and
+            environment until the next boot or a `svcadm restart`.
           '';
         };
 
@@ -280,6 +291,22 @@ in
     description = "SMF services managed by solnix.";
   };
 
+  # NixOS's network-online.target, as a dependency group: a service that needs the network when it starts lists
+  # `dependencies = [ config.smf.networkOnline ];`. svc:/milestone/network only waits for network/physical, which
+  # returns before the DHCP lease; solnix-net returns once it has the lease and the resolv.conf (or has given up), and
+  # solnix-netd's start method once a link has an address and the default route (or after 60 s).
+  # optional_all: satisfied by each one that is absent, disabled, online or in maintenance, so it never blocks boot.
+  options.smf.networkOnline = mkOption {
+    type = depType;
+    default = {
+      name = "solnix-network-online";
+      grouping = "optional_all";
+      restartOn = "none";
+      fmris = [ "svc:/site/solnix-net:default" "svc:/site/solnix-netd:default" ];
+    };
+    description = "The dependency group for services that need the network up (an address, a route, DNS) at start.";
+  };
+
   config =
     let
       # The pure SMF renderers (design §2, lib/smf/xml.nix). pkgs-agnostic by
@@ -302,8 +329,9 @@ in
       # 680 MB proto, and xmllint below is the from-source libxml2's, not the host's.
       dtdFile = "${pkgs.solnix.world}/usr/share/lib/xml/dtd/service_bundle.dtd.1";
 
-      # only enabled services get manifests + methods generated.
-      enabledServices = filterAttrs (_: s: s.enable) config.smf.services;
+      # Every declared service gets a manifest, a disabled one with enabled='false', as NixOS installs a unit
+      # nothing wants: something can still start it later (solnix-gui-start enables the installer daemon).
+      declaredServices = config.smf.services;
 
       # per-service manifest XML store path (design §2.4). mkManifest consumes
       # `allDependencies` (the read-only option that folds `requires`) via
@@ -318,7 +346,7 @@ in
         mkdir -p $out/manifest/solnix
         ${concatStringsSep "\n" (mapAttrsToList
           (name: svc: "cp ${manifestOf name svc} $out/manifest/solnix/${name}.xml")
-          enabledServices)}
+          declaredServices)}
       '';
 
       # build-time DTD validation gate (design §2.6): every generated manifest

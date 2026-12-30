@@ -1,0 +1,33 @@
+solnix: ugen: a 0-byte bulk IN completion reads as 0 bytes.
+
+SYMPTOM: read(2) on a ugen bulk IN endpoint returns the full count asked for
+when the transfer completes with no data, instead of 0.
+
+MECHANISM: ugen_epx_bulk_req_cb() (uts/common/io/usb/usba/usba_ugen.c) sets
+b_resid only inside "if (len)" for an IN transfer, so a 0-byte completion
+leaves b_resid at the 0 physio's buf started with, and the read reports
+b_bcount bytes.  The OUT case and the interrupt and isochronous callbacks set
+b_resid unconditionally.
+
+THE CHANGE: set b_resid = b_bcount - len for every IN completion, as the OUT
+case does; the copy stays inside "if (len)".
+
+This matters once 0046 completes a zero-length packet with 0 bytes: without
+this patch ugen would still report the read as full.
+
+diff --git a/usr/src/uts/common/io/usb/usba/usba_ugen.c b/usr/src/uts/common/io/usb/usba/usba_ugen.c
+index bedbd33f2e..90727ef5dc 100644
+--- a/usr/src/uts/common/io/usb/usba/usba_ugen.c
++++ b/usr/src/uts/common/io/usb/usba/usba_ugen.c
+@@ -2701,9 +2701,9 @@ ugen_epx_bulk_req_cb(usb_pipe_handle_t ph, usb_bulk_req_t *reqp)
+ 				if (len) {
+ 					bcopy(reqp->bulk_data->b_rptr,
+ 					    epp->ep_bp->b_un.b_addr, len);
+-					epp->ep_bp->b_resid =
+-					    epp->ep_bp->b_bcount - len;
+ 				}
++				epp->ep_bp->b_resid =
++				    epp->ep_bp->b_bcount - len;
+ 			} else {
+ 				epp->ep_bp->b_resid =
+ 				    epp->ep_bp->b_bcount - len;

@@ -1,13 +1,13 @@
 # modules/config/community/builder-zone.nix -- solnix.builder.isolation = "zone": the solnix.io queue builder runs as
 # the untrusted user solnix-builder-<shortId> in its own zone, with the zone's own nix-daemon and /nix/store.
-# Why a whole zone (docs: /scratch/solnix/bzone1/design.md, measured on dixi 2026-10-30): solnix builds with
+# Why a whole zone (docs: /scratch/solnix/bzone1/design.md, measured on a solnix build host 2026-10-30): solnix builds with
 # sandbox = false, so build code runs as nixbldN IN THE DAEMON'S ZONE. Through the global zone's daemon a recipe could
 # list /home, read IMDS and reach the tailnet; a zone around the client alone would change nothing. The zone is the
 # coarse stand-in for NixOS's per-build sandbox (one for all of this builder's builds).
 # NixOS parallels: a dedicated untrusted user (github-runner, hydra), the token in a root-placed file outside the store,
 # ProtectSystem/ProtectHome (the zone's own root), a container with privateNetwork + networking.nat, restarted when its
 # config changes; CPUQuota/MemoryMax -> capped-cpu/capped-memory.
-# Pieces: the `solnix` brand (zone-brand/, linked into the BE's /usr/lib/brand by install-be), its install hook
+# Pieces: the `solnix` brand (zone-brand/, built by zones.nix, linked into the BE's /usr/lib/brand by install-be), its install hook
 # (zone-install.sh), the zone's init (zone-init.sh), the GZ service site/solnix-builder-zone (solnix-builder-zone.sh),
 # and the zone link's ipf/ipnat rules: out to TCP 443 and DNS only, never to private, CGNAT (tailnet) or link-local
 # (IMDS) addresses, nothing to the GZ itself.
@@ -64,12 +64,8 @@ let
     # the zone's store: what its /usr /lib /sbin links name, plus its own init; never the toplevel itself (its etc/)
     ZONE_STORE_PATHS="${s.world} ${s.early} ${config.system.path} ${init} $(cat /run/current-system/early-paths)"
   '';
-  install = sh "exec /usr/bin/ksh93 ${./zone-install.sh} ${installEnv} \"$@\"\n" "solnix-builder-zone-install";
-  brand = pkgs.runCommand "solnix-zone-brand" { } ''
-    mkdir $out
-    sed -e 's|@install@|${install}|' ${./zone-brand/config.xml.in} > $out/config.xml
-    cp ${./zone-brand/platform.xml} $out/platform.xml
-  '';
+  # the solnix brand is zones.nix's (one install hook for every solnix zone): it reads the zone's solnix-install attr
+  install = installEnv;
   zonecfg = pkgs.writeText "solnix-builder-zone.cfg" ''
     create -b
     set brand=solnix
@@ -77,6 +73,11 @@ let
     set autoboot=false
     set ip-type=exclusive
     set limitpriv=default
+    add attr
+    set name=solnix-install
+    set type=string
+    set value=${installEnv}
+    end
     add net
     set physical=${zlink}
     set allowed-address=${addr}/${prefix}
@@ -148,7 +149,7 @@ in
       { assertion = cfg.uplinks != [ ];
         message = "solnix.cache.build.zone.uplinks is empty: no interface to NAT the builder zone out of."; }
     ];
-    system.zoneBrands.solnix = brand;
+    system.zoneBrands.solnix = config.system.build.solnixZoneBrand;
     solnix.firewall.extraRules = zoneRules;
     environment.generatedEtc."ipf/ipnat.conf" =
       lib.concatMapStrings (u: "map ${u} ${addr}/32 -> 0/32 portmap tcp/udp auto\nmap ${u} ${addr}/32 -> 0/32\n") cfg.uplinks;
@@ -159,6 +160,7 @@ in
       model = "transient";
       requires = [ "svc:/network/ipfilter:default" "svc:/system/zones:default" "svc:/milestone/network:default"
         "svc:/system/filesystem/local:default" ] ++ lib.optional config.solnix.ephemeralPool.enable "svc:/site/solnix-ephemeral-pool:default";
+      dependencies = [ config.smf.networkOnline ];   # the DHCP lease and resolv.conf (solnix-net), not only network/physical
       start = { exec = "/usr/bin/ksh93 ${./solnix-builder-zone.sh} ${svcEnv} start"; timeoutSeconds = 3600; };
       stop.exec = "/usr/bin/ksh93 ${./solnix-builder-zone.sh} ${svcEnv} stop";
     };

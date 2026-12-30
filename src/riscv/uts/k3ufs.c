@@ -92,6 +92,7 @@
  */
 
 #include "sbi.h"
+#include "mmio.h"
 
 extern void kputhex(unsigned long v);
 extern void kputdec(unsigned long v);
@@ -499,7 +500,7 @@ mmio_rd(unsigned int off)
 {
 	if (ufs_use_model)
 		return (ufsm_rd(off));
-	return (*(volatile unsigned int *)(ufs_base + off));
+	return (mmio_read32(ufs_base + off));
 }
 
 static inline void
@@ -509,7 +510,7 @@ mmio_wr(unsigned int off, unsigned int val)
 		ufsm_wr(off, val);
 		return;
 	}
-	*(volatile unsigned int *)(ufs_base + off) = val;
+	mmio_write32(ufs_base + off, val);
 }
 
 /* Bounded spin until (reg & mask) == want. Returns 1 on success, 0 on timeout. */

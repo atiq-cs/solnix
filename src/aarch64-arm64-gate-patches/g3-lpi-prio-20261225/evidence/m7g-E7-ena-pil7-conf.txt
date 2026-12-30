@@ -1,0 +1,20 @@
+# E7 on m7g.large: ena PIL set to 7 through /kernel/drv/ena.conf (pci-class-priorities=0x20000,0xff0000,7;), reboot, 4 x 150 s network stream
+## before load
+03:18:53 03:18:53    up 1 min(s) cpu=Neoverse-V1 panics=0
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,7;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil7 8195:ena_io_intr:pil7 8196:ena_io_intr:pil7 
+ffff8004293fa000:  d1 d1 c1 c1 c1 00 00 00  00 00 00 00 00 00 00 00
+c0L5=6543 c1L5=0 c0L6=0 c1L6=0 c0L7=237 c1L7=0 
+/var/adm/messages /var/adm/messages.0 14
+## after load
+03:30:39 03:30:39    up 13 min(s) cpu=Neoverse-V1 panics=0
+conf: 1 line(s): pci-class-priorities=0x20000,0xff0000,7;
+8192:nvme_intr:pil5 8193:nvme_intr:pil5 8194:ena_admin_intr:pil7 8195:ena_io_intr:pil7 8196:ena_io_intr:pil7 
+ffff8004293fa000:  d1 d1 c1 c1 c1 00 00 00  00 00 00 00 00 00 00 00
+c0L5=6847 c1L5=0 c0L6=0 c1L6=0 c0L7=887585 c1L7=0 
+## streams (rc=137 = my 150 s timeout, the stream ran to the end)
+stream 1 rc=137 03:21:45
+stream 2 rc=137 03:24:15
+stream 3 rc=137 03:26:45
+stream 4 rc=137 03:29:15
+NETLOAD_DONE

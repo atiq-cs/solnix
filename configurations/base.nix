@@ -1,10 +1,17 @@
-# configurations/base.nix — the minimal example solnix system.
+# configurations/base.nix -- the minimal base solnix system.
 #
-# The Phase-1 target config (roadmap P1, "minimal bootable amd64 system"). This
-# is what `solnixConfigurations.base` in flake.nix evaluates. It does NOT
-# evaluate/build yet: it needs the nixpkgs fork (pkgs.illumos.*) and the seed
-# toolchain. It fixes the SHAPE of a solnix config so the module tree has a real
-# consumer.
+# Every shipped solnix system builds on this file: cloud-ec2.nix (the published
+# EC2 image) and installer.nix (the installer media's own system) import it, as
+# do the laptops' configs, pgfarm.nix and kvm-test.nix. An installed system
+# starts from it too: solnix-generate-config writes a flake whose first module
+# is base.nix, and installer.nix carries this system's packages in its media
+# store for an offline install. solnixConfigurations.base in flake.nix is this
+# file alone, and lib/eval-host.nix evaluates it by default on an illumos host.
+#
+# It holds what every solnix machine shares: the gate's world plus the
+# from-source CLI set, sshd, DHCP on ena0 by default, and the generated
+# /etc/system. It defines no personal user, key or password; a machine config
+# or an install adds those.
 #
 # The minimal bootable service set (svc.startd, manifest-import, the milestones,
 # filesystem/*, console-login, loopback) comes from the *world's* stock manifests
@@ -13,6 +20,60 @@
 
 { config, lib, pkgs, ... }:
 
+let
+  # The GNU coreutils names the illumos world has none of (timeout, stat, readlink, realpath, sha256sum, ...): NixOS
+  # carries coreutils on every system (requiredPackages), and scripts expect these.  Only these: the full set would
+  # replace ls/cp/dd/df on /usr/bin, which links to sw/bin, where the world's own tools must win.  coreutils is
+  # already in every system's closure (perl's dependency), so this adds no bytes.
+  gnuOnlyNames = [ "shred" "stat" "readlink" "realpath" "timeout" "truncate" "nproc" "seq" "tac"
+                   "sha1sum" "sha256sum" "sha512sum" "md5sum" "b2sum" "base64" "numfmt" "stdbuf" "whoami" ];
+  gnuOnly = pkgs.runCommand "solnix-gnu-only" { } ''
+    mkdir -p $out/bin
+    for t in ${lib.concatStringsSep " " gnuOnlyNames}; do
+      [ -e ${pkgs.solnix.coreutils}/bin/$t ] || { echo "FATAL: coreutils has no $t" >&2; exit 1; }
+      ln -s ${pkgs.solnix.coreutils}/bin/$t $out/bin/$t
+    done
+  '';
+  # gzip, gunzip, zcat and gzcat in /usr/bin, from pkgs.solnix.gzip: NixOS's system path carries gzip too, and the
+  # world has none.  illumos tar(1) runs /usr/bin/gzcat (x or t of a gzip file), /usr/bin/gzip (z on create) and
+  # /usr/bin/zcat (a .Z file) by absolute path, so `tar xzf` failed on every solnix system.  GNU gzip ignores its
+  # argv[0] (a gzcat link to it compresses), and its gunzip and zcat are scripts that run `gzip` from PATH, which tar's
+  # caller may not have; so they are GNU's scripts with that gzip made absolute, and gzcat (Solaris's name) is zcat.
+  # GNU zcat also reads .Z files, so it can stand in for the world's zcat.
+  # NB: bootadm's create_ramdisk gzips the boot archive when /usr/bin/gzip exists, as it does on OpenIndiana; the
+  # loader reads either form.
+  gzipUsrBin = pkgs.runCommand "solnix-gzip-usrbin" { inherit (pkgs.solnix) gzip; } ''
+    set -eu
+    mkdir -p $out/bin $out/share/man/man1
+    ln -s $gzip/bin/gzip $out/bin/gzip
+    sed 's,^exec gzip -d ,exec '$gzip'/bin/gzip -d ,' $gzip/bin/gunzip > $out/bin/gunzip
+    sed 's,^exec gzip -cd ,exec '$gzip'/bin/gzip -cd ,' $gzip/bin/zcat > $out/bin/zcat
+    cp $out/bin/zcat $out/bin/gzcat
+    chmod 555 $out/bin/gunzip $out/bin/zcat $out/bin/gzcat
+    grep -q "^exec $gzip/bin/gzip -d " $out/bin/gunzip && grep -q "^exec $gzip/bin/gzip -cd " $out/bin/zcat \
+      || { echo "FATAL: gzip's gunzip/zcat no longer end in 'exec gzip -d'/'exec gzip -cd'" >&2; exit 1; }
+    for m in gzip gunzip zcat; do ln -s $gzip/share/man/man1/$m.1 $out/share/man/man1/$m.1; done
+  '';
+  # The setuid programs on every user's PATH that DEAD-END when reached as their
+  # non-setuid store copy.  The store keeps no setuid bit, so the world's sw/bin
+  # copy of w(1)/uptime(1) prints "failed to enable privilege bracketing: Error 0"
+  # (it calls __init_suid_priv, which a non-setuid process cannot satisfy).
+  # install-be lays a working setuid copy in /run/wrappers/bin, and the login PATH
+  # puts that dir first -- but a program reached by its absolute sw/bin path, or by
+  # a shell whose PATH does not front /run/wrappers/bin, hits the broken copy.
+  # NixOS keeps setuid programs ONLY in the wrapper dir, never as a usable name on
+  # the normal PATH; here sw/bin's copy must resolve to the wrapper instead.  These
+  # symlinks dangle at build time (the wrapper is per-boot, like run/current-system)
+  # and resolve at runtime.  buildEnv is last-wins (lib/build-env.nix), so mkAfter
+  # below makes them shadow the world's copies in sw/bin.
+  setuidShimNames = [ "uptime" "w" ];
+  setuidShims = pkgs.runCommand "solnix-setuid-shims" { } ''
+    mkdir -p $out/bin
+    for t in ${lib.concatStringsSep " " setuidShimNames}; do
+      ln -s /run/wrappers/bin/$t $out/bin/$t
+    done
+  '';
+in
 {
   # Target platform. Canonical Nix system is x86_64-solaris; "illumos" is
   # branding at the attribute layer. See docs/design-nixpkgs-illumos.md §1.
@@ -46,10 +107,27 @@
   # Without git on PATH, `nix build nixpkgs#<x>` fails with "resolving Git
   # reference '26.11': revspec not found" (measured on the dde2cbe AMI, 2026-10-23).
   # NixOS gets git through its nix package's runtime closure; this is the same need.
-  environment.systemPackages = with pkgs.solnix; [
-    openssh bash nvi less htop top
-    nixChain.curl wget bsdfetch tree nano git
+  # `man -k` / apropos / whatis: the index built into sw/share/man at system build time (NixOS's
+  # documentation.man.cache.enable, off by default there; on here because getting help is a requirement).
+  documentation.man.cache.enable = lib.mkDefault true;
+
+  environment.systemPackages = lib.mkMerge [
+    (with pkgs.solnix; [
+      openssh bash nvi less htop top
+      nixChain.curl wget bsdfetch tree nano git
+      # NixOS puts xz on every system (requiredPackages); the world has none.  nix links liblzma, so this adds no
+      # bytes.  perl, NixOS's default package, is environment.defaultPackages below.
+      xz
+    ] ++ [ gnuOnly ])
+    # Last, so its gunzip, zcat and zcat.1 win over every other package's: the installer's live.gzip (GNU's own
+    # scripts, which run gzip from PATH) and the world's zcat page (illumos's LZW zcat).
+    # setuidShims is also mkAfter so w/uptime in sw/bin resolve to the working /run/wrappers/bin copy.
+    (lib.mkAfter [ gzipUsrBin setuidShims ])
   ];
+
+  # perl on every system's PATH, as in NixOS's environment.defaultPackages.  An installed system with info pages
+  # already carries it (texinfo needs perl); the live installer ramdisk has neither, and empties this list.
+  environment.defaultPackages = lib.mkDefault [ pkgs.solnix.perl ];
 
   # /etc/system is generated, NixOS-style: this is its only source, so each
   # tunable is set exactly once. The emulated i8254 PIT is unreliable under some
@@ -57,6 +135,14 @@
   environment.generatedEtc."system" = ''
     * /etc/system -- generated by configurations/base.nix. Do not edit.
     set pit_is_broken = 1
+  '';
+
+  # X1 Carbon (and other USB-HID laptops): illumos hidparser cannot parse some
+  # internal-keyboard report descriptors and hid retries forever, printing an L1
+  # message per retry to the console. hid_errlevel=0 suppresses it (hid.c:66-67);
+  # harmless on hardware without the defect.
+  environment.generatedEtc."system.d/solnix-hid-quiet" = ''
+    set hid:hid_errlevel = 0
   '';
 
   # USB devices with several configurations get the FIRST one any driver takes
@@ -76,11 +162,11 @@
   # Declarative networking (T2.9): the primary NIC via DHCP. This GENERATES the
   # illumos bringup (ipadm create-if/create-addr with the legacy-ifconfig
   # fallback the gate ena driver needs, gotcha #15) as an SMF transient oneshot,
-  # plus /etc/resolv.conf from nameservers — replacing the ad-hoc solnix-netcfg
-  # in oi-make-be.sh. "ena0" is the EC2 Nitro NIC; on other hardware set the
-  # matching datalink name (dladm show-phys).
+  # replacing the ad-hoc solnix-netcfg in oi-make-be.sh. "ena0" is the EC2 Nitro
+  # NIC; on other hardware set the matching datalink name (dladm show-phys).
+  # No nameservers, as NixOS declares none: the bringup writes /etc/resolv.conf
+  # from the DHCP lease (EC2's lease names the VPC resolver).
   networking.interfaces.ena0.dhcp = lib.mkDefault true;
-  networking.nameservers = [ "169.254.169.253" "8.8.8.8" ];
 
   # Declarative users (T2.9): a login user + root, both with the maintainer's
   # ssh key. This GENERATES /etc/{passwd,shadow,group} entries (illumos format)
@@ -90,7 +176,7 @@
   # (matching NixOS's identity-free installer image). The public AMI/ISO/IMG ship
   # with root (RBAC/pfexec-capable) + no baked personal login; the installer/
   # first-boot creates the operator's user. A maintainer's personal test build
-  # adds a user via a SEPARATE overlay (e.g. configurations/gburd.nix) that is
+  # adds a user via a SEPARATE overlay (e.g. a configurations/<user>.nix) that is
   # NEVER included in any public image.
 
   # Two example SMF services exercise the generator (T1.11) end-to-end: each
@@ -118,15 +204,18 @@
   # PrintMotd no: /etc/profile prints /etc/motd for every login shell, so sshd
   # printing it too showed it twice per ssh login (NixOS's sshd defaults
   # PrintMotd to false for the same reason; pam_motd/the shell owns it).
-  environment.generatedEtc."ssh/sshd_config" = ''
-    UsePAM yes
-    KbdInteractiveAuthentication yes
-    PasswordAuthentication yes
-    PrintMotd no
-    PermitRootLogin prohibit-password
-    AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/authorized_keys.d/%u
-    Subsystem sftp ${pkgs.solnix.openssh}/libexec/sftp-server
-  '';
+  # The defaults land in services.openssh.settings (modules/config/openssh.nix), each
+  # mkDefault, so a config overrides one key (PasswordAuthentication = false) without
+  # restating the file.  The module renders /etc/ssh/sshd_config from them.
+  services.openssh.settings = {
+    UsePAM = lib.mkDefault true;
+    KbdInteractiveAuthentication = lib.mkDefault true;
+    PasswordAuthentication = lib.mkDefault true;
+    PrintMotd = lib.mkDefault false;
+    PermitRootLogin = lib.mkDefault "prohibit-password";
+    AuthorizedKeysFile = lib.mkDefault [ ".ssh/authorized_keys" "/etc/ssh/authorized_keys.d/%u" ];
+    Subsystem = lib.mkDefault "sftp ${pkgs.solnix.openssh}/libexec/sftp-server";
+  };
 
   # A transient oneshot (design-smf-init §1.4): the smallest ENABLED
   # config-generated service that actually runs on-target and reaches online

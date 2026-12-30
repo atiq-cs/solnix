@@ -1,0 +1,88 @@
+From: solnix <solnix@solnix.io>
+Subject: [PATCH] fpi-device: Skip wakeup and persist when the USB port path is empty
+
+fpi_device_configure_wakeup() builds the sysfs port path ("1.4.") by walking
+up the hub tree with g_usb_device_get_parent(), then drops the trailing dot
+with g_string_set_size (ports, ports->len - 1).  When the device reports no
+parent the string stays empty, the length underflows to G_MAXSIZE, and GLib
+aborts ("adding 18446744073709551615 to string would overflow") in the idle
+probe, before any driver runs.
+
+Linux always reports the root hub as a parent, so this never shows there.
+libusb's illumos backend (os/sunos_usb.c) never sets a parent, and Haiku's
+apparently doesn't either (libfprint issue #900): every USB reader aborts
+fprintd at startup.  With no port path there is no sysfs node to write, so
+log at debug level and skip both attributes.
+
+The test builds a GUsbDevice with no libusb device behind it, which reports
+no parent, and runs both wakeup states against it.  Without the fix it
+aborts.
+
+solnix (lane fp2, 2026-12-02): applied by pkgs/illumos/fprint/default.nix to
+libfprint 1.94.10; upstream master has the same code (fpi-device.c:1872).
+---
+diff --git a/libfprint/fpi-device.c b/libfprint/fpi-device.c
+index a1be30c..bcba36c 100644
+--- a/libfprint/fpi-device.c
++++ b/libfprint/fpi-device.c
+@@ -1730,6 +1730,15 @@ fpi_device_configure_wakeup (FpDevice *device, gboolean enabled)
+             g_string_prepend (ports, port_str);
+             g_set_object (&dev, parent);
+           }
++
++        /* No parent means no port path, and so no sysfs node to configure.
++         * That is every device on a libusb backend that does not report the
++         * topology (illumos, Haiku), and ports->len - 1 would underflow. */
++        if (ports->len == 0)
++          {
++            g_debug ("No USB port path, not configuring wakeup and persist");
++            break;
++          }
+         g_string_set_size (ports, ports->len - 1);
+ 
+         sysfs_wakeup = g_strdup_printf ("/sys/bus/usb/devices/%d-%s/power/wakeup", bus, ports->str);
+diff --git a/tests/test-fpi-device.c b/tests/test-fpi-device.c
+index 33013bc..6ca2a63 100644
+--- a/tests/test-fpi-device.c
++++ b/tests/test-fpi-device.c
+@@ -28,6 +28,7 @@
+ #include "fpi-log.h"
+ #include "test-device-fake.h"
+ #include "fp-print-private.h"
++#include "fp-device-private.h"
+ 
+ /* gcc 12.0.1 is complaining about dangling pointers in the auto_close* functions */
+ #if G_GNUC_CHECK_VERSION (12, 0)
+@@ -503,6 +504,24 @@ test_driver_get_usb_device (void)
+   g_test_assert_expected_messages ();
+ }
+ 
++static void
++test_driver_configure_wakeup_no_parent (void)
++{
++  g_autoptr(FpAutoResetClass) dev_class = auto_reset_device_class ();
++  g_autoptr(GUsbDevice) usb_device = NULL;
++  g_autoptr(FpDevice) device = NULL;
++
++  /* A GUsbDevice with no libusb device behind it reports no parent and no
++   * port, as every device does on a backend without topology information. */
++  dev_class->type = FP_DEVICE_TYPE_USB;
++  usb_device = g_object_new (G_USB_TYPE_DEVICE, NULL);
++  g_assert_null (g_usb_device_get_parent (usb_device));
++  device = g_object_new (FPI_TYPE_DEVICE_FAKE, "fpi-usb-device", usb_device, NULL);
++
++  fpi_device_configure_wakeup (device, FALSE);
++  fpi_device_configure_wakeup (device, TRUE);
++}
++
+ static void
+ test_driver_get_virtual_env (void)
+ {
+@@ -3413,6 +3432,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/driver/do_not_support_capture", test_driver_do_not_support_capture);
+   g_test_add_func ("/driver/has_not_storage", test_driver_has_not_storage);
+   g_test_add_func ("/driver/get_usb_device", test_driver_get_usb_device);
++  g_test_add_func ("/driver/configure_wakeup/no_parent", test_driver_configure_wakeup_no_parent);
+   g_test_add_func ("/driver/get_virtual_env", test_driver_get_virtual_env);
+   g_test_add_func ("/driver/get_driver_data", test_driver_get_driver_data);
+   g_test_add_func ("/driver/features/probe_updates", test_driver_features_probe_updates);
