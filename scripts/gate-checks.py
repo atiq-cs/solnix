@@ -807,8 +807,10 @@ class TextScan:
             m = BUILDHOST_RE.search(buf, pos)
             if m and m.start() < end: self.s3 = (m.group(0), base + m.start())
         if self.s4 is None:
-            m = HOSTNAME_RE.search(buf, pos)
-            if m and m.start() < end: self.s4 = (m.group(0), buf[max(0, m.start() - 20):m.end() + 20])
+            for m in HOSTNAME_RE.finditer(buf, pos):
+                if m.start() >= end: break
+                if s4_upstream(self.rel, buf, m): continue
+                self.s4 = (m.group(0), buf[max(0, m.start() - 20):m.end() + 20]); break
         if not self.b8_stop:
             for m in BUILD_STR.finditer(buf, pos):
                 if m.start() >= end: break
@@ -1156,6 +1158,21 @@ _S4L = b"|".join([rb"(?<=[.@/=:\x00\x22\x27])", rb"(?<=[=:] )", rb"(?<=[0-9] )",
                  [rb"(?<=(?<![" + _S4W + rb"])(?i:" + w + rb") )" for w in (b"on", b"at", b"from", b"by", b"host", b"hostname", b"node", b"sunos", b"linux")])
 HOSTNAME_RE = re.compile(rb"(?<![" + _S4W + rb"])(?:(?:" + _S4L + rb")" + _S4N + rb"|" + _S4N + rb"(?=\.[A-Za-z0-9]|:|\x00|-[A-Za-z0-9]|[\x22\x27])|\A"
                          + _S4N + rb"(?=\r?\n?\Z))(?![" + _S4W + rb"])")
+# S4 upstream data: a string an upstream data file ships that happens to spell a host name where S4 reads one. Emacs's
+# Ziranma input method (leim/quail/ZIRANMA.elc, compiled from CXTERM-DIC/ZIRANMA.tit) maps the key sequences "lixr", "lixi"
+# and "dixi" to Chinese phrases, each a quoted string closing a cons cell: (#27156# . "lixr"), (#27167# . #27168="lixi").
+# They are emacs-nox 30.2's only S4 hits (y5qlvs4s). (file regex, the whole cell the hit must close): that file, those keys,
+# that shape; the same word anywhere else in the file, or in any other file, FAILs. Not part of the S4 regexes above.
+S4_UPSTREAM = (
+    (re.compile(r"share/emacs/[0-9.]+/lisp/leim/quail/ZIRANMA\.elc"), re.compile(rb'\(#[0-9]+# \. (?:#[0-9]+=)?"(?:lixr|lixi|dixi)"\)')),
+)
+def s4_upstream(rel, buf, m):
+    """True iff the S4 hit m in buf closes one of rel's own upstream cells (S4_UPSTREAM)."""
+    for frx, crx in S4_UPSTREAM:
+        if frx.fullmatch(rel):
+            a = buf.rfind(b"(", 0, m.start())
+            if a >= 0 and crx.fullmatch(buf, a, m.end() + 2): return True
+    return False
 
 def elf_dynamic(data, tags=(15, 29)):
     """(entries [(tag name, value)], interp or None) for an ELF of either class/endianness, or None if unparseable. tags: the
@@ -2360,6 +2377,14 @@ def selftest_out():
             b"x\ndixi\ny", b"(dixi)", b"user gburd dixi 2026", b"un dixi\xc3\xa8me", b"\xc3\xa9dixi\0", b"xon dixi"))],
         ("S4 goLorem's word list inside an ELF (gotemplate 3.12.1 bin/gotemplate)", mut("bin/gotemplate", R(b"\x7fELF\0" + b"\n".join(
             [b"dixeris", b"dixerit", b"dixi", b"dixit", b"doce"] * 3) + b"\0", True)), True, None),
+        # S4 upstream data (pubgate1 2026-12-30): emacs 30.2's ZIRANMA.elc, a Chinese input table, has the keys "lixr", "lixi" and
+        # "dixi" as quoted strings (emacs-nox y5qlvs4s, its only three S4 hits). Those strings pass in that file and nowhere else.
+        ("S4 not hit: ZIRANMA.elc's own keys (emacs-nox 30.2)", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(#27156# . "lixr") (#27167# . #27168="lixi") (#43589# . #43590="dixi")')), True, None),
+        ("NEG S4 the same keys in another quail table", mut("share/emacs/30.2/lisp/leim/quail/PY.elc", R(b'(#27167# . #27168="lixi")')), False, "FAIL S4-hostname"),
+        ("NEG S4 ZIRANMA.elc outside share/emacs/<version>/lisp", mut("lib/leim/quail/ZIRANMA.elc", R(b'(#27167# . #27168="lixi")')), False, "FAIL S4-hostname"),
+        ("NEG S4 ZIRANMA.elc: a host name that is not one of its keys", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(#1# . "lixi") (#2# . "floki")')), False, "FAIL S4-hostname"),
+        ("NEG S4 ZIRANMA.elc: a key, then the host in a build banner", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(#1# . "lixi") ;; built on lixi at 2026-12-30')), False, "FAIL S4-hostname"),
+        ("NEG S4 ZIRANMA.elc: the quoted name as a value, not a key", mut("share/emacs/30.2/lisp/leim/quail/ZIRANMA.elc", R(b'(setq system-name "lixi" x 1)')), False, "FAIL S4-hostname"),
         # B15: config records (LOOPHOLES class 2: perl Configure recorded -L/usr/gnu/lib; served perl-5.42.0 fwpxqmsj)
         ("B15 perl Config_heavy.pl lddlflags -L/usr/gnu/lib", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl config\nlddlflags='-shared -m64 -L/usr/gnu/lib'\nperl5='/usr/bin/perl'\n")), False, "FAIL B15-config"),
         ("B15 perl glibpth with host dirs", mut("lib/perl5/5.42.0/i86pc/Config_heavy.pl", R(b"# perl\nglibpth='/usr/shlib /usr/lib /usr/ccs/lib'\n")), False, "FAIL B15-config"),
