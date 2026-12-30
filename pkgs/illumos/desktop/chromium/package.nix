@@ -198,4 +198,8 @@ mkSrcPkg {
     # In-build check: the version, and a page rendered and its DOM read back, as an ordinary build user can.
     "$L/chrome" --version | grep -q "Chromium ${version}" || { echo "FATAL: chrome --version" >&2; exit 1; }
   '';
+} // {
+  # The build's own tools and the two trees they are made from, for the package set: an output that no attr names can
+  # have no job, so no builder may publish it, and the browser then waits for it for good (docs/build-only-inputs.md).
+  inherit esbuild tsgo; tsgoSrc = tsgo.src; dawnGoModule = dawn-go-vendor.src;
 }

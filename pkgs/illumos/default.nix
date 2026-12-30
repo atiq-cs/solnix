@@ -2462,7 +2462,7 @@ in
   inherit (media) orc ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav json-glib xdg-desktop-portal;
   inherit (camera) glycin gst-plugin-gtk4 snapshot;
   inherit (speech) picotts speechd;
-  inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium;
+  inherit (chromium) gn chromium-src ungoogled-chromium-src libcxx ungoogled-chromium esbuild_0_28 tsgo tsgoSrc dawnGoModule;
   chromium = chromium.chromium;
   # Proton Mail Bridge, on goPkg with cgo (./web/protonmail-bridge.nix, a new file: no served drv moves)
   protonmail-bridge = import ./web/protonmail-bridge.nix { inherit (goChain) goPkg go_1_27; inherit gcc; gccLib = gcc.lib; gate = gate';

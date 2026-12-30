@@ -65,6 +65,9 @@ in rec {
   # toolchain and desktop libraries, from ../../default.nix.
   chromium = import ./package.nix browserArgs;
   ungoogled-chromium = import ./package.nix (browserArgs // { ungoogled = true; });
+  # its build tools, named so that a job can build and publish each (both browsers take the same four)
+  esbuild_0_28 = ungoogled-chromium.esbuild;
+  inherit (ungoogled-chromium) tsgo tsgoSrc dawnGoModule;
   browserArgs = browserInputs // {
     inherit mkSrcPkg python3 gnupatch ninja gn clang-wrapper chromium-src ungoogled-chromium-src;
     version = chromiumVersion; };
