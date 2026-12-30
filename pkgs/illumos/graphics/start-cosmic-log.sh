@@ -77,7 +77,7 @@ fi
 # $XDG_DATA_HOME/keyrings/default.  pam_gnome_keyring's auto_start unlocks the `login` keyring
 # (./pam.nix), so `login` must BE the default for a fingerprint login to leave the apps'
 # keyring unlocked (docs/fingerprint-keyring-unlock.md).  A gnome-keyring kr2 migration can
-# rewrite that pointer: on lixi (2026-12-17 08:58) a migration flipped it from `login` back to
+# rewrite that pointer: on one laptop (2026-12-17 08:58) a migration flipped it from `login` back to
 # `Default_keyring`, so the ProtonMail Bridge's libsecret helper then stored and read its vault
 # key in a collection pam did not unlock; a startup that read the wrong collection could not
 # decrypt vault.enc, the Bridge wiped the vault, the account was lost, and every Hylki login got
