@@ -40,12 +40,19 @@ rc=0
 "$SVCCFG" list >/dev/null </dev/null || { say "FAILED to read the repository ${SVCCFG_REPOSITORY:-(live)}" >&2; exit 1; }
 
 # persistent properties and groups of an instance and its service, one per line; general/enabled is handled apart.
+# general/comment is left out: `svcadm enable` and `disable` write it next to general/enabled every time, a manifest
+# never has it, and a revert for it alone is not harmless. The revert deletes and re-adds the general group, svc.startd
+# then takes the instance from its restarter and hands it back, and inetd does not bind a returned instance's socket
+# again (the local cache proxy on the X1 Extreme Gen 5, 2026-12-30: online with no listener after the second live
+# switch of a boot, and every nix build failed on that substituter).
+# shortcut: a revert that IS needed still costs an inetd-run service its listener until `svcadm restart`; restart
+# such an instance here when a second inetd service is declared, or when one is reverted for a real difference.
 props() {   # $1 = instance fmri, $2 = snapshot name, or "" for the editing view
   if [ -n "$2" ]; then printf 'select %s\nselectsnap %s\nlistprop\nunselect\nlistprop\n' "$1" "$2"
   else printf 'select %s\nlistprop\nselect %s\nlistprop\n' "$1" "${1%:*}"; fi | "$SVCCFG" 2>/dev/null |
     awk '{ g = $1; sub(/\/.*/, "", g) }
          $1 !~ /\// { np[g] = ($NF == "NONPERSISTENT") }
-         np[g] || $1 == "general/enabled" { next }
+         np[g] || $1 == "general/enabled" || $1 == "general/comment" { next }
          { $1 = $1; print }' | sort
 }
 
