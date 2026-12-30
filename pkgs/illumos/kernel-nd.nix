@@ -143,6 +143,11 @@
 # re-syncs and re-issues the stop a bounded number of times when it lands on Running; the write-back lands or the ring
 # stops for real.  It touches only xhci_endpoint.c (driver source, not in the proto), so gate.nix does not take it.
 #
+# 0051-streams-lpe-18648-cve-2026-114586.patch and 0052-nsmb-locking-18019-cve-2026-16344.patch are illumos 18648
+# (upstream 28de474d7f: a local privilege escalation through STREAMS) and 18019 (0be5c8e9d4: locking in the SMB
+# client's driver), both after our pin and carried unchanged so the fixes do not wait for a re-pin.  They change timod.c,
+# streamio.c and nsmb's own sources and private header, none of it in the proto, so gate.nix does not take them.
+#
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
 # the gate proto, so this has the same shape as the proto subset slices.nix's
@@ -188,7 +193,9 @@
               ../../scripts/patches/0047-ugen-bulk-in-zero-byte-resid.patch
               ../../scripts/patches/0048-axf-rx-bound-packet-len.patch
               ../../scripts/patches/0049-acpidev-enumerate-usbc-ucsi.patch
-              ../../scripts/patches/0050-xhci-retry-periodic-endpoint-stop.patch ]
+              ../../scripts/patches/0050-xhci-retry-periodic-endpoint-stop.patch
+              ../../scripts/patches/0051-streams-lpe-18648-cve-2026-114586.patch
+              ../../scripts/patches/0052-nsmb-locking-18019-cve-2026-16344.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
@@ -322,6 +329,12 @@ derivation {
     grep -q 'if (rest < (uintptr_t)PKT_HEADER_SIZE + len + (len & 1)) {' \
       usr/src/uts/common/io/axf/axf_usbgem.c \
       || { echo "FATAL: axf RX packet-length bound patch (0048) not applied" >&2; exit 1; }
+    [ "$(grep -c 'if (!tim_unitdata_req_valid(mp)) {' usr/src/uts/common/io/timod.c)" = 2 ] \
+      && grep -q 'ctllen < (int)sizeof (t_uscalar_t) ||' usr/src/uts/common/os/streamio.c \
+      || { echo "FATAL: STREAMS CVE-2026-114586 patch (0051) not applied" >&2; exit 1; }
+    grep -q '^ \* Driver open/close entry points use dev_lck to serialize access$' \
+      usr/src/uts/common/fs/smbclnt/netsmb/smb_conn.h \
+      || { echo "FATAL: nsmb locking CVE-2026-16344 patch (0052) not applied" >&2; exit 1; }
     grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
       || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
