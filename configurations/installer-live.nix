@@ -55,4 +55,6 @@
   # No perl on the live ramdisk (NixOS's profiles/minimal.nix empties defaultPackages the same way): its 58 MB
   # would push the closure past make-installer-image.sh's ramdisk cap.  The installed system keeps it.
   environment.defaultPackages = lib.mkForce [ ];
+  # No solnix-rebuild-ng either: it brings python3, 63 MB, and the installer runs neither.  Installed systems keep it.
+  system.tools.solnix-rebuild-ng.enable = false;
 }

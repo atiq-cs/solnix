@@ -929,6 +929,9 @@ in
     description = "Brand drawn above the boot loader menu (install-be lays it into every new boot environment).";
   };
 
+  # NixOS's system.tools.<name>.enable (installer/tools/tools.nix).
+  options.system.tools.solnix-rebuild-ng.enable = lib.mkEnableOption "the solnix-rebuild-ng script" // { default = true; };
+
   options.system.buildCapable = mkOption {
     type = types.bool;
     default = false;
@@ -1073,7 +1076,7 @@ in
     # Bash solnix-rebuild.  It already ships bin/solnix-rebuild-ng and the
     # nixos-rebuild-ng alias; this puts both on sw/bin.  The maintainer switches
     # the default (the plain solnix-rebuild / nixos-rebuild names) when ready.
-    pkgs.solnix.solnix-rebuild-ng
+  ] ++ lib.optional cfg.tools.solnix-rebuild-ng.enable pkgs.solnix.solnix-rebuild-ng ++ [
     (pkgs.runCommand "solnix-generate-config-bin" { } ''
       mkdir -p $out/bin; ln -s ${solnixGenerateConfig} $out/bin/solnix-generate-config
       ln -s ${solnixGenerateConfig} $out/bin/nixos-generate-config
