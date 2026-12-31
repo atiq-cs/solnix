@@ -84,6 +84,9 @@
 # 20. guard1: a first publish whose drv has an input that fails nix-store --verify-path (root wrote into it, as the 11-29 __pycache__
 #    did) is declined before the stage, never submitted, never memo'd; once the input verifies, the next tick publishes it.
 #    G1_BUILDER=<origin/main's solnix-builder.sh, before guard1>: it submits it (else SKIPped, not passed).
+# 21. attrjobs1 (8b): a job by attr (listed by rows?attrs=1, claimed by its output). Built at its commit and submitted under its attr;
+#    claimed and completed by the output; never when the commit gives another output, a field is malformed, or the claim is lost.
+#    ATTR_BUILDER=<the solnix-builder.sh of infra's diff, unfixed>: it drops the pin and shifts a field (else SKIPped, not passed).
 S=${1:-$(dirname "$0")/../modules/config/community/solnix-builder.sh}
 W=$(mktemp -d /tmp/bld.XXXXXX); trap 'find "$W" -depth -delete' EXIT
 bad=0; ok() { print "ok: $1"; }; no() { print "FAIL: $1"; bad=1; }
@@ -186,13 +189,17 @@ case $u in */rows*) ;; */builder/egress) kp body;; *) kp;; esac; echo "$u $d" >>
 qs() { echo "$u" | sed -n "s/.*[?\&]$1=\([^&]*\).*/\1/p" | sed 's/%2B/+/g'; }
 case $u in
 */rows) exit 22;;
-*/rows\?*pname=*) jq --arg s "$(qs system)" --arg p ",$(qs pname)," '{rows: [.rows[] | select(.system == $s and (.pname as $n | $p | contains("," + $n + ",")))]}' "$FKROWS" > "$o";;
-*/rows\?system=*) jq --arg s "$(qs system)" '{rows: [.rows[] | select(.system == $s)]}' "${FKWIN:-$FKROWS}" > "$o";;
-*/claim) p=$(echo "$d" | sed -n 's/.*"pnames":\["\([^"]*\)".*/\1/p'); [ -n "$p" ] || p=$FKNEXT; [ -z "$FKGIVE" ] || p=$FKGIVE
+*/rows\?*attrs=1*) jq --arg s "$(qs system)" '{rows: [.rows[] | select(.system == $s)]}' "$FKROWS" > "$o";;
+*/rows\?*pname=*) jq --arg s "$(qs system)" --arg p ",$(qs pname)," '{rows: [.rows[] | select(.system == $s and .attr == null and (.pname as $n | $p | contains("," + $n + ",")))]}' "$FKROWS" > "$o";;
+*/rows\?system=*) jq --arg s "$(qs system)" '{rows: [.rows[] | select(.system == $s and .attr == null)]}' "${FKWIN:-$FKROWS}" > "$o";;
+*/claim) case $d in *'"outs":'*) p=$(echo "$d" | sed -n 's/.*"outs":\["\([^"]*\)".*/\1/p'); [ -z "$FKGIVE" ] || p=$FKGIVE
+  if [ -n "$FKEMPTY" ]; then echo '{"jobs":[]}'; else jq --arg o "$p" '{jobs: [.rows[] | select(.out == $o) | {id: 43, claim_token: "tok-43", pname, attr, out, commit,
+    current_version: .current, target_version: .target}]}' "$FKROWS"; fi > "$o"; printf %s 200; exit 0;; esac
+  p=$(echo "$d" | sed -n 's/.*"pnames":\["\([^"]*\)".*/\1/p'); [ -n "$p" ] || p=$FKNEXT; [ -z "$FKGIVE" ] || p=$FKGIVE
   i=42 t=00000000-0000-4000-8000-000000000042; [ -z "$FKIDS" ] || { i=$(printf %s "$p" | cksum | cut -d' ' -f1); t=tok-$p; }
   if [ -n "$FKEMPTY" ]; then echo '{"jobs":[]}'; else echo '{"jobs":[{"id":'$i',"claim_token":"'$t'","pname":"'$p'","current_version":"1","target_version":"1"}]}'; fi > "$o"
   [ -z "$FKSLOW" ] || sleep "$FKSLOW";;
-*/complete) echo '{"id":42,"attempt":1,"state":"done","publication_verified":false,"attestation_recorded":false}' > "$o";;
+*/complete) [ -z "$FK409" ] || { echo '{"error":"conflict"}' > "$o"; printf %s 409; exit 0; }; echo '{"id":42,"attempt":1,"state":"done","publication_verified":false,"attestation_recorded":false}' > "$o";;
 # egress: 400 with "seen" unless ip is $FKSEEN (198.51.100.7); FKE500=1: a 500; FKE000=<n>: the first n get no answer (no DNS)
 */builder/egress) i=$(jq -r .ip "$FKREQ/$n/body"); sn=${FKSEEN:-198.51.100.7}
   if [ "${n:-0}" -le "${FKE000:-0}" ]; then echo "curl: (6) Could not resolve host: queue.invalid" >&2; c=000
@@ -757,6 +764,12 @@ cat > "$W/f8.tmpl" <<'F8'
     "pkg-config" = e "pkgcfg" "pkgconf" "2.3.0" "echo p > $out" { };
     evvote = e "evvote" "evvote" "1" "echo evvote-@TAG@ > $out" { };
     evbump = e "evbump" "evbump" "@BV@" "echo bump@BV@ > $out" { };
+    evnover = e "evnover" "evnover" "" "echo nover > $out" { };	# no version, as kernelNd
+    evpin = e "evpin" "evpin" "1" "echo pin > $out" { };
+    evpin2 = e "evpin2" "evpin2" "1" "echo pin2 > $out" { };
+    evfail = e "evfail" "evfail" "1" "echo building; exit 1" { };
+    evlock = e "evlock" "evlock" "1" "echo building; echo \"FATAL: /var/tmp/w/.lock exists (another build?)\"; exit 1" { };
+    evtwo = e "evtwo" "evpair" "1" "/usr/bin/sleep 5; echo two > $out" { }; evtwo2 = e "evtwo2" "evpair" "1" "/usr/bin/sleep 5; echo two2 > $out" { };
     @EXTRA@
   }; }; }
 F8
@@ -1002,6 +1015,57 @@ VBR=$W6B VEVAL=dry vote8 evw6 "$W6" wave6 "$VH6" evw6; VBR= VEVAL=1
   ok "vote: a wave6 commit, wave6 listed: reproduced, would complete with commit $W6 (dry: no claim)" || no "vote wave6 listed: $out"
 vote8 gate "$M1" main "$VH" gate
 has 'vote gate: at .* it is illumos-gate-proto, not gate: no vote' && [[ $(claims) == 0 ]] && ok "NEG vote: the job's pname is not the attr's (gate -> illumos-gate-proto): no vote" || no "vote gate: $out"
+# --- 8b. attrjobs1: jobs by attr, against Repo3's main (its head: M8). gate is illumos-gate-proto, so no job by pname can reach it.
+M8=$(git -C "$R3" rev-parse main) S8B=$S; rm -f "$W/fk/approve"
+ra() { print -n "{\"pname\":\"$1\",\"target\":\"$2\",\"current\":\"\",\"system\":\"x86_64-solaris\",\"reasons\":\"${6-head}\",\"attempts\":0,\"attr\":\"$3\",\"out\":\"$4\",\"commit\":\"$5\"}"; }	# ra <pname> <version> <attr> <out> <commit> [reasons]
+rows8() { typeset s= a; for a; do s="$s${s:+,}$a"; done; print "{\"rows\":[$s]}" > "$W/p8.json"; }
+oc() { print -r -- "$c" | grep '/claim ' | grep -c "\"outs\":\[\"$1\"\]"; }
+OG=$(pe8 main "$M8" gate) OV=$(pe8 main "$M8" evnover) OB=$(pe8 main "$M8" evpin) OF=$(pe8 main "$M8" evfail) OL=$(pe8 main "$M8" evlock) O1=$(pe8 main "$M8" evtwo) O2=$(pe8 main "$M8" evtwo2)
+[[ -n $OG && -n $OV && -n $OB && -n $OF && -n $OL && -n $O1 && -n $O2 ]] || no "fixture 8b: $M8 $OG $OV $OB $OF $OL $O1 $O2"
+JG=$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8") JV=$(ra evnover "" evnover "$OV" "$M8") JB=$(ra evpin 1 evpin "$OB" "$M8")
+rows8 "$JG" "$JV" "$JB" "$(row evpin 2 nixpkgs)"; tk8 BUILDER_STATE=$W/st8a; print -r -- "$out" | sed 's/^/   8b /'; r=$(<"$W/st8a/plan")
+print -r -- "$r" | grep -qx "illumos-gate-proto ATTR gate $OG $M8 0.65.0" && print -r -- "$r" | grep -qx "evnover ATTR evnover $OV $M8 -" &&
+  ok "jobs by attr are planned ATTR with their attr, output, commit and version (- for none)" || no "8b plan: $r"
+NH8=$(nix flake metadata --json "git+file://$R3?ref=main&rev=$M8" 2> /dev/null | jq -r '.locked.narHash // empty')
+[[ $(b8 gate) == 1 && $(body8 gate gate "$M8" main "$NH8") == 1 && $(claims) == 0 && $(<"$W/st8a/pub/eval.attr.gate") == "gate${T}main${T}$M8${T}$OG" ]] &&
+  ok "a job by attr is built at its commit and submitted once under its attr; nothing is claimed before it is promoted" || no "8b submit: $sl $(ls "$W/st8a/pub")"
+# the job by pname evpin 2 must not take the pin of the job by attr evpin 1
+cp -r "$W/st8a" "$W/st8b"; rows8 "$JG" "$JV" "$JB" "$(row evpin 2 nixpkgs)"; tk8 BUILDER_STATE=$W/st8a
+[[ -s $W/st8a/pub/eval.attr.evpin && $(b8 evpin) == 0 && $(print -r -- "$sl" | grep -c 'status=sid-evpin') == 1 ]] && ! has 'dropped its eval pin' &&
+  ok "a job by pname of the same name at another version leaves the pending submission alone" || no "8b pin: $(print -r -- "$out" | grep evpin) $sl"
+: > "$W/fk/approve"; rows8 "$JG" "$JV"; tk8 BUILDER_STATE=$W/st8b; print -r -- "$out" | sed 's/^/   8b /'
+[[ $(oc "$OG") == 1 && $(cm8 "$OG" "$M8") == 1 && $(oc "$OV") == 1 && $(cm8 "$OV" "$M8") == 1 && $(b8 gate) == 0 && ! -e $W/st8b/pub/eval.attr.gate ]] &&
+  ! print -r -- "$c" | grep '/claim ' | grep -q pnames && print -r -- "$c" | grep '/complete' | grep "$OV" | grep -q '"version":""' &&
+  ok "promoted: claimed by its output alone, completed with that output and commit (a job without a version too)" || no "8b claim: $c"
+# after a publish: a lost claim, a 409 to the completion, and a reply that is another job. A pending pin each, no new build.
+for x in "lost:FKEMPTY=1" "refused:FK409=1" "other:FKGIVE=$OG"; do
+  rm -f "$W/fk/approve"; rows8 "$JB" "$JG"; x8=$W/st8${x%%:*}; mkdir -p "$x8/pub"; cp "$W/st8a/pub/eval.attr.evpin" "$W/st8a/pub/${OB##*/}" "$x8/pub/"; : > "$W/fk/approve"
+  tk8 BUILDER_STATE=$x8 BUILDER_SKIP=illumos-gate-proto "${x#*:}"; eval "o_${x%%:*}=\$out c_${x%%:*}=\$c"
+done
+print -r -- "$o_lost" | grep -q 'claim attr.evpin -> no job' && ! print -r -- "$c_lost" | grep -q /complete && ok "NEG a claim another builder has: nothing completed" || no "8b lost: $o_lost"
+[[ $(print -r -- "$c_refused" | grep -c /complete) == 1 ]] && print -r -- "$o_refused" | grep -q 'complete 43 -> 409' && ok "NEG a completion answered 409: logged, sent once" || no "8b 409: $o_refused"
+print -r -- "$c_other" | grep /complete | grep -q "\"status\":\"failed\",\"error\":\"[^\"]*claimed outs=\[$OB\]" && ! print -r -- "$c_other" | grep -q '"status":"done"' &&
+  ok "NEG the claim answers with another output's job: completed failed, never done" || no "8b other: $c_other"
+# the failures: another output at the commit, malformed fields, a failed build, the host's lock, one pname at a time, eval off
+rm -f "$W/fk/approve"; rows8 "$(ra evver 1 evver "$OG" "$M8")" "$(ra evfail 1 evfail "$OF" "$M8")" "$(ra evlock 1 evlock "$OL" "$M8")"; tk8 BUILDER_STATE=$W/st8f; print -r -- "$out" | sed 's/^/   8b /'
+has "decline attr.evver: packages.x86_64-solaris.evver at .* the job wants $OG" && [[ $(b8 evver) == 0 && ! -e $(pe8 main "$M8" evver) ]] && ok "NEG the commit gives another output than the job names: declined, not built" || no "8b out: $(print -r -- "$out" | grep evver)"
+[[ -n $(ls "$W/st8f/tried/" | grep 'evfail.*\.pub$') && -z $(ls "$W/st8f/tried/" | grep 'evlock.*\.pub$') && $(claims) == 0 ]] && ok "NEG a failed build is memo'd and not claimed; one that met another build's lock is not memo'd" || no "8b failed: $(ls "$W/st8f/tried")"
+tk8 BUILDER_STATE=$W/st8f; has 'decline attr.evfail: its first publish was refused here' && has 'attr.evlock: first build of' && ok "NEG the next tick does not build the failed one again, and does build the locked one" || no "8b again: $(print -r -- "$out" | grep -E 'evfail|evlock')"
+rows8 "$(ra x 1 'a/../b' "$OG" "$M8")" "$(ra x 1 '"x' "$OG" "$M8")" "$(ra 'x y' 1 gate "$OG" "$M8")" "$(ra x 1 gate '/nix/store/x y' "$M8")" "$(ra x 1 gate "$OG" main)" 2> /dev/null; sed 's/""x"/"\\"x"/' "$W/p8.json" > "$W/p8q.json"
+r=$(BUILDER_EVAL=1 BUILDER_STATE=$W/st8a ksh93 "$S" plan "$W/p8q.json" "$HC/registry/recipes.tsv" 2>&1); [[ $(print -r -- "$r" | grep -c 'SKIP (a job by attr with a malformed') == 5 ]] && ok "NEG a malformed attr, pname, output or commit: SKIP (5 rows)" || no "8b malformed: $r"
+rows8 "$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8" "")"; r=$(BUILDER_EVAL=1 BUILDER_STATE=$W/st8a ksh93 "$S" plan "$W/p8.json" /dev/null)
+[[ $r == "illumos-gate-proto ATTR gate $OG $M8 0.65.0" ]] && ok "an empty field in the listing does not shift the ones after it" || no "8b empty: $r"
+rows8 "$(ra evpair 1 evtwo "$O1" "$M8")" "$(ra evpair 1 evtwo2 "$O2" "$M8")"; tk8 BUILDER_STATE=$W/st8t BUILDER_JOBS=2 BUILDER_CORES=1 BUILDER_BUSY=0 BUILDER_NCPU=8 BUILDER_LOAD_MAX=auto
+[[ $(b8 evtwo) == 1 && $(b8 evtwo2) == 0 ]] && has 'attr.evtwo2: another job for evpair is running' && tk8 BUILDER_STATE=$W/st8t && [[ $(b8 evtwo2) == 1 ]] && ok "two attrs of one pname never build at once; the second goes in the next tick" || no "8b pair: $out"
+rows8 "$JV"; tk8 BUILDER_STATE=$W/st8c BUILDER_TICK_SECS=0; has 'this tick has started jobs for 0 s' && ! has 'attr.evnover: ' && ok "past BUILDER_TICK_SECS a tick starts no job" || no "8b tick: $out"
+tk8 BUILDER_STATE=$W/st8e0 BUILDER_EVAL=0; [[ $(print -r -- "$c" | grep -c 'attrs=1') == 0 && $(print -r -- "$sl" | grep -c BEGIN) == 0 ]] && ! grep -q ATTR "$W/st8e0/plan" && ok "NEG BUILDER_EVAL=0: jobs by attr are not asked for" || no "8b eval 0: $c"
+if [[ -n ${ATTR_BUILDER:-} ]]; then S=$ATTR_BUILDER
+  rows8 "$(ra evpin2 1 evpin2 "$(pe8 main "$M8" evpin2)" "$M8")" "$(row evpin2 2 nixpkgs)"; tk8 BUILDER_STATE=$W/st8n; tk8 BUILDER_STATE=$W/st8n; has 'dropped its eval pin' && ok "NEG infra's unfixed diff: the job by pname drops the pin of the job by attr" || no "8b ATTR_BUILDER pin: $out"
+  rows8 "$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8" "")"; r=$(BUILDER_EVAL=1 BUILDER_STATE=$W/st8a ksh93 "$S" plan "$W/p8.json" /dev/null)
+  [[ $r != "illumos-gate-proto ATTR gate $OG $M8 0.65.0" ]] && ok "NEG infra's unfixed diff: an empty reasons field shifts the attr" || no "8b ATTR_BUILDER empty: $r"; S=$S8B
+else print "SKIP jobs by attr negative control: ATTR_BUILDER unset (not counted as a pass)"; fi
+rm -f "$W/fk/approve"
+
 # --- 10. fleet6: sshsig queue auth (R7), retries signed anew (R8), the egress registration (s3). Each request is checked
 # by rebuilding the spec message HERE from what was sent ("<METHOD>\n<path>\n<sha256 hex of the body>\n<ts>\n", path = the
 # URL's) and verifying its X-Solnix-Sig (base64 of the armored SSHSIG) with ssh-keygen -Y verify against the test key.
