@@ -331,7 +331,8 @@ in
     };
 
     # createHome (NixOS's activation users-groups step): an SMF one-shot after local filesystems, so homes on a
-    # separate dataset or an ephemeral pool exist first. Never recursive.
+    # separate dataset or an ephemeral pool exist first. Never recursive. "Degraded" satisfies that dependency, so the
+    # script checks the mounts itself.
     smf.services.solnix-create-homes = let
       hs = filterAttrs (_: u: u.createHome && !u.isRoot) cfg.users;
     in mkIf (hs != { }) {
@@ -340,8 +341,8 @@ in
       description = "solnix: create users' home directories (users.users.<name>.createHome)";
       model = "transient";
       requires = [ "svc:/system/filesystem/local:default" ];
-      start.exec = "/usr/bin/sh -c ${lib.escapeShellArg (concatStringsSep "; " (mapAttrsToList (n: u:
-        "[ -d ${u.home} ] || mkdir -p -m 0700 ${u.home}; [ \"$(/usr/bin/ls -ld ${u.home} | /usr/bin/awk '{print $3}')\" = root ] && /usr/bin/chown ${n}:${u.group} ${u.home}; :") hs))}";
+      start.exec = "${pkgs.writeScript "solnix-create-homes" (builtins.readFile ./create-homes.sh)} ${
+        lib.escapeShellArgs (lib.concatLists (mapAttrsToList (n: u: [ n u.group u.home ]) hs))}";
       stop.exec = ":true";
     };
 

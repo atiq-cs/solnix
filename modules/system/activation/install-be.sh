@@ -531,7 +531,11 @@ fi
 #    utmpx/wtmpx as soon as filesystem/minimal is online, before `zfs mount -a`, and
 #    noauto keeps `zfs mount -a` from trying a non-empty BE directory. A pool
 #    without <pool>/var mounts nothing and the BE keeps its own /var.
-# 4b. then the record reap-be needs (reap-be.sh, do_note): the BE list as it is before svc.startd
+# 4b. then the homes (<pool>/home or <pool>/export, with what is below them). `zfs mount -a` in filesystem/local mounts
+#    without -O, and zfs_mount() then wants the mountpoint's vnode to itself: any lookup of /home in that moment, by any
+#    service, makes it fail with EBUSY, and that boot runs without its homes (seen on a first boot). Nothing else runs
+#    here, and -O skips the check. A locked encrypted dataset is refused, as it is by `zfs mount -a`.
+# 4c. then the record reap-be needs (reap-be.sh, do_note): the BE list as it is before svc.startd
 #    runs anything, so before anyone can move the boot default by hand.  init runs it, not a
 #    service: a service can only promise "before milestone/multi-user", and sshd does not wait for
 #    that milestone (measured: a root login at boot + 30 s while a hung start method kept
@@ -546,11 +550,13 @@ if [ -z "${SOLNIX_LIVE:-}" ]; then
   grep -q '^ap::sysinit' etc/inittab || die "inittab has no ap::sysinit (autopush) line to mount the store after"
   _nx="nx::sysinit:/sbin/zfs mount -O $POOL/nix >/dev/msglog 2<>/dev/msglog </dev/console"
   _vr="vr::sysinit:/sbin/sh -c '/sbin/zfs list -H -o canmount,name -r -t filesystem $POOL/var 2>/dev/null | while read c n; do [ \"\$c\" = noauto ] && /sbin/zfs mount -O \"\$n\"; done; exit 0' >/dev/msglog 2<>/dev/msglog </dev/console"
+  _hm="hm::sysinit:/sbin/sh -c '/sbin/zfs list -H -o canmount,name -r -t filesystem $POOL/home $POOL/export 2>/dev/null | while read c n; do [ \"\$c\" = on ] && /sbin/zfs mount -O \"\$n\"; done; exit 0' >/dev/msglog 2<>/dev/msglog </dev/console"
   _be="be::sysinit:/sbin/sh $TOP/bin/reap-be note >/dev/msglog 2<>/dev/msglog </dev/console"
-  awk -v n="$_nx" -v v="$_vr" -v b="$_be" '/^(nx|vr|be)::sysinit/ {next} {print} /^ap::sysinit/ && !d {print n; print v; print b; d=1}' \
+  awk -v n="$_nx" -v v="$_vr" -v h="$_hm" -v b="$_be" \
+    '/^(nx|vr|hm|be)::sysinit/ {next} {print} /^ap::sysinit/ && !d {print n; print v; print h; print b; d=1}' \
     etc/inittab > etc/inittab.new && mv etc/inittab.new etc/inittab
-  [ "$(grep -E '^[^#:]*:[^:]*:sysinit:' etc/inittab | head -4 | cut -d: -f1 | tr '\n' ' ')" = "ap nx vr be " ] \
-    || die "inittab sysinit order is not ap, nx, vr, be"
+  [ "$(grep -E '^[^#:]*:[^:]*:sysinit:' etc/inittab | head -5 | cut -d: -f1 | tr '\n' ' ')" = "ap nx vr hm be " ] \
+    || die "inittab sysinit order is not ap, nx, vr, hm, be"
 fi
 # their mountpoints exist in the BE (zfs mount creates a missing one, which a BE
 # cloned before the dataset existed may lack); the dataset name is the path.

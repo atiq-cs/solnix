@@ -103,6 +103,12 @@ vr::sysinit:/sbin/sh -c '/sbin/zfs list -H -o canmount,name -r -t filesystem <po
   (init.c MAXCMDL).
 * Never encrypted: nothing at that point in boot can ask for a passphrase.
 
+The homes follow in a line of their own, `hm`: `<pool>/home` or `<pool>/export` and
+what is below them, canmount=on, also with -O. They used to wait for filesystem/local's
+`zfs mount -a`, which has no -O: zfs_mount() then fails with EBUSY when anything looks
+up /home at that moment, and one first boot ran without its homes. An encrypted home
+stays locked here, as it does under `zfs mount -a`.
+
 ## Who does what
 
 * **scripts/solnix-install** (dataset block, after the `<pool>/nix` checks):
