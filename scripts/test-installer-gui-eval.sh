@@ -42,4 +42,14 @@ chk "the media toplevel references them" "$(cf 'builtins.elem (toString c.base.c
 chk "fonts: media has fontconfig, ramdisk not, same conf tree" "$(cf 'let g = c.installer-gui.config; l = c.installer-live-gui.config; in
   [ g.fonts.fontconfig.enable l.fonts.fontconfig.enable ("${g.system.build.fontconfigConf}" == "${l.system.build.fontconfigConf}") ]')" '[true,false,true]'
 chk "fonts: the faces libcosmic names" "$(cf 'map (p: p.name) c.installer-gui.config.fonts.packages')" '["open-sans-1.11","noto-sans-2.015","noto-sans-mono-2.014","fira-4.301"]'
+chk "i915 is bound at boot on the ramdisk, and its service starts the session" "$(cf 'let g = c.installer-live-gui.config; in
+  [ g.hardware.graphics.i915.attachAtBoot g.smf.services.solnix-gui.enable ]')" '[true,true]'
+chk "the text editions bind no GPU" "$(cf 'map (n: c.${n}.config.hardware.graphics.i915.attachAtBoot) [ "installer" "installer-live" ]')" '[false,false]'
+# the engine turns COSMIC on where the live desktop ran; the media must then carry COSMIC for the target too
+chk "media store carries the installed desktop's profile" "$(cf 'builtins.length (builtins.filter (p: (p.name or "") == "solnix-system-path")
+  c.installer-gui.config.system.extraDependencies)')" 2
+# the boot medium's unsigned store is trusted in solnix-install's substituter URL only, never in a configuration
+chk "installed system and media trust only the two caches, signed" "$(cf 'map (n: let s = c.${n}.config.nix.settings; in
+  [ s.require-sigs s.substituters (map (k: builtins.head (builtins.split ":" k)) s.trusted-public-keys) ]) [ "base" "installer-live-gui" ]')" \
+  '[[true,["https://cache.solnix.io","https://cache.nixos.org"],["cache.solnix.io-1","cache.nixos.org-1"]],[true,["https://cache.solnix.io","https://cache.nixos.org"],["cache.solnix.io-1","cache.nixos.org-1"]]]'
 [ $bad = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"; exit $bad

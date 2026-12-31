@@ -150,6 +150,19 @@ set mainmenu_command[4]="solnix_dgpu_on_boot"
 set mainmenu_keycode[4]=100
 set mainansi_caption[4]="Boot, ThinkPad ^[1md^[mGPU ON (no power-off)"
 MENU
+# The gui edition binds i915 at boot; item 6 is the way out on a machine whose screen it breaks (NixOS's nomodeset
+# entry). The kernel skips a driver whose disable-<name> boot property is true (ddi_impl.c check_driver_disable), so
+# solnix-gui-start finds no /dev/dri/card0 and leaves the text installer. 6 is free: a live medium has no boot
+# environments to list.
+if [ "${SOLNIX_IMAGE_EDITION:-tui}" = gui ]; then
+  cat >> "$ISOROOT/boot/menu.rc.local" <<'MENU'
+: solnix_text_boot ( N -- NOTREACHED ) s" set disable-i915=true" evaluate boot ;
+set mainmenu_caption[6]="Boot, [T]ext installer (no graphics driver)"
+set mainmenu_command[6]="solnix_text_boot"
+set mainmenu_keycode[6]=116
+set mainansi_caption[6]="Boot, ^[1mT^[mext installer (no graphics driver)"
+MENU
+fi
 grep -q 'solnix-dgpu-off=0' "$ISOROOT/boot/menu.rc.local" || { echo "FATAL: menu.rc.local lacks the dGPU-ON (opt-out) entry" >&2; exit 1; }
 
 cat "$ISOROOT/boot/loader.conf" >&2

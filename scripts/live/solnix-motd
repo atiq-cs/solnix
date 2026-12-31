@@ -14,9 +14,9 @@ _sshline=""
 # the graphical installer media only (configurations/installer-live-gui.nix)
 _guiline=""
 command -v solnix-gui-start >/dev/null 2>&1 && _guiline="
-  4) Start the graphical installer (Intel GPU, EXPERIMENTAL: may hang the
-     machine or black the screen; hold power to recover; disks untouched):
-       solnix-gui-start               # asks first; any failure returns here"
+  4) Start the graphical installer (needs a supported Intel GPU):
+       solnix-gui-start --check       # can this machine run it?
+       solnix-gui-start               # start it; log out to come back here"
 cat <<BANNER
 
   ############################################################
