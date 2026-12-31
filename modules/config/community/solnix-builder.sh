@@ -61,6 +61,9 @@
 # does; --check SAME, publish-gate, the log, the eval anchor) stamps it; it always ends a proposal, polled like tier 1 at the
 # commit first submitted ($BUILDER_STATE/pub/eval.<pname>); only after `promoted` and the 8UNr client check is the job claimed
 # and completed, with that commit.
+# Jobs by attr (infra 2026-12-30; needs BUILDER_EVAL): the job names the attr, the commit and the output, so nothing is matched by
+# pname. The listing shows them only when asked (rows?attrs=1), and a claim gets one only by naming its output ("outs"). ajob()
+# builds and submits it as an eval-anchored one, keyed by the attr (nix and nixSrc, kernelNd and kernelNdSof share a pname).
 #   solnix-builder vote <attr> <commit> <branch> <NarHash> [pname]   the second vote on someone's (or, same-host, our own)
 #                    eval proposal: build that (attr, commit) here and complete the job with its NarHash and commit
 PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
@@ -105,6 +108,7 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 # shortcut: an alias, so ready()/pubok()/claim() stay as they are while fleet5 changes ready(); a real authok() test after.
 [[ $BUILDER_QUEUE_AUTH == sshsig ]] && { [[ -r $BUILDER_PUBLISH_KEY ]] && BUILDER_BEARER_FILE=$BUILDER_PUBLISH_KEY.pub || BUILDER_BEARER_FILE="$BUILDER_PUBLISH_KEY (not readable)"; }
 J=$BUILDER_STATE C=0 flake=$BUILDER_FLAKE	# a job's state dir, its cores, the flake (locked once per tick)
+AO=	# a job by attr's output (set only in its own job)
 EA= EB= EC= EN= cx=	# an eval job's attr, branch, commit, flake narHash (set only in its own job); extra completion fields
 log() { print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) builder: $*"; }	# UTC: ksh93's %()T is local time, whatever the Z says
 CRED=	# "missing" once this process has logged that the queue credential is missing (credmark)
@@ -199,6 +203,7 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 #   EVAL <attr> <version> <branch> <rev> [<outs> <commit>]  (BUILDER_EVAL on) the head <rev> of <branch> has packages.<system>.
 #                    <attr> (drv_for's forms) whose drv pname and version ARE the job's; with a served row (unserved newest out,
 #                    one output name), its BUILD fields after: the fallback
+#   ATTR <attr> <out> <commit> <version|->  a job by attr
 #   OTHER-SYSTEM     a system this host does not build
 #   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them), or BUILDER_MEMORY_HEAVY says it needs
 #                    more memory than this host has
@@ -221,12 +226,14 @@ memrow() {	# memrow <out>, in $(...): memheavy for the (pname, version) of the s
 plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows lists priority DESC, so deferred rows would come first
 	# commit first: IFS=tab collapses empty fields, and it is never empty ("-" when the listing has none)
 	typeset sk=${BUILDER_SKIP:-} mh e; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
-	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit // "-", .pname, .target // .current, .system, .reasons] | @tsv' "$1" |
-	while IFS=$'\t' read -r rc p v s why; do
+	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit // "-", .pname, (.target // .current | if . == "" then "-" else . end), .system,
+	    .reasons, .attr // "-", .out // "-"] | @tsv' "$1" |
+	while IFS=$'\t' read -r rc p v s why ja jo; do
 		[[ $rc == +([0-9a-f]) && ${#rc} == 40 ]] || rc=-	# a full git sha or nothing: it goes into a flake URL
 		[[ $s == "$BUILDER_SYSTEM" ]] || { print -r -- "$p OTHER-SYSTEM $s"; continue; }
 		[[ -n $sk && $p == @($sk) ]] && { print -r -- "$p SKIP (BUILDER_SKIP)"; continue; }
 		mh=$(memheavy "${p%-"$v"}" "$v") && { print -r -- "$p SKIP (BUILDER_MEMORY_HEAVY: $mh)"; continue; }
+		[[ $ja != - ]] && { print -r -- "$p ATTR $ja $jo $rc $v"; continue; }
 		n=${p%-"$v"}; [[ $n == openssl3 ]] && n=openssl	# the queue's pname for openssl-3 (recipes.tsv says openssl)
 		row=$(nawk -F'\t' -v n="$n" -v v="$v" -v s="$s" '$1==n && $2==v && $8==s {if (!f) f=$7; o=o (o ? "," : "") $9} END {if (o) print f "\t" o}' "$2")
 		[[ -z $row ]] && { print -r -- "$p $(eplan "$n" "$v" "$p")"; continue; }
@@ -892,15 +899,18 @@ eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<sy
 	onbranch "$EC" "$EB" || { log "decline $1: $EC is not on $EB here (allowed: $BUILDER_EVAL_BRANCHES): never an eval anchor"; return $fb; }
 	f="${BUILDER_FLAKE%%\?*}?ref=$EB&rev=$EC"
 	# the job's identity at THIS commit: drv pname = the job's pname, version = its target (gate is not illumos-gate-proto)
-	x=$(eids "$EB" "$EC") && i=$(nawk -F'\t' -v a="$EA" '$1 == a {print $2 " " $3; exit}' "$x") && [[ $i == "$en $3" ]] ||
+	# (a job by attr names its output instead, checked below)
+	[[ -n $AO ]] || { x=$(eids "$EB" "$EC") && i=$(nawk -F'\t' -v a="$EA" '$1 == a {print $2 " " $3; exit}' "$x") && [[ $i == "$en $3" ]] ||
 	    { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is '${i:-nothing}', not $en $3"
 	      # a pin of the package at another version (the queue's target moved on): the next tick plans from the heads
 	      [[ $fb == 1 && ${i%% *} == "$en" ]] && { unpin "$1" "it is for ${i#* }, the job is now $3"; return 3; }
-	      return $fb; }
+	      return $fb; }; }
 	ds=$(evattr "$f" "$EA") || { log "decline $1: packages.$BUILDER_SYSTEM.$EA does not evaluate at $EB ${EC:0:12}"; return $fb; }
 	# shortcut: only the default output is eval-anchored here; a -debug sibling stays unpublished until infra lists them per output
 	r=${ds%%$'\n'*}	# the default output: what packages.<system>.<attr>.outPath is, and what infra's evaluator anchors
 	out=${r%% *} d=${r#* } crev=$EC m=$BUILDER_STATE/tried/${d##*/}
+	[[ -z $AO || $out == "$AO" ]] || { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is $out, the job wants $AO"
+		[[ $fb == 1 ]] && unpin "$1" "main has moved on"; return 3; }
 	nix-instantiate --add-root "$J/root-first" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return $fb; }
 	if [[ ! -s $BUILDER_STATE/pub/${out##*/} ]]; then	# not submitted yet
 		served "$out" > /dev/null && { log "decline $1: $out is served already (another publish): a row, then a rebuild vote, later"
@@ -936,6 +946,13 @@ ejob() {	# ejob <pname> <attr> <version> <branch> <rev> [<row outs> <row commit>
 	elif (( er == 3 )) && [[ -n ${6:-} ]]; then EA= EB= EC= EN=; log "$1: the served row's path instead"; ready "$1" "$6" && claim "$1" "$out" "$3" "$nar"; fi
 	rm -f "$J"/root-*
 }
+ajob() {	# ajob <attr> <out> <commit> <version|->: one job by attr, in its own state dir, in the background (as job)
+	JOBMAX=0; AO=$2; typeset av=${4#-}
+	J=$BUILDER_STATE/job/attr.$1; mkdir -p "$J" || return 1
+	[[ $BUILDER_EVAL == dry ]] && BUILDER_PUBLISH=dry
+	eready "$1" "$1" "$av" main "$3" && claim "$1" "$out" "$av" "$nar" outs
+	rm -f "$J"/root-*
+}
 vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on an eval proposal (condition 4): build packages.<system>.
 	# <attr> at <commit> here (a fresh build, or --rebuild of a copy already here: a second build dir), and only if its NarHash
 	# is the proposal's, claim the job and complete it done with that NarHash and commit. If this host built or proposed the out
@@ -961,19 +978,23 @@ vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on a
 	[[ -n $vs ]] && cx='"independence":"same-host"'
 	log "vote $va: $vo reproduced here, NarHash $nar ($([[ -n $vs ]] && print 'same-host: this host built or proposed it' || print 'a different builder'))"
 	[[ $BUILDER_EVAL == 1 ]] || { log "dry run: BUILDER_EVAL=$BUILDER_EVAL: would claim ${vi%% *} ${vi#* } and complete it with commit $vc${cx:+ and $cx}"; return 0; }
-	claim "${vi%% *}" "$vo" "${vi#* }" "$nar"
+	# by its output when the queue has a job by attr for it, else by pname
+	curl -sSf -m 30 "$BUILDER_API/rows?system=$BUILDER_SYSTEM&buildable=1&attrs=1" | jq -e --arg o "$vo" 'any(.rows[]; .out == $o)' > /dev/null 2>&1 && vs=outs || vs=
+	claim "${vi%% *}" "$vo" "${vi#* }" "$nar" $vs
 }
-claim() {	# claim <pname> <out> <version> <nar_hash>: claim exactly that job, then complete it done
+claim() {	# claim <pname> <out> <version> <nar_hash> [outs]: claim exactly that job, then complete it done. outs: the job by attr
+	# for <out> (<pname> is then only its name in the log)
+	typeset cw="\"pnames\":[\"$1\"]"; [[ ${5:-} == outs ]] && cw="\"outs\":[\"$2\"]"
 	[[ -s $BUILDER_BEARER_FILE ]] || { log "dry run: no $BUILDER_BEARER_FILE, not claiming $1"; return 0; }
-	api POST /claim "{\"agent_id\":\"$BUILDER_AGENT\",\"systems\":[\"$BUILDER_SYSTEM\"],\"max\":1,\"lease_secs\":$BUILDER_LEASE,\"pnames\":[\"$1\"]}"
+	api POST /claim "{\"agent_id\":\"$BUILDER_AGENT\",\"systems\":[\"$BUILDER_SYSTEM\"],\"max\":1,\"lease_secs\":$BUILDER_LEASE,$cw}"
 	[[ $code == 200 ]] || { log "claim $1 -> $code $(<"$J/curl.err")"; return 0; }
 	cp "$J/resp" "$J/claim.json"	# the token, should anything below die (0700 dir)
 	jq -e '.jobs | length > 0' "$J/claim.json" > /dev/null || { log "claim $1 -> no job (another builder has it)"; return 0; }
-	jq -r '.jobs[] | [.id, .claim_token, .pname, .target_version // .current_version] | @tsv' "$J/claim.json" |
-	while IFS=$'\t' read -r id tok p v; do
+	jq -r '.jobs[] | [.id, .claim_token, .pname, .out // "-", .target_version // .current_version] | @tsv' "$J/claim.json" |
+	while IFS=$'\t' read -r id tok p co v; do
 		log "claimed $id $p $v"
 		# never expected (the server filters on pnames): report what happened instead of completing a job we did not build
-		[[ $p == "$1" && $v == "$3" ]] || { complete "$id" "$tok" "\"status\":\"failed\",\"error\":\"$BUILDER_AGENT claimed pnames=[$1] $3 and was given $p $v\""; continue; }
+		[[ ( $p == "$1" || $co == "$2" ) && $v == "$3" ]] || { complete "$id" "$tok" "\"status\":\"failed\",\"error\":\"$BUILDER_AGENT claimed pnames=[$1] $3 and was given $p $v\""; continue; }
 		api POST "/$id/heartbeat" "{\"agent_id\":\"$BUILDER_AGENT\",\"claim_token\":\"$tok\"}"; log "heartbeat $id -> $code"
 		complete "$id" "$tok" "\"status\":\"done\",\"version\":\"$v\",\"nar_hash\":\"$4\",\"store_path\":\"$2\""; [[ $code == 200 ]] && : > "$J/worked"
 	done
@@ -989,8 +1010,11 @@ rows() {	# rows <out.json> <recipes.tsv>: this system's listing window (500 rows
 	while q=$(nawk -v i="$i" 'NR > i && NR <= i + 100' "$o.q" | sed 's/+/%2B/g' | paste -sd, -); [[ -n $q ]]; do
 		curl -sSf -m 30 -o "$o.p$i" "$BUILDER_API/rows?system=$BUILDER_SYSTEM&pname=$q" || return 1; f="$f $o.p$i"; i=$((i + 100))
 	done
-	jq -s --rawfile q "$o.q" '($q | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $Q |
-	    {rows: ((.[0].rows | map(select($Q[.pname] | not))) + ([.[1:][].rows] | add // []))}' $f > "$o"
+	# the jobs by attr, on their own: a server that doesn't know them lists none
+	print '{"rows":[]}' > "$o.a"; [[ $BUILDER_EVAL == 0 ]] ||
+	    curl -sSf -m 30 -o "$o.a" "$BUILDER_API/rows?system=$BUILDER_SYSTEM&buildable=1&attrs=1" || return 1
+	jq -s --slurpfile a "$o.a" --rawfile q "$o.q" '($q | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $Q |
+	    {rows: ((.[0].rows | map(select($Q[.pname] | not))) + ([.[1:][].rows] | add // []) + ($a[0].rows | map(select(.attr != null))))}' $f > "$o"
 }
 job() {	# job <pname> <outs> <version> <commit|->: one BUILD row, start to finish, in its own state dir. Runs in the background.
 	JOBMAX=0	# inherited from the tick: at 1, bounded()'s own watchdog `&` would wait behind the command it guards
@@ -1010,12 +1034,12 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	eindex	# BUILDER_EVAL off: empty (plan then says NO-RECIPE, as before)
 	curl -sS -m 60 -o "$rec" "$BUILDER_RECIPES" && rows "$rows" "$rec" || { log "listing unavailable"; return 1; }
 	for p in $(ls "$BUILDER_STATE/pub" 2> /dev/null | sed -n 's/^eval\.//p'); do
-		jq -e --arg p "$p" --arg s "$BUILDER_SYSTEM" 'any(.rows[]; .pname == $p and .system == $s)' "$rows" > /dev/null ||
+		jq -e --arg p "$p" --arg s "$BUILDER_SYSTEM" 'any(.rows[]; (.pname == $p or .attr == $p) and .system == $s)' "$rows" > /dev/null ||
 		    unpin "$p" "the queue lists no $BUILDER_SYSTEM job for it now"
 	done
 	plan "$rows" "$rec" > "$BUILDER_STATE/plan"; log "plan: $(cut -d' ' -f2 "$BUILDER_STATE/plan" | sort | uniq -c | tr -s ' \n' ' ')"
 	[[ -s $BUILDER_BEARER_FILE ]] || log "dry run: no $BUILDER_BEARER_FILE, never claiming"
-	egrep ' (BUILD|EVAL) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || return 1
+	egrep ' (BUILD|EVAL|ATTR) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || return 1
 	# every job evaluates the same commit, fetched once
 	flake=$(bounded 300 nix flake metadata --json "$BUILDER_FLAKE" 2> /dev/null | jq -r '.url // empty'); : ${flake:=$BUILDER_FLAKE}
 	# each served out's origin commit (the commit that added its row); a row's job evaluates there first
@@ -1026,8 +1050,9 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	C=$c; rm -f "$BUILDER_STATE"/job/*/worked "$BUILDER_STATE"/job/*/root-*; JOBMAX=$k	# roots of a killed tick's jobs
 	[[ -d $BUILDER_STATE/pub ]] && find "$BUILDER_STATE/pub" \( -name 'slot.*' -o -name 'stage.*' -o -name 'xdg.*' -o -name 'lock.*' \) -prune -exec rm -r {} +	# a killed tick's
 	while read -r bp bd bo bv br bx bro brc; do
+		[[ $bd == ATTR ]] && { ajob "$bo" "$bv" "$br" "$bx" < /dev/null & continue; }
 		# pnames filters by pname only: with two rows of one pname the server may hand out the other one
-		[[ $(jq --arg p "$bp" --arg s "$BUILDER_SYSTEM" '[.rows[] | select(.pname == $p and .system == $s)] | length' "$rows") == 1 ]] ||
+		[[ $(jq --arg p "$bp" --arg s "$BUILDER_SYSTEM" '[.rows[] | select(.pname == $p and .system == $s and .attr == null)] | length' "$rows") == 1 ]] ||
 		    { log "decline $bp: more than one $BUILDER_SYSTEM row for it"; continue; }
 		if [[ $bd == EVAL ]]; then ejob "$bp" "$bo" "$bv" "$br" "$bx" "${bro:-}" "${brc:--}" < /dev/null &
 		else job "$bp" "$bo" "$bv" "${br:--}" < /dev/null & fi
