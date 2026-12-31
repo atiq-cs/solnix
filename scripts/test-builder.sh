@@ -1500,7 +1500,7 @@ r12 dpd1 dpd2 > "$W/p12.json"; tk12 BUILDER_STATE=$W/st12d $j12 FKSLOWSUB=20; s1
   ok "two jobs need one reference: one /begin for it (the per-out lock), the other job meets the lock; one of the two published" || no "12d: $(print -r -- "$s12" | grep BEGIN) $(print -r -- "$out" | grep -E 'dpd|lock|another job')"
 tk12 BUILDER_STATE=$W/st12d $j12; n12=$(print -r -- "$s12"$'\n'"$sl" | grep -c "^BEGIN .*-qb-dpd[12]-")
 [[ $(bg9 "${O2[dzd]}") == 0 && $n12 == 2 && $(cl7 dpd1) == 1 && $(cl7 dpd2) == 1 ]] && ok "the next tick: the other one publishes (its reference is served now): each dpd out begun once in all" || no "12d2: $n12 $(print -r -- "$out" | grep -E ' dpd')"
-mu8 "$S" "$W/mut12d.sh" 'mkdir "$flk" 2> /dev/null ||' ': ||' 'first1 "$@"; flr=$?; rmdir "$flk"; return $flr' 'first1 "$@"'
+mu8 "$S" "$W/mut12d.sh" 'mkdir "$flk" 2> /dev/null ||' ': ||' 'mkdir "$fdk" 2> /dev/null ||' ': ||' 'first1 "$@"; flr=$?; rmdir "$flk" "$fdk"; return $flr' 'first1 "$@"'
 r12 dpe1 dpe2 > "$W/p12.json"; S0=$S S=$W/mut12d.sh; tk12 BUILDER_STATE=$W/st12dm $j12 FKSLOWSUB=30; S=$S0
 ! cmp -s "$S" "$W/mut12d.sh" && [[ $(bg9 "${O2[dze]}") == 2 ]] && ok "NEG a mutant without the lock: both jobs submit the reference (two /begin of one out)" || no "mut12d: $(print -r -- "$sl" | grep BEGIN)"
 # 12e: BUILDER_SKIP (solnix.cache.build.skipPnames): the seed rows are never planned
