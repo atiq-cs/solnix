@@ -3,7 +3,7 @@
 # in c-recipes4, which is gtkMeson-gated = x86).  mkSrcPkg on a store-only PATH, autoreconf from
 # the tag tarball (no shipped configure), each with an in-build check.
 { mkSrcPkg, world, zlib, openssl, ncurses, chk, hostTools, autoreconfTools, autoreconf,
-  protobuf, abseil-cpp, perl, openssh, pkgconf, ... }:
+  protobuf, abseil-cpp, perl, openssh, pkgconf, autoconf-archive, ... }:
 {
   # mosh (GPL-3.0-or-later): the mobile shell (mosh-client, mosh-server, the mosh perl wrapper).
   # C++ on protobuf + ncurses + zlib + openssl.  illumos portability is upstream in mosh 1.4.0:
@@ -24,7 +24,7 @@
     src = { url = "https://codeload.github.com/mobile-shell/mosh/tar.gz/refs/tags/mosh-1.4.0";
             sha256 = "ae581fbddf038730af9eee4d319a483288395a0722d0c94c7efb7fdbdbb0dbac"; };
     deps = [ world zlib openssl ncurses protobuf abseil-cpp perl ];
-    nativeTools = autoreconfTools ++ [ pkgconf ] ++ hostTools;
+    nativeTools = autoreconfTools ++ [ autoconf-archive pkgconf ] ++ hostTools;
     build = ''
       # the bundled m4/ holds ancient autoconf-archive macros; drop it so autoreconf collects the
       # store copies via ACLOCAL_PATH (as nixpkgs does, for a modern C++ standard under gcc 14)

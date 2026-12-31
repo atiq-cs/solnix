@@ -176,7 +176,7 @@ let
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
   # clitools1: mosh (its protobuf/abseil-cpp are c10, x86 only); a new file, so no served drv moves
-  cdd1net = if gtkMeson == null then { } else import ./c-dd1-net.nix (h // { inherit (c10) protobuf abseil-cpp; inherit (c4) perl; inherit (base) openssh; });
+  cdd1net = if gtkMeson == null then { } else import ./c-dd1-net.nix (h // { inherit (c1) autoconf-archive; inherit (c10) protobuf abseil-cpp; inherit (c4) perl; inherit (base) openssh; });
   # dd1: C and script tools of the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c11
   cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
     inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });
