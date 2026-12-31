@@ -45,9 +45,16 @@ chk "fonts: the faces libcosmic names" "$(cf 'map (p: p.name) c.installer-gui.co
 chk "i915 is bound at boot on the ramdisk, and its service starts the session" "$(cf 'let g = c.installer-live-gui.config; in
   [ g.hardware.graphics.i915.attachAtBoot g.smf.services.solnix-gui.enable ]')" '[true,true]'
 chk "the text editions bind no GPU" "$(cf 'map (n: c.${n}.config.hardware.graphics.i915.attachAtBoot) [ "installer" "installer-live" ]')" '[false,false]'
-# the engine turns COSMIC on where the live desktop ran; the media must then carry COSMIC for the target too
-chk "media store carries the installed desktop's profile" "$(cf 'builtins.length (builtins.filter (p: (p.name or "") == "solnix-system-path")
-  c.installer-gui.config.system.extraDependencies)')" 2
+# the engine turns COSMIC on where the live desktop ran; the media must then carry all of that system but its small
+# per-host pieces, or the install compiles the rest. A package only a service runs is in no profile (solnix-timedate).
+tgt='(f.lib.solnixSystem { system = "x86_64-solaris"; pkgs = f.lib.mkPkgs { }; modules = [ (f + "/configurations/base.nix")
+  ({ pkgs, ... }: { hardware.graphics.i915.attachAtBoot = true; services.desktopManager.cosmic.enable = true;
+    environment.systemPackages = [ pkgs.solnix.cosmic-initial-setup ]; }) ]; }).config.system.build.toplevel.drvPath'
+drvs() { nix-store -qR "$1" 2>/dev/null | grep '\.drv$' | sort; }
+missing=$(comm -23 <(drvs "$(cf "$tgt" | tr -d '"')") <(drvs "$(cf 'c.installer-gui.config.system.build.toplevel.drvPath' | tr -d '"')") \
+  | sed 's/.*store.\{34\}//' | grep -vE '^(smf-)?solnix-(system|smf|site|etc|create-homes|channel|activate)' | tr '\n' ' ')
+chk "media store lacks no package of the installed desktop" "$missing" ""
+chk "and carries no source copy" "$(drvs "$(cf 'c.installer-gui.config.system.build.toplevel.drvPath' | tr -d '"')" | grep -c solnix-channel)" 0
 # the boot medium's unsigned store is trusted in solnix-install's substituter URL only, never in a configuration
 chk "installed system and media trust only the two caches, signed" "$(cf 'map (n: let s = c.${n}.config.nix.settings; in
   [ s.require-sigs s.substituters (map (k: builtins.head (builtins.split ":" k)) s.trusted-public-keys) ]) [ "base" "installer-live-gui" ]')" \
