@@ -135,6 +135,8 @@ if [ "$SHOW" = 1 ]; then _hw; exit 0; fi
 _sysconf=base
 [ "$_ec2" = 1 ] && _sysconf=cloud-ec2
 _url="git+https://git.solnix.io/solnix.git?ref=main"
+# This machine's system, the test solnix-install makes: nothing else in the flake says which package set to build.
+case "$(uname -p)" in aarch64) _system=aarch64-solaris ;; *) _system=x86_64-solaris ;; esac
 _flake() {
   cat <<EOF
 {
@@ -142,8 +144,8 @@ _flake() {
 
   outputs = { solnix, ... }: {
     solnixConfigurations.$HOST = solnix.lib.solnixSystem {
-      system = "x86_64-solaris";
-      pkgs = solnix.lib.mkPkgs { };
+      system = "$_system";
+      pkgs = solnix.lib.mkPkgs { system = "$_system"; };
       modules = [
         "\${solnix}/configurations/$_sysconf.nix"
         ./configuration.nix
