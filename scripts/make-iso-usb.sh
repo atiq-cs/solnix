@@ -262,6 +262,12 @@ elif [ -z "${SOLNIX_NO_MEDIA_STORE:-}" ]; then
   # a newline-separated file so the caller can override for a different config.
   #   SOLNIX_STORE_ROOTS=/path/to/roots.txt   (one /nix/store/... path per line)
   STORE_ROOTS_FILE="${SOLNIX_STORE_ROOTS:-}"
+  # The gui edition has no default list: its roots are one path, the installer-gui toplevel, whose closure carries the
+  # COSMIC session and the graphical installer that solnix-gui-start realises from this store.
+  if [ -z "$STORE_ROOTS_FILE" ] && [ "${SOLNIX_IMAGE_EDITION:-tui}" = gui ]; then
+    echo "FATAL: SOLNIX_IMAGE_EDITION=gui needs SOLNIX_STORE_ROOTS=<file naming the installer-gui toplevel> or SOLNIX_STORE_ISO" >&2
+    exit 1
+  fi
   if [ -z "$STORE_ROOTS_FILE" ]; then
     _rd="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/docs/registry/real-derivations.tsv"
     STORE_ROOTS_FILE="$WORK/base-roots.txt"
@@ -278,29 +284,6 @@ elif [ -z "${SOLNIX_NO_MEDIA_STORE:-}" ]; then
     echo "FATAL: no base-closure roots to seed (looked for docs/registry/real-derivations.tsv" >&2
     echo "       x86_64-solaris published rows, or SOLNIX_STORE_ROOTS). Set SOLNIX_NO_MEDIA_STORE=1 to skip." >&2
     exit 1
-  fi
-  # GUI edition (design #4): base closure + the COSMIC closure, so a desktop
-  # install is fast/offline. These are the x86_64-illumos COSMIC build outputs
-  # published to cache.solnix.io (verified reachable): the smallvil compositor,
-  # libcosmic + cosmic-toolkit rlibs, and the rust-illumos toolchain the front-end
-  # is built with. The cosmic-term APP output is NOT in the cache (its runnable
-  # binary lived only on the closed-account host); the seeded set is what SURVIVES
-  # and is what the smallvil session + the thin front-end need. Override with
-  # SOLNIX_COSMIC_ROOTS=<file> (one /nix/store path per line).
-  if [ "${SOLNIX_IMAGE_EDITION:-tui}" = gui ]; then
-    _cosmic_roots="${SOLNIX_COSMIC_ROOTS:-}"
-    if [ -z "$_cosmic_roots" ]; then
-      _cosmic_roots="$WORK/cosmic-roots.txt"
-      cat > "$_cosmic_roots" <<'COSMICROOTS'
-/nix/store/7qvqfz2wc82qi4v1k1hvvhrkwcs627gz-smallvil-x86_64-illumos
-/nix/store/rvzgiglmlsvxi6qnsgh6fwnxz8n0243p-libcosmic-x86_64-illumos.rlib
-/nix/store/591rk79s4adj5bx7lfpfg906ja1s8y7s-cosmic-toolkit-x86_64-illumos-rlibs
-/nix/store/8daydacsqmkzi72zfa3dmi9pp98d6hmj-rust-illumos-1.97.1
-COSMICROOTS
-    fi
-    cat "$_cosmic_roots" >> "$STORE_ROOTS_FILE"
-    sort -u "$STORE_ROOTS_FILE" -o "$STORE_ROOTS_FILE"
-    echo "  GUI edition: added $(wc -l < "$_cosmic_roots" | tr -d ' ') COSMIC closure roots" >&2
   fi
   echo "  base-closure roots ($(wc -l < "$STORE_ROOTS_FILE" | tr -d ' ') paths):" >&2
   sed 's,^/nix/store/,    ,' "$STORE_ROOTS_FILE" >&2
