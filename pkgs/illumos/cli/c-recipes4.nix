@@ -862,8 +862,9 @@ printf("ok %s %d\n", vorbis_version_string(), n > 100); return 0; }'' "-I${libog
     pname = "opusfile"; version = "0.12";
     src = { url = "https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz";
             sha256 = "118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"; };
-    deps = [ world libogg libopus base.openssl ]; nativeTools = [ base.pkgconf ] ++ hostTools;
+    deps = [ world libogg libopus base.openssl ]; nativeTools = [ base.pkgconf gnupatch ] ++ hostTools;
     build = ''
+      patch -p1 --fuzz=0 < ${../patches/opusfile/0001-CVE-2022-47021.patch}   # no release has it; nixpkgs carries it too
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --disable-examples --disable-doc
       gmake -j8; gmake install
       find "$out/share/doc" -delete 2>/dev/null || true
