@@ -312,7 +312,12 @@ extern struct cpu_info *obsd_curcpu(void);
 #define cpu_number()		(CPU->cpu_seqid)
 #define CPU_BUSY_CYCLE()	__asm volatile("pause" ::: "memory")
 #define SPCF_SHOULDYIELD	0x0002
-#define sched_pause(func)	do { } while (0)	/* MAP: illumos preempts */
+/*
+ * MAP: illumos preempts, so nothing to yield, but cond_resched() is also the
+ * body of wait loops (i915_active_acquire_preallocate_barrier()), and there it
+ * must make the compiler read the condition again.
+ */
+#define sched_pause(func)	CPU_BUSY_CYCLE()
 extern void yield(void);	/* REAL: illumos kernel export, same signature */
 
 /* ---- atomics (REAL: illumos sys/atomic.h) ---- */

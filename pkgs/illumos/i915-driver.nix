@@ -303,6 +303,11 @@ derivation {
     echo "gate: negative control (simd-unbracketed) FAILS as required: $(grep -c 'FAIL (bracket)' neg-brk/log) bracket lines" >&2
     # the real module
     OBJDUMP=gobjdump sh "$SG" i915 "$EXB" $(cat objs.txt) > simd.log 2>&1 || { cat simd.log >&2; echo "FATAL: SIMD gate" >&2; exit 1; }
+    # An instruction that jumps to itself is a wait loop whose condition the compiler read once (cond_resched() with no barrier froze the
+    # desktop in i915_active_acquire_preallocate_barrier()). SPLAY_MINMAX's is the while (1) no caller reaches (__comp is never 0).
+    gobjdump -d --no-show-raw-insn i915 | awk '/^[0-9a-f]+ </ { f = $2 } $2 ~ /^j/ { a = $1; sub(/:$/, "", a); if ($3 == a) print f, $0 }' > selfjmp.txt
+    grep -q SPLAY_MINMAX selfjmp.txt || { echo "FATAL: the self-jump check found no SPLAY_MINMAX: it is blind" >&2; exit 1; }
+    if grep -v SPLAY_MINMAX selfjmp.txt >&2; then echo "FATAL: a wait loop in i915 never re-reads its condition" >&2; exit 1; fi
     grep -E '^(exempt|module|SIMD-GATE PASS)' simd.log >&2
 
     mkdir -p "$out/kernel/drv/amd64"
