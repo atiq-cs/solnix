@@ -150,17 +150,17 @@ set mainmenu_command[4]="solnix_dgpu_on_boot"
 set mainmenu_keycode[4]=100
 set mainansi_caption[4]="Boot, ThinkPad ^[1md^[mGPU ON (no power-off)"
 MENU
-# The gui edition binds i915 at boot; item 6 is the way out on a machine whose screen it breaks (NixOS's nomodeset
+# The gui edition binds i915 at boot; the [T]ext item is the way out on a machine whose screen it breaks (NixOS's nomodeset
 # entry). The kernel skips a driver whose disable-<name> boot property is true (ddi_impl.c check_driver_disable), so
-# solnix-gui-start finds no /dev/dri/card0 and leaves the text installer. 6 is free: a live medium has no boot
-# environments to list.
+# solnix-gui-start finds no /dev/dri/card0 and leaves the text installer. Slot 6 is free: a live medium has no
+# boot environments to list. The menu draws it with another number, so messages name it by its letter.
 if [ "${SOLNIX_IMAGE_EDITION:-tui}" = gui ]; then
   cat >> "$ISOROOT/boot/menu.rc.local" <<'MENU'
 : solnix_text_boot ( N -- NOTREACHED ) s" set disable-i915=true" evaluate boot ;
-set mainmenu_caption[6]="Boot, [T]ext installer (no graphics driver)"
+set mainmenu_caption[6]="Boot [T]ext installer (no GPU driver)"
 set mainmenu_command[6]="solnix_text_boot"
 set mainmenu_keycode[6]=116
-set mainansi_caption[6]="Boot, ^[1mT^[mext installer (no graphics driver)"
+set mainansi_caption[6]="Boot ^[1mT^[mext installer (no GPU driver)"
 MENU
 fi
 grep -q 'solnix-dgpu-off=0' "$ISOROOT/boot/menu.rc.local" || { echo "FATAL: menu.rc.local lacks the dGPU-ON (opt-out) entry" >&2; exit 1; }
@@ -302,7 +302,11 @@ elif [ -z "${SOLNIX_NO_MEDIA_STORE:-}" ]; then
   sed 's,^/nix/store/,    ,' "$STORE_ROOTS_FILE" >&2
   STORE_DIR="$WORK/store"
   mkdir -p "$STORE_DIR"
-  # nix copy: cache -> file:// binary cache, WITH closure, uncompressed (the media
+  # The gui edition's store is 4.7 GB uncompressed, and ISO 9660 holds no file of 4 GiB (neither xorriso at this level
+  # nor illumos hsfs does multi-extent files): zstd takes it to 1.3 GB.  Signatures cover the uncompressed NAR.
+  _comp=none
+  [ "${SOLNIX_IMAGE_EDITION:-tui}" = gui ] && _comp=zstd
+  # nix copy: cache -> file:// binary cache, WITH closure, uncompressed for tui (the media
   # is already read-only + the ISO is not re-compressed here; NAR-level compression
   # would only slow the boot-time substitution). Signatures are checked against the
   # trusted key so a tampered upstream path is refused at seed time.
@@ -310,7 +314,7 @@ elif [ -z "${SOLNIX_NO_MEDIA_STORE:-}" ]; then
   if ! nix copy \
         --extra-experimental-features nix-command \
         --from "$STORE_CACHE" \
-        --to "file://$STORE_DIR?compression=none" \
+        --to "file://$STORE_DIR?compression=$_comp" \
         --option trusted-public-keys "$STORE_KEY cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=" \
         $(cat "$STORE_ROOTS_FILE") 2>&1 | tail -8; then
     echo "FATAL: nix copy of the base closure from $STORE_CACHE failed" >&2; exit 1
