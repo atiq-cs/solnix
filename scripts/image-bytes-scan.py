@@ -27,14 +27,15 @@ _gc = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_gc)
 # his machines, and the EC2 burner accounts that label build hosts in notes. Two lists, by where a name can be judged.
 # HOST_NAMES: S4 host contexts over every byte (the NAR gate's five plus the rest that are no common word: 0 hits outside
 # the channel copy in the tui5 media, which ships illumos-gate-proto and binutils).
-HOST_NAMES = (b"dixi", b"dixa", b"dixr", b"lixi", b"lixr", b"lixu", b"floki", b"werk", b"woof", b"kiwi", b"hotdog", b"chiuso")
+HOST_NAMES = (b"dixi", b"dixa", b"dixr", b"lixi", b"lixr", b"lixu", b"floki", b"werk", b"woof", b"kiwi", b"hotdog")
 # CHANNEL_NAMES: also every bare mention, any case, but only in the solnix-channel source copy, the one text we write. The
 # extra names are common words in third-party bytes (tui5: meh 65, fred 37, arnold 27 in illumos-gate-proto's man pages and
-# gawk's tests; beef, bene, ouch), so a host context outside our own text would flag other people's prose.
+# gawk's tests; beef, bene, ouch; chiuso is Italian for "closed" and in glib's it/glib20.mo), so a host context outside our
+# own text would flag other people's prose.
 # shortcut: chef, compass, melody and numa are package names in the channel (cargo-chef, mullvad-compass, melody, libnuma),
 #   so no word rule can tell them from an account label; the channel scrub removed those labels by hand. A rule that knows
 #   package names would be needed to gate them.
-CHANNEL_NAMES = HOST_NAMES + (b"arnold", b"meh", b"nuc", b"lava", b"fred", b"beef", b"bene", b"ouch", b"mala")
+CHANNEL_NAMES = HOST_NAMES + (b"arnold", b"meh", b"nuc", b"lava", b"fred", b"beef", b"bene", b"ouch", b"mala", b"chiuso")
 NAMES = HOST_NAMES   # the prefilter of the host-context scan
 HOSTNAME_RE = re.compile(_gc.HOSTNAME_RE.pattern.replace(_gc._S4N, rb"(?:" + b"|".join(HOST_NAMES) + rb")"))
 assert _gc._S4N in _gc.HOSTNAME_RE.pattern and all(HOSTNAME_RE.search(b"on " + n + b" x") for n in HOST_NAMES), \

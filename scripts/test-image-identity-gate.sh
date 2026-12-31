@@ -112,6 +112,12 @@ CH=nix/store/00000000000000000000000000000000-solnix-channel/pkgs
 mkroot chb; mkdir -p chb/$CH; printf '# measured on the test laptop, 2026-11-21\nmelody = pkg { };\n' > chb/$CH/a.nix; mktar chan-clean.tar chb
 mkroot cha; mkdir -p cha/$CH; printf '# Lixi saw it, 2026-11-21\n' > cha/$CH/a.nix; mktar chan-name.tar cha
 mkroot chm; mkdir -p chm/$CH; printf '# from meh home.packages\n' > chm/$CH/a.nix; mktar chan-word.tar chm
+# chiuso is an account and Italian for "closed": in third-party text (glib's it/glib20.mo) it is prose even after "on",
+# in our own source copy it is the account, and a real host name in the same third-party file still REJECTs
+MO=share/locale/it/LC_MESSAGES
+mkroot itw; mkdir -p itw/$MO; printf 'built on chiuso \0stato chiuso\0' > itw/$MO/glib20.mo; mktar it-word.tar itw
+mkroot ith; mkdir -p ith/$MO; printf 'stato chiuso\0built on floki \0' > ith/$MO/glib20.mo; mktar it-host.tar ith
+mkroot chc; mkdir -p chc/$CH; printf '# built on chiuso \n' > chc/$CH/a.nix; mktar chan-it.tar chc
 mkroot chn; mkdir -p chn/etc; printf '# Lixi saw it, 2026-11-21\n' > chn/etc/notes; mktar chan-outside.tar chn
 # cpio: opened by GNU cpio or bsdtar, else scanned as opaque bytes (illumos /usr/bin/cpio): a key inside REJECTs either way
 python3 - "$KEY" <<'PY'
@@ -176,6 +182,10 @@ expect 1 "REJECT chan-name.tar!tar:/$CH/a.nix: private name 'lixi' in the solnix
          "NEG channel copy: a bare machine name in a comment REJECTs" chan-name.tar
 expect 1 "REJECT chan-word.tar!tar:/$CH/a.nix: private name 'meh' in the solnix-channel" \
          "NEG channel copy: a machine that is a common word (meh) REJECTs there" chan-word.tar
+expect 1 "REJECT chan-it.tar!tar:/$CH/a.nix: private name 'chiuso' in the solnix-channel" \
+         "NEG channel copy: an account that is an Italian word (chiuso) REJECTs there" chan-it.tar
+expect 0 '^CLEAN it-word.tar$' "chiuso in a third-party message catalogue, after 'on' too: CLEAN" it-word.tar
+expect 1 "REJECT it-host.tar!tar:/$MO/glib20.mo: host name 'floki'" "NEG a real host name in that same catalogue REJECTs" it-host.tar
 expect 0 '^CLEAN chan-outside.tar$' "the same bare word outside a channel copy (prose, no host context): CLEAN" chan-outside.tar
 expect 0 '^CLEAN clean.cpio$' "clean cpio archive: CLEAN" clean.cpio
 expect 1 'REJECT key.cpio.*private key' "private key in a cpio archive" key.cpio
