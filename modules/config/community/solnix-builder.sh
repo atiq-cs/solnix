@@ -698,9 +698,12 @@ settle() {	# settle: a pending submission (pub/<out>) that is served, and that n
 }
 first() {	# first <pname> <out> <drv>^<output>: first1, holding $BUILDER_STATE/pub/lock.<out>, so two jobs of one tick (an out's own job and
 	# a dependent's, deps first; two dependents of one reference) never build and submit the same out at once: the second goes on
-	typeset flk=$BUILDER_STATE/pub/lock.${2##*/} flr
+	typeset flk=$BUILDER_STATE/pub/lock.${2##*/} flr fdk=${3%^*}; fdk=$BUILDER_STATE/pub/lock.drv.${fdk##*/}
 	mkdir -p "$BUILDER_STATE/pub"; mkdir "$flk" 2> /dev/null || { log "$1: ${2#/nix/store/} is being published by another job of this tick"; return 1; }
-	first1 "$@"; flr=$?; rmdir "$flk"; return $flr
+	# and pub/lock.drv.<drv>: its outputs share one build log, which nix empties when any build of the drv starts, so one job's --check
+	# leaves another's gate nothing to judge (gcc's out and lib, 2026-12-31)
+	mkdir "$fdk" 2> /dev/null || { log "$1: another output of ${3#/nix/store/} is being gated by another job of this tick"; rmdir "$flk"; return 1; }
+	first1 "$@"; flr=$?; rmdir "$flk" "$fdk"; return $flr
 }
 first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first build of a served row's unserved out. rc 0 when it is
 	# served with our NarHash and the client check passed ($nar: the served NarHash; the caller claims), else 1 (logged).

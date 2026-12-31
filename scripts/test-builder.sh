@@ -755,7 +755,10 @@ cat > "$W/f8.tmpl" <<'F8'
     evindep = e "evindep" "evindep" "1" "echo dep > $out" { };
     # a host-PATH input (the legacy env PATH): --closure judges it, served or not
     evclodep = e "evclodep" "evclodep" "1" "echo dep > $out" { PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin"; };
-  in { packages.x86_64-solaris = { inherit evindep;
+    two = n: derivation { name = "qb-${n}-@TAG@"; pname = n; version = "1"; system = "x86_64-solaris"; builder = "/usr/bin/bash"; outputs = [ "out" "lib" ];
+      args = [ "-c" "echo building; /usr/bin/sleep 6; echo o > $out; echo l > $lib" ]; };	# one drv, two outputs; lib-first as its own attr
+    lib1 = d: d // { outputs = [ "lib" "out" ]; pname = d.pname + "l"; outPath = d.lib.outPath; };
+  in { packages.x86_64-solaris = { inherit evindep; evdr = two "evdr"; evdrl = lib1 (two "evdr"); evdq = two "evdq"; evdql = lib1 (two "evdq");
     evok = e "evok" "evok" "1" "echo @EVOK@ > $out" { };
     evin = e "evin" "evin" "1" "read x < ${evindep}; echo $x > $out" { };	# builtins only: the builder has no PATH
     evclo = e "evclo" "evclo" "1" "read x < ${evclodep}; echo $x > $out" { };
@@ -1084,6 +1087,9 @@ rows8 "$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8" "")"; r=$(BUILDER_EVAL=1 
 [[ $r == "illumos-gate-proto ATTR gate $OG $M8 0.65.0" ]] && ok "an empty field in the listing does not shift the ones after it" || no "8b empty: $r"
 rows8 "$(ra evpair 1 evtwo "$O1" "$M8")" "$(ra evpair 1 evtwo2 "$O2" "$M8")"; tk8 BUILDER_STATE=$W/st8t BUILDER_JOBS=2 BUILDER_CORES=1 BUILDER_BUSY=0 BUILDER_NCPU=8 BUILDER_LOAD_MAX=auto
 [[ $(b8 evtwo) == 1 && $(b8 evtwo2) == 0 ]] && has 'attr.evtwo2: another job for evpair is running' && tk8 BUILDER_STATE=$W/st8t && [[ $(b8 evtwo2) == 1 ]] && ok "two attrs of one pname never build at once; the second goes in the next tick" || no "8b pair: $out"
+dr8() { rows8 "$(ra $1 1 $1 "$(pe8 main "$M8" $1)" "$M8")" "$(ra $1l 1 $1l "$(pe8 main "$M8" $1l)" "$M8")"; tk8 BUILDER_STATE=$2 BUILDER_JOBS=2 BUILDER_CORES=1 BUILDER_BUSY=0 BUILDER_NCPU=8 BUILDER_LOAD_MAX=auto; }
+dr8 evdr $W/st8dr; [[ $(b8 evdr) == 1 ]] && has 'another output of .*-qb-evdr-.* is being gated by another job of this tick' && dr8 evdr $W/st8dr && [[ $(b8 evdr) == 1 ]] &&
+  ok "two outputs of one derivation are never gated at once (they share its build log); the second goes in the next tick" || no "8b drv: $out"
 rows8 "$JV"; tk8 BUILDER_STATE=$W/st8c BUILDER_TICK_SECS=0; has 'this tick has started jobs for 0 s' && ! has 'attr.evnover: ' && ok "past BUILDER_TICK_SECS a tick starts no job" || no "8b tick: $out"
 # a submission whose output is served holds no slot, though its last known state is finalizing; one not served does
 for x in "unserved:$OF" "served:$OG"; do x8=$W/st8i${x%%:*}; mkdir -p "$x8/pub"; printf 'sid-x\tt\tsha256:x\tfinalizing\t%s\n' "$(printf '%(%s)T' now)" > "$x8/pub/$(basename "${x#*:}")"
@@ -1116,6 +1122,7 @@ if [[ -n ${ATTR_BUILDER:-} ]]; then S=$ATTR_BUILDER
   [[ $(b8 evcap2) == 0 ]] && has 'evcap2: 1 submissions in flight, the cap' && ok "NEG infra's unfixed diff (and main's script): a served submission holds the slot" || no "8b ATTR_BUILDER slot: $out"
   x8=$W/st8so; mkdir -p "$x8/pub"; rows8 "$(row nosuch 1 nixpkgs)"; S=$ATTR_BUILDER; for i in 1 2; do rs8 "$OG" "$HG"; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8; done; S=$S8B
   [[ -s $x8/pub/${OG##*/} && $(sn8 settled) == 0 ]] && ok "NEG infra's unfixed diff (and main's script): a served dependency is never verified, its record stays" || no "8b ATTR_BUILDER settle: $out"
+  S=$ATTR_BUILDER; dr8 evdq $W/st8dq; S=$S8B; [[ $(b8 evdq) == 2 ]] && ok "NEG infra's unfixed diff (and main's script): both outputs of one derivation are gated at once" || no "8b ATTR_BUILDER drv: $out"
 else print "SKIP jobs by attr negative control: ATTR_BUILDER unset (not counted as a pass)"; fi
 rm -f "$W/fk/approve"
 
