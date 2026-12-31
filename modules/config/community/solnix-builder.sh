@@ -642,7 +642,10 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 }
 inflight() {	# submissions in flight: this tick's submitter calls (pub/slot.*) and earlier submissions validation has not answered yet
 	# (pub/<out>: last state not proposed|approved|promoted|rejected), each for at most BUILDER_PUBLISH_POLL s (one the site lost frees it)
-	{ ls -d "$BUILDER_STATE"/pub/slot.* 2> /dev/null | sed 's/.*/slot/'; cat "$BUILDER_STATE"/pub/????????????????????????????????-* 2> /dev/null; } |
+	# One that is served has its answer, though no tick has asked for it yet: a long tick would hold its slot for all that time.
+	typeset ifp
+	{ ls -d "$BUILDER_STATE"/pub/slot.* 2> /dev/null | sed 's/.*/slot/'; for ifp in "$BUILDER_STATE"/pub/????????????????????????????????-*; do
+		[[ -f $ifp ]] && ! served "/nix/store/${ifp##*/}" > /dev/null && cat "$ifp"; done; } |
 	    nawk -F'\t' -v t="$(printf '%(%s)T' now)" -v c="$BUILDER_PUBLISH_POLL" '$0 == "slot" || (NF >= 5 && $4 !~ /^(proposed|approved|promoted|rejected)$/ && t - $5 < c) {n++} END {print n + 0}'
 }
 slot() {	# slot: take a publish slot ($BUILDER_STATE/pub/slot.<n>: $fn) while fewer than BUILDER_PUBLISH_SLOTS are in flight ($fq), counted
@@ -676,6 +679,21 @@ fverify() {	# fverify <out> <NarHash built here>: cache.solnix.io serves <out> w
 		find "$fx" -depth -delete; rm -f "$fx".*
 		(( (ft += 1) < 8 )) || { log "decline ${1#/nix/store/}: the client check failed: $fn"; return 1; }
 		sleep "${BUILDER_VERIFY_WAIT:-20}"
+	done
+}
+settle() {	# settle: a pending submission (pub/<out>) that is served, and that no job asked about since the last tick began ($BUILDER_STATE/tick),
+	# still gets first1's check: the served NarHash is this host's and an 8UNr-only client verifies it. Then its record goes. A
+	# dependency needs this: once served it is in no dry run, so deps() never comes back to it. A record an eval pin names is its job's.
+	# In the background: JOBMAX as in job(), and first()'s lock, so a job never polls the record at the same time.
+	JOBMAX=0; typeset sf so sn sh
+	for sf in "$BUILDER_STATE"/pub/????????????????????????????????-*; do
+		[[ -s $sf && $sf -ot $BUILDER_STATE/tick.last ]] || continue; so=/nix/store/${sf##*/}
+		grep -qsF -- "$so" "$BUILDER_STATE"/pub/eval.* && continue
+		sh=$(served "$so") && mkdir "$BUILDER_STATE/pub/lock.${so##*/}" 2> /dev/null || continue
+		sn=$(cut -f3 "$sf")
+		if [[ $sh != "$sn" ]]; then rm -f "$sf"; log "WARN: ${so#/nix/store/} is served with $sh, this host submitted $sn: another build was published"
+		elif fverify "$so" "$sn"; then rm -f "$sf"; log "settled ${so#/nix/store/}: served with this host's NarHash $sn, an 8UNr-only client verified it"; fi
+		rmdir "$BUILDER_STATE/pub/lock.${so##*/}"
 	done
 }
 first() {	# first <pname> <out> <drv>^<output>: first1, holding $BUILDER_STATE/pub/lock.<out>, so two jobs of one tick (an out's own job and
@@ -890,7 +908,8 @@ unpin() {	# unpin <pname> <why>: drop an eval pin (pub/eval.<pname>: attr, branc
 	typeset unp=$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_} una unb unc uno unc2
 	read -r una unb unc uno < "$unp" 2> /dev/null || return 0
 	unc2=$BUILDER_STATE/eval/$unc.$BUILDER_SYSTEM.$una.outs; [[ -z $uno && -s $unc2 ]] && { uno=$(<"$unc2"); uno=${uno%% *}; }
-	[[ $uno == /nix/store/* ]] && rm -f "$BUILDER_STATE/pub/${uno##*/}"
+	# (a served out keeps its record: settle() verifies it; the queue may close a job by attr as soon as its out is served)
+	[[ $uno == /nix/store/* ]] && ! served "$uno" > /dev/null && rm -f "$BUILDER_STATE/pub/${uno##*/}"
 	rm -f "$unp"; log "$1: dropped its eval pin ($una at $unb ${unc:0:12}): $2"
 }
 eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<system>.<attr> at <rev> of <branch> was built here,
@@ -1047,7 +1066,8 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	done
 	plan "$rows" "$rec" > "$BUILDER_STATE/plan"; log "plan: $(cut -d' ' -f2 "$BUILDER_STATE/plan" | sort | uniq -c | tr -s ' \n' ' ')"
 	[[ -s $BUILDER_BEARER_FILE ]] || log "dry run: no $BUILDER_BEARER_FILE, never claiming"
-	egrep ' (BUILD|EVAL|ATTR) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || return 1
+	[[ -e $BUILDER_STATE/tick ]] && mv "$BUILDER_STATE/tick" "$BUILDER_STATE/tick.last"; : > "$BUILDER_STATE/tick"
+	egrep ' (BUILD|EVAL|ATTR) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || { ( settle ); return 1; }
 	# every job evaluates the same commit, fetched once
 	flake=$(bounded 300 nix flake metadata --json "$BUILDER_FLAKE" 2> /dev/null | jq -r '.url // empty'); : ${flake:=$BUILDER_FLAKE}
 	# each served out's origin commit (the commit that added its row); a row's job evaluates there first
@@ -1057,6 +1077,7 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	log "up to $k jobs of $c cores ($b of $BUILDER_NCPU CPUs busy), $flake"
 	C=$c; rm -f "$BUILDER_STATE"/job/*/worked "$BUILDER_STATE"/job/*/root-*; JOBMAX=$k	# roots of a killed tick's jobs
 	[[ -d $BUILDER_STATE/pub ]] && find "$BUILDER_STATE/pub" \( -name 'slot.*' -o -name 'stage.*' -o -name 'xdg.*' -o -name 'lock.*' \) -prune -exec rm -r {} +	# a killed tick's
+	settle < /dev/null &
 	typeset ts=$(printf '%(%s)T' now)
 	while read -r bp bd bo bv br bx bro brc; do
 		# what this tick submitted is claimed, and what waits for it is built, only by the next one: a long plan is cut here

@@ -766,6 +766,8 @@ cat > "$W/f8.tmpl" <<'F8'
     evbump = e "evbump" "evbump" "@BV@" "echo bump@BV@ > $out" { };
     evnover = e "evnover" "evnover" "" "echo nover > $out" { };	# no version, as kernelNd
     evpin = e "evpin" "evpin" "1" "echo pin > $out" { };
+    evcap = e "evcap" "evcap" "1" "echo cap > $out" { };
+    evcap2 = e "evcap2" "evcap2" "1" "echo cap2 > $out" { };
     evpin2 = e "evpin2" "evpin2" "1" "echo pin2 > $out" { };
     evfail = e "evfail" "evfail" "1" "echo building; exit 1" { };
     evlock = e "evlock" "evlock" "1" "echo building; echo \"FATAL: /var/tmp/w/.lock exists (another build?)\"; exit 1" { };
@@ -967,10 +969,11 @@ EVB2O=$(pe8 wave6 "$W6" evbump); { print -r -- "$H"; rec evbump 2 y "$EVB2O"; re
 r8 evbump:1 > "$W/p8.json"; mkdir -p "$W/st8m3f"; tk8 BUILDER_STATE=$W/st8m3f BUILDER_RECIPES=$HC/registry/recipes-m3f.tsv BUILDER_EVAL_BRANCHES="main 26.11"
 has "decline evbump: .*evbump.* is served already" && ! has 'evbump: eval candidate' && [[ $(b8 evbump) == 0 ]] &&
   ok "M3: the head out served elsewhere: no eval submission (the row path decides: a vote on the served row)" || no "M3 fallback: $(print -r -- "$out" | grep ' evbump')"
-# stale pins. (1) the queue dropped the job (served or promoted while no tick polled it): the pin and pub/<out> go.
-r8 evok:1 > "$W/p8.json"; mkdir -p "$W/st8sp/pub"; printf 'evbump\tmain\t%s\t%s\n' "$M2" "$EVM" > "$W/st8sp/pub/eval.evbump"; print x > "$W/st8sp/pub/${EVM##*/}"
+# stale pins. (1) the queue dropped the job, and its out is not served: the pin and pub/<out> go (a served one: 8b, settle).
+EVU=/nix/store/00000000000000000000000000000000-qb-evbump-gone
+r8 evok:1 > "$W/p8.json"; mkdir -p "$W/st8sp/pub"; printf 'evbump\tmain\t%s\t%s\n' "$M2" "$EVU" > "$W/st8sp/pub/eval.evbump"; print x > "$W/st8sp/pub/${EVU##*/}"
 tk8 BUILDER_EVAL=dry BUILDER_STATE=$W/st8sp
-[[ ! -e $W/st8sp/pub/eval.evbump && ! -e $W/st8sp/pub/${EVM##*/} ]] && has 'evbump: dropped its eval pin .*the queue lists no x86_64-solaris job for it now' &&
+[[ ! -e $W/st8sp/pub/eval.evbump && ! -e $W/st8sp/pub/${EVU##*/} ]] && has 'evbump: dropped its eval pin .*the queue lists no x86_64-solaris job for it now' &&
   ok "M3 stale pin: the queue no longer lists the job: pub/eval.<pname> and pub/<out> dropped" || no "M3 stale 1: $(ls "$W/st8sp/pub") $(print -r -- "$out" | grep evbump)"
 # (2) the pin is for evbump 1 at M2, the queue's target is now 2 (wave6's head): the pin goes and the job plans from the heads
 r8 evbump:2 > "$W/p8.json"; mkdir -p "$W/st8sv/pub"; printf 'evbump\tmain\t%s\t%s\n' "$M2" "$EVM" > "$W/st8sv/pub/eval.evbump"
@@ -1058,11 +1061,37 @@ rows8 "$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8" "")"; r=$(BUILDER_EVAL=1 
 rows8 "$(ra evpair 1 evtwo "$O1" "$M8")" "$(ra evpair 1 evtwo2 "$O2" "$M8")"; tk8 BUILDER_STATE=$W/st8t BUILDER_JOBS=2 BUILDER_CORES=1 BUILDER_BUSY=0 BUILDER_NCPU=8 BUILDER_LOAD_MAX=auto
 [[ $(b8 evtwo) == 1 && $(b8 evtwo2) == 0 ]] && has 'attr.evtwo2: another job for evpair is running' && tk8 BUILDER_STATE=$W/st8t && [[ $(b8 evtwo2) == 1 ]] && ok "two attrs of one pname never build at once; the second goes in the next tick" || no "8b pair: $out"
 rows8 "$JV"; tk8 BUILDER_STATE=$W/st8c BUILDER_TICK_SECS=0; has 'this tick has started jobs for 0 s' && ! has 'attr.evnover: ' && ok "past BUILDER_TICK_SECS a tick starts no job" || no "8b tick: $out"
+# a submission whose output is served holds no slot, though its last known state is finalizing; one not served does
+for x in "unserved:$OF" "served:$OG"; do x8=$W/st8i${x%%:*}; mkdir -p "$x8/pub"; printf 'sid-x\tt\tsha256:x\tfinalizing\t%s\n' "$(printf '%(%s)T' now)" > "$x8/pub/$(basename "${x#*:}")"
+  rows8 "$(ra evcap 1 evcap "$(pe8 main "$M8" evcap)" "$M8")"; tk8 BUILDER_STATE=$x8 BUILDER_PUBLISH_SLOTS=1 BUILDER_PUBLISH_POLL=600; eval "n_${x%%:*}=\$(b8 evcap) o_${x%%:*}=\$out"; done
+[[ $n_served == 1 ]] && ok "a served submission no tick has asked about holds no publish slot" || no "8b slot served: $o_served"
+[[ $n_unserved == 0 ]] && print -r -- "$o_unserved" | grep -q 'attr.evcap: 1 submissions in flight, the cap' && ok "NEG one that is not served still holds its slot" || no "8b slot unserved: $o_unserved"
+# a served submission no job asks about any more (a dependency): verified and cleared, once a whole tick has passed it by
+sn8() { print -r -- "$out" | grep -c "$1"; }
+rs8() { printf 'sid-x\tt\t%s\tfinalizing\t1\n' "$2" > "$x8/pub/${1##*/}"; touch -t 202601010000 "$x8/pub/${1##*/}" "$x8/tick"; }	# rs8 <out> <NarHash>: one from before the last tick
+HG=$(sv7 "$OG"); x8=$W/st8s; mkdir -p "$x8/pub"; rows8 "$(row nosuch 1 nixpkgs)"
+rs8 "$OG" "$HG"; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8
+[[ -n $HG && $(sn8 "settled ${OG##*/}: served with this host's NarHash $HG") == 1 && ! -e $x8/pub/${OG##*/} && $(claims) == 0 ]] && ok "a served dependency nobody polls: NarHash compared, client-verified, its record cleared, nothing claimed" || no "8b settle: $out"
+rs8 "$OG" sha256:other; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8
+[[ $(sn8 "WARN: ${OG##*/} is served with $HG, this host submitted sha256:other") == 1 && ! -e $x8/pub/${OG##*/} ]] && ok "NEG served with another NarHash: a WARN, never 'settled'" || no "8b settle other: $out"
+rs8 "$OG" "$HG"; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8 BUILDER_CACHE_KEY=bogus-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+[[ $(sn8 'settled') == 0 && -s $x8/pub/${OG##*/} ]] && has 'the client check failed' && ok "NEG the client check fails: not settled, the record stays" || no "8b settle key: $out"
+rs8 "$OG" "$HG"; touch "$x8/pub/${OG##*/}"; tk8 BUILDER_STATE=$x8; [[ $(sn8 settled) == 0 && -s $x8/pub/${OG##*/} ]] && ok "NEG a record written since the last tick began is left to its job" || no "8b settle new: $out"
+rs8 "$OG" "$HG"; touch -t 202601020000 "$x8/tick"; printf 'gate\tmain\t%s\t%s\n' "$M8" "$OG" > "$x8/pub/eval.attr.gate"; rows8 "$JG"; tk8 BUILDER_STATE=$x8 BUILDER_SKIP=illumos-gate-proto
+[[ $(sn8 settled) == 0 && -s $x8/pub/${OG##*/} ]] && ok "NEG a record an eval pin names is left to its job (it claims)" || no "8b settle pin: $out"
+rows8 "$(row nosuch 1 nixpkgs)"; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8
+has 'attr.gate: dropped its eval pin' && [[ $(sn8 "settled ${OG##*/}") == 1 && ! -e $x8/pub/${OG##*/} ]] && ok "the queue closed the job once its output was served: the pin goes, the output is still verified" || no "8b settle closed: $out"
+rs8 "$OF" sha256:x; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8; [[ $(sn8 settled) == 0 && -s $x8/pub/${OF##*/} ]] && ok "NEG an output that is not served is not settled" || no "8b settle unserved: $out"
 tk8 BUILDER_STATE=$W/st8e0 BUILDER_EVAL=0; [[ $(print -r -- "$c" | grep -c 'attrs=1') == 0 && $(print -r -- "$sl" | grep -c BEGIN) == 0 ]] && ! grep -q ATTR "$W/st8e0/plan" && ok "NEG BUILDER_EVAL=0: jobs by attr are not asked for" || no "8b eval 0: $c"
 if [[ -n ${ATTR_BUILDER:-} ]]; then S=$ATTR_BUILDER
   rows8 "$(ra evpin2 1 evpin2 "$(pe8 main "$M8" evpin2)" "$M8")" "$(row evpin2 2 nixpkgs)"; tk8 BUILDER_STATE=$W/st8n; tk8 BUILDER_STATE=$W/st8n; has 'dropped its eval pin' && ok "NEG infra's unfixed diff: the job by pname drops the pin of the job by attr" || no "8b ATTR_BUILDER pin: $out"
   rows8 "$(ra illumos-gate-proto 0.65.0 gate "$OG" "$M8" "")"; r=$(BUILDER_EVAL=1 BUILDER_STATE=$W/st8a ksh93 "$S" plan "$W/p8.json" /dev/null)
-  [[ $r != "illumos-gate-proto ATTR gate $OG $M8 0.65.0" ]] && ok "NEG infra's unfixed diff: an empty reasons field shifts the attr" || no "8b ATTR_BUILDER empty: $r"; S=$S8B
+  [[ $r != "illumos-gate-proto ATTR gate $OG $M8 0.65.0" ]] && ok "NEG infra's unfixed diff: an empty reasons field shifts the attr" || no "8b ATTR_BUILDER empty: $r"
+  mkdir -p "$W/st8io/pub"; printf 'sid-x\tt\tsha256:x\tfinalizing\t%s\n' "$(printf '%(%s)T' now)" > "$W/st8io/pub/${OG##*/}"
+  rows8 "$(ra evcap2 1 evcap2 "$(pe8 main "$M8" evcap2)" "$M8")"; tk8 BUILDER_STATE=$W/st8io BUILDER_PUBLISH_SLOTS=1 BUILDER_PUBLISH_POLL=600; S=$S8B
+  [[ $(b8 evcap2) == 0 ]] && has 'evcap2: 1 submissions in flight, the cap' && ok "NEG infra's unfixed diff (and main's script): a served submission holds the slot" || no "8b ATTR_BUILDER slot: $out"
+  x8=$W/st8so; mkdir -p "$x8/pub"; rows8 "$(row nosuch 1 nixpkgs)"; S=$ATTR_BUILDER; for i in 1 2; do rs8 "$OG" "$HG"; touch -t 202601020000 "$x8/tick"; tk8 BUILDER_STATE=$x8; done; S=$S8B
+  [[ -s $x8/pub/${OG##*/} && $(sn8 settled) == 0 ]] && ok "NEG infra's unfixed diff (and main's script): a served dependency is never verified, its record stays" || no "8b ATTR_BUILDER settle: $out"
 else print "SKIP jobs by attr negative control: ATTR_BUILDER unset (not counted as a pass)"; fi
 rm -f "$W/fk/approve"
 
