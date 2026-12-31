@@ -370,6 +370,12 @@ let
       '' + args.build; };
       libkate = { nativeTools = map a64Tool args.nativeTools; };
       libdatrie = { nativeTools = map a64Tool args.nativeTools; };
+      # glib's meson looks up a test wrapper script and resolves its #!/bin/bash, a host program (gate L5), though the tests are off.
+      # x86's patchShebangs settles such lines; the aarch64 path does not run it.  Both glib builds (./a64r-pkgs.nix) come through here.
+      glib = { build = ''
+        f=.gitlab-ci/thorough-test-wrapper.sh; head -1 $f | grep -qx '#!/bin/bash' || { echo "FATAL: glib test wrapper #!" >&2; exit 1; }
+        sed -i '1s|.*|#!${a64.shell}|' $f
+      '' + args.build; };
       # cmake's lib''${LIB_SUFFIX}: lp64Fix turns lib/amd64 into lib, not this suffix, so the library went to lib/amd64 and the check's -L missed it
       libuecc = { build = rep1 "libuecc" "-DLIB_SUFFIX=/amd64" "-DLIB_SUFFIX=" args.build; };
       # libtomcrypt 1.18.2's tomcrypt_cfg.h detects x86/PPC/SPARC/S390 but not aarch64, and its endianness fallback reads
