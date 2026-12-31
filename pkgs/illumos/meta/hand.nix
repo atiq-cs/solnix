@@ -139,6 +139,12 @@ in
     homepage = "https://github.com/RazorfinOS-org/cosmonaut-installer";
   };
   libgusb = { homepage = "https://github.com/hughsie/libgusb"; license = licenses.lgpl21Plus; description = "GObject wrapper for libusb1"; };
+  emacs-pgtk = {
+    description = "Extensible, customizable GNU text editor, with a GTK 3 window on Wayland";
+    homepage = "https://www.gnu.org/software/emacs/";
+    license = licenses.gpl3Plus;
+    mainProgram = "emacs";
+  };
   # nixpkgs' own entries give these no description.
   dbacl = { description = "Digramic Bayesian text classifier"; };
   adwaita-icon-theme = { description = "GNOME's default icon theme"; };
