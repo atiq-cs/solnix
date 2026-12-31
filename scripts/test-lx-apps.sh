@@ -136,6 +136,14 @@ else
   fail "lx-app-helper.sh: the aptRepo source line is not written through stdin"
 fi
 
+# startupWMClass ties the running window to its entry; an app without it gets no such line. The entry's text is the derivation's
+# build script, so read it there.
+ENTRY='builtins.concatStringsSep "" (map (p: toString p.args) (builtins.filter (p: (p.name or "") == "solnix-lx-apps-desktop") c.environment.systemPackages))'
+want "startupWMClass is written to the entry" 'StartupWMClass=org\.x' "$ENTRY" \
+  '{ solnix.lxApps.x = { command = [ "x" ]; desktopEntry.startupWMClass = "org.x"; }; }'
+want "no startupWMClass, no StartupWMClass line" '^false$' "builtins.match \".*StartupWMClass.*\" (builtins.replaceStrings [ \"\\n\" ] [ \" \" ] ($ENTRY)) != null" \
+  '{ solnix.lxApps.x = { command = [ "x" ]; }; }'
+
 # debUrl and aptRepo are mutually exclusive install sources (one command app, one source): the assertion must fire.
 BOTH='solnix.lxApps.x = { command = [ "x" ]; packages = [ "x" ]; debUrl = "https://e/x.deb"; aptRepo = { sourcesLine = "deb https://e/ s/"; keyUrl = "https://e/k"; keyFingerprint = "1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A"; }; }; solnix.lxAppsZone.users = [ "u" ]; users.users.u = { uid = 1000; createHome = false; }'
 want "debUrl excludes aptRepo (assertion present and false)" 'at most one of' \

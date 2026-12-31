@@ -115,6 +115,12 @@ let
           ''; };
         iconSize = lib.mkOption { type = t.str; default = "256x256";
           description = "The hicolor size directory for a raster `iconFile` (ignored for .svg, which goes to scalable)."; };
+        startupWMClass = lib.mkOption { type = t.nullOr t.str; default = null; example = "org.telegram";
+          description = ''
+            The Wayland app id of the app's window (the entry's StartupWMClass). The entry's file is named after the
+            attribute, so without this COSMIC finds no entry for the window and shows a generic icon while the app
+            runs. The session log names the id it missed: "could not find desktop entry for app id=".
+          ''; };
         categories = lib.mkOption { type = t.listOf t.str; default = [ "Utility" ]; description = "freedesktop Categories."; };
         mimeTypes = lib.mkOption { type = t.listOf t.str; default = [ ]; description = "MimeType entries."; };
       };
@@ -179,7 +185,7 @@ let
     Exec=${launcher}/bin/solnix-lx-app ${n} %U
     Icon=${a.desktopEntry.icon}
     Categories=${lib.concatMapStrings (c: c + ";") a.desktopEntry.categories}
-    ${lib.optionalString (a.desktopEntry.mimeTypes != [ ]) "MimeType=${lib.concatMapStrings (m: m + ";") a.desktopEntry.mimeTypes}\n"}Terminal=false
+    ${lib.optionalString (a.desktopEntry.startupWMClass != null) "StartupWMClass=${a.desktopEntry.startupWMClass}\n"}${lib.optionalString (a.desktopEntry.mimeTypes != [ ]) "MimeType=${lib.concatMapStrings (m: m + ";") a.desktopEntry.mimeTypes}\n"}Terminal=false
     X-solnix-Generated=solnix.lxApps
     EOF
   '' + lib.optionalString (a.desktopEntry.iconFile != null) ''
