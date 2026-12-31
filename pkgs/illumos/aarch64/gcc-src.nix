@@ -57,6 +57,7 @@ let
   inherit system gate stage0 gccSrc gmpSrc mpfrSrc mpcSrc version rev tflags tools bash m4 gengtypeLex seedLib;
   CXXFILT = cxxfilt;
   pathGate = ../path-gate.sh;
+  configSite = ../config.site;       # the host-state configure answers, pinned (./gcc-src-build.sh)
   libcDir = "${libcSlice}/lib";
   ldBin = "${ld}/usr/bin/ld";
   SOURCE_DATE_EPOCH = "315532800";  # as NixOS stdenv (repro2 fix 2)
