@@ -38,4 +38,6 @@ run "no shared home: the BE's own files are its own" 0 "./home ./home/a ./home/a
 run "a dataset is mounted over it: refused, nothing moved" 1 "./home ./home/a ./home/a/f " rpool/home "$H" /home/a/f
 run "an earlier copy is not overwritten" 1 "./home ./home.found-by-solnix-2 ./home.found-by-solnix-2/b ./home/a ./home/a/f " \
   $B "$H" /home/a/f /home.found-by-solnix-2/b
+printf '#!/bin/sh\necho "rmdir: busy" >&2; exit 1\n' > "$T/bin/rmdir"; chmod +x "$T/bin/rmdir"
+run "a directory that cannot be removed: refused" 1 "./home ./home/a " $B "$H" /home/a/
 exit $bad

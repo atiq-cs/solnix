@@ -812,7 +812,8 @@ if [ -z "${SOLNIX_LIVE:-}" ]; then
     [ "$(df -k "$ROOT$_m" | awk 'NR==2 {print $1}')" = "$POOL/ROOT/$BE" ] \
       || die "this BE holds files under $_m, and a dataset mounted there hides them: unmount it and run this again"
     if [ -z "$(find "$ROOT$_m" ! -type d -print | head -1)" ]; then
-      find "$ROOT$_m" -depth -type d -exec rmdir {} \; || die "cannot remove the empty directories in $_m"
+      find "$ROOT$_m" -depth -type d -exec rmdir {} \;
+      [ ! -d "$ROOT$_m" ] || die "cannot remove the empty directories in $_m"   # find is silent about a failed -exec
     else
       _to="$_m.found-by-$BE"
       [ ! -e "$ROOT$_to" ] && mv "$ROOT$_m" "$ROOT$_to" || die "cannot move $_m to $_to in this BE"
