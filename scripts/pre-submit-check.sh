@@ -110,7 +110,7 @@ for p in "$@"; do
   else nostamp=""
     case "$d" in /nix/store/*.drv)
       outs=$(nix-store -q --outputs "$d" | tr '\n' ' ')
-      if nix-store --realise --check "$d" > "$T/check" 2>&1; then step check "PASS (SAME: $outs)"
+      if nix-store --realise --check "$d" 2> "$T/check" > /dev/null; then step check "PASS (SAME: $outs)"
       else step check "FAIL ($(grep -m1 -iE 'differ|may not be deterministic|error' "$T/check" | cut -c1-160))"; why="$why --check;"; fi ;;
     *) step check "FAIL (no deriver)"; why="$why no deriver;" ;; esac
   fi
@@ -124,7 +124,16 @@ for p in "$@"; do
   # has the log at all (1: "not available", never built here); an EMPTY log of a build that ran here is a log: a builder that
   # prints nothing (gtk-build-tools: mkdir + ln -s) has no configure, cmake or meson output for the L-rules to find.
   if [ -n "$d" ] && nix log "$d" > "$T/log" 2>/dev/null; then
-    "$py" "$here/gate-checks.py" log "$p" "$T/log" "$d" > "$T/logc" 2>&1 && step log "PASS $(tail -1 "$T/logc" | sed 's/^PASS [^ ]* //')" \
+    # nix empties a derivation's log when any build of it starts, so a build beside this one (another output's --check) leaves nothing
+    # here, or half: gcc's out passed on 0 lines (2026-12-31).  What step 3's --check printed is this run's own, so it is judged too.
+    [ -n "$nostamp" ] || grep -vE "^(checking outputs of '|warning: you did not specify '--add-root')" "$T/check" >> "$T/log"
+    # neither has a line: true of a builder that only links files, never of one that configures
+    if ! grep -q . "$T/log" && nix derivation show "$d" 2>/dev/null | "$py" -c 'import json, os, re, sys
+j = json.load(sys.stdin); a = [x for d in j.get("derivations", j).values() for x in d["args"]]
+a += [open(x, errors="replace").read() for x in a if x.startswith("/nix/store/") and os.path.isfile(x)]
+sys.exit(not re.search(r"/configure\b|\b(cmake|meson) +(-|setup|\.)", "\n".join(a)))'; then
+      echo "FAIL L0-empty-log $p: no line of the build was seen, and its builder configures"; false
+    else "$py" "$here/gate-checks.py" log "$p" "$T/log" "$d"; fi > "$T/logc" 2>&1 && step log "PASS $(tail -1 "$T/logc" | sed 's/^PASS [^ ]* //')" \
       || { step log FAIL; grep '^FAIL L' "$T/logc" | head -6 | cut -c1-260 | sed 's/^/    /'; why="$why build log;"; }
     grep '^EXEMPT' "$T/logc" | cut -c1-400 | sed 's/^/    /'
   else step log "FAIL (no build log for $d here: pre-submit runs on the host that built it)"; why="$why no build log;"; fi
