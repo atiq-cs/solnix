@@ -12,7 +12,7 @@ ON='{ solnix.installer.gui.enable = true; }'
 LIVE='{ solnix.installer.gui = { enable = true; fromMediaStore = true; }; }'
 grant='builtins.filter (l: builtins.substring 0 16 l == "solnix Installer") c.solnix.execAttr'
 got=$(ev "map (l: builtins.elemAt (builtins.split \":\" l) 10) ($grant)" "$ON")
-chk "the grant names solnix-install and reboot only" "$got" '["/nix/store/'"$(ev 'builtins.substring 11 32 "${c.system.build.solnixInstall}"' "$ON" | tr -d '"')"'-solnix-install","/usr/sbin/reboot"]'
+chk "the grant names solnix-install and reboot only" "$got" '["/nix/store/'"$(ev 'builtins.substring 11 32 "${c.system.build.solnixInstall}"' "$ON" | tr -d '"')"'-solnix-install","'"$(ev '"${(f.lib.mkPkgs { }).solnix.world}"' "$ON" | tr -d '"')"'/usr/sbin/reboot"]'
 chk "the grant is uid=0;gid=0" "$(ev "map (l: builtins.elemAt (builtins.split \":\" l) 12) ($grant)" "$ON")" '["uid=0;gid=0","uid=0;gid=0"]'
 chk "the daemon runs as cosmonaut" "$(ev '[ c.smf.services.cosmonaut-installer.user c.smf.services.cosmonaut-installer.enable ]' "$ON")" '["cosmonaut",true]'
 chk "only cosmonaut holds the profile" "$(ev 'builtins.attrNames (builtins.removeAttrs c.users.users (builtins.filter (n: !(builtins.elem "solnix Installer" c.users.users.${n}.profiles)) (builtins.attrNames c.users.users)))' "$ON")" '["cosmonaut"]'

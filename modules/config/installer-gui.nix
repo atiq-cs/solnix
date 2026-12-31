@@ -18,6 +18,9 @@ let
   # string, it stays out of the ramdisk closure, which has no room for it.
   pkg = if cfg.fromMediaStore then builtins.unsafeDiscardStringContext "${cfg.package}" else cfg.package;
   install = "${config.system.build.solnixInstall}";
+  # pfexec looks the command up by its resolved path, and /usr/sbin is a link into the store: a grant for
+  # /usr/sbin/reboot never matched, and the installer's restart button did nothing.
+  reboot = "${pkgs.solnix.world}/usr/sbin/reboot";
   generateConfig = config.system.build.solnixGenerateConfig;
   profile = "solnix Installer";
   user = "cosmonaut";
@@ -79,7 +82,7 @@ in
     # pfexec reads /etc/security/exec_attr itself (solnix-apps.nix), so the two lines go there.
     solnix.execAttr = [
       "${profile}:solaris:cmd:::${install}:uid=0;gid=0"
-      "${profile}:solaris:cmd:::/usr/sbin/reboot:uid=0;gid=0"
+      "${profile}:solaris:cmd:::${reboot}:uid=0;gid=0"
     ];
 
     smf.services = {
