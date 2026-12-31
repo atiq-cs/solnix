@@ -1,7 +1,7 @@
 #!/bin/sh
-# test-nix-escape.sh: can a build or an expression make nix write where it should not?
-# Regression check for pkgs/illumos/nix-illumos-patches/224/0018 (CVE-2026-39860, a fixed-output build)
-# and 0019 (CVE-2026-110449, genList).
+# test-nix-escape.sh: can a build, an archive or an expression make nix write where it should not?
+# Regression check for pkgs/illumos/nix-illumos-patches/224/0018 (CVE-2026-39860, a fixed-output build),
+# 0019 (CVE-2026-110449, genList) and 0020 (GHSA-gr92-w2r5-qw5p, a tar with absolute member names).
 # Runs the nix in $NIX_BIN (default: the one on PATH) on a private store under /var/tmp, and removes it.
 #
 #   sh scripts/test-nix-escape.sh        # exits 0 on pass, 1 on any FAIL
@@ -36,6 +36,15 @@ P=$(fod plain "echo payload > \$out") && [ "$(cat "$P")" = payload ] && ok "an o
 	|| no "an ordinary fixed output failed: $(tail -1 "$T/err")"
 fod wrong "echo other > \$out" > /dev/null; grep "hash mismatch" "$T/err" > /dev/null && ok "NEG a wrong hash is refused" \
 	|| no "a wrong hash was not refused"
+
+# An archive member named by an absolute path, beside two ordinary ones (nix drops a lone top directory).
+mkdir "$T/pkg" && echo inside > "$T/pkg/file" && echo inside > "$T/top" && echo outside > "$T/member"
+(cd "$T" && tar cPf "$T/abs.tar" pkg top "$T/member") && rm "$T/member"
+tar tPf "$T/abs.tar" | grep "^$T/member" > /dev/null || no "the test archive has no absolute member: the next case proves nothing"
+nix-prefetch-url --unpack --name abs "file://$T/abs.tar" > "$T/err" 2>&1; rc=$?
+[ ! -e "$T/member" ] && ok "an absolute archive member stays inside" || no "an archive wrote outside its unpack directory"
+[ $rc -eq 0 ] && ls "$T"/store/*-abs/pkg/file > /dev/null 2>&1 && ok "NEG the archive unpacks" \
+	|| no "the archive did not unpack: $(tail -1 "$T/err")"
 
 # 2^61 pointers are 2^64 bytes, which is 0.
 out=$(nix-instantiate --eval -E 'builtins.length (builtins.genList (x: x) 2305843009213693952)' 2>&1)

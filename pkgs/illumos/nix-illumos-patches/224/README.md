@@ -13,8 +13,8 @@ feature-detects statvfs/pipe2/xattr, so the 2.3.16 hazard list collapses to
 these seven; 0008 adds the solnix: scheme, 0009 build users, 0010-0011 upstream's
 fix for untrusted repair requests (GHSA-jwvx-xq5j-gc56), 0012-0013 the
 builtin:fetchurl hangs after fork, 0014-0015 upstream's NAR parser and
-daemon hardening (GHSA-vh5x-56v6-4368), and 0018-0019 upstream's fixes for
-CVE-2026-39860 and CVE-2026-110449.
+daemon hardening (GHSA-vh5x-56v6-4368), and 0018-0020 upstream's fixes for
+CVE-2026-39860, CVE-2026-110449 and GHSA-gr92-w2r5-qw5p.
 
 | # | file | what / why |
 |---|------|------------|
@@ -37,6 +37,7 @@ CVE-2026-39860 and CVE-2026-110449.
 | 0017 | `src/libstore/gc.cc` | no `lsof` run for GC roots under `__sun` (the `/proc` walk covers it); every collection printed `error: executing 'lsof'`. Same as `../234/0016` |
 | 0018 | `src/libstore/unix/build/local-derivation-goal.cc` | NOT an illumos fix: backport of upstream 716dba66 (2.28.6). The daemon copied a fixed-output result to `$out.tmp`, which the build could create first as a symlink, and so overwrote any file as root. It needs no sandbox, so it worked here. The copy now goes to a private directory in the store (CVE-2026-39860). `scripts/test-nix-escape.sh` checks it and 0019 |
 | 0019 | `src/libexpr/eval.cc`, `attr-set.cc`, `eval-inline.hh` | NOT an illumos fix: backport of upstream f54d012f (2.28.8). A list or attribute set whose size in bytes overflows is refused, so `builtins.genList` with a huge length no longer gets a buffer that is too small (CVE-2026-110449) |
+| 0020 | `src/libutil/tarfile.cc` | NOT an illumos fix: backport of upstream cf7b3818 (2.28.8). An archive member or hard link target with an absolute name was unpacked at that name, outside the unpack directory (`nix-prefetch-url --unpack`, `nix store prefetch-file --unpack`, builtin:unpack-channel); the leading slash is dropped now (GHSA-gr92-w2r5-qw5p). `scripts/test-nix-escape.sh` checks it |
 
 Patch 0003 is the re-forward-port of the 2.3.16 patch-0002 (the pty code moved
 from `build.cc` to `local-derivation-goal.cc`). Patch 0004 is new to the modern
