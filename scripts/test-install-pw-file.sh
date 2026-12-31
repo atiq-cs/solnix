@@ -85,6 +85,14 @@ sed -e "s#/dev/rdsk/#$W/dev/rdsk/#g" -e "s#/tmp/.solnix-media-disk#$W/media-disk
 ( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/elig.out" 2>&1
 ( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; list_disks ) > "$W/list.out" 2>&1
 chk "eligible: root disk and install medium excluded" '[ "$(tr "\n" " " < "$W/elig.out")" = "c1t0d0 c2t0d0 c3t0d0 " ]'
+# An optical drive's p0 is a link to a cdrom@ node; as a plain disk node (NEG) the same name is listed.
+ln -s ../../devices/pci@0,0/cdrom@2,0:q,raw "$W/dev/rdsk/c7t0d0p0" 2>/dev/null; mkdir -p "$W/devices/pci@0,0"; : > "$W/devices/pci@0,0/cdrom@2,0:q,raw"; : > "$W/devices/pci@0,0/disk@2,0:q,raw"
+( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/eligcd.out" 2>&1
+chk "an optical drive is not offered" '! grep -qx c7t0d0 "$W/eligcd.out" && grep -qx c1t0d0 "$W/eligcd.out"'
+ln -sf ../../devices/pci@0,0/disk@2,0:q,raw "$W/dev/rdsk/c7t0d0p0"
+( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/eligcd2.out" 2>&1
+chk "NEG the same name as a disk is offered" 'grep -qx c7t0d0 "$W/eligcd2.out"'
+rm -f "$W/dev/rdsk/c7t0d0p0"
 # NEG: without solnix-live's record the relabelled stick is offered as a target.
 : > "$W/media-disk"
 ( PATH="$W/bin:$PATH"; ROOTPOOL=rpool; . "$W/disks-fake.sh"; eligible_disks ) > "$W/elig2.out" 2>&1
