@@ -3,7 +3,7 @@
 # targets (jansson and oniguruma: the cross-arch jobs from the served sparcv9 rows, same source and sha256). Store-only builds
 # (nativeTools = NixOS nativeBuildInputs + config.site), shared libraries as nixpkgs builds them, each with an in-build check that links
 # and runs it. Sources pinned by sha256 (libogg and libzip equal to nixpkgs' flat hash; GitHub tag tarballs have no upstream signature).
-{ base, mkSrcPkg, world, zlib, openssl, ncurses, chk, gnulibFix, hostTools, cmake, perl, ... }:
+{ base, mkSrcPkg, world, zlib, openssl, ncurses, chk, gnulibFix, hostTools, cmake, gnupatch, perl, ... }:
 let
   gh = repo: tag: sha256: { url = "https://codeload.github.com/${repo}/tar.gz/refs/tags/${tag}"; inherit sha256; };
   # cmake projects: the store cmake, store prefixes only (as c-recipes2.nix)
@@ -338,12 +338,14 @@ printf("c-ares %s\n", ares_version(NULL)); ares_destroy(c); ares_library_cleanup
   };
 
   # libssh2 (BSD-3-Clause): the SSH2 client library (curl's sftp/scp, libgit2). autotools, OpenSSL + zlib.
+  # ../patches/libssh2: nixpkgs' eleven patches for ten CVEs that no release fixes yet, in its order (0005 is for 0002).
   libssh2 = mkSrcPkg {
     pname = "libssh2"; version = "1.11.1";
     src = { url = "https://www.libssh2.org/download/libssh2-1.11.1.tar.gz";
             sha256 = "d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7"; };
-    deps = [ world openssl zlib ]; nativeTools = hostTools;
+    deps = [ world openssl zlib ]; nativeTools = [ gnupatch ] ++ hostTools;
     build = ''
+      for p in ${../patches/libssh2}/0*.patch; do patch -p1 --fuzz=0 < "$p"; done
       ./configure --prefix="$out" --libdir="$out/lib/amd64" --disable-static --with-crypto=openssl --with-libssl-prefix=${openssl} \
         --with-libz --disable-examples-build --disable-tests
       gmake -j8; gmake install
