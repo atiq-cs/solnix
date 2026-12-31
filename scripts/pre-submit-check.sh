@@ -72,9 +72,19 @@ else ev="host without /usr/gnu ($(uname -n)): only store tools exist here, so th
 if [ -n "$eva" ]; then
   # the anchor: c on b (our own clone: nix's ?ref= is not checked against ?rev=), and the attr's out at c
   fl=${GATE_FLAKE:-git+https://git.solnix.io/solnix.git}; fl=${fl%%\?*}
-  { git clone -q --bare --filter=blob:none "${fl#git+}" "$T/g.git" && git -C "$T/g.git" merge-base --is-ancestor "$ec" "refs/heads/$eb"; } > "$T/git" 2>&1 &&
-    eo=$(nix eval --raw "$fl?ref=$eb&rev=$ec#packages.$es.\"$ea\".outPath" 2> "$T/eval") ||	# one key, quoted (as evattr, infra)
-    { echo "pre-submit: $ec is not on $eb, or packages.$es.$ea does not evaluate there: $(tail -1 "$T/git" "$T/eval" 2>/dev/null | grep -v '^==' | tail -1)"; exit 1; }
+  # Three tries: a forge drops a clone now and then ("expected flush after ref listing", codeberg, 2026-12-31), which says nothing of
+  # the out.  merge-base answering 1 is a verdict (the commit is not on the branch), so it is never asked again.
+  eo=""; anchorerr() { tail -1 "$T/git" "$T/eval" 2>/dev/null | grep -v '^==' | grep . | tail -1; }
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || { echo "pre-submit: try $((try - 1)) of 3 at the eval anchor failed: $(anchorerr)"; sleep "${GATE_RETRY_WAIT:-10}"; }
+    : > "$T/eval"; g=$T/g$try.git
+    git clone -q --bare --filter=blob:none "${fl#git+}" "$g" > "$T/git" 2>&1 || continue
+    git -C "$g" merge-base --is-ancestor "$ec" "refs/heads/$eb" > "$T/git" 2>&1; r=$?
+    [ "$r" = 1 ] && break
+    [ "$r" = 0 ] && eo=$(nix eval --raw "$fl?ref=$eb&rev=$ec#packages.$es.\"$ea\".outPath" 2> "$T/eval") && break	# one key, quoted (as evattr, infra)
+    eo=""
+  done
+  [ -n "$eo" ] || { echo "pre-submit: $ec is not on $eb, or packages.$es.$ea does not evaluate there: $(anchorerr)"; exit 1; }
   echo "pre-submit: eval anchor $ea at $eb $ec = $eo"
 fi
 echo "pre-submit: authority $authority; $(wc -l < "$T/outs" | tr -d ' ') out rows; drv gate $mode"

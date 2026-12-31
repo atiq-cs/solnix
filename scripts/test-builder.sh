@@ -838,6 +838,19 @@ o8=$(ps8 --eval evin x86_64-solaris "$M1" main "$EVIN"); r=$?
 EVOFFM=$(pe8 main "$W5" evoff); o8=$(ps8 --eval evoff x86_64-solaris "$W5" main "$EVOFF"); r=$?
 (( r == 1 )) && print -r -- "$o8" | grep -q "is not on main" &&
   ok "NEG pre-submit --eval: an off-branch commit FAILs the anchor (nix itself evaluates ?ref=main&rev=<wave5 commit> to ${EVOFFM:-nothing}$([[ $EVOFFM == "$EVOFF" ]] && print ': the same out'))" || no "pre-submit off-branch: rc=$r EVOFFM=$EVOFFM $o8"
+# the anchor's clone, dropped by the forge: $W/gd/git fails the first $(<$W/gd/n) clones as codeberg did; everything else is the real git
+mkdir -p "$W/gd"; { print '#!/bin/sh'; print "case \"\$1\" in clone) n=\$(cat $W/gd/n); echo x >> $W/gd/calls; [ \"\$n\" -gt 0 ] && { echo \$((n - 1)) > $W/gd/n; echo 'fatal: expected flush after ref listing' >&2; exit 128; };; esac"
+  print "exec $(whence -p git) \"\$@\""; } > "$W/gd/git"; chmod +x "$W/gd/git"
+gd8() { print "$1" > "$W/gd/n"; : > "$W/gd/calls"; shift	# gd8 <drops> <pre-submit args>: $o8, $r, and $n8 = the clones it tried
+  o8=$( ( export GATE_STAMP_DIR=$W/st8pg GATE_PYTHON=$GP GATE_GREP_DIR=$W/gd:$GG GATE_CACHE=$HC GATE_FLAKE="git+file://$R3?ref=main" GATE_RETRY_WAIT=0; bash "$W/gates/scripts/pre-submit-check.sh" "$@" ) 2>&1 ); r=$?
+  n8=$(wc -l < "$W/gd/calls" | tr -d ' '); }
+gd8 2 --eval evin x86_64-solaris "$M1" main "$EVIN"
+[[ $n8 == 3 ]] && print -r -- "$o8" | grep -q '^  eval: PASS' && [[ $(print -r -- "$o8" | grep -c 'of 3 at the eval anchor failed: fatal: expected flush') == 2 ]] &&
+  ok "pre-submit --eval: two dropped clones, the third works: the anchor PASSes, each drop is printed" || no "pre-submit retry: rc=$r clones=$n8 $o8"
+gd8 9 --eval evin x86_64-solaris "$M1" main "$EVIN"
+(( r == 1 )) && [[ $n8 == 3 ]] && print -r -- "$o8" | grep -q 'does not evaluate there: fatal: expected flush' && ok "NEG pre-submit --eval: every clone dropped: three tries, then the failure" || no "pre-submit retry 9: rc=$r clones=$n8 $o8"
+gd8 0 --eval evoff x86_64-solaris "$W5" main "$EVOFF"
+(( r == 1 )) && [[ $n8 == 1 ]] && print -r -- "$o8" | grep -q 'is not on main' && ok "NEG pre-submit --eval: a good clone without the commit: one try, FAIL" || no "pre-submit retry off-branch: rc=$r clones=$n8 $o8"
 o8=$(ps8 --eval evoff x86_64-solaris "$W5" wave5 "$EVOFF"); r=$?
 (( r == 2 )) && print -r -- "$o8" | grep -q "not main, 26.11 or wave6" && ok "NEG pre-submit --eval: branch wave5 refused (allow-list main, 26.11, wave6)" || no "pre-submit wave5: rc=$r $o8"
 o8=$(ps8 --eval evok x86_64-solaris "$M1" main "$(po7 pubok)"); r=$?
