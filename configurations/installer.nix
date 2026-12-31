@@ -244,6 +244,11 @@ in
   # <nixpkgs> and <solnix> through the flake registry instead, as NixOS's nixpkgs.flake.setNixPath default
   # (nixpkgs=flake:nixpkgs): the edition's source, fetched on first use, with no copy in the image.
   nix.nixPath = [ "nixpkgs=flake:nixpkgs" "solnix=flake:solnix" ];
+  # The registry's default is a store copy of the tree, the copy kept out above, so name this revision on the git host.
+  nix.registry = lib.genAttrs [ "solnix" "nixpkgs" ] (_: {
+    to = { type = "git"; url = "https://git.solnix.io/solnix.git"; ref = "main"; }
+      // lib.optionalAttrs (config.solnix.revision != null) { rev = config.solnix.revision; };
+  });
 
   # No automatic GC on the media. The ramdisk runs with ~44 MB free, below the
   # 128 MB min-free first-boot-defaults.nix sets, so the first nix command at boot

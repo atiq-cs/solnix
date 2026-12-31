@@ -10,7 +10,7 @@
 # optimization, not needed for a working cloud image, so a public AMI ships with
 # the boot-safe 1500 MTU and no self-reboot. (This is the only delta vs base.)
 
-{ lib, ... }:
+{ config, lib, ... }:
 
 {
   imports = [ ./base.nix ];
@@ -28,6 +28,11 @@
   # <nixpkgs> and <solnix> through the flake registry instead, as NixOS's nixpkgs.flake.setNixPath default
   # (nixpkgs=flake:nixpkgs): the edition's source, fetched on first use, with no copy in the image.
   nix.nixPath = [ "nixpkgs=flake:nixpkgs" "solnix=flake:solnix" ];
+  # The registry's default is a store copy of the tree, the copy kept out above, so name this revision on the git host.
+  nix.registry = lib.genAttrs [ "solnix" "nixpkgs" ] (_: {
+    to = { type = "git"; url = "https://git.solnix.io/solnix.git"; ref = "main"; }
+      // lib.optionalAttrs (config.solnix.revision != null) { rev = config.solnix.revision; };
+  });
 
   # MTU self-raise + reboot: OFF for cloud images (reboot-loop hazard above).
   solnix.mtu.enable = false;
