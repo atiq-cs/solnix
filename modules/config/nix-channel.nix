@@ -24,16 +24,17 @@ let
   cfg = config.nix;
 
   # The package-set expression: this tree's default.nix (import <solnix> {} =
-  # pkgs.solnix), copied with only what pkgs/illumos reads at evaluation time.
+  # pkgs.solnix) and its flake.nix (the registry's type = "path" entry is read as a
+  # flake), copied with only what evaluating a package or a system reads.
+  # scripts/test-channel-source.sh checks that every package evaluates from the copy.
   # builtins.path, so it is a content-addressed source like NixOS's pinned
   # nixpkgs.flake.source, not a build.
   root = ../..;
   # docs/: only the two registry tables pkgs/illumos reads (cached.nix, starter.nix);
   # the rest of docs/registry is audit output (tens of MB) nothing evaluates.
-  # scripts/: only what pkgs/illumos imports (../../scripts/...).
+  # src/: all but the RISC-V port, which only flake.nix's Linux cross builds read.
   keepDocs = [ "registry" "registry/arch-manifest.tsv" "registry/real-derivations.tsv" ];
-  keepScripts = [ "patches" "oi-cc-wrapper.sh" "oi-closure.sh" "oi-gate-slices.sh"
-                  "oi-smf-gates.sh" "oi-world-slices.sh" "gate-c-hello.sh" ];
+  dropSrc = [ "riscv" "riscv-port" ];
   # The install-root flake, on the git host, at the SUPPORTED EDITION branch. This
   # is the reference a human reads and `nix flake update` advances to, and the
   # fallback the registry uses when the generation's source copy is not known
@@ -61,10 +62,11 @@ let
           parts = lib.splitString "/" rel;
           top = builtins.head parts;
           rest = lib.concatStringsSep "/" (builtins.tail parts);
-      in if builtins.length parts == 1 then builtins.elem top [ "default.nix" "lib" "pkgs" "scripts" "docs" ]
+          tops = [ "default.nix" "flake.nix" "flake.lock" "lib" "pkgs" "modules" "configurations" "scripts" "src" "docs" ];
+      in if builtins.length parts == 1 then builtins.elem top tops
          else if top == "docs" then builtins.elem rest keepDocs
-         else if top == "scripts" then builtins.elem (builtins.head (builtins.tail parts)) keepScripts
-         else builtins.elem top [ "lib" "pkgs" ];
+         else if top == "src" then !(builtins.elem (builtins.elemAt parts 1) dropSrc)
+         else true;
   };
   # the derivation nix-env installs into root's channels profile: one directory
   # per channel name, holding the expression (<profile>/<name>/default.nix).

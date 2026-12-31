@@ -3,11 +3,11 @@
 # nix-channel.nix), and the root channel subscription unpacks the same tree:
 #   nix-env -iA solnix.htop        nix-build '<solnix>' -A tmux
 #   nix-env -f '<nixpkgs>' -iA htop        nix-shell -p htop
-# The arguments nixpkgs takes (system, config, overlays) are accepted and ignored:
-# these packages build only for x86_64-solaris, from solnix's own sources.
-{ ... }:
+# Of the arguments nixpkgs takes, config and overlays are accepted and ignored. system is this machine's, as in nixpkgs;
+# anything but aarch64-solaris gets the x86_64-solaris set, so the tree still evaluates on Linux.
+{ system ? builtins.currentSystem or "x86_64-solaris", ... }:
 let
-  solnix = (import ./lib/host-pkgs.nix { }).solnix;
+  solnix = (import ./lib/host-pkgs.nix { system = if system == "aarch64-solaris" then system else "x86_64-solaris"; }).solnix;
 
   # nix-env installs a package's meta.outputsToInstall, or every output when it has none.
   # solnix packages carry no meta, so nix-env would also fetch (or build) each -debug
