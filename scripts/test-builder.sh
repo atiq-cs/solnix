@@ -765,6 +765,8 @@ cat > "$W/f8.tmpl" <<'F8'
     evvote = e "evvote" "evvote" "1" "echo evvote-@TAG@ > $out" { };
     evbump = e "evbump" "evbump" "@BV@" "echo bump@BV@ > $out" { };
     evnover = e "evnover" "evnover" "" "echo nover > $out" { };	# no version, as kernelNd
+    evlog = e "evlog" "evlog" "1" "echo 'checking for working iconv... yes'; echo log > $out" { }; evloq = e "evloq" "evloq" "1" "" { args = [ "-c" "echo quiet > $out" ]; };
+    evloc = e "evloc" "evloc" "1" "" { args = [ "-c" "echo quiet > $out; exit 0; ./configure" ]; }; evlom = e "evlom" "evlom" "1" "" { args = [ "-c" "echo quiet > $out" ]; tools = "/x/cmake-4/bin:/x/meson-1/bin"; };
     evpin = e "evpin" "evpin" "1" "echo pin > $out" { };
     evcap = e "evcap" "evcap" "1" "echo cap > $out" { };
     evcap2 = e "evcap2" "evcap2" "1" "echo cap2 > $out" { };
@@ -844,6 +846,15 @@ mkdir -p "$W/gd"; { print '#!/bin/sh'; print "case \"\$1\" in clone) n=\$(cat $W
 gd8() { print "$1" > "$W/gd/n"; : > "$W/gd/calls"; shift	# gd8 <drops> <pre-submit args>: $o8, $r, and $n8 = the clones it tried
   o8=$( ( export GATE_STAMP_DIR=$W/st8pg GATE_PYTHON=$GP GATE_GREP_DIR=$W/gd:$GG GATE_CACHE=$HC GATE_FLAKE="git+file://$R3?ref=main" GATE_RETRY_WAIT=0; bash "$W/gates/scripts/pre-submit-check.sh" "$@" ) 2>&1 ); r=$?
   n8=$(wc -l < "$W/gd/calls" | tr -d ' '); }
+# the build log while another build of the drv runs: `nix log` answers rc 0 and nothing (NOLOG=1), as gcc's out met it
+mkdir -p "$W/nl"; { print '#!/bin/sh'; print '[ "$1 $NOLOG" = "log 1" ] && exit 0'; print "exec $(whence -p nix) \"\$@\""; } > "$W/nl/nix"; chmod +x "$W/nl/nix"
+nl8() { o8=$( ( export NOLOG=$1 GATE_STAMP_DIR=$W/st8nl GATE_PYTHON=$GP GATE_GREP_DIR=$W/nl:$GG GATE_CACHE=$HC GATE_FLAKE="git+file://$R3?ref=main"; bash "$W/gates/scripts/pre-submit-check.sh" --eval "$2" x86_64-solaris "$M1" main "$(pe8 main "$M1" "$2")" ) 2>&1 ); r=$?; }
+for x in evlog evloq evloc evlom; do nix build --no-link "git+file://$R3?ref=main&rev=$M1#packages.x86_64-solaris.$x" >> "$W/fixture.log" 2>&1; done
+nl8 0 evlog; (( r == 1 )) && print -r -- "$o8" | grep -q '^  log: FAIL' && ok "NEG pre-submit: a host-state probe in the build log FAILs step log" || no "pre-submit log 0: rc=$r $o8"
+nl8 1 evlog; (( r == 1 )) && print -r -- "$o8" | grep -q '^  log: FAIL' && ok "NEG pre-submit: the same build with its log emptied by another build of it still FAILs (what --check printed is judged)" || no "pre-submit log 1: rc=$r $o8"
+nl8 1 evloq; print -r -- "$o8" | grep -q '^  log: PASS (log: 0 lines)' && ok "pre-submit: a builder that prints nothing passes step log" || no "pre-submit log quiet: rc=$r $o8"
+nl8 1 evlom; print -r -- "$o8" | grep -q '^  log: PASS (log: 0 lines)' && ok "pre-submit: a silent builder that only has cmake and meson among its inputs passes step log" || no "pre-submit log quiet meson: rc=$r $o8"
+nl8 1 evloc; (( r == 1 )) && print -r -- "$o8" | grep -q 'FAIL L0-empty-log' && ok "NEG pre-submit: no log line at all from a builder that configures FAILs step log" || no "pre-submit log empty configure: rc=$r $o8"
 gd8 2 --eval evin x86_64-solaris "$M1" main "$EVIN"
 [[ $n8 == 3 ]] && print -r -- "$o8" | grep -q '^  eval: PASS' && [[ $(print -r -- "$o8" | grep -c 'of 3 at the eval anchor failed: fatal: expected flush') == 2 ]] &&
   ok "pre-submit --eval: two dropped clones, the third works: the anchor PASSes, each drop is printed" || no "pre-submit retry: rc=$r clones=$n8 $o8"
