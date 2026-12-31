@@ -105,13 +105,20 @@ log "starting the desktop (log out to return to the console).  Black for a minut
 greetd=$!
 # cosmic-session restarts a compositor that dies, for ever, so a GPU it cannot drive leaves a black screen and no error
 # (measured with a card0 that is not a DRM device).  Twelve checks in a row without the same compositor process: give up.
+# greetd does not end its session with itself, and cosmic-session would go on opening the GPU: collect the session's
+# processes first, parents before children, and end those that are still there afterwards.
+tree() {   # never from an empty pid: pgrep -P "" lists the children of 0, 0 itself among them, and kill 0 is this script
+  [ "${1:-0}" -gt 1 ] || return 0
+  for _c in $(pgrep -P "$1"); do echo "$_c"; tree "$_c"; done
+}
 bad=0 last="" why="the desktop session ended"
 while kill -0 "$greetd" 2>/dev/null; do
   sleep 5
   comp=$(pgrep -x cosmic-comp | head -1)
   if [ -n "$comp" ] && [ "$comp" = "$last" ]; then bad=0; else bad=$((bad + 1)); fi
   last=$comp
-  [ "$bad" -lt 12 ] || { why="the desktop could not use this machine's screen"; kill "$greetd"; break; }
+  [ "$bad" -lt 12 ] || { why="the desktop could not use this machine's screen"; session=$(tree "$greetd"); kill "$greetd" $session 2>/dev/null
+    sleep 5; kill -9 $session 2>/dev/null; break; }
 done
 wait "$greetd"
 kill "$seatd" 2>/dev/null

@@ -16,7 +16,7 @@ setup() {   # setup <card yes|no> <free KB> <media yes|no> <copy ok|fail> <conso
   mk solnix-install "$([ "$3" = no ] || echo "echo 'media-store file:///ms?trusted=true';") echo 'scratch solnixscratch'"
   mk nix-store "echo nix-store \"\$@\" >> $W/calls; $([ "$4" = ok ] && echo 'exit 0' || echo 'exit 1')"
   mk who "$([ "$5" = no ] || echo "echo 'root     console      Dec 31 18:00'")"
-  mk pgrep "[ \"\$2\" = cosmic-comp ] || exit 1; case $COMP in up) echo 77 ;; dies) echo \$\$ ;; none) exit 1 ;; esac"
+  mk pgrep "[ \"\$1\" != -P ] || { [ ! -f $W/child ] || { cat $W/child; rm $W/child; }; exit 0; }; [ \"\$2\" = cosmic-comp ] || exit 1; case $COMP in up) echo 77 ;; dies) echo \$\$ ;; none) exit 1 ;; esac"
   mk greetd "echo greetd \"\$@\" >> $W/calls; trap 'echo greetd-term >> $W/calls; exit 0' TERM; [ $COMP != up ] && while :; do $SLEEP 0.05; done; $SLEEP 0.5; exit 0"
   for c in mdb zfs dumpadm sync seatd svcadm chvt; do mk $c "echo $c \"\$@\" >> $W/calls; exit 0"; done
   mk id "echo 0"; mk sleep "exec $SLEEP 0.02"
@@ -51,9 +51,10 @@ grep -q '^nix-store --realise --option substituters file:///ms?trusted=true --op
   && grep -q "^PATH=$W/pkg/bin:.*XDG_DATA_DIRS=$W/pkg/share:" "$W/run/session" && grep -qx 'exec /nix/store/dddd/bin/start-cosmic --in-login-shell' "$W/run/session" \
   && ok "installer daemon and autostart, programs and data on the session's paths" || bad "session files"
 for COMP in dies none; do
-  setup yes 9000000 yes ok no; run --service
+  setup yes 9000000 yes ok no; "$SLEEP" 60 & child=$!; echo $child > "$W/child"; run --service
+  kill -0 $child 2>/dev/null && { bad "watchdog, $COMP: the session outlived it"; kill $child; }
   [ "$rc" = 1 ] && grep -q '^greetd-term' "$W/calls" && grep -qx 'chvt 1' "$W/calls" && grep -q "could not use this machine's screen" "$W/issue" \
-    && ok "compositor '$COMP': the watchdog ends greetd and gives console 1 back" || bad "watchdog, $COMP"
+    && ok "compositor '$COMP': the watchdog ends greetd and its session, and gives console 1 back" || bad "watchdog, $COMP"
 done
 # BRE alternation is a GNU extension: illumos grep matches nothing with it (this script's GPU test once never matched).
 ! grep -v '^ *#' "$S" | grep -qF '\|' && ok 'no \| in a grep pattern' || bad 'BRE alternation'
