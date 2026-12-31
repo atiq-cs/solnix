@@ -1458,6 +1458,7 @@ if [ "${DO_PREPARE_MEDIA:-0}" = 1 ]; then
   setup_scratch
   [ -n "${MEDIA_STORE_MNT:-}" ] && echo "media-store $MEDIA_STORE_URL"
   zpool list -H -o name solnixscratch >/dev/null 2>&1 && echo "scratch solnixscratch"
+  trap - EXIT INT TERM   # cleanup() would export the scratch pool the caller asked for
   exit 0
 fi
 if [ "${DO_SSHD_NOW:-0}" = 1 ]; then
