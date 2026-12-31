@@ -783,14 +783,15 @@ if [ -d etc/system.alt ]; then
   done
 fi
 
-# 7c. Nothing in this BE under a shared dataset that `zfs mount -a` mounts without
-#     -O (/home, /export, ... : canmount=on, mountpoint not legacy/none, outside
-#     $POOL/ROOT). zfs mount refuses a non-empty directory, so a file left there makes
-#     filesystem/local fail to mount the real dataset at boot and the BE's stale copy
-#     shows instead (measured on the X1 Extreme Gen 5: a seeded <BE>/home/<user>). The -O datasets
-#     (<pool>/nix, <pool>/var/*) and the live root have no such problem. Checked on
-#     the BE dataset's own files (its .zfs snapshot), since on the running system the
-#     shared dataset may be mounted over the path and hide them.
+# 7c. Nothing in this BE under a shared dataset that is mounted with canmount=on (/home, /export, ...;
+#     mountpoint not legacy/none, outside $POOL/ROOT). What lies there is hidden once the dataset is
+#     mounted, and `zfs mount -a`, which is how a locked home is mounted after its key is loaded,
+#     refuses the directory. A BE gets such files when it once ran without its homes and something
+#     made them on the root (measured on the X1 Extreme Gen 5, and on a first boot), and every BE
+#     cloned from it has them too. A tree of directories only is removed; one that holds a file is moved
+#     whole beside the mountpoint, because it can be work saved while the real home was missing.
+#     Found on the BE dataset's own files (its .zfs snapshot), since on the running system the
+#     shared dataset may be mounted over the path and hide them; then they cannot be moved.
 if [ -z "${SOLNIX_LIVE:-}" ]; then
   _snap="install-be-shared-$$"
   zfs snapshot "$POOL/ROOT/$BE@$_snap" || die "cannot snapshot $POOL/ROOT/$BE to check shared mountpoints"
@@ -802,11 +803,23 @@ if [ -z "${SOLNIX_LIVE:-}" ]; then
       [ "$_c" = on ] || continue
       case "$_m" in legacy|none|-) continue ;; esac
       _m=${_m#"$_alt"}; [ -n "$_m" ] && [ "$_m" != / ] || continue
-      [ -d "$_sd$_m" ] && [ -n "$(ls -A "$_sd$_m" 2>/dev/null)" ] && echo "$_m ($_n)"
+      [ -d "$_sd$_m" ] && [ -n "$(ls -A "$_sd$_m" 2>/dev/null)" ] && echo "$_m"
     done)
   [ -d "$_sd" ] || { zfs destroy "$POOL/ROOT/$BE@$_snap"; die "BE snapshot $_sd not visible; cannot check shared mountpoints"; }
   zfs destroy "$POOL/ROOT/$BE@$_snap" || die "cannot destroy $POOL/ROOT/$BE@$_snap"
-  [ -z "$_shared_bad" ] || die "this BE holds files under shared dataset mountpoint(s), which zfs mount -a would refuse to mount over at boot: $_shared_bad"
+  for _m in $_shared_bad; do
+    [ -d "$ROOT$_m" ] || continue   # went with its parent
+    [ "$(df -k "$ROOT$_m" | awk 'NR==2 {print $1}')" = "$POOL/ROOT/$BE" ] \
+      || die "this BE holds files under $_m, and a dataset mounted there hides them: unmount it and run this again"
+    if [ -z "$(find "$ROOT$_m" ! -type d -print | head -1)" ]; then
+      find "$ROOT$_m" -depth -type d -exec rmdir {} \; || die "cannot remove the empty directories in $_m"
+    else
+      _to="$_m.found-by-$BE"
+      [ ! -e "$ROOT$_to" ] && mv "$ROOT$_m" "$ROOT$_to" || die "cannot move $_m to $_to in this BE"
+      say "NOTE: this BE had files of its own in $_m, hidden under the shared $_m. They are in $_to now."
+    fi
+    mkdir -p "$ROOT$_m" || die "mkdir $_m"
+  done
 fi
 
 # 8. console + boot archive.
