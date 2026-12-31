@@ -20,6 +20,7 @@ FONTS_CONF="@fontsConf@"
 SESSION="@startCosmic@"
 SEATD="@seatd@"
 GREETD="@greetd@"
+CHVT="@chvt@"
 INSTALLER="@installer@"
 CARD=/dev/dri/card0
 RUN=/var/run/solnix-gui
@@ -31,7 +32,7 @@ mode="${1:-}"
 log() { echo "[gui] $*"; echo "$(date -u +%FT%TZ) $*" >> "$LOG"; }
 back() {
   log "$*"
-  log "The graphical installer is not running.  Text installer: log in as root here and run solnix-install"
+  log "The graphical installer is not running.  Text installer: press Enter, log in as root, run solnix-install"
   # ttymon prints /etc/issue above each console login prompt.
   [ "$mode" != --service ] || printf '\n  No graphical installer: %s\n  Log in as root and run:  solnix-install\n\n' "$1" >> /etc/issue
   exit 1
@@ -72,6 +73,8 @@ if [ "$mode" = --service ] && who | grep -w console >/dev/null; then
   back "someone is logged in on the console; start it with: solnix-gui-start"
 fi
 mkdir -p "$RUN/xdg/autostart"
+# Where Xwayland's and libICE's sockets go; the compositor makes neither (desktop-cosmic-config.nix, greetd).
+mkdir -p /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix
 printf '[Desktop Entry]\nType=Application\nName=Install solnix\nExec=%s/bin/cosmonaut-installer\n' "$INSTALLER" \
   > "$RUN/xdg/autostart/solnix-install.desktop"
 svcadm enable -s svc:/application/cosmonaut-installer:default >> "$LOG" 2>&1 || log "WARNING: the installer daemon did not start"
@@ -91,13 +94,27 @@ export PATH XDG_DATA_DIRS XDG_CONFIG_DIRS FONTCONFIG_FILE XCURSOR_THEME COSMIC_R
 exec $SESSION --in-login-shell
 EOF
 chmod 0755 "$RUN/session"
-printf '[terminal]\nvt = 7\n[default_session]\nuser = "root"\ncommand = "%s"\n' "$RUN/session" > "$RUN/greetd.toml"
+# source_profile: greetd would run /etc/profile first, which prints the console's welcome text on VT 7.
+printf '[terminal]\nvt = 7\n[general]\nsource_profile = false\n[default_session]\nuser = "root"\ncommand = "%s"\n' "$RUN/session" > "$RUN/greetd.toml"
 "$SEATD" -g root >> "$LOG" 2>&1 &
 seatd=$!
 sleep 2
 sync
-log "starting the desktop (log out to return to the console).  Black for a minute: hold power, then boot menu item 6"
-"$GREETD" --config "$RUN/greetd.toml" >> "$LOG" 2>&1
-rc=$?
+log "starting the desktop (log out to return to the console).  Black for a minute: hold power, then press T in the boot menu"
+"$GREETD" --config "$RUN/greetd.toml" >> "$LOG" 2>&1 &
+greetd=$!
+# cosmic-session restarts a compositor that dies, for ever, so a GPU it cannot drive leaves a black screen and no error
+# (measured with a card0 that is not a DRM device).  Twelve checks in a row without the same compositor process: give up.
+bad=0 last="" why="the desktop session ended"
+while kill -0 "$greetd" 2>/dev/null; do
+  sleep 5
+  comp=$(pgrep -x cosmic-comp | head -1)
+  if [ -n "$comp" ] && [ "$comp" = "$last" ]; then bad=0; else bad=$((bad + 1)); fi
+  last=$comp
+  [ "$bad" -lt 12 ] || { why="the desktop could not use this machine's screen"; kill "$greetd"; break; }
+done
+wait "$greetd"
 kill "$seatd" 2>/dev/null
-back "the desktop session ended (rc=$rc, see $LOG)"
+# greetd leaves its own console showing.
+"$CHVT" 1 >> "$LOG" 2>&1 || log "WARNING: could not switch back to the text console"
+back "$why (see $LOG and /root/.local/state/cosmic-session)"

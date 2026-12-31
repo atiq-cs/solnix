@@ -13,10 +13,10 @@ let
   # The same fonts.* settings as installer-gui.nix give the same conf tree, which is in the media store's closure.
   fontsConf = config.system.build.fontconfigConf;
   start = pkgs.writeScript "solnix-gui-start" (builtins.replaceStrings
-    [ "@guiPaths@" "@fontsConf@" "@startCosmic@" "@seatd@" "@greetd@" "@installer@" ]
+    [ "@guiPaths@" "@fontsConf@" "@startCosmic@" "@seatd@" "@greetd@" "@chvt@" "@installer@" ]
     [ (lib.concatMapStringsSep " " str (gui.paths ++ [ fontsConf ])) "${str fontsConf}/etc/fonts/fonts.conf"
       "${str s.cosmic-session}/bin/start-cosmic" "${str s.seatd}/bin/seatd"
-      "${str s.greetd}/bin/greetd" (str s.cosmonaut-installer) ]
+      "${str s.greetd}/bin/greetd" "${s.solnix-chvt}/bin/solnix-chvt" (str s.cosmonaut-installer) ]
     (builtins.readFile ../scripts/live/solnix-gui-start));
 in
 {

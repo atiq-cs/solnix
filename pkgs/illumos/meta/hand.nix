@@ -70,6 +70,7 @@ in
     description = "Run a helper with a reduced privilege set: solnix's stand-in for bubblewrap";
     mainProgram = "solnix-sandbox-exec";
   };
+  solnix-chvt = solnix // { description = "Show a virtual console, or print the active one"; mainProgram = "solnix-chvt"; };
   solnix-cputemp = solnix // { description = "Print the CPU package and hottest core temperature from the coretemp sensors"; };
   solnix-loudness = solnix // { description = "A loudness leveller and true-peak limiter LADSPA plugin for PipeWire"; };
   solnix-help = solnix // { description = "Open the solnix manual and man pages from the COSMIC desktop"; };

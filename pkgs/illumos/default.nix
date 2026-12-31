@@ -1038,6 +1038,27 @@ let
     '' ];
   };
 
+  # solnix-chvt -- switch virtual consoles (src/live/solnix-chvt.c); the graphical installer media's way back to text.
+  # Built like solnix-cputemp. No self-test: a build host's console is not the build's to switch.
+  solnix-chvt = let tp = if buildTools == [ ] then "/usr/bin"
+    else builtins.concatStringsSep ":" (map (t: "${t}/bin") [ srcPkgs.coreutils srcPkgs.findutils world ]); in derivation {
+    name = "solnix-chvt"; pname = "solnix-chvt";
+    system = "x86_64-solaris";
+    builder = "/usr/bin/bash";
+    PATH = tp;
+    src = ../../src/live/solnix-chvt.c;
+    inherit (solnix-cputemp) solnixDev;
+    args = [ "-c" ''
+      set -eu
+      export PATH="$solnixDev/bin:${tp}"
+      ${if buildTools == [ ] then "" else "/usr/bin/bash ${./path-gate.sh}; . ${./illumos-bin.sh}"}
+      mkdir -p "$out/bin"
+      cp "$src" solnix-chvt.c
+      gcc -std=c99 -D__EXTENSIONS__ -O2 -Wall -Wextra -Werror -Wl,-R,${libc}/lib/amd64 -o "$out/bin/solnix-chvt" solnix-chvt.c
+      : > zc; /usr/bin/bash ${./zero-checksum.sh} "$out" zc; [ ! -s zc ] || { cat zc >&2; exit 1; }
+    '' ];
+  };
+
   # solnix-loudness -- the leveller and limiter LADSPA plugin of services.pipewire.loudness (./audio/solnix-loudness.nix).
   solnix-loudness = import ./audio/solnix-loudness.nix {
     inherit libc world; inherit (srcPkgs) coreutils findutils gnugrep; inherit (cli) ladspa-header;
@@ -2291,7 +2312,7 @@ in
   # tree when hardware.wirelessIwm.attachAtBoot. mkIwmKernel/iwmFirmware take
   # the unfree opt-in so the blob stays out of any non-opted closure.
   inherit iwm-driver mkIwmDriversDb mkIwmDriversDbUnbound mkIwmKernel iwmFirmware wpa-pmk solnix-cputemp solnix-sandbox
-    libfuse-solnix solnix-loudness;
+    libfuse-solnix solnix-loudness solnix-chvt;
   # solnix-rebuild-ng: the Python nixos-rebuild-ng port, shipped beside the Bash solnix-rebuild.
   inherit solnix-rebuild-ng;
   # Intel Bluetooth firmware (phase 0, docs/design-bluetooth.md) and the userland tools.
