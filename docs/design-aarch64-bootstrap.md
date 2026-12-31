@@ -1697,7 +1697,9 @@ The seed gcc is main's frozen one, in `pkgs/illumos/aarch64/seed-main` (served; 
 it).  Its stage0 is `/opt/gcc-14` on the aarch64 build host (braich's developer/gcc14 package).  The world gcc
 (`packages.aarch64-solaris.gcc`, `pkgs/illumos/aarch64/gcc-src.nix`) is the same recipe with install-tools dropped
 (fixincl and mkheaders bake configure's host `/usr/gnu/bin/sed` into the out, infra gate B13, and nixpkgs deletes
-install-tools for the same reason), and its stage0 is the seed's gcc wrapper: the seed gcc builds the world gcc, as
+install-tools for the same reason), and its stage0 is the seed gcc, through the boot instance's
+wrapper (`cc-store-names`, written with store tools; the seed's own `gccWrapper` runs the host's /usr/bin and fails
+`drv-gate.sh --closure`): the seed gcc builds the world gcc, as
 x86's seed gcc 14 wrapper builds its world gcc 15 (`pkgs/illumos/gcc15-src.nix`).  That is the NixOS stage chain, and it
 means rebuilding the world gcc needs no host compiler.  Every store-only recipe in the world builds with the world gcc.
 
@@ -1719,4 +1721,4 @@ libatomic.so.1 and libgcc_s.so.1 with the seed gcc lib's and fails if any is mis
 
 The seed itself does not move with the world: `seed-main` changes only by replacing the whole directory from a newer
 main (its README), so the seed's outs stay the served ones.  They must stay served: the world gcc's stage0 is the seed
-gcc wrapper, so a batch that retires the seed gcc outs breaks every aarch64 rebuild.
+gcc, so a batch that retires the seed gcc outs breaks every aarch64 rebuild.

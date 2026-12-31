@@ -1,0 +1,79 @@
+Subject: libstore: copy a fixed-output result in a private directory
+
+Backport of upstream 716dba6692c4 (2.28.6) to 2.24.15.  Fixes CVE-2026-39860
+(GHSA-g3g9-5vj6-r3gj).  Prepared by the solnix.io infra team.
+
+The daemon copied a fixed-output result to "$out.tmp", which the build can
+create first as a symlink, and so wrote wherever the link pointed, as the
+daemon's user.  Upstream calls this a Linux sandbox bug.  With sandbox = false
+the build writes to the daemon's own store directory, so it works on illumos
+too.  The copy now goes to a fresh 0700 directory in the store.
+
+Two differences from upstream: restorePath() takes no fsync argument (2.24 has
+no fsync-store-paths), and local-store.hh needs no friend declaration, because
+LocalDerivationGoal already is one.
+
+diff --git a/src/libstore/unix/build/local-derivation-goal.cc b/src/libstore/unix/build/local-derivation-goal.cc
+--- a/src/libstore/unix/build/local-derivation-goal.cc
++++ b/src/libstore/unix/build/local-derivation-goal.cc
+@@ -2476,6 +2476,13 @@
+         assert(output && scratchPath);
+         auto actualPath = toRealPathChroot(worker.store.printStorePath(*scratchPath));
+ 
++        /* An optional file descriptor of a directory used for intermediate
++           operations. */
++        AutoCloseFD tempDirFd;
++        /* RAII cleanup of a temporary directory inside the store that is used
++           for intermediate operations. */
++        std::optional<AutoDelete> delTempDir;
++
+         auto finish = [&](StorePath finalStorePath) {
+             /* Store the final path */
+             finalOutputs.insert_or_assign(outputName, finalStorePath);
+@@ -2623,6 +2630,22 @@
+             return newInfo0;
+         };
+ 
++        auto moveOutputToTempDir = [&]() -> void {
++            std::filesystem::path tempDir;
++            std::tie(tempDir, tempDirFd) = getLocalStore().createTempDirInStore();
++            delTempDir.emplace(tempDir);
++
++            auto tmpOutput = tempDir / "x";
++
++            /* Serialise and create a fresh copy of the output to break
++               any stale writable file descriptors. */
++            auto source = sinkToSource([&](Sink & nextSink) { dumpPath(actualPath, nextSink); });
++            restorePath(tmpOutput, *source);
++            /* actualPath points to the current location of what we'll end up
++               registering. */
++            actualPath = tmpOutput.string();
++        };
++
+         ValidPathInfo newInfo = std::visit(overloaded {
+ 
+             [&](const DerivationOutput::InputAddressed & output) {
+@@ -2650,14 +2673,7 @@
+             [&](const DerivationOutput::CAFixed & dof) {
+                 auto & wanted = dof.ca.hash;
+ 
+-                // Replace the output by a fresh copy of itself to make sure
+-                // that there's no stale file descriptor pointing to it
+-                Path tmpOutput = actualPath + ".tmp";
+-                copyFile(
+-                    std::filesystem::path(actualPath),
+-                    std::filesystem::path(tmpOutput), true);
+-
+-                std::filesystem::rename(tmpOutput, actualPath);
++                moveOutputToTempDir();
+ 
+                 auto newInfo0 = newInfoFromCA(DerivationOutput::CAFloating {
+                     .method = dof.ca.method,
+@@ -2700,6 +2716,7 @@
+             },
+ 
+             [&](const DerivationOutput::Impure & doi) {
++                moveOutputToTempDir();
+                 return newInfoFromCA(DerivationOutput::CAFloating {
+                     .method = doi.method,
+                     .hashAlgo = doi.hashAlgo,

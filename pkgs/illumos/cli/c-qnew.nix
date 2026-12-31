@@ -37,6 +37,7 @@ TPROG
     '';
   };
 in {
+  flex_2_6_4 = flex264;   # doxygen's build tool, by name, so a queue job can publish it
   # libid3tag (GPL-2.0-or-later): ID3 tag reading and writing (mad, audacity, sox), Tenacity's cmake fork, shared, on zlib (compressed
   # frames) and gperf at build time, as nixpkgs. Source: the 0.16.4 release asset (nixpkgs' codeberg archive plus .github: same tree
   # otherwise). The check writes a title frame that zlib compresses, renders the tag with its CRC, and parses it back.

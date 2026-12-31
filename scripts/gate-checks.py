@@ -1283,7 +1283,7 @@ PINNED_PROBES = {
     "for a french Unicode locale": "gt_cv_locale_fr_utf8", "for a transitional chinese locale": "gt_cv_locale_zh_CN",
     "for a traditional japanese locale": "gt_cv_locale_ja", "for a turkish Unicode locale": "gt_cv_locale_tr_utf8",
     "ipv6 stack type": "cf_cv_ipv6type", "for remote shell": "tar_cv_path_RSH",
-    # pinned in pkgs/illumos/config.site, which gcc-src.nix (gcc 14.3.0, x86 + aarch64) never loads (no CONFIG_SITE: it builds outside
+    # pinned in pkgs/illumos/config.site, which the seed gcc 14.3.0 recipes (x86's and seed-main's gcc-src.nix) never load (no CONFIG_SITE: they build outside
     # mk-src-pkg). Harmless: its autoconf 2.69 answers from <limits.h> (endian1: serial re-runs 28/28 "no"; the "yes" lines were
     # splices). A gcc14 log still shows the probe: WARN when spliced, or when its deriver is bootstrap-exempt (log <out> <log> <drv>).
     "whether byte ordering is bigendian": "ac_cv_c_bigendian",
@@ -1342,8 +1342,13 @@ def _pinnable(msg, text):
 # with the class named; its proof is the host's --check SAME (pre-submit step 3). L2 (perl Configure) stays strict (sv9q3, 11-14).
 LOG_BOOTSTRAP_WARN = ("L1-", "L3-", "L4-", "L5-")
 
+# meson and cmake colour their output though it goes to a file ("found: ESC[1;32mYES ESC[0m (/usr/bin/x)"), and the codes sit between the
+# words the rules match on, so a coloured line passed whatever it said.
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
 def check_log(text, cls=None):
     """cls: the deriver's bootstrap_class() reason, or None (strict)."""
+    text = _ANSI.sub("", text)   # before any rule reads it
     r, seen, spliced, relaxed = [], {}, {}, {}
     for n, line in enumerate(text.splitlines(), 1):
         line = re.sub(r"^[\w.+-]+> ", "", line).rstrip()   # nix-build's "<name>> " prefix
@@ -1978,6 +1983,10 @@ def selftest_log():
              ("L3 WARN: nano groff html probe (real line)", "checking for HTML support in groff... ./configure: line 53508: groff: command not found", True, "L3-notfound"),
              ("L5 cmake Found PkgConfig: /usr/bin/pkg-config (fortune-mod, real line)", '-- Found PkgConfig: /usr/bin/pkg-config (found version "0.29.2")', False, "L5-cmake"),
              ("L5 meson host program", "Program python3 found: YES (/usr/bin/python3)", False, "L5-meson"),
+             ("L5 meson host program, coloured (glib 2.88.1's codes)", "Program \x1b[1mpython3\x1b[0m found: \x1b[1;32mYES\x1b[0m (/usr/bin/python3)", False, "L5-meson"),
+             ("L5 not hit: a store program, coloured", "Program \x1b[1mbash\x1b[0m found: \x1b[1;32mYES\x1b[0m (/nix/store/dwxn6cwv6kh4v0lsd3yvs98gpnvmdkrr-bash-5.2.37/bin/bash)", True, None),
+             ("L5 cmake host program, coloured", '-- \x1b[32mFound PkgConfig: /usr/bin/pkg-config\x1b[0m', False, "L5-cmake"),
+             ("L4 a pinned probe that ran, coloured", "\x1b[1mchecking for working iconv... \x1b[0myes", False, "L4-probe-ran"),
              ("L4 a pinned probe that RAN (gcc15 libstdc++ on dixi, real line)", "checking for working iconv... no", False, "L4-probe-ran"),
              ("L4 a pinned probe that ran and said yes is still host state (chef, real line)", "checking for working iconv... yes", False, "L4-probe-ran"),
              ("L4 not hit: the pinned answer from config.site", "checking for working iconv... (cached) yes", True, None),

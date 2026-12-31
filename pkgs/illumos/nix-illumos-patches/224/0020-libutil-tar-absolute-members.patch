@@ -1,0 +1,33 @@
+Subject: libutil: keep absolute archive members inside the unpack directory
+
+Backport of upstream cf7b3818a (2.28.8) to 2.24.15.  Fixes GHSA-gr92-w2r5-qw5p.
+
+unpackTarfile() names each member destDir / name, and with an absolute name
+that is the name alone: a tar with a member "/etc/x" wrote /etc/x.  A hard
+link's target had the same fault.  Both names lose their root now, as in
+upstream.  It is reached by `nix-prefetch-url --unpack`, `nix store
+prefetch-file --unpack` and builtin:unpack-channel.
+
+Upstream's Windows path handling and its removal of an unused overload are
+left out.
+
+--- a/src/libutil/tarfile.cc
++++ b/src/libutil/tarfile.cc
+@@ -144,7 +144,7 @@
+         else
+             archive.check(r);
+ 
+-        archive_entry_copy_pathname(entry, (destDir / name).string().c_str());
++        archive_entry_copy_pathname(entry, (destDir / fs::path(name).relative_path()).string().c_str());
+ 
+         // sources can and do contain dirs with no rx bits
+         if (archive_entry_filetype(entry) == AE_IFDIR && (archive_entry_mode(entry) & 0500) != 0500)
+@@ -153,7 +153,7 @@
+         // Patch hardlink path
+         const char * original_hardlink = archive_entry_hardlink(entry);
+         if (original_hardlink) {
+-            archive_entry_copy_hardlink(entry, (destDir / original_hardlink).string().c_str());
++            archive_entry_copy_hardlink(entry, (destDir / fs::path(original_hardlink).relative_path()).string().c_str());
+         }
+ 
+         archive.check(archive_read_extract(archive.archive, entry, flags));

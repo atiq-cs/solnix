@@ -260,6 +260,13 @@ in
   inherit (inputA) libevdev;
   inherit (jsonA) json-glib;   # arch4
   inherit (gtkBaseGI) gobject-introspection;   # gi1
+  # Build inputs that no other attr names, so that a queue job can publish them: the two stages before gobject-introspection (one built
+  # on a glib without introspection, and the glib built with that), doxygen's flex, cli/'s bison (doxygen, html2text and xkbcomp take
+  # it; `bison` is built without yacc), and the binutils whose objcopy and readelf gdb-add-index runs.
+  gobject-introspection-stage0 = gtkBaseGI.gi0; glib-introspection = gtkBaseGI.glib;
+  inherit (cliQ) flex_2_6_4;
+  bison-with-yacc = cliQ.bison;
+  inherit (homePkgs.baseSet) binutils;
   inherit (fontsA) noto-fonts;
   # arch4 (A6): the shared cli/c-a6.nix (x86 builds the same recipes), through cliQ (c10's lzip, for ed's .tar.lz)
   inherit (cliQ) lz4 ed time unifdef hello sharutils libdaemon lhasa duktape json_c apr aspell mandoc;

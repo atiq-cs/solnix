@@ -118,6 +118,32 @@ else
   ok "lx-app-helper.sh: no trap on a zl /bin/sh -c line"
 fi
 
+# No `zl /bin/sh -c "..."` argument may hold a single-quoted string.  zlogin joins its arguments and the zone shell
+# parses the line again, which eats the quotes and loses a redirect after them: the aptRepo source line was printed
+# instead of written, so no aptRepo app ever got its repo (measured on the X1, 2026-12-30).  Such a line goes on stdin.
+quoted_c() { grep -c "zl /bin/sh -c \".*'" "$1"; }
+if [ "$(quoted_c "$F/modules/config/lx-app-helper.sh")" = 0 ]; then
+  ok "lx-app-helper.sh: no single-quoted string inside a zl /bin/sh -c argument"
+else
+  fail "lx-app-helper.sh: a single-quoted string inside a zl /bin/sh -c argument (zlogin re-parse eats it)"
+fi
+neg=$(mktemp); printf '%s\n' "	zl /bin/sh -c \"printf '%s\\n' 'deb x' > \$list\" || die" > "$neg"
+if [ "$(quoted_c "$neg")" = 1 ]; then ok "NEG: the old source-line form is caught"; else fail "NEG: the old source-line form is not caught"; fi
+rm -f "$neg"
+if grep -q "print -r -- \"printf '%s\\\\n' '\${sources/deb /deb \[signed-by=\$keyring\] }' > \$list\" | zl /bin/sh" "$F/modules/config/lx-app-helper.sh"; then
+  ok "lx-app-helper.sh: the aptRepo source line is written through stdin, outside the keyring check"
+else
+  fail "lx-app-helper.sh: the aptRepo source line is not written through stdin"
+fi
+
+# startupWMClass ties the running window to its entry; an app without it gets no such line. The entry's text is the derivation's
+# build script, so read it there.
+ENTRY='builtins.concatStringsSep "" (map (p: toString p.args) (builtins.filter (p: (p.name or "") == "solnix-lx-apps-desktop") c.environment.systemPackages))'
+want "startupWMClass is written to the entry" 'StartupWMClass=org\.x' "$ENTRY" \
+  '{ solnix.lxApps.x = { command = [ "x" ]; desktopEntry.startupWMClass = "org.x"; }; }'
+want "no startupWMClass, no StartupWMClass line" '^false$' "builtins.match \".*StartupWMClass.*\" (builtins.replaceStrings [ \"\\n\" ] [ \" \" ] ($ENTRY)) != null" \
+  '{ solnix.lxApps.x = { command = [ "x" ]; }; }'
+
 # debUrl and aptRepo are mutually exclusive install sources (one command app, one source): the assertion must fire.
 BOTH='solnix.lxApps.x = { command = [ "x" ]; packages = [ "x" ]; debUrl = "https://e/x.deb"; aptRepo = { sourcesLine = "deb https://e/ s/"; keyUrl = "https://e/k"; keyFingerprint = "1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A"; }; }; solnix.lxAppsZone.users = [ "u" ]; users.users.u = { uid = 1000; createHome = false; }'
 want "debUrl excludes aptRepo (assertion present and false)" 'at most one of' \

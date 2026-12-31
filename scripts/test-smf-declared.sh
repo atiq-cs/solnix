@@ -16,6 +16,7 @@
 #   C3 undeclared: still disabled, its setenv kept              (negative control)
 #   C4 the site profile: skipped by a hash-checked apply before, applied after its hash is forgotten (mutant M3)
 #   C5 a repository svccfg can't reach (its svc.configd won't start) fails the run, not skips every instance
+#   C6 declared: general/comment alone (what `svcadm enable` leaves) reverts nothing     (mutant M4: it counts)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 SD=${SMF_DECLARED_SH:-$here/../modules/system/activation/smf-declared.sh}
@@ -124,6 +125,18 @@ mut() {   # $1 = id, $2 = check it must fail, $3 = sed expression
 mut M1 C2 's/rev="revert last-import"/rev="listpg"/'
 mut M2 C1 's/echo "setprop general\/enabled = boolean: $want"; //'
 mut M3 C4 's|listpg "$pg" 2>|listpg "x$pg" 2>|'
+
+# C6: r1's declared service now matches its manifest. Give it the general/comment `svcadm enable` writes and run again.
+c6() {   # $1 = the smf-declared to run; prints kept when it leaves the declared service alone, reverted when not
+  export SVCCFG_REPOSITORY="$T/r1.db"
+  printf 'select site/desk3-declared:default\nsetprop general/comment = astring: ""\n' | "$SVCCFG" || { echo nofixture; return; }
+  if sh "$1" "$T/list" 2>&1 | grep 'desk3-declared' >/dev/null; then echo reverted; else echo kept; fi
+}
+r=$(c6 "$SD")
+if [ "$r" = kept ]; then echo "PASS: C6 general/comment alone reverts nothing"; else echo "FAIL: C6 ($r)"; bad=1; fi
+sed 's/ || [$]1 == "general\/comment"//' "$SD" > "$T/M4.sh"
+r=$(c6 "$T/M4.sh")
+if [ "$r" = reverted ]; then echo "PASS: mutant M4 fails C6"; else echo "BAD: mutant M4 passes C6 ($r)"; bad=1; fi
 
 # LIVE (opt-in, root): the same against the running svc.configd/svc.startd, with scratch services that are deleted after.
 # It also checks what a private repository cannot: svc.startd starts the declared service again, and `svcadm disable -t`

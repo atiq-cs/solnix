@@ -30,7 +30,7 @@
 # this same set built the stage0 way (/usr/gnu, /opt/ooce, /opt/nixboot). NixOS's stdenv bootstrap in two stages; the seed's outs
 # are the served aarch64 rows. gate/libc/ld/rtld are shared bootstrap tools (one drv in both stages); gcc and sys are not, so
 # ./seed-main/README.md's "same drvs" check holds for those four only.  The seed gcc 14 is main's frozen one.  The world gcc
-# 14 (./gcc-src.nix) is built BY the seed gcc (stage0 = the seed's gccWrapper), as x86's gcc 15 is by the seed gcc 14 wrapper,
+# 14 (./gcc-src.nix) is built BY the seed gcc (stage0 = the boot instance's cc-store-names), as x86's gcc 15 is by the seed gcc 14 wrapper,
 # so rebuilding it needs no host compiler (docs/design-aarch64-bootstrap.md section 15).  The world sys carries the
 # kernelObjects RUNPATH fix (../mk-illumos-component.nix), which the seed copy predates.
 { gate ? null, protoDir ? null, system ? builtins.currentSystem, stage ? "final" }:
@@ -150,14 +150,15 @@ let
   # Plain derivation (no nixpkgs buildEnv) that symlink-merges the component
   # store paths with the runtime /usr,/lib,/sbin,/kernel,/platform layout.
   # aarch64 sanity paths (armv8 unix + aarch64 genunix, no amd64).
-  # gcc FROM SOURCE on aarch64 (./gcc-src.nix): gcc.lib is the C++/unwind runtime.  The seed gcc builds it (NixOS stage chain).
+  # gcc FROM SOURCE on aarch64 (./gcc-src.nix): gcc.lib is the C++/unwind runtime.  The seed gcc builds it (NixOS stage chain), through
+  # the boot instance's wrapper: the seed's own gccWrapper is written with the host's /usr/bin tools (drv-gate --closure, A1).
   # Store tools only (drv-gate A1, as x86 gcc15-src.nix): the seed's served tools, the proto's awk/nm (a64.illumosTools), and
   # the build tools gcc's own build runs that the seed lacks, from the boot instance below: perl and GNU c++filt (libstdc++'s
   # and libatomic's Sun symbol versioning, contrib/make_sunver.pl) and flex (gcc/gengtype-lex.cc).  Before, PATH reached the
   # build host's devroot perl, gc++filt and flex.  sh: libgcc's t-slibgcc-sld runs `sh move-if-change` by name (a64.shAlias,
   # the seed bash).  No objdump, as before: the plugin probe finds none and gcc builds without plugin support, as the A4 gcc.
   gcc = if stage == "boot" then seed.gcc else import ./gcc-src.nix { gate = gate'; libcSlice = libc; inherit ld system;
-    stage0 = seed.gccWrapper; seedLib = seed.gcc.lib;
+    stage0 = boot.cc-store-names; seedLib = seed.gcc.lib;
     tools = builtins.concatStringsSep ":" (map (p: "${p}/bin") [ seed.bash seed.gnumake seed.gnutar seed.gnugrep seed.gnused seed.gzip
       seed.xz seed.coreutils seed.findutils seed.diffutils seed.gnum4 a64.illumosTools a64.shAlias boot.homePkgs.perl ]);
     bash = seed.bash; m4 = "${seed.gnum4}/bin/m4"; flex = bootFlex; cxxfilt = "${boot.homePkgs.baseSet.binutils}/bin/gc++filt"; };
@@ -369,6 +370,12 @@ let
       '' + args.build; };
       libkate = { nativeTools = map a64Tool args.nativeTools; };
       libdatrie = { nativeTools = map a64Tool args.nativeTools; };
+      # glib's meson looks up a test wrapper script and resolves its #!/bin/bash, a host program (gate L5), though the tests are off.
+      # x86's patchShebangs settles such lines; the aarch64 path does not run it.  Both glib builds (./a64r-pkgs.nix) come through here.
+      glib = { build = ''
+        f=.gitlab-ci/thorough-test-wrapper.sh; head -1 $f | grep -qx '#!/bin/bash' || { echo "FATAL: glib test wrapper #!" >&2; exit 1; }
+        sed -i '1s|.*|#!${a64.shell}|' $f
+      '' + args.build; };
       # cmake's lib''${LIB_SUFFIX}: lp64Fix turns lib/amd64 into lib, not this suffix, so the library went to lib/amd64 and the check's -L missed it
       libuecc = { build = rep1 "libuecc" "-DLIB_SUFFIX=/amd64" "-DLIB_SUFFIX=" args.build; };
       # libtomcrypt 1.18.2's tomcrypt_cfg.h detects x86/PPC/SPARC/S390 but not aarch64, and its endianness fallback reads

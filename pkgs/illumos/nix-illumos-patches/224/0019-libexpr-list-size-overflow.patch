@@ -1,0 +1,57 @@
+Subject: libexpr: refuse a list or attribute set whose size overflows
+
+Backport of upstream f54d012fcddf (2.28.8) to 2.24.15.  Fixes CVE-2026-110449
+(GHSA-25vp-6h23-hj3g).  Prepared by the solnix.io infra team.
+
+builtins.genList with a huge length multiplied it by the pointer size without
+an overflow check, so the evaluator allocated too little for the list.
+
+Upstream's overload of allocBytes() is allocBytesFor() here.  Upstream also
+converts encodeContext() and allocEnv(); those sizes count objects that exist
+already or that the parser made, so they cannot overflow, and they stay.
+
+diff --git a/src/libexpr/attr-set.cc b/src/libexpr/attr-set.cc
+--- a/src/libexpr/attr-set.cc
++++ b/src/libexpr/attr-set.cc
+@@ -19,7 +19,7 @@
+         throw Error("attribute set of size %d is too big", capacity);
+     nrAttrsets++;
+     nrAttrsInAttrsets += capacity;
+-    return new (allocBytes(sizeof(Bindings) + sizeof(Attr) * capacity)) Bindings((Bindings::size_t) capacity);
++    return new (allocBytesFor<Attr, sizeof(Bindings)>(capacity)) Bindings((Bindings::size_t) capacity);
+ }
+ 
+ 
+diff --git a/src/libexpr/eval.cc b/src/libexpr/eval.cc
+--- a/src/libexpr/eval.cc
++++ b/src/libexpr/eval.cc
+@@ -905,7 +905,7 @@
+ 
+ ListBuilder::ListBuilder(EvalState & state, size_t size)
+     : size(size)
+-    , elems(size <= 2 ? inlineElems : (Value * *) allocBytes(size * sizeof(Value *)))
++    , elems(size <= 2 ? inlineElems : (Value * *) allocBytesFor<Value *>(size))
+ {
+     state.nrListElems += size;
+ }
+diff --git a/src/libexpr/eval-inline.hh b/src/libexpr/eval-inline.hh
+--- a/src/libexpr/eval-inline.hh
++++ b/src/libexpr/eval-inline.hh
+@@ -23,6 +23,17 @@
+     return p;
+ }
+ 
++/* Room for `count` objects of type T after N bytes.  Throws when the size overflows. */
++template<typename T, size_t N = 0>
++[[gnu::always_inline]]
++inline void * allocBytesFor(size_t count)
++{
++    size_t res;
++    if (__builtin_mul_overflow(count, sizeof(T), &res) || __builtin_add_overflow(res, N, &res))
++        throw std::bad_alloc();
++    return allocBytes(res);
++}
++
+ 
+ [[gnu::always_inline]]
+ Value * EvalState::allocValue()

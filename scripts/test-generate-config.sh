@@ -21,7 +21,8 @@ case "$*" in
 esac
 exit 1
 GIT
-chmod +x "$W/bin/git"
+printf '#!/bin/sh\necho "${UNAME_P:-i386}"\n' > "$W/bin/uname"
+chmod +x "$W/bin/git" "$W/bin/uname"
 echo '{"baked": true}' > "$W/baked.lock"
 sed -e "s,@solnixRevision@,$GOOD," -e "s,@solnixLock@,$W/baked.lock," \
     -e "s,^PATH=,PATH=$W/bin:," "$SCRIPT" > "$W/sgc"
@@ -45,6 +46,10 @@ check "server unreachable: written and locked" "$(run off $GOOD GIT_OFFLINE=1)" 
 check "another fetchable revision: no lock" "$(run other $BAD GOOD=$BAD)" \
   "0 configuration.nix flake.nix hardware-configuration.nix "
 check "no revision: no lock" "$(run dev "")" "0 configuration.nix flake.nix hardware-configuration.nix "
+systems() { grep -oE '"[a-z0-9_]+-solaris"' "$W/$1/etc/nixos/flake.nix" | sort | uniq -c | tr -s ' \n' ' '; }
+check "x86 (uname -p i386): system and pkgs are x86_64-solaris" "$(systems good)" ' 2 "x86_64-solaris" '
+run arm $GOOD UNAME_P=aarch64 > /dev/null
+check "aarch64: system and pkgs are aarch64-solaris" "$(systems arm)" ' 2 "aarch64-solaris" '
 mkdir -p "$W/show/etc"; printf 'REVISION=%s\n' "$BAD" > "$W/show/etc/solnix-release"
 sh "$W/sgc" --root "$W/show" --show-hardware-config > "$W/show.out" 2>&1
 check "--show-hardware-config writes nothing" "$? $(ls "$W/show/etc")" "0 solnix-release"

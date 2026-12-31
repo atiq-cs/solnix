@@ -72,9 +72,10 @@ in {
     ''; };
   python3 = { build = rep "python3" "OpenSSL 3\\.5\\.10 .* 3\\.54\\.0" "OpenSSL 3\\.4\\.8 .* 3\\.54\\.1" args.build; };   # its in-build ssl/sqlite3 check
   # 1.1.1 (CVE-2026-111497). Its ctest suite (round trips over tests/testdata, compatibility) runs here, as upstream builds it.
+  # LD_LIBRARY_PATH: the build tree's brotli has no RUNPATH to the libraries beside it (CMAKE_SKIP_RPATH), and finds the host's if there are any.
   brotli = { version = "1.1.1";
     src = src "https://github.com/google/brotli/archive/refs/tags/v1.1.1.tar.gz" "1a84dfaa740994d19254bf78aa7d74a4a8040d1638f3d5f2cdecb188fd520da8";
-    build = rep "brotli" "gmake -j4; gmake install" (''gmake -j4; ctest -j8 --output-on-failure > "$W/ctest.out" 2>&1 || { tail -30 "$W/ctest.out" >&2; echo "FATAL: brotli ctest" >&2; exit 1; }'' + "\n"
+    build = rep "brotli" "gmake -j4; gmake install" (''gmake -j4; LD_LIBRARY_PATH="$PWD" ctest -j8 --output-on-failure > "$W/ctest.out" 2>&1 || { tail -30 "$W/ctest.out" >&2; echo "FATAL: brotli ctest" >&2; exit 1; }'' + "\n"
       + ''grep -E 'tests passed' "$W/ctest.out" >&2; grep -Eq '^100% tests passed, 0 tests failed out of [0-9]{2,}' "$W/ctest.out" || { echo "FATAL: brotli ctest count" >&2; exit 1; }'' + "\ngmake install")
       (rep "brotli" "-DBROTLI_DISABLE_TESTS=ON" "-DBROTLI_DISABLE_TESTS=OFF" args.build); };
   wget = { version = "1.25.0";

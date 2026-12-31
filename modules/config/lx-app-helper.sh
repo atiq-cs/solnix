@@ -113,9 +113,12 @@ elif [[ $kind == aptRepo ]]; then
 			mv '$keyring.new' '$keyring'
 			chmod 0644 '$keyring'
 		" | zl /bin/sh || die "aptRepo '$NAME': signing key does not match fingerprint $fpr (refusing to add the repo)"
-		# Write the repo with [signed-by] pointing at the key we just verified, then refresh and install.
-		zl /bin/sh -c "printf '%s\n' '${sources/deb /deb [signed-by=$keyring] }' > $list" || die "aptRepo '$NAME': writing $list"
 	fi
+	# Write the repo with [signed-by] pointing at the verified key, on every launch: the line comes from the pinned
+	# table, so rewriting it changes nothing, and it repairs a zone whose keyring exists without its source.  On
+	# STDIN, as the script above.  As a `-c` argument, zlogin's second parse ate the quotes and the redirect: the line
+	# went to stdout (the stray "debn" a launch printed) and no file was written, so apt never saw a vendor repo.
+	print -r -- "printf '%s\n' '${sources/deb /deb [signed-by=$keyring] }' > $list" | zl /bin/sh || die "aptRepo '$NAME': writing $list"
 	zl /bin/sh -c "dpkg -s $pkgs > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; }" ||
 		die "installing $pkgs from the $NAME vendor repo in $ZONE"
 elif [[ $kind == debUrl ]]; then

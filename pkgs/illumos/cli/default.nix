@@ -73,7 +73,7 @@ let
   cqd = if gtkMeson == null then { } else import ./c-qdeps.nix (h // { inherit (c5) cmake gnupatch; inherit (c9) libdeflate;
     inherit (c10) lerc; inherit (c7) giflib; inherit gtkMeson; });
   # recipes3: libraries the x86 queue has jobs for (a new file, so no served drv moves)
-  c9 = import ./c-recipes3.nix (h // { inherit (c5) cmake; inherit (c4) perl; }) // cpy // c16 // c17;   # cpy, c16, c17: on this line, so the lines other lanes edit stay main's
+  c9 = import ./c-recipes3.nix (h // { inherit (c5) cmake gnupatch; inherit (c4) perl; }) // cpy // c16 // c17;   # cpy, c16, c17: on this line, so the lines other lanes edit stay main's
   # gpuc1: llama.cpp's Vulkan backend and its shader compiler (a new file, so no served drv moves); x86 only, as c11
   c16 = if gtkMeson == null then { } else import ./c-gpuc1.nix (h // { inherit (c5) cmake python3 gnupatch; inherit (c9) vulkan-headers;
     inherit (c10) spirv-headers vulkan-loader; inherit gtkMeson; });
@@ -176,7 +176,7 @@ let
   cdd1e = if gtkMeson == null then { } else import ./c-dd1-emacs.nix (h // { inherit (c1) gnum4; inherit (c7) gmp6; inherit (c9) libtasn1 libidn2 libunistring;
     inherit (c2) sqlite; inherit (ti) texinfo; });
   # clitools1: mosh (its protobuf/abseil-cpp are c10, x86 only); a new file, so no served drv moves
-  cdd1net = if gtkMeson == null then { } else import ./c-dd1-net.nix (h // { inherit (c10) protobuf abseil-cpp; inherit (c4) perl; inherit (base) openssh; });
+  cdd1net = if gtkMeson == null then { } else import ./c-dd1-net.nix (h // { inherit (c1) autoconf-archive; inherit (c10) protobuf abseil-cpp; inherit (c4) perl; inherit (base) openssh; });
   # dd1: C and script tools of the maintainer's nix-config (a new file, so no served drv moves); x86 only, as c11
   cdd1 = if gtkMeson == null then { } else import ./c-dd1.nix (h // { inherit (c5) gnupatch; inherit (c4) perl; inherit (c1) readline flex file;
     inherit (cqd) libxslt; inherit (gtkMeson) libpng; inherit (c7) tcl; inherit (ti) texinfo; inherit (c9) jansson; inherit (c3) bzip2-bin; });

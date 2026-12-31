@@ -35,6 +35,11 @@ mkdir ../b; cd ../b
 export CC="$stage0/bin/gcc" CXX="$stage0/bin/g++" CONFIG_SHELL="$bash/bin/bash" M4="$m4"
 export LDFLAGS="-static-libstdc++ -static-libgcc" CFLAGS="-O2" CXXFLAGS="-O2"
 export CFLAGS_FOR_TARGET="$tflags" CXXFLAGS_FOR_TARGET="$tflags"
+# The configure answers that come from the build host are pinned, as ../gcc15-src.nix does: libstdc++'s "checking for working iconv"
+# runs a conversion through the host's /usr/lib/iconv modules.  gcc's top-level Makefile runs each target library's configure with
+# CONFIG_SITE=no-such-file, so the same answers also go into the environment, which reaches every configure.
+export CONFIG_SITE="$configSite"
+set -a; . "$configSite"; set +a
 T=aarch64-unknown-solaris2.11
 ../gcc-$rev/configure --build=$T --host=$T --target=$T --prefix="$out" \
   --with-sysroot="$gate" --with-native-system-header-dir=/usr/include \

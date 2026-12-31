@@ -61,6 +61,9 @@
 # does; --check SAME, publish-gate, the log, the eval anchor) stamps it; it always ends a proposal, polled like tier 1 at the
 # commit first submitted ($BUILDER_STATE/pub/eval.<pname>); only after `promoted` and the 8UNr client check is the job claimed
 # and completed, with that commit.
+# Jobs by attr (infra 2026-12-30; needs BUILDER_EVAL): the job names the attr, the commit and the output, so nothing is matched by
+# pname. The listing shows them only when asked (rows?attrs=1), and a claim gets one only by naming its output ("outs"). ajob()
+# builds and submits it as an eval-anchored one, keyed by the attr (nix and nixSrc, kernelNd and kernelNdSof share a pname).
 #   solnix-builder vote <attr> <commit> <branch> <NarHash> [pname]   the second vote on someone's (or, same-host, our own)
 #                    eval proposal: build that (attr, commit) here and complete the job with its NarHash and commit
 PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
@@ -80,7 +83,7 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 : ${BUILDER_MEMORY_HEAVY=nodejs-24=100} ${BUILDER_MEM_MB:=$(/usr/sbin/prtconf -m 2> /dev/null)}	# the module's default when unset (an env from before it)
 # BUILDER_SHARE: the fraction (percent) of the CPUs other work leaves idle that this host may use (100 dedicated, 66 opportunistic).
 : ${BUILDER_SHARE:=100}
-: ${BUILDER_BUILD_SECS:=14400}
+: ${BUILDER_BUILD_SECS:=14400} ${BUILDER_TICK_SECS:=1800}	# BUILDER_TICK_SECS: a tick starts no job later than this
 # a fetch child of a build with no progress for BUILDER_FETCH_STALL s is killed and the build run once more (fwatch, bounded -f)
 : ${BUILDER_FETCH_STALL:=1200} ${BUILDER_FETCH_POLL:=60}
 # first publish: off unless set (the module turns it on for dedicated hosts); the key is the host's enrolled ssh-ed25519 key
@@ -105,6 +108,7 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 # shortcut: an alias, so ready()/pubok()/claim() stay as they are while fleet5 changes ready(); a real authok() test after.
 [[ $BUILDER_QUEUE_AUTH == sshsig ]] && { [[ -r $BUILDER_PUBLISH_KEY ]] && BUILDER_BEARER_FILE=$BUILDER_PUBLISH_KEY.pub || BUILDER_BEARER_FILE="$BUILDER_PUBLISH_KEY (not readable)"; }
 J=$BUILDER_STATE C=0 flake=$BUILDER_FLAKE	# a job's state dir, its cores, the flake (locked once per tick)
+AO=	# a job by attr's output (set only in its own job)
 EA= EB= EC= EN= cx=	# an eval job's attr, branch, commit, flake narHash (set only in its own job); extra completion fields
 log() { print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) builder: $*"; }	# UTC: ksh93's %()T is local time, whatever the Z says
 CRED=	# "missing" once this process has logged that the queue credential is missing (credmark)
@@ -199,6 +203,7 @@ fwatch() {	# fwatch <pid>, in the background beside bounded -f. nix 2.24 on illu
 #   EVAL <attr> <version> <branch> <rev> [<outs> <commit>]  (BUILDER_EVAL on) the head <rev> of <branch> has packages.<system>.
 #                    <attr> (drv_for's forms) whose drv pname and version ARE the job's; with a served row (unserved newest out,
 #                    one output name), its BUILD fields after: the fallback
+#   ATTR <attr> <out> <commit> <version|->  a job by attr
 #   OTHER-SYSTEM     a system this host does not build
 #   SKIP             the pname matches BUILDER_SKIP (seed rows: no solnix host builds them), or BUILDER_MEMORY_HEAVY says it needs
 #                    more memory than this host has
@@ -219,14 +224,19 @@ memrow() {	# memrow <out>, in $(...): memheavy for the (pname, version) of the s
 	[[ -n $mr ]] && memheavy "${mr%%$'\t'*}" "${mr#*$'\t'}"
 }
 plan() {	# in claim order (priority ascending, then oldest): /build-queue/rows lists priority DESC, so deferred rows would come first
-	# commit first: IFS=tab collapses empty fields, and it is never empty ("-" when the listing has none)
+	# IFS=tab collapses empty fields, so none is empty: "-" when the listing has none
 	typeset sk=${BUILDER_SKIP:-} mh e; sk=${sk// /'|'}	# BUILDER_SKIP's patterns as one @(a|b) pattern
-	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit // "-", .pname, .target // .current, .system, .reasons] | @tsv' "$1" |
-	while IFS=$'\t' read -r rc p v s why; do
+	jq -r '.rows | sort_by(.priority // 0, -(.age_secs // 0)) | .[] | [.commit, .pname, .target // .current, .system, .reasons, .attr, .out] |
+	    map(if . == null or . == "" then "-" else . end) | @tsv' "$1" |
+	while IFS=$'\t' read -r rc p v s why ja jo; do
 		[[ $rc == +([0-9a-f]) && ${#rc} == 40 ]] || rc=-	# a full git sha or nothing: it goes into a flake URL
 		[[ $s == "$BUILDER_SYSTEM" ]] || { print -r -- "$p OTHER-SYSTEM $s"; continue; }
 		[[ -n $sk && $p == @($sk) ]] && { print -r -- "$p SKIP (BUILDER_SKIP)"; continue; }
 		mh=$(memheavy "${p%-"$v"}" "$v") && { print -r -- "$p SKIP (BUILDER_MEMORY_HEAVY: $mh)"; continue; }
+		[[ $ja != - ]] && {	# these go into a flake URL, file names and JSON
+			[[ $p == +([A-Za-z0-9._+-]) && $ja == [A-Za-z0-9]*([A-Za-z0-9._+-]) && $jo == /nix/store/+([a-z0-9])-+([A-Za-z0-9._+?=-]) && $rc != - ]] &&
+			    print -r -- "$p ATTR $ja $jo $rc $v" || print -r -- "$p SKIP (a job by attr with a malformed pname, attr, output or commit)"
+			continue; }
 		n=${p%-"$v"}; [[ $n == openssl3 ]] && n=openssl	# the queue's pname for openssl-3 (recipes.tsv says openssl)
 		row=$(nawk -F'\t' -v n="$n" -v v="$v" -v s="$s" '$1==n && $2==v && $8==s {if (!f) f=$7; o=o (o ? "," : "") $9} END {if (o) print f "\t" o}' "$2")
 		[[ -z $row ]] && { print -r -- "$p $(eplan "$n" "$v" "$p")"; continue; }
@@ -566,7 +576,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 	      # a killed or ENOSPC'd build leaves its fixed W (no EXIT trap ran), and the next build of this drv, maybe as another nixbld
 	      # uid, cannot remove it (melody nodejs 18 GB, 11-15; desk11 llvm-clang): swept now by key, while its owner is idle
 	      wsw "$1" "${3%^*}"
-	      if egrep -q "No space left on device|is not valid|are not valid, so checking|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'|killed a hung download again" "$fm.publog" || ! started "$fm.publog" "$3"
+	      if egrep -q "No space left on device|is not valid|are not valid, so checking|cannot remove '/var/tmp/[a-z]+-[0-9a-f]+'|killed a hung download again|/\.lock exists \(another build" "$fm.publog" || ! started "$fm.publog" "$3"
 	      then log "decline $1: $x: the host or an input, not the out (the drv itself $(started "$fm.publog" "$3" && print started || print 'never started')): not memo'd, a later tick retries"
 	      else print -r -- "$x" > "$fm.pub"; log "decline $1: $x"; fi; return 1; }
 	[[ -n $fr ]] || ultimate "$2" || { log "decline $1: $2 was not built here (not ultimate)"; return 1; }
@@ -607,6 +617,7 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 			# (the drv gate's served-state probe blind: the cache did not answer it, which says nothing of the out)
 			fy=$(grep -E "No space left on device|is not valid|killed a hung download again|leaf mode cannot judge" "$fm.presubmit" | head -1)
 			[[ -z $fy && -n $x && ,$w, == *,check,* ]] && fy=$(bounded 120 nix log "${3%^*}" 2> /dev/null | grep -E "/var/tmp/[a-z]+-${x}['\"]?[:;] (Permission denied|File exists)" | head -1)
+			[[ -z $fy && ,$w, == *,check,* ]] && fy=$(bounded 120 nix log "${3%^*}" 2> /dev/null | egrep '/\.lock exists \(another build' | head -1)
 			[[ -n $fy ]] && { log "decline $1: the host, not the out, failed pre-submit-check.sh ${fa%% *} $2 (${fy:0:200}; $fm.presubmit): not memo'd, a later tick retries"; return 1; }
 			# rc 2 = setup (no python, served file unreachable), or only deps (served since our check): not the out's fault
 			(( f == 1 )) && [[ ${w:-deps} != @(deps|inputs|deps,inputs) ]] && print -r -- "pre-submit-check.sh ${fa%% *} failed: ${w:-?} ($fm.presubmit)" > "$fm.pub"
@@ -631,7 +642,10 @@ fbuild() {	# fbuild <pname> <out> <drv>^<output>: the first build and every gate
 }
 inflight() {	# submissions in flight: this tick's submitter calls (pub/slot.*) and earlier submissions validation has not answered yet
 	# (pub/<out>: last state not proposed|approved|promoted|rejected), each for at most BUILDER_PUBLISH_POLL s (one the site lost frees it)
-	{ ls -d "$BUILDER_STATE"/pub/slot.* 2> /dev/null | sed 's/.*/slot/'; cat "$BUILDER_STATE"/pub/????????????????????????????????-* 2> /dev/null; } |
+	# One that is served has its answer, though no tick has asked for it yet: a long tick would hold its slot for all that time.
+	typeset ifp
+	{ ls -d "$BUILDER_STATE"/pub/slot.* 2> /dev/null | sed 's/.*/slot/'; for ifp in "$BUILDER_STATE"/pub/????????????????????????????????-*; do
+		[[ -f $ifp ]] && ! served "/nix/store/${ifp##*/}" > /dev/null && cat "$ifp"; done; } |
 	    nawk -F'\t' -v t="$(printf '%(%s)T' now)" -v c="$BUILDER_PUBLISH_POLL" '$0 == "slot" || (NF >= 5 && $4 !~ /^(proposed|approved|promoted|rejected)$/ && t - $5 < c) {n++} END {print n + 0}'
 }
 slot() {	# slot: take a publish slot ($BUILDER_STATE/pub/slot.<n>: $fn) while fewer than BUILDER_PUBLISH_SLOTS are in flight ($fq), counted
@@ -667,11 +681,29 @@ fverify() {	# fverify <out> <NarHash built here>: cache.solnix.io serves <out> w
 		sleep "${BUILDER_VERIFY_WAIT:-20}"
 	done
 }
+settle() {	# settle: a pending submission (pub/<out>) that is served, and that no job asked about since the last tick began ($BUILDER_STATE/tick),
+	# still gets first1's check: the served NarHash is this host's and an 8UNr-only client verifies it. Then its record goes. A
+	# dependency needs this: once served it is in no dry run, so deps() never comes back to it. A record an eval pin names is its job's.
+	# In the background: JOBMAX as in job(), and first()'s lock, so a job never polls the record at the same time.
+	JOBMAX=0; typeset sf so sn sh
+	for sf in "$BUILDER_STATE"/pub/????????????????????????????????-*; do
+		[[ -s $sf && $sf -ot $BUILDER_STATE/tick.last ]] || continue; so=/nix/store/${sf##*/}
+		grep -qsF -- "$so" "$BUILDER_STATE"/pub/eval.* && continue
+		sh=$(served "$so") && mkdir "$BUILDER_STATE/pub/lock.${so##*/}" 2> /dev/null || continue
+		sn=$(cut -f3 "$sf")
+		if [[ $sh != "$sn" ]]; then rm -f "$sf"; log "WARN: ${so#/nix/store/} is served with $sh, this host submitted $sn: another build was published"
+		elif fverify "$so" "$sn"; then rm -f "$sf"; log "settled ${so#/nix/store/}: served with this host's NarHash $sn, an 8UNr-only client verified it"; fi
+		rmdir "$BUILDER_STATE/pub/lock.${so##*/}"
+	done
+}
 first() {	# first <pname> <out> <drv>^<output>: first1, holding $BUILDER_STATE/pub/lock.<out>, so two jobs of one tick (an out's own job and
 	# a dependent's, deps first; two dependents of one reference) never build and submit the same out at once: the second goes on
-	typeset flk=$BUILDER_STATE/pub/lock.${2##*/} flr
+	typeset flk=$BUILDER_STATE/pub/lock.${2##*/} flr fdk=${3%^*}; fdk=$BUILDER_STATE/pub/lock.drv.${fdk##*/}
 	mkdir -p "$BUILDER_STATE/pub"; mkdir "$flk" 2> /dev/null || { log "$1: ${2#/nix/store/} is being published by another job of this tick"; return 1; }
-	first1 "$@"; flr=$?; rmdir "$flk"; return $flr
+	# and pub/lock.drv.<drv>: its outputs share one build log, which nix empties when any build of the drv starts, so one job's --check
+	# leaves another's gate nothing to judge (gcc's out and lib, 2026-12-31)
+	mkdir "$fdk" 2> /dev/null || { log "$1: another output of ${3#/nix/store/} is being gated by another job of this tick"; rmdir "$flk"; return 1; }
+	first1 "$@"; flr=$?; rmdir "$flk" "$fdk"; return $flr
 }
 first1() {	# first1 <pname> <out> <drv>^<output>: publish this host's first build of a served row's unserved out. rc 0 when it is
 	# served with our NarHash and the client check passed ($nar: the served NarHash; the caller claims), else 1 (logged).
@@ -879,7 +911,8 @@ unpin() {	# unpin <pname> <why>: drop an eval pin (pub/eval.<pname>: attr, branc
 	typeset unp=$BUILDER_STATE/pub/eval.${1//[!A-Za-z0-9._+-]/_} una unb unc uno unc2
 	read -r una unb unc uno < "$unp" 2> /dev/null || return 0
 	unc2=$BUILDER_STATE/eval/$unc.$BUILDER_SYSTEM.$una.outs; [[ -z $uno && -s $unc2 ]] && { uno=$(<"$unc2"); uno=${uno%% *}; }
-	[[ $uno == /nix/store/* ]] && rm -f "$BUILDER_STATE/pub/${uno##*/}"
+	# (a served out keeps its record: settle() verifies it; the queue may close a job by attr as soon as its out is served)
+	[[ $uno == /nix/store/* ]] && ! served "$uno" > /dev/null && rm -f "$BUILDER_STATE/pub/${uno##*/}"
 	rm -f "$unp"; log "$1: dropped its eval pin ($una at $unb ${unc:0:12}): $2"
 }
 eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<system>.<attr> at <rev> of <branch> was built here,
@@ -892,15 +925,18 @@ eready() {	# eready <pname> <attr> <version> <branch> <rev>: 0 when packages.<sy
 	onbranch "$EC" "$EB" || { log "decline $1: $EC is not on $EB here (allowed: $BUILDER_EVAL_BRANCHES): never an eval anchor"; return $fb; }
 	f="${BUILDER_FLAKE%%\?*}?ref=$EB&rev=$EC"
 	# the job's identity at THIS commit: drv pname = the job's pname, version = its target (gate is not illumos-gate-proto)
-	x=$(eids "$EB" "$EC") && i=$(nawk -F'\t' -v a="$EA" '$1 == a {print $2 " " $3; exit}' "$x") && [[ $i == "$en $3" ]] ||
+	# (a job by attr names its output instead, checked below)
+	[[ -n $AO ]] || { x=$(eids "$EB" "$EC") && i=$(nawk -F'\t' -v a="$EA" '$1 == a {print $2 " " $3; exit}' "$x") && [[ $i == "$en $3" ]] ||
 	    { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is '${i:-nothing}', not $en $3"
 	      # a pin of the package at another version (the queue's target moved on): the next tick plans from the heads
 	      [[ $fb == 1 && ${i%% *} == "$en" ]] && { unpin "$1" "it is for ${i#* }, the job is now $3"; return 3; }
-	      return $fb; }
+	      return $fb; }; }
 	ds=$(evattr "$f" "$EA") || { log "decline $1: packages.$BUILDER_SYSTEM.$EA does not evaluate at $EB ${EC:0:12}"; return $fb; }
 	# shortcut: only the default output is eval-anchored here; a -debug sibling stays unpublished until infra lists them per output
 	r=${ds%%$'\n'*}	# the default output: what packages.<system>.<attr>.outPath is, and what infra's evaluator anchors
 	out=${r%% *} d=${r#* } crev=$EC m=$BUILDER_STATE/tried/${d##*/}
+	[[ -z $AO || $out == "$AO" ]] || { log "decline $1: packages.$BUILDER_SYSTEM.$EA at ${EC:0:12} is $out, the job wants $AO"
+		[[ $fb == 1 ]] && unpin "$1" "main has moved on"; return 3; }
 	nix-instantiate --add-root "$J/root-first" --expr "import \"${d%^*}\"" > /dev/null 2>&1 || { log "decline $1: cannot root $d"; return $fb; }
 	if [[ ! -s $BUILDER_STATE/pub/${out##*/} ]]; then	# not submitted yet
 		served "$out" > /dev/null && { log "decline $1: $out is served already (another publish): a row, then a rebuild vote, later"
@@ -936,6 +972,16 @@ ejob() {	# ejob <pname> <attr> <version> <branch> <rev> [<row outs> <row commit>
 	elif (( er == 3 )) && [[ -n ${6:-} ]]; then EA= EB= EC= EN=; log "$1: the served row's path instead"; ready "$1" "$6" && claim "$1" "$out" "$3" "$nar"; fi
 	rm -f "$J"/root-*
 }
+ajob() {	# ajob <attr> <out> <commit> <version|-> <pname>: one job by attr, in its own state dir, in the background (as job). It is
+	# attr.<attr> in the log and in its pin: a job by pname can have the same name and another version (nix 2.35.6 beside main's 2.24.15)
+	JOBMAX=0; AO=$2; typeset av=${4#-} ak=attr.$1 al=$BUILDER_STATE/pub/lock.pname.$5
+	J=$BUILDER_STATE/job/$ak; mkdir -p "$J" "${al%/*}" || return 1
+	# two outputs of one pname can build in one fixed directory (kernelNd, kernelNdSof): never both at once
+	mkdir "$al" 2> /dev/null || { log "$ak: another job for $5 is running: a later tick"; return 1; }
+	[[ $BUILDER_EVAL == dry ]] && BUILDER_PUBLISH=dry
+	eready "$ak" "$1" "$av" main "$3" && claim "$ak" "$out" "$av" "$nar" outs
+	rmdir "$al"; rm -f "$J"/root-*
+}
 vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on an eval proposal (condition 4): build packages.<system>.
 	# <attr> at <commit> here (a fresh build, or --rebuild of a copy already here: a second build dir), and only if its NarHash
 	# is the proposal's, claim the job and complete it done with that NarHash and commit. If this host built or proposed the out
@@ -961,19 +1007,24 @@ vote() {	# vote <attr> <commit> <branch> <NarHash> [pname]: the second vote on a
 	[[ -n $vs ]] && cx='"independence":"same-host"'
 	log "vote $va: $vo reproduced here, NarHash $nar ($([[ -n $vs ]] && print 'same-host: this host built or proposed it' || print 'a different builder'))"
 	[[ $BUILDER_EVAL == 1 ]] || { log "dry run: BUILDER_EVAL=$BUILDER_EVAL: would claim ${vi%% *} ${vi#* } and complete it with commit $vc${cx:+ and $cx}"; return 0; }
-	claim "${vi%% *}" "$vo" "${vi#* }" "$nar"
+	# by its output when the queue has a job by attr for it, else by pname
+	curl -sSf -m 30 "$BUILDER_API/rows?system=$BUILDER_SYSTEM&buildable=1&attrs=1" | jq -e --arg o "$vo" 'any(.rows[]; .out == $o)' > /dev/null 2>&1 && vs=outs || vs=
+	claim "${vi%% *}" "$vo" "${vi#* }" "$nar" $vs
 }
-claim() {	# claim <pname> <out> <version> <nar_hash>: claim exactly that job, then complete it done
+claim() {	# claim <pname> <out> <version> <nar_hash> [outs]: claim exactly that job, then complete it done. outs: the job by attr
+	# for <out> (<pname> is then only its name in the log)
+	typeset cm=${5:-pnames} cq=$1; [[ $cm == outs ]] && cq=$2
 	[[ -s $BUILDER_BEARER_FILE ]] || { log "dry run: no $BUILDER_BEARER_FILE, not claiming $1"; return 0; }
-	api POST /claim "{\"agent_id\":\"$BUILDER_AGENT\",\"systems\":[\"$BUILDER_SYSTEM\"],\"max\":1,\"lease_secs\":$BUILDER_LEASE,\"pnames\":[\"$1\"]}"
+	api POST /claim "{\"agent_id\":\"$BUILDER_AGENT\",\"systems\":[\"$BUILDER_SYSTEM\"],\"max\":1,\"lease_secs\":$BUILDER_LEASE,\"$cm\":[\"$cq\"]}"
 	[[ $code == 200 ]] || { log "claim $1 -> $code $(<"$J/curl.err")"; return 0; }
 	cp "$J/resp" "$J/claim.json"	# the token, should anything below die (0700 dir)
 	jq -e '.jobs | length > 0' "$J/claim.json" > /dev/null || { log "claim $1 -> no job (another builder has it)"; return 0; }
-	jq -r '.jobs[] | [.id, .claim_token, .pname, .target_version // .current_version] | @tsv' "$J/claim.json" |
-	while IFS=$'\t' read -r id tok p v; do
+	jq -r '.jobs[] | [.id, .claim_token, .pname, .out // "-", .target_version // .current_version] | @tsv' "$J/claim.json" |
+	while IFS=$'\t' read -r id tok p co v; do
 		log "claimed $id $p $v"
-		# never expected (the server filters on pnames): report what happened instead of completing a job we did not build
-		[[ $p == "$1" && $v == "$3" ]] || { complete "$id" "$tok" "\"status\":\"failed\",\"error\":\"$BUILDER_AGENT claimed pnames=[$1] $3 and was given $p $v\""; continue; }
+		# never expected (the server filters on pnames or outs): report what happened instead of completing a job we did not build
+		[[ $v == "$3" && ( ( $cm == pnames && $p == "$1" && $co == - ) || ( $cm == outs && $co == "$2" ) ) ]] ||
+		    { complete "$id" "$tok" "\"status\":\"failed\",\"error\":\"$BUILDER_AGENT claimed $cm=[$cq] $3 and was given $p $v\""; continue; }
 		api POST "/$id/heartbeat" "{\"agent_id\":\"$BUILDER_AGENT\",\"claim_token\":\"$tok\"}"; log "heartbeat $id -> $code"
 		complete "$id" "$tok" "\"status\":\"done\",\"version\":\"$v\",\"nar_hash\":\"$4\",\"store_path\":\"$2\""; [[ $code == 200 ]] && : > "$J/worked"
 	done
@@ -989,8 +1040,11 @@ rows() {	# rows <out.json> <recipes.tsv>: this system's listing window (500 rows
 	while q=$(nawk -v i="$i" 'NR > i && NR <= i + 100' "$o.q" | sed 's/+/%2B/g' | paste -sd, -); [[ -n $q ]]; do
 		curl -sSf -m 30 -o "$o.p$i" "$BUILDER_API/rows?system=$BUILDER_SYSTEM&pname=$q" || return 1; f="$f $o.p$i"; i=$((i + 100))
 	done
-	jq -s --rawfile q "$o.q" '($q | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $Q |
-	    {rows: ((.[0].rows | map(select($Q[.pname] | not))) + ([.[1:][].rows] | add // []))}' $f > "$o"
+	# the jobs by attr, on their own: a server that doesn't know them lists none
+	print '{"rows":[]}' > "$o.a"; [[ $BUILDER_EVAL == 0 ]] ||
+	    curl -sSf -m 30 -o "$o.a" "$BUILDER_API/rows?system=$BUILDER_SYSTEM&buildable=1&attrs=1" || return 1
+	jq -s --slurpfile a "$o.a" --rawfile q "$o.q" '($q | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $Q |
+	    {rows: ((.[0].rows | map(select($Q[.pname] | not))) + ([.[1:][].rows] | add // []) + ($a[0].rows | map(select(.attr != null))))}' $f > "$o"
 }
 job() {	# job <pname> <outs> <version> <commit|->: one BUILD row, start to finish, in its own state dir. Runs in the background.
 	JOBMAX=0	# inherited from the tick: at 1, bounded()'s own watchdog `&` would wait behind the command it guards
@@ -1010,12 +1064,13 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	eindex	# BUILDER_EVAL off: empty (plan then says NO-RECIPE, as before)
 	curl -sS -m 60 -o "$rec" "$BUILDER_RECIPES" && rows "$rows" "$rec" || { log "listing unavailable"; return 1; }
 	for p in $(ls "$BUILDER_STATE/pub" 2> /dev/null | sed -n 's/^eval\.//p'); do
-		jq -e --arg p "$p" --arg s "$BUILDER_SYSTEM" 'any(.rows[]; .pname == $p and .system == $s)' "$rows" > /dev/null ||
+		jq -e --arg p "$p" --arg s "$BUILDER_SYSTEM" 'any(.rows[]; (if .attr then "attr." + .attr else .pname end) == $p and .system == $s)' "$rows" > /dev/null ||
 		    unpin "$p" "the queue lists no $BUILDER_SYSTEM job for it now"
 	done
 	plan "$rows" "$rec" > "$BUILDER_STATE/plan"; log "plan: $(cut -d' ' -f2 "$BUILDER_STATE/plan" | sort | uniq -c | tr -s ' \n' ' ')"
 	[[ -s $BUILDER_BEARER_FILE ]] || log "dry run: no $BUILDER_BEARER_FILE, never claiming"
-	egrep ' (BUILD|EVAL) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || return 1
+	[[ -e $BUILDER_STATE/tick ]] && mv "$BUILDER_STATE/tick" "$BUILDER_STATE/tick.last"; : > "$BUILDER_STATE/tick"
+	egrep ' (BUILD|EVAL|ATTR) ' "$BUILDER_STATE/plan" > "$BUILDER_STATE/builds" || { ( settle ); return 1; }
 	# every job evaluates the same commit, fetched once
 	flake=$(bounded 300 nix flake metadata --json "$BUILDER_FLAKE" 2> /dev/null | jq -r '.url // empty'); : ${flake:=$BUILDER_FLAKE}
 	# each served out's origin commit (the commit that added its row); a row's job evaluates there first
@@ -1025,9 +1080,14 @@ tick() {	# rc 0 when a job rebuilt or completed something: the loop then re-tick
 	log "up to $k jobs of $c cores ($b of $BUILDER_NCPU CPUs busy), $flake"
 	C=$c; rm -f "$BUILDER_STATE"/job/*/worked "$BUILDER_STATE"/job/*/root-*; JOBMAX=$k	# roots of a killed tick's jobs
 	[[ -d $BUILDER_STATE/pub ]] && find "$BUILDER_STATE/pub" \( -name 'slot.*' -o -name 'stage.*' -o -name 'xdg.*' -o -name 'lock.*' \) -prune -exec rm -r {} +	# a killed tick's
+	settle < /dev/null &
+	typeset ts=$(printf '%(%s)T' now)
 	while read -r bp bd bo bv br bx bro brc; do
+		# what this tick submitted is claimed, and what waits for it is built, only by the next one: a long plan is cut here
+		(( $(printf '%(%s)T' now) - ts < BUILDER_TICK_SECS )) || { log "this tick has started jobs for $BUILDER_TICK_SECS s: the rest wait for the next one"; break; }
+		[[ $bd == ATTR ]] && { ajob "$bo" "$bv" "$br" "$bx" "$bp" < /dev/null & continue; }
 		# pnames filters by pname only: with two rows of one pname the server may hand out the other one
-		[[ $(jq --arg p "$bp" --arg s "$BUILDER_SYSTEM" '[.rows[] | select(.pname == $p and .system == $s)] | length' "$rows") == 1 ]] ||
+		[[ $(jq --arg p "$bp" --arg s "$BUILDER_SYSTEM" '[.rows[] | select(.pname == $p and .system == $s and .attr == null)] | length' "$rows") == 1 ]] ||
 		    { log "decline $bp: more than one $BUILDER_SYSTEM row for it"; continue; }
 		if [[ $bd == EVAL ]]; then ejob "$bp" "$bo" "$bv" "$br" "$bx" "${bro:-}" "${brc:--}" < /dev/null &
 		else job "$bp" "$bo" "$bv" "${br:--}" < /dev/null & fi

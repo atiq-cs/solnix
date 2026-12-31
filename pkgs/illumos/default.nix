@@ -483,6 +483,15 @@ let
   };
   rust199 = mkRust { version = "1.99.1"; stage0 = rust1990;
     sha256 = "6451598a99e77f07571960f6b21d577399d3a30f33e80cbd2e3a4aae6535d265"; };
+  # The toolchain solnix offers to users (rustc, cargo, rustfmt, clippy, rust-analyzer, std and its source), from upstream's 1.99.0 binary stage0 (its src/stage0 hashes), as nixpkgs'
+  # rustc-bootstrap.  The packages stay on rust199 until a wave that rebuilds them anyway.
+  rust1100 = mkRust { version = "1.100.1"; full = true;
+    binStage0 = let f = c: sha256: import <nix/fetchurl.nix> { url = "https://static.rust-lang.org/dist/${c}-1.99.0-x86_64-unknown-illumos.tar.xz"; inherit sha256; }; in {
+      rustc = f "rustc" "1233e4c4fc9e12002c98c9cf00d007252b65aa074cee886387d1cd7426baf8e0";
+      std = f "rust-std" "d70571bc6953b203454904c6aa226ac0c6527be8fc2e2b1e837f15686029f906";
+      cargo = f "cargo" "191c552ff09e46fea4a6083b7384859e2555cbe178f6003ef187f09e651e9d7e";
+    };
+    sha256 = "0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad"; };
 
   # From-source packages the gate does not provide (./base-src.nix). zlib and
   # libxml2 replace the host-copied externalLibs; world is built on top of them.
@@ -2265,7 +2274,9 @@ in
   inherit libc rtld ld sys base-tools systemPath nix cached starter gcc world early stock drivers kernelNd kernelNdSrcPatched kernelNdSof worldMan;
   inherit gcc15 gcc15Wrapper gcc10;
   inherit ldRelocOrder;
-  inherit rustSeedStage rust198 rust1990 rust199;
+  inherit rustSeedStage rust198 rust1990 rust199 rust1100;
+  # nixpkgs' names for the current toolchain.  One derivation has all of them.
+  rustc = rust1100; cargo = rust1100; rustfmt = rust1100; clippy = rust1100;
   # seedBuildTools -- the default build-tool set a bare solnix system passes as
   # buildTools so from-source builds resolve gmake/tar/grep/sed/gstrip/gzip/xz
   # from the store (not /usr/gnu). host-pkgs.nix wires it as the default for a
@@ -2459,6 +2470,8 @@ in
   # Proton Mail Bridge, on goPkg with cgo (./web/protonmail-bridge.nix, a new file: no served drv moves)
   protonmail-bridge = import ./web/protonmail-bridge.nix { inherit (goChain) goPkg go_1_27; inherit gcc; gccLib = gcc.lib; gate = gate';
     inherit (web) libsecret; inherit (gtk) glib pcre2; inherit (cli) libgcrypt libgpg-error; inherit (graphics) libffi; inherit (srcPkgs) zlib; };
+  # emacsgui1: GNU Emacs with a GTK 3 window (./apps/emacs-pgtk.nix, a new file: no served drv moves)
+  emacs-pgtk = import ./apps/emacs-pgtk.nix { base = srcPkgs; inherit world graphics cli gtk apps; inherit (web) gnutls p11-kit; };
   # cargoLib.{vendorOf,cargoPkg}: build any Cargo.lock'd crate on rust199 (./cargo.nix).
   cargoLib = cargo;
   inherit (goChain) go go_1_4 go_1_17 go_1_20 go_1_22 go_1_24 go_1_26 go_1_27;
