@@ -27,7 +27,9 @@ set -eu
 
 V=$1
 O=$2
-T=$(mktemp -d "${TMPDIR:-/var/tmp}/wzx11.XXXXXX")
+# A fixed name in the caller's build tree, which the compiler wrapper maps to /build: a mktemp name would go into the stubs' DWARF.
+T=$PWD/x11-stubs
+mkdir "$T"
 trap 'find "$T" -depth -delete' EXIT
 mkdir -p "$O/pkgconfig"
 
