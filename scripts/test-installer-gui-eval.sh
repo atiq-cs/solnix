@@ -54,7 +54,8 @@ drvs() { nix-store -qR "$1" 2>/dev/null | grep '\.drv$' | sort; }
 missing=$(comm -23 <(drvs "$(cf "$tgt" | tr -d '"')") <(drvs "$(cf 'c.installer-gui.config.system.build.toplevel.drvPath' | tr -d '"')") \
   | sed 's/.*store.\{34\}//' | grep -vE '^(smf-)?solnix-(system|smf|site|etc|create-homes|channel|activate)' | tr '\n' ' ')
 chk "media store lacks no package of the installed desktop" "$missing" ""
-chk "and carries no source copy" "$(drvs "$(cf 'c.installer-gui.config.system.build.toplevel.drvPath' | tr -d '"')" | grep -c solnix-channel)" 0
+# the copy is a plain source path, not a derivation, so look at every path the media's derivation reaches
+chk "and carries no source copy" "$(nix-store -qR "$(cf 'c.installer-gui.config.system.build.toplevel.drvPath' | tr -d '"')" | grep -c -- '-solnix-channel')" 0
 # the boot medium's unsigned store is trusted in solnix-install's substituter URL only, never in a configuration
 chk "installed system and media trust only the two caches, signed" "$(cf 'map (n: let s = c.${n}.config.nix.settings; in
   [ s.require-sigs s.substituters (map (k: builtins.head (builtins.split ":" k)) s.trusted-public-keys) ]) [ "base" "installer-live-gui" ]')" \
