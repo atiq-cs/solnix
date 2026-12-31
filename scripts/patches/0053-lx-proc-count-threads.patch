@@ -1,0 +1,32 @@
+solnix: lx: /proc/<pid>/task's link count leaves out every ordinary thread.
+
+PROBLEM: lxpr_count_tasks() means to skip the lx aio worker threads, which are kernel threads (TP_KTHREAD) marked
+BR_AIO_LWP.  Its test counts a thread only if it IS a kernel thread and is not such a worker, so an ordinary thread is
+never counted.  stat(2) of /proc/<pid>/task then says 2 links for any process, and /proc/<pid>/status says Threads: 0.
+On Linux the link count is the number of threads plus 2.  Chromium reads it in its renderers before it applies its
+sandbox, to be sure it is still single-threaded, and an impossible count kills the renderer: Element, 1Password and
+Slack show no window or give up after four renderer crashes.
+
+FIX: skip a thread only if it is a kernel thread marked BR_AIO_LWP, the test lxpr_readdir_taskdir() makes for the same
+directory.  Measured on the X1 Extreme Gen 5 by changing the one branch in the running kernel, 2026-12-31: a process
+with 57 threads went from 2 links to 59, and the counts of all lx processes became threads + 2.  Element's renderer then
+stays up when its seccomp filter is off as well (--disable-seccomp-filter-sandbox); either change alone still crashes.
+
+SOURCE: ours.  illumos-omnios and illumos-joyent master have the same test (2026-12-31); not reported there yet.
+Applies after 0016-lx-brand-modules.patch, which adds the file.
+
+--- a/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c
++++ b/usr/src/uts/common/brand/lx/procfs/lx_prvnops.c
+@@ -2764,9 +2764,9 @@
+ 		do {
+ 			lx_lwp_data_t *lwpd = ttolxlwp(t);
+ 			/* Don't count aio kernel worker threads */
+-			if ((t->t_proc_flag & TP_KTHREAD) != 0 &&
+-			    lwpd != NULL &&
+-			    (lwpd->br_lwp_flags & BR_AIO_LWP) == 0) {
++			if (lwpd != NULL &&
++			    ((t->t_proc_flag & TP_KTHREAD) == 0 ||
++			    (lwpd->br_lwp_flags & BR_AIO_LWP) == 0)) {
+ 				cnt++;
+ 			}
+ 

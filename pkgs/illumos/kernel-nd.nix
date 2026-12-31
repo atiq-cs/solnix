@@ -148,6 +148,10 @@
 # client's driver), both after our pin and carried unchanged so the fixes do not wait for a re-pin.  They change timod.c,
 # streamio.c and nsmb's own sources and private header, none of it in the proto, so gate.nix does not take them.
 #
+# 0053-lx-proc-count-threads.patch makes lx's /proc/<pid>/task and /proc/<pid>/status count ordinary threads: the test meant
+# to skip aio worker threads skipped every other one.  Chromium's renderers read that count and die on it.  It changes
+# lx_proc only, a kernel module outside the proto, so gate.nix does not take it.
+#
 # OUTPUT: kernel/, platform/i86pc/{kernel,amd64}/, usr/kernel/ from the
 # non-DEBUG build, plus boot/ (loader, forth, fonts, bootadm's two scripts) from
 # the gate proto, so this has the same shape as the proto subset slices.nix's
@@ -195,7 +199,8 @@
               ../../scripts/patches/0049-acpidev-enumerate-usbc-ucsi.patch
               ../../scripts/patches/0050-xhci-retry-periodic-endpoint-stop.patch
               ../../scripts/patches/0051-streams-lpe-18648-cve-2026-114586.patch
-              ../../scripts/patches/0052-nsmb-locking-18019-cve-2026-16344.patch ]
+              ../../scripts/patches/0052-nsmb-locking-18019-cve-2026-16344.patch
+              ../../scripts/patches/0053-lx-proc-count-threads.patch ]
 , tools                 # store bin dirs: the builder's PATH, and the source fetch's (fetch-tarball.nix)
 , extraPatches ? [ ]     # applied after patches; kernelNdSof adds 0018 here
 , gcc10                 # gcc 10.5.0 (./gcc10-src.nix): illumos-gate's GNUC_ROOT, for the kernel and the native tools
@@ -335,6 +340,8 @@ derivation {
     grep -q '^ \* Driver open/close entry points use dev_lck to serialize access$' \
       usr/src/uts/common/fs/smbclnt/netsmb/smb_conn.h \
       || { echo "FATAL: nsmb locking CVE-2026-16344 patch (0052) not applied" >&2; exit 1; }
+    grep -q '((t->t_proc_flag & TP_KTHREAD) == 0 ||' usr/src/uts/common/brand/lx/procfs/lx_prvnops.c \
+      || { echo "FATAL: lx /proc thread count patch (0053) not applied" >&2; exit 1; }
     grep -q 'VMEM_FREELISTS) ? 1UL << i : 0;' usr/src/uts/common/os/vmem.c \
       || { echo "FATAL: vmem_create shift patch (0026, uts) not applied" >&2; exit 1; }
     grep -q '^#define		TL_LOWAT	TL_HIWAT	' usr/src/uts/common/io/tl.c \
