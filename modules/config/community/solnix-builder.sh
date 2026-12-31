@@ -83,7 +83,7 @@ PATH=${BUILDER_PATH:-/usr/bin:/usr/sbin}
 : ${BUILDER_MEMORY_HEAVY=nodejs-24=100} ${BUILDER_MEM_MB:=$(/usr/sbin/prtconf -m 2> /dev/null)}	# the module's default when unset (an env from before it)
 # BUILDER_SHARE: the fraction (percent) of the CPUs other work leaves idle that this host may use (100 dedicated, 66 opportunistic).
 : ${BUILDER_SHARE:=100}
-: ${BUILDER_BUILD_SECS:=14400} ${BUILDER_TICK_SECS:=7200}	# BUILDER_TICK_SECS: a tick starts no job later than this
+: ${BUILDER_BUILD_SECS:=14400} ${BUILDER_TICK_SECS:=1800}	# BUILDER_TICK_SECS: a tick starts no job later than this
 # a fetch child of a build with no progress for BUILDER_FETCH_STALL s is killed and the build run once more (fwatch, bounded -f)
 : ${BUILDER_FETCH_STALL:=1200} ${BUILDER_FETCH_POLL:=60}
 # first publish: off unless set (the module turns it on for dedicated hosts); the key is the host's enrolled ssh-ed25519 key
