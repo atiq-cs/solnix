@@ -14,7 +14,10 @@ W=$(mktemp -d /tmp/mstest.XXXXXX)
 trap 'find "$W" -mindepth 1 -delete 2>/dev/null; rmdir "$W" 2>/dev/null' EXIT
 FAILED=
 chk() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; FAILED=1; fi; }
-awk '/^setup_media_store\(\) \{/,/^\}/' "$SCRIPT" > "$W/ms.sh"
+awk '/^MEDIA_STORE_MNT=""$/,/^setup_media_store\(\) \{/ { if (!/^setup_media_store/) print }
+  /^_readlink\(\)/ { print } /^setup_media_store\(\) \{/,/^\}/' "$SCRIPT" > "$W/ms.sh"
+sed -i "s#^MEDIA_STORE_BOOT=.*#MEDIA_STORE_BOOT=$W/boot-marker#" "$W/ms.sh"
+ln -s /nix/store/x-solnix-system-live "$W/current-system"; echo /nix/store/x-solnix-system-live > "$W/iso-toplevel"
 grep -q 'solnix-store.iso' "$W/ms.sh" && bash -n "$W/ms.sh" || { echo "FAIL  extract: anchors moved"; exit 1; }
 
 # The fake system: /dev/dsk and /var/tmp live under $W (paths rewritten), and the stubs log what was
@@ -23,6 +26,7 @@ grep -q 'solnix-store.iso' "$W/ms.sh" && bash -n "$W/ms.sh" || { echo "FAIL  ext
 mkdir -p "$W/dev/dsk" "$W/bin" "$W/var/tmp"
 for n in c1t0d0p0 c1t0d0s0 c1t0d0s2 c2t2d0p0; do : > "$W/dev/dsk/$n"; done
 sed -e "s#/dev/dsk/#$W/dev/dsk/#g" -e "s#/var/tmp/#$W/var/tmp/#g" -e "s#/tmp/solnix-mediastore.err#$W/err#g" \
+  -e "s#/run/current-system#$W/current-system#g" \
   "$W/ms.sh" > "$W/ms.fake.sh"
 cat > "$W/bin/mount" <<EOF
 #!/usr/bin/env bash
@@ -30,7 +34,7 @@ dev=\${@: -2:1}; mp=\${@: -1}
 case \$dev in
   /dev/lofi/1) mkdir -p "\$mp"; : > "\$mp/nix-cache-info"; : > "\$mp/a.narinfo"; echo "MOUNT-STORE" >> "$W/log" ;;
   *) grep -qx "\$dev" "$W/hsfs-ok" || exit 33
-     mkdir -p "\$mp"; : > "\$mp/solnix-store.iso"; echo "MOUNT-MEDIUM \$dev" >> "$W/log" ;;
+     mkdir -p "\$mp"; : > "\$mp/solnix-store.iso"; cp "$W/iso-toplevel" "\$mp/.solnix-toplevel"; echo "MOUNT-MEDIUM \$dev" >> "$W/log" ;;
 esac
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$W/bin/umount"
@@ -39,7 +43,7 @@ chmod +x "$W/bin/"*
 run() {  # run <label>: setup_media_store on the fake system, its log in $W/log.<label>
   : > "$W/log"
   ( PATH="$W/bin:$PATH"; MEDIA_STORE_MNT=""; log() { echo "LOG: $*" >> "$W/log"; }; . "$W/ms.fake.sh"; setup_media_store
-    echo "MNT=${MEDIA_STORE_MNT}" >> "$W/log" )
+    echo "MNT=${MEDIA_STORE_MNT}" >> "$W/log"; echo "URL=${MEDIA_STORE_URL}" >> "$W/log" )
   cp "$W/log" "$W/log.$1"
 }
 
@@ -48,6 +52,18 @@ echo "$W/dev/dsk/c1t0d0s0" > "$W/hsfs-ok"
 run relabelled
 chk "relabelled stick: the store is found through s0" \
   'grep -q "^MOUNT-MEDIUM $W/dev/dsk/c1t0d0s0$" "$W/log.relabelled" && grep -q "^MNT=$W/var/tmp/solnix-media-store$" "$W/log.relabelled"'
+M="$W/var/tmp/solnix-media-store"
+chk "the store on the booted medium is trusted, in the substituter URL" 'grep -q "^URL=file://$M?trusted=true$" "$W/log.relabelled"'
+run again
+chk "a later run that reuses it still trusts it" 'grep -q "reusing" "$W/log.again" && grep -q "^URL=file://$M?trusted=true$" "$W/log.again"'
+# NEG: the same store on a medium this system did not boot from must be signed.
+find "$W/var/tmp" -mindepth 1 -delete; echo /nix/store/y-solnix-system-other > "$W/iso-toplevel"
+run othermedium
+chk "NEG another medium's store is found but not trusted" 'grep -q "^URL=file://$M$" "$W/log.othermedium"'
+# NEG: a store directory the operator names must be signed.
+mkdir -p "$W/op"; : > "$W/op/nix-cache-info"; find "$W/var/tmp" -mindepth 1 -delete
+SOLNIX_MEDIA_STORE="$W/op" run operator
+chk "NEG an operator's store is not trusted" 'grep -q "^URL=file://$W/op$" "$W/log.operator"'
 # NEG: the same stick with s0 not mountable either: no store, and it says so.
 : > "$W/hsfs-ok"; find "$W/var/tmp" -mindepth 1 -delete
 run nomedium

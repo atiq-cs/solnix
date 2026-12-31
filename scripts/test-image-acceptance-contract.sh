@@ -50,6 +50,8 @@ host-elf|mkdir -p lib; printf '\177ELF\002' > lib/libc.so.1|ELF files outside th
 installer-copies-root|echo 'SELF_INSTALL=1' >> nix/store/00000000000000000000000000000000-solnix-system-x/bin/solnix-install|live-root copy step
 retired-key|sed -i 's/8UNrVAOSOrI9PGHc8\/pD2Yqp265ZeYb3OId+gv4+wm8=/5HAVNxgJW1VK0O6lHSq45MSUwddLO6EM2Rz4NEjRUVk=/' etc/nix/nix.conf|does not trust cache.solnix.io-1:8UNr
 extra-key|sed -i 's/^trusted-public-keys = /trusted-public-keys = evil-1:AAAA= /' etc/nix/nix.conf|trusts keys other than
+trusted-media-subst|sed -i 's,^substituters = ,&file:///var/tmp/solnix-media-store?trusted=true ,' etc/nix/nix.conf|accepts packages from somewhere other
+unsigned-ok|echo 'require-sigs = false' >> etc/nix/nix.conf|accepts packages from somewhere other
 no-solnix-subst|sed -i 's,https://cache.solnix.io ,,' etc/nix/nix.conf|no https://cache.solnix.io substituter
 personal-user|echo 'jdoe:x:1000:10::/home/jdoe:/bin/sh' >> etc/passwd|personal account
 personal-user-top|echo 'jdoe:x:29999:10::/home/jdoe:/bin/sh' >> etc/passwd|personal account

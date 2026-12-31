@@ -829,14 +829,25 @@ setup_scratch() {
 # Here we: mount the boot medium ro (same hsfs mount the live method already
 # uses to identify it), lofiadm -a the inner /solnix-store.iso, mount THAT ro,
 # and export MEDIA_STORE_MNT. realise_toplevel adds `--extra-substituters
-# file://$MEDIA_STORE_MNT`; the store's paths are signed by cache.solnix.io-1
+# $MEDIA_STORE_URL`; most of the store's paths are signed by cache.solnix.io-1
 # (8UNr..., already trusted), so signature trust does the integrity work.
 #
 # ⚠️ This serves STORE PATHS only. A user's github: flake still fetches its
 #    FLAKE INPUTS over the network into the step-#1 scratch partition; only the
 #    BASE/default install is made offline by this. All best-effort: any failure
 #    leaves MEDIA_STORE_MNT empty and the build falls back to the network cache.
+# MEDIA_STORE_URL is the substituter to use. A store on the medium this system booted from needs no signatures: it came
+# with the ramdisk that is running, and not everything in it is served by cache.solnix.io yet. Nix takes that per
+# substituter (?trusted=true), so nothing is added to any nix.conf. "This medium" = its ISO names the running toplevel
+# (.solnix-toplevel, make-installer-image.sh). Any other store, an operator's included, must be signed.
 MEDIA_STORE_MNT=""
+MEDIA_STORE_URL=""
+MEDIA_STORE_BOOT=/var/run/solnix-media-store.boot
+_media_store_url() {
+  MEDIA_STORE_URL="file://$MEDIA_STORE_MNT"
+  [ "$MEDIA_STORE_MNT" = /var/tmp/solnix-media-store ] && [ -f "$MEDIA_STORE_BOOT" ] || return 0
+  MEDIA_STORE_URL="$MEDIA_STORE_URL?trusted=true"
+}
 setup_media_store() {
   [ -n "${SOLNIX_NO_MEDIA_STORE:-}" ] && return 0
   command -v lofiadm >/dev/null 2>&1 || return 0
@@ -844,6 +855,7 @@ setup_media_store() {
   # Already mounted by an earlier run (solnix-gui-start's --prepare-media, before the graphical installer runs this).
   if [ -f /var/tmp/solnix-media-store/nix-cache-info ]; then
     MEDIA_STORE_MNT=/var/tmp/solnix-media-store
+    _media_store_url
     log "media store: reusing the mounted $MEDIA_STORE_MNT"
     return 0
   fi
@@ -851,6 +863,7 @@ setup_media_store() {
   if [ -n "${SOLNIX_MEDIA_STORE:-}" ]; then
     if [ -f "${SOLNIX_MEDIA_STORE}/nix-cache-info" ]; then
       MEDIA_STORE_MNT="${SOLNIX_MEDIA_STORE}"
+      _media_store_url
       log "media store: using operator-mounted $MEDIA_STORE_MNT"
       return 0
     fi
@@ -866,6 +879,8 @@ setup_media_store() {
   # lofi-map the inner image IN PLACE -- no 1.3 GB copy into scratch. This is the
   # same content-keyed identification the live method uses, not a device-name guess.
   _medium_mnt=""
+  _boot=0
+  rm -f "$MEDIA_STORE_BOOT"
   if [ -z "$_msrc" ]; then
     _mm=/var/tmp/solnix-media-root
     mkdir -p "$_mm" 2>/dev/null
@@ -875,6 +890,8 @@ setup_media_store() {
         if [ -f "$_mm/solnix-store.iso" ]; then
           _msrc="$_mm/solnix-store.iso"
           _medium_mnt="$_mm"
+          _top=$(cat "$_mm/.solnix-toplevel" 2>/dev/null)
+          [ -n "$_top" ] && [ "$_top" = "$(_readlink /run/current-system)" ] && _boot=1
           log "media store: found /solnix-store.iso on boot medium $_p0 (mapped in place)"
         else
           umount "$_mm" 2>/dev/null || true
@@ -909,6 +926,8 @@ setup_media_store() {
     return 0
   fi
   MEDIA_STORE_MNT="$_smp"
+  [ "$_boot" = 1 ] && : > "$MEDIA_STORE_BOOT"
+  _media_store_url
   log "media store READY: file://$MEDIA_STORE_MNT ($(ls "$_smp"/*.narinfo 2>/dev/null | wc -l | tr -d ' ') narinfo) -> base build is offline-capable"
   return 0
 }
@@ -1437,7 +1456,7 @@ if [ "${DO_PREPARE_MEDIA:-0}" = 1 ]; then
   # The media store first: setup_scratch relabels the stick, and the store is looked for by mounting it.
   setup_media_store
   setup_scratch
-  [ -n "${MEDIA_STORE_MNT:-}" ] && echo "media-store $MEDIA_STORE_MNT"
+  [ -n "${MEDIA_STORE_MNT:-}" ] && echo "media-store $MEDIA_STORE_URL"
   zpool list -H -o name solnixscratch >/dev/null 2>&1 && echo "scratch solnixscratch"
   exit 0
 fi
@@ -1727,7 +1746,7 @@ unoverlay_nix() {
 realise_toplevel() {
   _buildlog="$ALTROOT/var/tmp/solnix-build-$$.log"
   _extrasub=""
-  [ -n "${MEDIA_STORE_MNT:-}" ] && _extrasub="--extra-substituters file://$MEDIA_STORE_MNT"
+  [ -n "${MEDIA_STORE_MNT:-}" ] && _extrasub="--extra-substituters $MEDIA_STORE_URL"
   # host mode: everything happens in the host store, then is copied (nixos-install's model).
   # overlay mode: /nix is the target store, so no --store anywhere.
   if [ -n "$FLAKE_REF" ]; then

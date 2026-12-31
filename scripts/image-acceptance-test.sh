@@ -357,6 +357,14 @@ closure_contract_checks() {
       *) _fail "nix.conf does not trust cache.solnix.io-1:8UNr... ($keys)" ;;
     esac
     grep -qE '^[[:space:]]*substituters.*https://cache\.solnix\.io' "$nc" && _ok "nix.conf substitutes from https://cache.solnix.io"       || _fail "nix.conf has no https://cache.solnix.io substituter"
+    # The installer trusts the boot medium's own store in one substituter URL (solnix-install setup_media_store). That
+    # must never reach a nix.conf: whoever can write such a store could then install anything.
+    if grep -E '^[[:space:]]*(extra-)?(trusted-)?substituters' "$nc" | grep -qE 'trusted=|file:' \
+      || grep -qE '^[[:space:]]*(require-sigs[[:space:]]*=[[:space:]]*false|extra-trusted-public-keys)' "$nc" \
+      || grep -E '^[[:space:]]*(extra-)?(trusted-)?substituters' "$nc" | sed 's/^[^=]*= *//' | tr ' ' '\n' \
+         | grep -v -e '^https://cache\.solnix\.io/*$' -e '^https://cache\.nixos\.org/*$' -e '^$' | grep -q .
+    then _fail "nix.conf accepts packages from somewhere other than signed cache.solnix.io/cache.nixos.org"
+    else _ok "nix.conf takes packages only from cache.solnix.io and cache.nixos.org, signed"; fi
   else _fail "no /etc/nix/nix.conf on the media"; fi
   # 7. generic media: no personal identity baked in.
   local who
