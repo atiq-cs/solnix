@@ -17,9 +17,9 @@ in rec {
     pname = "Cython"; version = "3.3.2";
     src = pypi "cython" "3.3.2" "e789d9fd939b74fb8c572fc2b689e3b14bd141ba95243693a546064c8179a1d3";
     build-system = [ setuptools ]; pythonImportsCheck = [ "Cython" "Cython.Build" ];
-    # Cython's setup.py probes for a C compiler to build its accelerator .so files; with no
-    # compiler reachable it still installs the pure-Python compiler, which is all borg needs.
-    prep = ''export CYTHON_NO_COMPILE=1'';
+    # setup.py compiles accelerator .so files unless this is set.  They would name $out, and the wheel's RECORD hashes them
+    # before the strip, so --check differs.  The pure-Python compiler is all borg needs.
+    prep = ''export NO_CYTHON_COMPILE=true'';
     check = chk ''"$out/bin/cython" --version 2>&1'' "^Cython version 3\\.3\\.2";
   };
   # msgpack (Apache-2.0): borg's on-disk/transport serialiser (borg pins >=1.0.3,<=1.2.1).
