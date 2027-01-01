@@ -111,7 +111,7 @@ for p in "$@"; do
     case "$d" in /nix/store/*.drv)
       outs=$(nix-store -q --outputs "$d" | tr '\n' ' ')
       if nix-store --realise --check "$d" 2> "$T/check" > /dev/null; then step check "PASS (SAME: $outs)"
-      else step check "FAIL ($(grep -m1 -iE 'differ|may not be deterministic|error' "$T/check" | cut -c1-160))"; why="$why --check;"; fi ;;
+      else step check "FAIL ($(grep -m1 -E '^error: |No space left on device' "$T/check" | cut -c1-160))"; why="$why --check;"; fi ;;
     *) step check "FAIL (no deriver)"; why="$why no deriver;" ;; esac
   fi
   # 4 publish-gate (includes the NAR out checks)

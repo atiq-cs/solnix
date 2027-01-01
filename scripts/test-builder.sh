@@ -527,7 +527,7 @@ mkdir -p "$W/pflake"; cat > "$W/pflake/flake.nix" <<PF
     pubseed = derivation { name = "gzip-1.13"; system = "x86_64-solaris"; builder = "/usr/bin/bash"; btPath = "";
       PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin"; args = [ "-c" "echo building; echo seed-${W##*/} > \$out" ]; };
     pubneeds = mk "qb-pubneeds-${W##*/}" "echo building; echo \${dep} > \$out";
-    pubflaky = mk "qb-pubflaky-${W##*/}" "echo building; echo \$RANDOM\$\$ > \$out";
+    pubflaky = mk "qb-pubflaky-${W##*/}" "echo Compiling thiserror; echo \$RANDOM\$\$ > \$out";
     # the pre-wave6 legacy env PATH without the builder's PATH= first statement: drv-gate --leaf FAILs A1 (no ALLOW)
     pubgate = derivation { name = "qb-pubgate-${W##*/}"; system = "x86_64-solaris"; builder = "/usr/bin/bash";
       PATH = "/usr/gnu/bin:/usr/bin:/usr/sbin"; args = [ "-c" "echo building; echo g > \$out" ]; };
@@ -638,6 +638,7 @@ m7() { ls "$W/st7/tried/" 2> /dev/null | grep -c "qb-$1-.*\.drv\^out\.pub$"; }
 [[ $(begun pubforge) == 1 && $(cl7 pubforge) == 0 ]] && has 'decline .*qb-pubforge-.*: the client check failed' &&
   ok "NEG promoted but signed by another key: the 8UNr-style client check fails, no claim" || no "pubforge: $(print -r -- "$out" | grep pubforge)"
 [[ $(print -r -- "$sl" | grep -c 'qb-pubflaky-') == 0 && $(m7 pubflaky) == 1 && $(cl7 pubflaky) == 0 ]] && has 'decline pubflaky: pre-submit-check.sh --leaf .* rc=1 \(check' &&
+  grep -q '^  check: FAIL (error: derivation .*may not be deterministic' "$W/st7/tried/"*qb-pubflaky-*.presubmit &&
   ok "NEG --check DIFFERS (nondeterministic): never submitted, memo'd" || no "pubflaky: $(print -r -- "$out" | grep pubflaky)"
 [[ $(print -r -- "$sl" | grep -c 'qb-pubgate-') == 0 && $(m7 pubgate) == 1 ]] && has 'decline pubgate: pre-submit-check.sh --leaf .* rc=1 \(drv' &&
   grep -q 'FAIL A1-path' "$W/st7/tried/"*qb-pubgate-*.presubmit && ok "NEG drv-gate --leaf FAILs (host env PATH): never submitted" || no "pubgate: $(print -r -- "$out" | grep pubgate)"
