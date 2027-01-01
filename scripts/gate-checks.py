@@ -621,6 +621,8 @@ SECRET_BODY = re.compile(rb"b3BlbnNzaC1rZXkt"                                   
                          # a PuTTY .ppk: the header, then Private-Lines: <n> and its base64 within 64 lines
                          rb"|PuTTY-User-Key-File-\d+: [!-~]{1,64}\r?\n"
                          rb"(?:[^\r\n]{0,1024}\r?\n){0,64}?[ \t]*Private-Lines: \d+\r?\n[ \t]*[A-Za-z0-9+/]{16}"
+                         # the same key as one source line, its line ends written out as \n or \r\n
+                         rb"|Private-Lines: \d{1,4}(?:\\r)?\\n[A-Za-z0-9+/]{16}"
                          rb"|AGE-SECRET-KEY-1[0-9A-Z]{20,}"                      # age identity (secret half)
                          rb"|ENC\[AES256_GCM,data:")                            # inline sops ciphertext
 # a crypt hash ($1$/$2a|b|y$/$5$/$6$/$y$) immediately after "<user>:" at the start of a line = a shadow entry with a set
@@ -2308,6 +2310,8 @@ def selftest_out():
         ("B18 a PuTTY key indented in a YAML value: FAIL", mut("etc/k.yaml", R(b"key: |\n" + b"".join(b"  " + l + b"\n" for l in PPK3.splitlines()))), False, "FAIL B18-secret"),
         ("B18 a PuTTY key compiled into a program (after a zero byte): FAIL", mut("bin/k", R(b"\x7fELF\0" + PPK3 + b"\0", True)), False, "FAIL B18-secret"),
         ("B18 a PuTTY key pasted after a quote: FAIL", mut("lib/k.py", R(b'KEY = """' + PPK3 + b'"""\n')), False, "FAIL B18-secret"),
+        ("B18 a PuTTY key as one source line, CRLF written out: FAIL", mut("lib/k.js", R(b'var k = "' + PPK3.replace(b"\r\n", b"\\r\\n") + b'";\n')), False, "FAIL B18-secret"),
+        ("B18 a PuTTY key as one source line, LF written out: FAIL", mut("lib/k2.js", R(b'var k = "' + PPK3.replace(b"\r\n", b"\\n") + b'";\n')), False, "FAIL B18-secret"),
         ("B18 not hit: node-forge ssh.js, which writes a PuTTY key (its real lines)", mut("lib/node_modules/node-forge/lib/ssh.js", R(b"  var ppk = 'PuTTY-User-Key-File-2: ' + algorithm + '\\r\\n';\n  ppk += 'Encryption: ' + encryptionAlgorithm + '\\r\\n';\n  ppk += '\\r\\nPrivate-Lines: ' + length + '\\r\\n';\n")), True, None),
         ("B18 not hit: ssh2-streams keyParser.js, which parses one (its real regex line)", mut("lib/node_modules/ssh2-streams/lib/keyParser.js", R(b"  var regexp = /^PuTTY-User-Key-File-2: (ssh-(?:rsa|dss))\\r?\\nEncryption: (aes256-cbc|none)\\r?\\nComment: ([^\\r\\n]*)\\r?\\nPublic-Lines: \\d+\\r?\\n([\\s\\S]+?)\\r?\\nPrivate-Lines: \\d+\\r?\\n([\\s\\S]+?)\\r?\\nPrivate-MAC: ([^\\r\\n]+)/;\n")), True, None),
         ("B18 not hit: a PuTTY header with no private lines (a public-only excerpt)", mut("share/x/k.txt", R(PPK3.split(b"Private-Lines")[0])), True, None),
