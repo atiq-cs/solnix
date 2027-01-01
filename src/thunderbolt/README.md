@@ -72,7 +72,6 @@ way, NOT the in-gate drm-port way:
 The pure CM-mode decode lives in `tbt_cm.h`, shared by the kernel `tbt_nhi.c`
 and the userland `tbt_nhi_test.c`, so the test exercises exactly the code the
 module runs.  `gcc -fsyntax-only` of `tbt_nhi.c` against the gate uts headers
-compiles clean (the only `-Wextra` hits, unused-parameter in getinfo and
-missing-braces on the modlinkage, are identical to the ones stock `xhci.c`
-produces under the same flags, and the gate's real warning set does not enable
-them).
+compiles clean (the only `-Wextra` hit, unused-parameter in getinfo, is
+identical to the one stock `xhci.c` produces under the same flags, and the
+gate's real warning set does not enable it).

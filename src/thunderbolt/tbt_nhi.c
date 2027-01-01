@@ -194,9 +194,7 @@ static struct modldrv tbt_nhi_modldrv = {
 };
 
 static struct modlinkage tbt_nhi_modlinkage = {
-	MODREV_1,
-	&tbt_nhi_modldrv,
-	NULL
+	MODREV_1, { &tbt_nhi_modldrv, NULL }
 };
 
 int
